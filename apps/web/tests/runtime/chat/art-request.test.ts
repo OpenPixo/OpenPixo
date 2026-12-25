@@ -92,6 +92,27 @@ describe('whether an art card can be approved', () => {
   });
 });
 
+describe('an art card the account cannot pay for', () => {
+  const card = { credits: 32, items: ['Hero design: 1 image'], hiddenItems: 0 };
+  const status = (budget: ArtBudgetResponse) => artRequestStatus({ card, latest: true, nextUserContent: undefined, approvalMessages: [], busy: false, budget });
+  const account = { signedIn: true, availableCredits: 5, maxCredits: 5, imageCredits: 4 };
+  const signedOut = { signedIn: false, availableCredits: null, maxCredits: null, imageCredits: 4 };
+
+  it('asks a signed-out user to sign in, with or without a budget', () => {
+    expect(status(state({ budget: null, account: signedOut }))).toEqual({ kind: 'signed-out' });
+    expect(status(state({ account: signedOut }))).toEqual({ kind: 'signed-out' });
+  });
+
+  it('says how many credits are missing, not that the budget is too low', () => {
+    expect(status(state({ budget: null, account }))).toEqual({ kind: 'short-of-credits', needed: 32, balance: 5 });
+    expect(status(state({ account: { ...account, maxCredits: 17 } }))).toEqual({ kind: 'short-of-credits', needed: 32, balance: 5 });
+  });
+
+  it('leaves a balance the cloud could not name to the budget', () => {
+    expect(status(state({ budget: null, account: { ...account, availableCredits: null, maxCredits: null } }))).toEqual({ kind: 'over-budget', needed: 32, left: 0 });
+  });
+});
+
 describe('the spending mode as the daemon reports it', () => {
   it('reads an older daemon with no mode as asking first', () => {
     expect(artSpendingMode(state())).toBe('ask');

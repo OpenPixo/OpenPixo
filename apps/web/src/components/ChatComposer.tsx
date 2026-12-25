@@ -378,6 +378,8 @@ interface Props {
 export interface ChatComposerDraftOptions {
   entryFrom?: ChatAnalyticsEntryFrom;
   sessionMode?: ChatSessionMode;
+  /** Leave the message box alone when the user already has text in it. */
+  onlyWhenEmpty?: boolean;
 }
 
 export interface ChatComposerHandle {
@@ -1152,6 +1154,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
     }
 
     function prefillComposerDraft(text: string, options?: ChatComposerDraftOptions) {
+      if (options?.onlyWhenEmpty && (editorRef.current?.getText() ?? draftRef.current).trim()) return;
       pendingEntryFromRef.current = options?.entryFrom ?? null;
       pendingSessionModeRef.current = options?.sessionMode ?? null;
       setDraft(text);

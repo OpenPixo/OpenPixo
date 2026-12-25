@@ -3,6 +3,7 @@
 import {
   approvedGameStages,
   GAME_STAGE_MAX,
+  type ApiErrorCode,
   type GamePlanChangeState,
   type GamePlanDifference,
   type GamePlanFileState,
@@ -75,6 +76,14 @@ export function planNextStep(t: T, view: GamePlanView, running: boolean): string
   return t(view.checkedByUser ? 'gamePlan.next.tryInEngine' : 'gamePlan.next.try');
 }
 
+/** Whether the next step is the one word "go on": the game waits for the AI, not for the user to try or decide something. */
+export function planCanGoOn(view: GamePlanView, running: boolean): boolean {
+  if (running || planFileNeedsUser(view, running) || waitingChangeCount(view)) return false;
+  const stage = currentGameStage(view);
+  if (!stage || stage.state === 'done') return false;
+  return stage.state !== 'ready' || hasAgreedWork(view);
+}
+
 /** What to do after a yes. The stage is named unless it is the one just changed: the next step is often about another. */
 export function planAfterYesText(t: T, view: GamePlanView, changedStageId: string | null): string {
   const next = planNextStep(t, view, false);
@@ -115,6 +124,16 @@ const REFUSAL_KEYS: Partial<Record<string, keyof Dict>> = {
   GAME_PLAN_NEEDS_STAGE: 'gamePlan.failed.needsStage',
   GAME_PLAN_NO_BUILT_NOTE: 'gamePlan.failed.noBuiltNote',
 } satisfies Record<GamePlanRefusal | 'RUN_ACTIVE', keyof Dict>;
+
+const APPROVAL_REFUSAL_KEYS: Partial<Record<string, keyof Dict>> = {
+  RUN_ACTIVE: 'gamePlan.failed.running',
+  GAME_PLAN_PROPOSAL_OUTDATED: 'chat.gamePlan.failedOutdated',
+} satisfies Record<'RUN_ACTIVE' | Extract<ApiErrorCode, 'GAME_PLAN_PROPOSAL_OUTDATED'>, keyof Dict>;
+
+/** Why the plan itself could not be approved. */
+export function planApprovalFailureKey(error: unknown): keyof Dict {
+  return (error instanceof GamePlanRequestError && APPROVAL_REFUSAL_KEYS[error.code ?? '']) || 'chat.gamePlan.failed';
+}
 
 /** Why the daemon did not take what the user pressed. */
 export function planFailureKey(error: unknown, moved: keyof Dict = 'gamePlan.failed.moved'): keyof Dict {

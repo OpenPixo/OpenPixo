@@ -132,11 +132,75 @@ describe('the plan approval bar', () => {
     expect(screen.queryByTestId('game-plan-approve-new-conversation')).toBeNull();
   });
 
-  it('says so and stays in planning when approval fails', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 'RUN_ACTIVE', message: 'busy' } }), { status: 409 })));
+  const refuse = (code: string) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code, message: 'in English' } }), { status: 409 })));
+
+  it.each([
+    ['RUN_ACTIVE', en['gamePlan.failed.running'], zhCN['gamePlan.failed.running']],
+    ['GAME_PLAN_PROPOSAL_OUTDATED', en['chat.gamePlan.failedOutdated'], zhCN['chat.gamePlan.failedOutdated']],
+    ['INTERNAL_ERROR', en['chat.gamePlan.failed'], zhCN['chat.gamePlan.failed']],
+  ])('says why it was refused (%s) in the user\'s language and stays in planning', async (code, inEnglish, inChinese) => {
+    const { I18nProvider } = await import('../../../src/i18n');
+    refuse(code);
     const { onApproved } = renderBar();
     fireEvent.click(button()!);
-    await screen.findByRole('alert');
+    expect((await screen.findByRole('alert')).textContent).toBe(inEnglish);
     expect(onApproved).not.toHaveBeenCalled();
+    cleanup();
+    render(<I18nProvider initial="zh-CN"><GamePlanBar projectId="p1" plan={planning} latestTurn={latestTurn} streaming={false} onApproved={onApproved} /></I18nProvider>);
+    fireEvent.click(button()!);
+    expect((await screen.findByRole('alert')).textContent).toBe(inChinese);
+  });
+
+  it('keeps a refusal to the plan it was about', async () => {
+    refuse('RUN_ACTIVE');
+    const { rerender } = renderBar();
+    fireEvent.click(button()!);
+    await screen.findByRole('alert');
+    rerender(<GamePlanBar projectId="p1" plan={planning} latestTurn={{ ...latestTurn, id: 'msg-2' }} streaming={false} onApproved={vi.fn()} />);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('game-plan-bar').textContent).toContain(en['chat.gamePlan.notice']);
+  });
+});
+
+describe('when the plan on screen cannot be approved', () => {
+  const isOpen = () => screen.getByTestId('game-plan-bar').className.includes(' open');
+  const answer = { ...latestTurn, id: 'answer', content: 'You race three rivals.' };
+
+  it('asks for the up-to-date plan after the chat went on, and approves nothing older', async () => {
+    let sent!: () => void;
+    const onAsk = vi.fn(() => new Promise<void>((resolve) => { sent = resolve; }));
+    renderBar({ latestTurn: answer, earlierPlan: 'complete', onAsk, onApprovedInNewConversation: vi.fn() });
+    expect(isOpen()).toBe(true);
+    expect(screen.getByTestId('game-plan-outdated').textContent).toBe(en['chat.gamePlan.outdated']);
+    expect(button()).toBeNull();
+    expect(screen.queryByTestId('game-plan-approve-new-conversation')).toBeNull();
+    const ask = screen.getByRole('button', { name: en['chat.gamePlan.askAgain'] });
+    fireEvent.click(ask);
+    fireEvent.click(ask);
+    expect(onAsk).toHaveBeenCalledTimes(1);
+    expect(onAsk).toHaveBeenCalledWith(en['chat.gamePlan.askAgainMessage']);
+    sent();
+    await waitFor(() => expect(ask.hasAttribute('disabled')).toBe(false));
+  });
+
+  it.each([
+    ['while the next reply is on its way', { streaming: true }],
+    ['for someone who can only view', { viewerOnly: true }],
+    ['once the plan is approved', { plan: { status: 'approved' as const, startedAt: 1, approvedAt: 2 } }],
+  ])('asks nothing %s', (_name, props) => {
+    renderBar({ latestTurn: answer, earlierPlan: 'complete', onAsk: vi.fn(), ...props });
+    expect(isOpen()).toBe(false);
+  });
+
+  it('has the AI fix a plan with faults, naming each of them, in one message', () => {
+    const onAsk = vi.fn();
+    renderBar({ latestTurn: { ...latestTurn, content: 'Step 4 of 5: Plan\nStage 1: Run\nStage 3: Win\nGameplay target: hero.txt\nReady for approval.' }, onAsk });
+    fireEvent.click(screen.getByRole('button', { name: en['chat.gamePlan.fix'] }));
+    expect(onAsk).toHaveBeenCalledTimes(1);
+    const message = String(onAsk.mock.calls[0]![0]);
+    const reasons = [...screen.getByTestId('game-plan-problems').querySelectorAll('li')].map(item => item.textContent);
+    expect(reasons.length).toBe(2);
+    expect(message.split('\n').slice(1)).toEqual(reasons.map(reason => `- ${reason}`));
+    expect(button()!.hasAttribute('disabled')).toBe(true);
   });
 });

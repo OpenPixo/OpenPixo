@@ -297,6 +297,11 @@ function migrate(db: SqliteDb): void {
   if (!messageCols.some((c: DbRow) => c.name === 'cancel_origin')) {
     db.exec(`ALTER TABLE messages ADD COLUMN cancel_origin TEXT`);
   }
+  // The running turn a user message was passed into. It is stored after that turn's
+  // reply, so without the mark it reads as the user's answer to it.
+  if (!messageCols.some((c: DbRow) => c.name === 'steered_run_id')) {
+    db.exec(`ALTER TABLE messages ADD COLUMN steered_run_id TEXT`);
+  }
 
   const agentSessionCols = db.prepare(`PRAGMA table_info(agent_sessions)`).all() as DbRow[];
   if (agentSessionCols.length > 0 && !agentSessionCols.some((c: DbRow) => c.name === 'stable_prompt_hash')) {
@@ -643,6 +648,7 @@ function listPartitionsAwaitingInput(
        FROM messages reply
       WHERE reply.conversation_id = ?
         AND reply.role = 'user'
+        AND reply.steered_run_id IS NULL
         AND (
           reply.created_at > ?
           OR (reply.created_at = ? AND reply.position > ?)
@@ -1563,7 +1569,7 @@ function listMessagesUnobserved(db: SqliteDb, conversationId: string) {
               task_analytics_json AS taskAnalyticsJson,
               applied_plugin_snapshot_json AS appliedPluginSnapshotJson,
               forked_into_json AS forkedIntoJson,
-              cancel_origin AS cancelOrigin,
+              cancel_origin AS cancelOrigin, steered_run_id AS steeredRunId,
               created_at AS createdAt, started_at AS startedAt, ended_at AS endedAt,
               position
          FROM messages
@@ -1642,7 +1648,7 @@ export function getMessage(db: SqliteDb, id: string, conversationId?: string) {
               run_context_json AS runContextJson,
               applied_plugin_snapshot_json AS appliedPluginSnapshotJson,
               forked_into_json AS forkedIntoJson,
-              cancel_origin AS cancelOrigin,
+              cancel_origin AS cancelOrigin, steered_run_id AS steeredRunId,
               created_at AS createdAt, started_at AS startedAt, ended_at AS endedAt,
               position
          FROM messages
@@ -1852,13 +1858,13 @@ export function upsertMessage(db: SqliteDb, conversationId: string, m: DbRow) {
     const createdAt = typeof m.createdAt === 'number' && Number.isFinite(m.createdAt)
       ? m.createdAt
       : now;
-    // 27 values: id, conversation_id, role, content, agent_id, agent_name,
+    // 28 values: id, conversation_id, role, content, agent_id, agent_name,
     // run_id, run_status, result_delivery_state, last_run_event_id, events_json, attachments_json,
     // produced_files_json, trace_object_files_json,
     // feedback_json, pre_turn_file_names_json, session_mode, run_context_json,
     // task_analytics_json, applied_plugin_snapshot_json, forked_into_json,
-    // cancel_origin, telemetry_finalized_at, started_at, ended_at, position,
-    // created_at.
+    // cancel_origin, steered_run_id, telemetry_finalized_at, started_at, ended_at,
+    // position, created_at. A later write keeps steered_run_id as it is.
     db.prepare(
       `INSERT INTO messages
          (id, conversation_id, role, content, agent_id, agent_name,
@@ -1866,9 +1872,9 @@ export function upsertMessage(db: SqliteDb, conversationId: string, m: DbRow) {
           attachments_json, produced_files_json,
           trace_object_files_json, feedback_json, pre_turn_file_names_json,
           session_mode, run_context_json, task_analytics_json,
-          applied_plugin_snapshot_json, forked_into_json, cancel_origin,
+          applied_plugin_snapshot_json, forked_into_json, cancel_origin, steered_run_id,
           telemetry_finalized_at, started_at, ended_at, position, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       m.id,
       conversationId,
@@ -1892,6 +1898,7 @@ export function upsertMessage(db: SqliteDb, conversationId: string, m: DbRow) {
       m.appliedPluginSnapshot ? JSON.stringify(m.appliedPluginSnapshot) : null,
       normalizeForkedIntoForStorage(m.forkedInto),
       normalizeCancelOriginForStorage(m.cancelOrigin),
+      m.steeredRunId ?? null,
       m.telemetryFinalized === true ? now : null,
       m.startedAt ?? null,
       m.endedAt ?? null,
@@ -1922,7 +1929,7 @@ export function upsertMessage(db: SqliteDb, conversationId: string, m: DbRow) {
               task_analytics_json AS taskAnalyticsJson,
               applied_plugin_snapshot_json AS appliedPluginSnapshotJson,
               forked_into_json AS forkedIntoJson,
-              cancel_origin AS cancelOrigin,
+              cancel_origin AS cancelOrigin, steered_run_id AS steeredRunId,
               created_at AS createdAt, started_at AS startedAt, ended_at AS endedAt,
               position
          FROM messages WHERE id = ?`,
@@ -2727,6 +2734,7 @@ function normalizeMessage(
     appliedPluginSnapshot: parseJsonOrUndef(row.appliedPluginSnapshotJson),
     forkedInto: normalizeForkedInto(parseJsonOrUndef(row.forkedIntoJson)),
     cancelOrigin: normalizeCancelOrigin(row.cancelOrigin),
+    steeredRunId: row.steeredRunId ?? undefined,
     createdAt: row.createdAt ?? undefined,
     startedAt: row.startedAt ?? undefined,
     endedAt: row.endedAt ?? undefined,

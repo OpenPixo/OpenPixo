@@ -76,6 +76,7 @@ import {
 } from '../runtime/chat/turn-finalizer';
 import { resolveRecoveryActionBlockReason } from '../runtime/chat/recovery-gating';
 import { concurrentRunsDetail } from '../runtime/chat/concurrent-runs';
+import { conversationWaitsFor } from '../runtime/chat/run-status';
 import { followNewRun, followRun, type FollowedRun, type RunRetryCounts } from '../runtime/chat/run-consumer';
 import { listNamesConversation, routedConversationVerdict } from '../runtime/chat/routed-conversation';
 import { loadConversationTranscript } from '../state/load-conversation-transcript';
@@ -6951,7 +6952,7 @@ export function ProjectView({
     steer: (request) => steerChatRun(request),
     removeQueued: removeQueuedChatSend,
     isShowing: (conversationId) => messagesConversationIdRef.current === conversationId,
-    appendUserMessage: (row, messageId) => {
+    appendUserMessage: (row, messageId, runId) => {
       // The daemon already stored this as a user message after delivery;
       // show it now instead of waiting for the next transcript read.
       const now = Date.now();
@@ -6961,6 +6962,7 @@ export function ProjectView({
           id: messageId || randomUUID(),
           role: 'user',
           content: row.prompt,
+          steeredRunId: runId,
           createdAt: now,
           startedAt: now,
           endedAt: now,
@@ -9084,6 +9086,15 @@ export function ProjectView({
           gamePlanApproved={currentProject.metadata?.gamePlan?.status === 'approved'}
           onOpenEngineSettings={() => onOpenSettings('gameEngines', { modal: true })}
           onOpenAccount={() => onOpenSettings('account', { modal: true })}
+          // An art card in the chat waits for its own answer; "go on" would pass it over.
+          {...(currentConversationActionDisabled || conversationWaitsFor(messages) === 'art_approval' ? {} : {
+            onPlanGoOn: async () => {
+              const text = t('gamePlan.goOn');
+              // Seen where it is answered, also when it waits in the message box.
+              setWorkspaceFocused(false);
+              if (await handleComposerSend(text, []) === 'restore-draft') setComposerDraftSignal({ text, nonce: Date.now(), onlyWhenEmpty: true });
+            },
+          })}
           projectId={project.id}
           projectName={currentProject.name}
           viewerOnly={projectReadsHeld}

@@ -72,6 +72,8 @@ export const API_ERROR_CODES = [
   // An agent's image without --image in a game with a style reference: pass it, or --no-reference.
   'STYLE_REFERENCE_CHOICE_REQUIRED',
   'PROJECT_MATERIALIZATION_PENDING',
+  // Approving a plan: its chat has a newer reply, so the user read an older one.
+  'GAME_PLAN_PROPOSAL_OUTDATED',
   // Handoff (`POST /api/projects/:id/handoff`): the requested conversation
   // is not in the project, or has no messages to synthesize a handoff from.
   'CONVERSATION_NOT_FOUND',

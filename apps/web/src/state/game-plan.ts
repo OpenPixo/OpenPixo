@@ -21,8 +21,10 @@ export async function approveGamePlan(projectId: string, proposal: ApproveGamePl
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   });
-  const body = await response.json() as ApproveGamePlanResponse & { error?: { message?: string } };
-  if (!response.ok) throw new Error(body.error?.message ?? `Approving the plan failed (${response.status})`);
+  const body = await response.json() as ApproveGamePlanResponse & { error?: { code?: string; message?: string } };
+  if (!response.ok) {
+    throw new GamePlanRequestError(body.error?.message ?? `Approving the plan failed (${response.status})`, response.status, body.error?.code ?? null);
+  }
   return body.project as Project;
 }
 

@@ -31,6 +31,7 @@ import { isTodoWriteToolName, turnAskedUserFor, turnCutShortReason, type ChatRun
 import { isMediaGenerateCommand } from './build-turn-blocks';
 import { mediaWaitCall } from './host-calls';
 import { planCallsAsCommands } from './plan-tool-calls';
+import { isSteeredMessage } from './review-turn';
 import { commandOf, fileOf, isCommandTool, toolKind, unwrapShell } from './tool-kind';
 
 export type RunActivity =
@@ -117,13 +118,15 @@ const isActive = (status: ChatRunStatus | undefined) => status === 'queued' || s
  * 一张完整的问卷,或者一张还没点同意的美术花费卡。回答和同意本身都是下一条用户消息
  * (`formatFormAnswers` / `ArtRequestCard` → `POST /api/chat`),所以「后面还没有用户
  * 消息」就是「还没答」。往前多看几条,是因为宿主会在一轮之后自己补发助手消息
- * (记忆卡等),它们不改变「还没人答」这个事实。
+ * (记忆卡等),它们不改变「还没人答」这个事实。引导进正在跑的那一轮的用户消息同理:
+ * 它存在回复后面,但属于那一轮,不是对这条回复的回答。
  */
 export function conversationWaitsFor(
-  messages: ReadonlyArray<{ role: string; content: string }>,
+  messages: ReadonlyArray<{ role: string; content: string; steeredRunId?: string | undefined }>,
 ): UserAsk | null {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i]!;
+    if (isSteeredMessage(message)) continue;
     if (message.role === 'user') return null;
     if (message.role !== 'assistant') continue;
     const ask = turnAskedUserFor(message.content);

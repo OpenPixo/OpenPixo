@@ -390,7 +390,9 @@ describe('OPEND-2602:队列里的「引导对话」按下去中断当前运行',
     expect(startedRuns).toHaveLength(1);
     // What the user said is in the transcript right away.
     await waitFor(() => expect(lastChatPaneProps().messages?.some(
-      (message) => message.id === 'steered-user-1' && message.role === 'user' && message.content === QUEUED_PROMPT,
+      (message) => message.id === 'steered-user-1' && message.role === 'user' && message.content === QUEUED_PROMPT
+        // It stands after the running reply and is no answer to it.
+        && message.steeredRunId === 'run-1',
     )).toBe(true));
   });
 

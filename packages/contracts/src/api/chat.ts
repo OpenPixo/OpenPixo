@@ -1211,6 +1211,11 @@ export interface ChatMessage extends Pick<RunOutcomeFacts, 'resumable'> {
    * daemon; transcripts sent after it start from this summary.
    */
   compaction?: true;
+  /**
+   * This user message was passed into the running turn named here. It is part of that
+   * turn and stored after its reply, so it neither answers that reply nor replaces it.
+   */
+  steeredRunId?: string;
   forkedInto?: {
     /** 新会话的标题(认领的就是老会话的题目) */
     title: string;

@@ -58,15 +58,26 @@ interface ReviewTurn {
   resultDeliveryState?: string | null;
 }
 
-/** Read the latest turn before checking eligibility. Never fall back past a failed turn. */
-export function latestReviewTurn(db: Database.Database, projectId: string, conversationId?: string): ReviewTurn | null {
+/**
+ * The latest turn of each of the project's chats, the newest chat first. Read it before
+ * checking eligibility, and never fall back past a failed turn. A message passed into a
+ * running turn belongs to that turn, and `/compact` is no turn of its own.
+ * `latestReviewTurn` in the web app's `runtime/chat/review-turn.ts` keeps the same rule.
+ */
+export function latestReviewTurns(db: Database.Database, projectId: string, conversationId?: string): ReviewTurn[] {
+  // With MAX, SQLite takes the other columns from the row that holds it.
   return db.prepare(`SELECT m.id, m.content, m.role, m.run_id AS runId, m.run_status AS runStatus,
-      m.result_delivery_state AS resultDeliveryState
+      m.result_delivery_state AS resultDeliveryState, MAX(m.rowid) AS newest
     FROM messages m JOIN conversations c ON c.id = m.conversation_id
     WHERE c.project_id = ? AND (? IS NULL OR c.id = ?) AND m.role IN ('assistant', 'user')
+      AND m.steered_run_id IS NULL
       AND NOT (m.role = 'user' AND TRIM(m.content) = '/compact')
       AND m.id NOT IN (SELECT message_id FROM conversation_compactions)
-    ORDER BY m.rowid DESC LIMIT 1`).get(projectId, conversationId ?? null, conversationId ?? null) as ReviewTurn | undefined ?? null;
+    GROUP BY m.conversation_id ORDER BY newest DESC`).all(projectId, conversationId ?? null, conversationId ?? null) as ReviewTurn[];
+}
+
+export function latestReviewTurn(db: Database.Database, projectId: string, conversationId?: string): ReviewTurn | null {
+  return latestReviewTurns(db, projectId, conversationId)[0] ?? null;
 }
 
 export function reviewedProposal(projectId: string, turn: ReviewTurn | null): GamePlanProposal | undefined {
@@ -100,7 +111,7 @@ interface ProjectStore {
    * the read-only one from planning.
    */
   forgetAgentSessions(projectId: string): void;
-  latestTurn(projectId: string, conversationId?: string): ReviewTurn | null;
+  latestTurns(projectId: string, conversationId?: string): ReviewTurn[];
   ownsConversation(projectId: string, conversationId: string): boolean;
   createConversation(projectId: string, title: string): Conversation;
 }
@@ -144,7 +155,7 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     forgetAgentSessions: (projectId) => {
       ctx.db.prepare(`DELETE FROM agent_sessions WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = ?)`).run(projectId);
     },
-    latestTurn: (projectId, conversationId) => latestReviewTurn(ctx.db, projectId, conversationId),
+    latestTurns: (projectId, conversationId) => latestReviewTurns(ctx.db, projectId, conversationId),
     ownsConversation: (projectId, conversationId) => {
       const conversation = getConversation(ctx.db, conversationId) as { projectId?: string } | null;
       return conversation?.projectId === projectId;
@@ -154,6 +165,8 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       return insertConversation(ctx.db, { id: randomUUID(), projectId, title, sessionMode: 'design', createdAt: now, updatedAt: now }) as Conversation;
     },
   };
+
+  const latestTurn = (projectId: string, conversationId: string) => store.latestTurns(projectId, conversationId)[0] ?? null;
 
   async function reviewStage(project: Project, turn: ReviewTurn): Promise<{ status: GameStageReview; firstScreen?: GameFirstScreenReview }> {
     const id = project.id;
@@ -174,14 +187,15 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     if (!await ctx.authorizeProjectRequest(req, res, id, { mode: 'read' })) return;
     res.setHeader('Cache-Control', 'no-store');
     const plan = project.metadata?.gamePlan ?? null;
-    const check = plan?.status === 'planning' && !ctx.isProjectBusy(id) ? reviewedProposalCheck(id, store.latestTurn(id)) : undefined;
-    const proposal = check?.proposal;
-    const body: GamePlanResponse = { plan, ...(proposal && { proposal }), ...(check?.problems.length ? { proposalProblems: check.problems } : {}) };
+    const checks = plan?.status === 'planning' && !ctx.isProjectBusy(id) ? store.latestTurns(id).map(turn => reviewedProposalCheck(id, turn)) : [];
+    const proposal = checks.find(check => check.proposal)?.proposal;
+    const proposalProblems = proposal ? undefined : checks.find(check => check.problems.length)?.problems;
+    const body: GamePlanResponse = { plan, ...(proposal && { proposal }), ...(proposalProblems && { proposalProblems }) };
     const view = plan?.status === 'approved' ? await ctx.planKeeper?.view(id) : null;
     if (view) body.view = view;
     const from = req.query.fromConversationId;
     if (plan?.status === 'approved' && typeof from === 'string' && from && !ctx.isProjectBusy(id)) {
-      const turn = store.latestTurn(id, from);
+      const turn = latestTurn(id, from);
       const label = turn?.role === 'assistant' && turn.runStatus === 'succeeded' &&
         (!turn.resultDeliveryState || turn.resultDeliveryState === 'delivered') ? finishedGameStage(turn.content) : null;
       if (turn && label && view) {
@@ -217,10 +231,11 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       return http.sendApiError(res, 400, 'BAD_REQUEST', 'Set an art budget separately from plan approval');
     }
     const requested = (req.body as Partial<ApproveGamePlanRequest> | undefined)?.proposal;
-    const current = () => reviewedProposal(id, store.latestTurn(id));
+    // The plan has to be the latest turn of its own chat; the project's other chats may have gone on.
+    const current = () => reviewedProposal(id, store.latestTurns(id).find(turn => turn.id === requested?.messageId) ?? null);
     const proposal = current();
-    const stale = () => http.sendApiError(res, 409, 'BAD_REQUEST', 'Review the latest complete plan before approving it');
-    if (!proposal || proposal.messageId !== requested?.messageId || proposal.content !== requested.content) return stale();
+    const stale = () => http.sendApiError(res, 409, 'GAME_PLAN_PROPOSAL_OUTDATED', 'Review the latest complete plan before approving it');
+    if (!proposal || proposal.content !== requested?.content) return stale();
     if (plan.status === 'approved') {
       if (plan.approvedRevision !== proposal.revision) return stale();
       const body: ApproveGamePlanResponse = { plan, project };
@@ -342,7 +357,7 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       const body: StartNextStageConversationResponse = { conversation, firstMessage: renderNextStageKickoff(next), stage: next.stage, total: next.total };
       return res.json(body);
     };
-    const turn = store.latestTurn(id, fromConversationId);
+    const turn = latestTurn(id, fromConversationId);
     const plan = project.metadata.gamePlan;
     try {
       // The record says which stage was built and what its check found, whatever the chat's last words were.
@@ -367,7 +382,7 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       if (status === 'needs-replay') {
         return http.sendApiError(res, 409, 'BAD_REQUEST', 'Run a passing input replay for this stage before continuing');
       }
-      const current = store.latestTurn(id, fromConversationId);
+      const current = latestTurn(id, fromConversationId);
       if (ctx.isProjectBusy(id) || current?.id !== turn.id || current.runId !== turn.runId ||
           current.content !== turn.content || current.runStatus !== 'succeeded' || current.resultDeliveryState !== turn.resultDeliveryState ||
           store.get(id)?.metadata?.gamePlan?.approvedRevision !== plan.approvedRevision) {

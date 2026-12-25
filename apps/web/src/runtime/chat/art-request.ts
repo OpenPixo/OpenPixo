@@ -77,12 +77,17 @@ export type ArtRequestStatus =
   | { kind: 'busy' }
   /** The budget has not been read yet. */
   | { kind: 'loading' }
+  /** Nobody is signed in, so there are no credits to pay with. */
+  | { kind: 'signed-out' }
+  /** The account has fewer credits than the card needs, whatever the budget says. */
+  | { kind: 'short-of-credits'; needed: number; balance: number }
   | { kind: 'over-budget'; needed: number; left: number };
 
 /**
  * What an art card lets the user do, in order of what matters: an answered or passed
- * card is history; a running turn makes approval wait; then if the budget is short
- * but the signed-in account balance can cover raising it, offer a one-click raise + approve.
+ * card is history; a running turn makes approval wait; an account that cannot pay comes
+ * before the budget, which can only be raised as far as the balance goes; then if the
+ * budget is short but the balance covers raising it, offer a one-click raise + approve.
  */
 export function artRequestStatus(input: {
   card: ArtRequestCard;
@@ -106,12 +111,16 @@ export function artRequestStatus(input: {
   if (!latest) return { kind: 'stale' };
   if (busy || budget?.runActive) return { kind: 'busy' };
   if (!budget) return { kind: 'loading' };
+  const { account } = budget;
+  if (account && !account.signedIn) return { kind: 'signed-out' };
+  const balance = account?.availableCredits ?? null;
+  if (balance !== null && balance < card.credits) return { kind: 'short-of-credits', needed: card.credits, balance };
   const left = budget.budget?.remainingCredits ?? 0;
   if (card.credits > left) {
     const used = budget.budget?.usedCredits ?? 0;
     const newLimit = used + card.credits;
-    const maxCredits = budget.account?.maxCredits ?? null;
-    if (budget.account?.signedIn && maxCredits !== null && newLimit <= maxCredits) {
+    const maxCredits = account?.maxCredits ?? null;
+    if (maxCredits !== null && newLimit <= maxCredits) {
       return {
         kind: 'needs-budget',
         needed: card.credits,

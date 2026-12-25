@@ -8,10 +8,11 @@
  * Syntax and parser: `@openpixo/contracts` `api/art-request`. Whether it can be
  * approved: `runtime/chat/art-request.ts` `artRequestStatus`.
  */
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Button, Tag, VisuallyHidden } from '@openpixo/components';
 import type { ArtRequestCard as ArtRequestCardData } from '@openpixo/contracts';
 import type { Dict } from '../../i18n/types';
+import { useOpenPixoAccount, useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
 import { tInEveryLocale, useT } from '../../i18n';
 import { artSpendingMode } from '../../runtime/chat/art-budget';
 import { artRequestStatus } from '../../runtime/chat/art-request';
@@ -47,6 +48,7 @@ export function ArtRequestCard({
   nextUserContent,
   sendDisabled,
   onSend,
+  onOpenAccount,
 }: {
   card: ArtRequestCardData;
   projectId: string | null | undefined;
@@ -58,6 +60,8 @@ export function ArtRequestCard({
   /** The conversation cannot take a message now (viewer, loading, …). */
   sendDisabled: boolean;
   onSend: ArtRequestSend | undefined;
+  /** Opens the account page, to sign in or to buy credits. */
+  onOpenAccount?: (() => void) | undefined;
 }) {
   const t = useT();
   const open = latest && nextUserContent === undefined && Boolean(projectId);
@@ -70,6 +74,13 @@ export function ArtRequestCard({
   // A card can still be the latest reply in another conversation after planning ends.
   const currentPhase = state?.planApprovedAt === undefined || (assistantStartedAt !== undefined && assistantStartedAt > state.planApprovedAt);
   const status = artRequestStatus({ card, latest: latest && currentPhase, nextUserContent, approvalMessages, busy: streaming, budget: state });
+  const needsAccount = status.kind === 'signed-out' || status.kind === 'short-of-credits';
+  // Signing in or topping up happens elsewhere; the card reads the budget again when it shows.
+  const signedIn = useOpenPixoAccount({ load: false }).status?.signedIn;
+  const balance = useOpenPixoCredits(status.kind === 'short-of-credits').credits?.available;
+  useEffect(() => {
+    if (needsAccount) void refresh();
+  }, [needsAccount, signedIn, balance, refresh]);
   const planning = state?.planning === true;
   const asks = !planning && artSpendingMode(state) === 'ask';
   const canApprove = status.kind === 'ready' || status.kind === 'needs-budget';
@@ -189,18 +200,26 @@ export function ArtRequestCard({
       {error ? <p className={styles.error} role="status" data-testid="art-request-error">{t(error)}</p> : null}
       <div className={styles.foot}>
         <p className={styles.quiet}>{t('chat.artRequest.orReply')}</p>
-        <div className={styles.actions}>
-          {asks && status.kind !== 'needs-budget' ? (
-            <Button size="sm" variant="secondary" disabled={disabled} data-testid="art-request-approve-always" onClick={() => { void approve(true); }}>
-              {t('chat.artRequest.approveAlways')}
+        {needsAccount ? (
+          <div className={styles.actions}>
+            <Button size="sm" variant="primary" disabled={!onOpenAccount} data-testid="art-request-account" onClick={onOpenAccount}>
+              {t(status.kind === 'signed-out' ? 'account.signIn' : 'account.creditsNotice.topUp')}
             </Button>
-          ) : null}
-          <Button size="sm" variant="primary" disabled={disabled} data-testid="art-request-approve" onClick={() => { void approve(false); }}>
-            {status.kind === 'needs-budget'
-              ? t(status.hasExistingBudget ? 'chat.artRequest.approveRaiseBudget' : 'chat.artRequest.approveSetBudget', { limit: status.newLimit })
-              : t('chat.artRequest.approve', { credits: card.credits })}
-          </Button>
-        </div>
+          </div>
+        ) : (
+          <div className={styles.actions}>
+            {asks && status.kind !== 'needs-budget' ? (
+              <Button size="sm" variant="secondary" disabled={disabled} data-testid="art-request-approve-always" onClick={() => { void approve(true); }}>
+                {t('chat.artRequest.approveAlways')}
+              </Button>
+            ) : null}
+            <Button size="sm" variant="primary" disabled={disabled} data-testid="art-request-approve" onClick={() => { void approve(false); }}>
+              {status.kind === 'needs-budget'
+                ? t(status.hasExistingBudget ? 'chat.artRequest.approveRaiseBudget' : 'chat.artRequest.approveSetBudget', { limit: status.newLimit })
+                : t('chat.artRequest.approve', { credits: card.credits })}
+            </Button>
+          </div>
+        )}
       </div>
     </section>
   );
@@ -216,11 +235,13 @@ function StatusLine({ status, t }: { status: ReturnType<typeof artRequestStatus>
     ? status.hasExistingBudget
       ? t('chat.artRequest.needsBudgetRaise', { needed: status.needed, left: status.left, limit: status.newLimit })
       : t('chat.artRequest.needsBudgetUnset', { limit: status.newLimit })
-    : status.kind === 'over-budget' ? t('chat.artRequest.overBudget', { needed: status.needed, left: status.left })
-      : status.kind === 'busy' ? t('chat.artRequest.busy')
-        : status.kind === 'loading' ? t('chat.artRequest.loading')
-          : status.kind === 'stale' ? t('chat.artRequest.stale')
-            : null;
+    : status.kind === 'signed-out' ? t('chat.artRequest.signedOut')
+      : status.kind === 'short-of-credits' ? t('chat.artRequest.shortOfCredits', { needed: status.needed, balance: status.balance })
+        : status.kind === 'over-budget' ? t('chat.artRequest.overBudget', { needed: status.needed, left: status.left })
+          : status.kind === 'busy' ? t('chat.artRequest.busy')
+            : status.kind === 'loading' ? t('chat.artRequest.loading')
+              : status.kind === 'stale' ? t('chat.artRequest.stale')
+                : null;
   if (!text) return null;
   return <p className={styles.note} data-testid="art-request-status">{text}</p>;
 }

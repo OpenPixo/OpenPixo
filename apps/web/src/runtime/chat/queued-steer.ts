@@ -40,7 +40,8 @@ export interface QueuedSteerHost {
   removeQueued(id: string): void;
   /** True while this conversation's transcript is the one on screen. */
   isShowing(conversationId: string): boolean;
-  appendUserMessage(row: QueuedSteerRow, messageId: string): void;
+  /** Show the delivered message, marked with the turn it went into. */
+  appendUserMessage(row: QueuedSteerRow, messageId: string, runId: string): void;
   showError(key: QueuedSteerErrorKey): void;
   /** A steer that left its row queued has settled; the queue may move again. */
   onSettled?(): void;
@@ -73,7 +74,7 @@ export function createQueuedSteerer(host: () => QueuedSteerHost) {
       const showing = current.isShowing(row.conversationId);
       if (result.ok) {
         current.removeQueued(row.id);
-        if (showing) current.appendUserMessage(row, result.messageId);
+        if (showing) current.appendUserMessage(row, result.messageId, runId);
         return 'delivered';
       }
       // The turn ended before it could take the message: the row stays queued

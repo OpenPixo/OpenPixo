@@ -131,6 +131,8 @@ describe('POST /api/runs/:id/steer', () => {
     expect(steered).toBeTruthy();
     expect(steered?.role).toBe('user');
     expect(steered?.id).toBe(steerBody.messageId);
+    // Marked as part of the turn it went into, so that turn's form or plan stays open.
+    expect(steered?.steeredRunId).toBe(runId);
 
     // Once the turn ended, a second steer is refused with a readable code.
     const late = await postSteer(started.url, runId, 'too late');
@@ -437,7 +439,7 @@ async function waitForTerminal(url: string, runId: string): Promise<RunStatus> {
 async function listMessages(
   url: string,
   project: { projectId: string; conversationId: string },
-): Promise<{ id: string; role: string; content: string }[]> {
+): Promise<{ id: string; role: string; content: string; steeredRunId?: string }[]> {
   const response = await fetch(
     `${url}/api/projects/${encodeURIComponent(project.projectId)}`
     + `/conversations/${encodeURIComponent(project.conversationId)}/messages`,

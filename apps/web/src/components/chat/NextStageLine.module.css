@@ -39,3 +39,14 @@
 .line > button {
   flex: none;
 }
+
+/* With a second button the sentence gets its own row, and the buttons one below it. */
+.stacked {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  padding: 8px 8px 8px 12px;
+}
+
+.stacked > .hint {
+  flex-basis: 100%;
+}

@@ -33,6 +33,8 @@ export interface ArtBudgetDeps {
     hasSession(): Promise<boolean>;
     balance(): Promise<OpenPixoCreditsSummary>;
     generationServices(): Promise<OpenPixoGenerationServicesResponse>;
+    /** Says when this daemon moved the balance; absent in tests that do not need it. */
+    onCreditsChanged?(listener: () => void): () => void;
   };
   /** True while the project has an active run; an agent's shell only exists during one. */
   isProjectBusy: (projectId: string) => boolean;
@@ -110,6 +112,8 @@ export function registerArtBudgetRoutes(app: Express, ctx: RegisterArtBudgetRout
   const { http } = ctx;
   let balanceCache: { at: number; value: number } | null = null;
   let servicesCache: { at: number; value: number | null } | null = null;
+  // A redeemed code has to show at once: the art card stops asking for a top-up.
+  ctx.account.onCreditsChanged?.(() => { balanceCache = null; });
 
   async function accountFacts(projectId: string): Promise<ArtBudgetAccountFacts> {
     const signedIn = await ctx.account.hasSession().catch(() => false);

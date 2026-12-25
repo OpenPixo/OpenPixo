@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GamePlanView, GameStageView } from '@openpixo/contracts';
 import { NextStageLine } from '../../../src/components/chat/NextStageLine';
+import { en } from '../../../src/i18n/locales/en';
 import { planFile, planView } from '../../helpers/game-plan';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -78,6 +79,54 @@ describe('the next-stage offer', () => {
     await waitFor(() => expect(screen.getByTestId('next-stage-start').hasAttribute('disabled')).toBe(false));
     fireEvent.click(screen.getByTestId('next-stage-start'));
     await screen.findByRole('alert');
+  });
+});
+
+describe('a stage that is not ready to go on from', () => {
+  const lacks = (stageReview: Record<string, unknown>) => vi.fn(async () => Response.json({ stageReview: { messageId: 'turn', ...stageReview } }));
+  const show = (review: ReturnType<typeof vi.fn>, props: Partial<Parameters<typeof NextStageLine>[0]> = {}) => {
+    const onAsk = vi.fn(async () => {});
+    vi.stubGlobal('fetch', review);
+    render(<NextStageLine projectId="p1" conversationId="c1" messageId="turn" plan={approved} latestReply={reply} streaming={false} onStart={vi.fn(async () => true)} onAsk={onAsk} {...props} />);
+    return { onAsk };
+  };
+
+  it.each([
+    ['a play test', { status: 'needs-replay' }, en['chat.nextStage.askReplay']],
+    ['a comparison', { status: 'needs-comparison', firstScreen: { status: 'pending' } }, en['chat.nextStage.askCompare']],
+    ['a note', { status: 'needs-record' }, en['chat.nextStage.askRecord']],
+    ['a new comparison', { status: 'needs-comparison', firstScreen: { status: 'stale', screen: 'prepare', changed: ['inventory'] } },
+      'Before the next stage, compare the first screen (prepare) with the picture I chose again, because its entry in src/visuals.json changed since. '
+      + 'Play an action on it too. If the game opens on an intro, wait for that screen before the screenshot.'],
+  ])('has the AI finish %s with one message', async (_name, review, message) => {
+    const { onAsk } = show(lacks(review));
+    const ask = await screen.findByRole('button', { name: en['chat.nextStage.finish'] });
+    fireEvent.click(ask);
+    fireEvent.click(ask);
+    await waitFor(() => expect(ask).toBeEnabled());
+    expect(onAsk.mock.calls).toEqual([[message]]);
+    expect(screen.getByTestId('next-stage-start')).toBeDisabled();
+  });
+
+  it('checks again when the check could not be read, and sends the AI nothing', async () => {
+    const review = vi.fn(async () => new Response(null, { status: 500 }));
+    const { onAsk } = show(review);
+    const again = await screen.findByRole('button', { name: en['chat.nextStage.checkAgain'] });
+    expect(screen.queryByRole('button', { name: en['chat.nextStage.finish'] })).toBeNull();
+    review.mockImplementation(async () => Response.json({ stageReview: { messageId: 'turn', status: 'ready' } }) as never);
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.getByTestId('next-stage-start')).toBeEnabled());
+    expect(review).toHaveBeenCalledTimes(2);
+    expect(onAsk).not.toHaveBeenCalled();
+  });
+
+  it('asks nothing of the AI while a turn runs or once the stage is ready', async () => {
+    show(lacks({ status: 'needs-replay' }), { streaming: true });
+    expect(screen.queryByRole('button', { name: en['chat.nextStage.finish'] })).toBeNull();
+    cleanup();
+    show(lacks({ status: 'ready' }));
+    await waitFor(() => expect(screen.getByTestId('next-stage-start')).toBeEnabled());
+    expect(screen.queryByRole('button', { name: en['chat.nextStage.finish'] })).toBeNull();
   });
 });
 

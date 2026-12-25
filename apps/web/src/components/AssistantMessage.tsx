@@ -220,6 +220,10 @@ interface Props {
    * menu — which is why the rows carry no trailing chevron.
    */
   onNextStepSuggestion?: (text: string) => void;
+  /** The plan waits above the message box (approve it, fix it, get it again): the only next step on offer. */
+  planWaits?: boolean;
+  /** Opens the account page, for an art card the account cannot pay for. */
+  onOpenAccount?: () => void;
   /**
    * 导出这份产物 —— 打开文件并展开预览区**本来那块**导出菜单。
    *
@@ -270,6 +274,7 @@ const ASSISTANT_MESSAGE_COMPARED_PROPS: Array<keyof Props> = [
   'nextStepContinueExtractionBusy',
   'nextStepContinueAiExtractionBusy',
   'nextStepVariant',
+  'planWaits',
   // `previousTodos` is deliberately ABSENT. It is derived from the messages
   // BEFORE this one, so ChatPane re-derives it (new array identity) on every
   // streamed frame while its content stays fixed — comparing it would re-render
@@ -375,6 +380,8 @@ function AssistantMessageImpl({
   nextStepContinueExtractionBusy,
   nextStepContinueAiExtractionBusy,
   onNextStepSuggestion,
+  planWaits = false,
+  onOpenAccount,
   onArtifactDownload,
   nextStepVariant = 'default',
 }: Props) {
@@ -1194,6 +1201,7 @@ function AssistantMessageImpl({
     unfinishedTodos.length === 0 &&
     !hasPendingQuestionForm &&
     !hasPendingArtRequest &&
+    !planWaits &&
     ownsTrailingNextStep && hasNextStepPrimary &&
     runSucceeded && nextStepDeliveryEvidence;
   // Pre-output vs working: before any real content (text / thinking / tools /
@@ -1248,6 +1256,7 @@ function AssistantMessageImpl({
           projectFileNames={projectFileNames}
           projectResolvedDir={projectResolvedDir}
           onRequestOpenFile={onRequestOpenFile}
+          onOpenAccount={onOpenAccount}
         />
       );
     if (b.kind === "status") {
@@ -2914,6 +2923,7 @@ function ProseBlock({
   projectFileNames,
   projectResolvedDir,
   onRequestOpenFile,
+  onOpenAccount,
 }: {
   text: string;
   hideRecoveredHtmlFallback?: boolean;
@@ -2934,6 +2944,7 @@ function ProseBlock({
   questionFormSubmitDisabled: boolean;
   visualStyleContext?: VisualStyleContext;
   onRequestOpenFile?: (name: string) => void;
+  onOpenAccount?: () => void;
 }) {
 
   const cleaned = useMemo(() => {
@@ -3144,6 +3155,7 @@ function ProseBlock({
               nextUserContent={nextUserContent}
               sendDisabled={questionFormSubmitDisabled}
               onSend={onSubmitQuestionForm}
+              onOpenAccount={onOpenAccount}
             />
           );
         }

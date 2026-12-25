@@ -148,7 +148,9 @@ An error result (`usage.isError`) still closes stdin but must not set
 - Agents ask through an inline [`<question-form>`](../../docs/game-planning.md#asking-the-user-questions).
   The reply arrives as the next user message. Do not wire `AskUserQuestion`,
   a tool-result endpoint or stdin-injected answers.
-- `POST /api/runs/:id/steer` delivers user input to an active turn. Use
+- `POST /api/runs/:id/steer` delivers user input to an active turn. Its row is
+  stored after that turn's reply with `steeredRunId`, so it does not count as an
+  answer to a plan, a form or an art card in that reply. Use
   `classifyRunSteering` in `src/runtimes/run-steering.ts` and advertise the
   resolved transport through `AgentInfo.midTurnSteering`. Only Codex app-server
   supports `turn/steer`. Claude ignores mid-turn user frames. Unsupported

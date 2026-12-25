@@ -2,16 +2,18 @@
 
 // What the plan puts above the message box, with the chat around it: one question at a time,
 // nothing to decide during a turn, and no offer made from a plan read before the turn ended.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { GamePlanView } from '@openpixo/contracts';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatPane } from '../../src/components/ChatPane';
 import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
 import { I18nProvider } from '../../src/i18n';
+import { en } from '../../src/i18n/locales/en';
 import { RUNS_CHANGED_EVENT } from '../../src/providers/daemon';
 import type { ChatMessage, ProjectMetadata } from '../../src/types';
 import { planChange, planFile, planView, waitingPlanView } from '../helpers/game-plan';
+import { composerText, flushMounts, typeAndSettle } from '../helpers/lexical-composer';
 
 let plan: GamePlanView | null;
 let runs: Array<{ id: string; projectId: string; status: string; createdAt: number; updatedAt: number }>;
@@ -183,7 +185,129 @@ describe('the plan above the message box', () => {
   });
 });
 
+describe('while the plan waits for approval', () => {
+  const planning = { kind: 'prototype', gamePlan: { status: 'planning', startedAt: 1 } } as ProjectMetadata;
+  const PLAN = 'Step 4 of 5: Plan\nStage 1: Rain\nStage 2: Storm\nReady for approval.';
+  const turn = (id: string, content: string, over: Partial<ChatMessage> = {}): ChatMessage =>
+    ({ id, role: 'assistant', content, createdAt: 2, startedAt: 2, endedAt: 3, runId: `run-${id}`, runStatus: 'succeeded', events: [{ kind: 'text', text: content }], ...over });
+  const said = (id: string, content: string, over: Partial<ChatMessage> = {}): ChatMessage => ({ id, role: 'user', content, createdAt: 4, ...over });
+  const plan = turn('plan', PLAN);
+  const asked = [said('go', 'a rain game'), plan, said('ask', 'what is stage 2?'), turn('answer', 'The storm rolls in.')];
+  const approveAnswer = () => vi.mocked(fetch).mockImplementation(async (input) => (String(input).endsWith('/game-plan/approve')
+    ? Response.json({ plan: approved.gamePlan, project: { id: 'p', name: 'Rain', metadata: approved } }) : Response.json({})));
+
+  it('stays with a way to the up-to-date plan after a question about it', async () => {
+    const onSend = vi.fn();
+    const { update } = show({ projectMetadata: planning, messages: asked.slice(0, 2), onSend });
+    expect(open('game-plan-bar')).toBe(true);
+    expect(screen.getByTestId('game-plan-approve')).toBeEnabled();
+    update({ messages: asked });
+    expect(open('game-plan-bar')).toBe(true);
+    expect(screen.queryByTestId('game-plan-approve')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Get the up-to-date plan' }));
+    await settle();
+    expect(onSend.mock.calls).toEqual([[en['chat.gamePlan.askAgainMessage'], []]]);
+    // The plan came again: it can be approved, and only it.
+    update({ messages: [...asked, said('again', 'send it again'), turn('plan-2', PLAN)] });
+    expect(screen.getByTestId('game-plan-approve')).toBeEnabled();
+  });
+
+  it('waits for the answer to a form that came after the plan', () => {
+    const form = ['<question-form id="look" title="Look">', JSON.stringify({ questions: [{ id: 'q', label: 'Which look?', type: 'text' }] }), '</question-form>'].join('\n');
+    const { update } = show({ projectMetadata: planning, messages: [...asked.slice(0, 2), said('ask', 'another look please'), turn('form', form)] });
+    expect(open('game-plan-bar')).toBe(false);
+    update({ messages: asked });
+    expect(open('game-plan-bar')).toBe(true);
+  });
+
+  it('has nothing to ask for in a chat without a plan', () => {
+    show({ projectMetadata: planning, messages: asked.slice(2) });
+    expect(open('game-plan-bar')).toBe(false);
+  });
+
+  it.each([
+    ['/compact', [said('c', '/compact'), turn('summary', 'A rain game in two stages.', { compaction: true })]],
+    ['a message passed into its turn', [said('remark', 'and thunder', { steeredRunId: 'run-plan' })]],
+  ])('keeps the approve button after %s', async (_name, after) => {
+    show({ projectMetadata: planning, messages: [...asked.slice(0, 2), ...after] });
+    expect(open('game-plan-bar')).toBe(true);
+    fireEvent.click(screen.getByTestId('game-plan-approve'));
+    await waitFor(() => expect(posts.find((post) => post.url.endsWith('/game-plan/approve'))?.body).toEqual({ proposal: { messageId: 'plan', content: PLAN } }));
+  });
+
+  it('offers no other next step under it', () => {
+    const steps = [{ kind: 'next_steps', suggestions: ['List every enemy'] }] as unknown as ChatMessage['events'];
+    const withSteps = turn('plan', PLAN, { events: [{ kind: 'text', text: PLAN }, ...steps!] });
+    const { update } = show({ projectMetadata: planning, messages: [said('go', 'a rain game'), withSteps] });
+    expect(screen.queryByTestId('next-step-suggestions')).toBeNull();
+    update({ messages: [...asked.slice(0, 3), turn('answer', 'The storm.', { events: [{ kind: 'text', text: 'The storm.' }, ...steps!] })] });
+    expect(screen.queryByTestId('next-step-suggestions')).toBeNull();
+    update({ projectMetadata: approved });
+    expect(screen.getByTestId('next-step-suggestions')).toHaveTextContent('List every enemy');
+  });
+
+  it.each([
+    ['here', 'game-plan-approve', vi.fn(async () => true)],
+    ['here, when no new conversation opens', 'game-plan-approve-new-conversation', vi.fn(async () => false)],
+  ])('puts the start in the message box when it cannot go out yet: %s', async (_name, button, onStartNextStageConversation) => {
+    approveAnswer();
+    const onSend = vi.fn(async () => 'restore-draft' as const);
+    show({ projectMetadata: planning, messages: asked.slice(0, 2), onSend, onStartNextStageConversation });
+    await flushMounts();
+    fireEvent.click(screen.getByTestId(button));
+    await waitFor(() => expect(composerText()).toBe(en['chat.gamePlan.startMessage']));
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves alone what the user was already typing', async () => {
+    approveAnswer();
+    const onSend = vi.fn(async () => 'restore-draft' as const);
+    show({ projectMetadata: planning, messages: asked.slice(0, 2), onSend });
+    await flushMounts();
+    await typeAndSettle('and add a boat');
+    fireEvent.click(screen.getByTestId('game-plan-approve'));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(composerText()).toBe('and add a boat');
+  });
+});
+
+describe('a message passed into the running turn', () => {
+  const remark: ChatMessage = { id: 'remark', role: 'user', content: 'and thunder', createdAt: 3, steeredRunId: 'run-1' };
+
+  it('leaves the form that ends the turn open for its answer', async () => {
+    const form = ['<question-form id="rain" title="Rain">', JSON.stringify({ questions: [{ id: 'q', label: 'How much rain?', type: 'text', required: true }] }), '</question-form>'].join('\n');
+    show({ messages: [...reply(form), remark], onSubmitQuestionForm: vi.fn() });
+    const answer = () => within(screen.getByTestId('assistant-message')).getByRole('textbox', { hidden: true });
+    expect(answer()).toBeEnabled();
+    cleanup();
+    show({ messages: [...reply(form), { ...remark, steeredRunId: undefined }], onSubmitQuestionForm: vi.fn() });
+    expect(answer()).toBeDisabled();
+  });
+
+  it('leaves the art card and the next stage on offer', async () => {
+    const art = 'I would draw these:\n<art-request credits="12">\n- Rain\n</art-request>';
+    show({ messages: [...reply(art), remark], onSubmitQuestionForm: vi.fn() });
+    await waitFor(() => expect(screen.getByTestId('art-request-approve')).toBeEnabled());
+    cleanup();
+    plan = ready();
+    show({ messages: [...reply('It rains.'), remark] });
+    await waitFor(() => expect(open('next-stage-line')).toBe(true));
+  });
+});
+
 describe('the next stage from the plan', () => {
+  it('has the AI finish what a stage still lacks', async () => {
+    const view = planView();
+    plan = { ...view, stages: view.stages.map((stage) => (stage.id === 's3' ? { ...stage, missing: ['playtest'] as const } : stage)) } as GamePlanView;
+    const onSend = vi.fn();
+    show({ onSend });
+    await waitFor(() => expect(open('next-stage-line')).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Let the AI finish this' }));
+    await settle();
+    expect(onSend.mock.calls).toEqual([[en['chat.nextStage.askReplay'], []]]);
+  });
+
   it('is offered under any finished reply while a stage is ready', async () => {
     plan = ready();
     show();
