@@ -532,6 +532,35 @@ it('takes a message typed under the question of a running reply for the answer, 
   expect(daemon.created[2]).toMatchObject({ currentPrompt: 'and add a red boat' });
 });
 
+it('sends a queued message once when Send now is pressed again while its file is being read', async () => {
+  daemon.files = [projectFile('notes.txt')];
+  daemon.save({ id: 'ask', role: 'user', content: 'Make a game', createdAt: 1 });
+  daemon.save({ id: 'stopped', role: 'assistant', content: 'Half', createdAt: 2, startedAt: 2, endedAt: 3, runId: 'run-0', runStatus: 'canceled' });
+  window.localStorage.setItem(`pixo:chat-queued-sends:${project.id}:v1`, JSON.stringify([
+    { id: 'a', conversationId: `conv-${project.id}`, prompt: 'use my notes', attachments: [{ path: 'notes.txt', name: 'notes.txt', kind: 'file' }], createdAt: 4 },
+  ]));
+  let read!: () => void;
+  const text = new Promise<Response>((resolve) => { read = () => resolve(new Response('a red boat')); });
+  const asked = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (...request: Parameters<typeof daemon.fetch>) => {
+    if (!String(request[0]).includes('notes.txt')) return await daemon.fetch(...request);
+    asked();
+    return (await text).clone();
+  }));
+  await open(ownKey);
+  await waitFor(() => expect(pane.queueHold).toBe('unfinished'));
+  await act(async () => { pane.sendQueuedNow('a'); });
+  await waitFor(() => expect(asked).toHaveBeenCalled());
+  await act(async () => { pane.sendQueuedNow('a'); });
+  await settle(400);
+  await act(async () => { read(); });
+  await waitFor(() => expect(daemon.created).toHaveLength(1));
+  await settle(1000);
+  expect(daemon.created).toHaveLength(1);
+  expect((pane.messages as ChatMessage[]).filter((message) => message.content === 'use my notes')).toHaveLength(1);
+  expect(pane.queued).toEqual([]);
+});
+
 describe('a queued message when a turn may have left a question in the plan', () => {
   let plan: GamePlanView;
   let answerForPlan: () => Promise<Response>;
@@ -588,8 +617,35 @@ describe('a queued message when a turn may have left a question in the plan', ()
     await endTheTurn();
     expect(daemon.created).toHaveLength(1);
     expect(pane.queueHold).toBeNull();
+    // A refused read is tried again before the page gives up.
+    answerForPlan = async () => answer();
     await act(async () => { tell(answer()); });
-    await waitFor(() => expect(daemon.created).toHaveLength(2));
+    await settle(5_000);
+    expect(daemon.created).toHaveLength(2);
+  });
+
+  it('waits for what another chat may have left in the plan, in a chat that had finished before', async () => {
+    sends = 0;
+    vi.mocked(listMessages).mockImplementation(async (_project, conversation) => (conversation === 'conv-other' ? [
+      { id: 'ask', role: 'user', content: 'Make a boss', createdAt: 1 },
+      { id: 'made', role: 'assistant', content: 'Made.', createdAt: 2, startedAt: 2, endedAt: 3, runId: 'run-0', runStatus: 'succeeded' },
+    ] : []));
+    window.localStorage.setItem(`pixo:chat-queued-sends:${project.id}:v1`, JSON.stringify([
+      { id: 'a', conversationId: 'conv-other', prompt: 'and make it red', attachments: [], createdAt: 4 },
+    ]));
+    await open(local);
+    await settle(400);
+    // The word that the plan moved on has not reached the page yet.
+    let tell!: (response: Response) => void;
+    answerForPlan = () => new Promise((resolve) => { tell = resolve; });
+    await act(async () => { pane.select('conv-other'); });
+    await settle(400);
+    expect(pane.queued).toHaveLength(1);
+    expect(daemon.created).toHaveLength(0);
+    await act(async () => { tell(Response.json({ plan: null, view: waitingPlanView() })); });
+    await settle(400);
+    expect(pane.queueHold).toBe('plan');
+    expect(daemon.created).toHaveLength(0);
   });
 
   it('waits as well when the turn ended while the daemon could not be reached', async () => {

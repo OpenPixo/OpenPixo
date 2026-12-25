@@ -22,6 +22,8 @@ describe('queueHold', () => {
     ['a failed turn the user had steered', [user(), reply('failed'), user({ id: 's', steeredRunId: 'r' })], 'unfinished'],
     ['a failed turn with a notice saved under it', [user(), reply('failed'), { id: 'n', role: 'assistant', content: 'Saved.' }], 'unfinished'],
     ['a message that could not be sent', [user({ sendFailed: true })], 'unfinished'],
+    // The daemon does not store that mark, so after a reload this is all there is of it.
+    ['a message nobody answered', [user(), reply('succeeded'), user({ id: 'u2' })], 'unfinished'],
     ['a finished turn', [user(), reply('succeeded')], null],
     ['a finished turn after a failed one', [user(), reply('failed'), user({ id: 'u2' }), reply('succeeded')], null],
     ['nothing, in a conversation whose first message is not out yet', [], 'unfinished'],

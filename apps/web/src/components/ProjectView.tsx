@@ -193,6 +193,7 @@ import type {
 } from '../types';
 import { startNextStageConversation } from '../state/game-plan';
 import { readQueuedChatSends, writeQueuedChatSends } from '../state/queued-chat-sends';
+import { composerDraftKey, saveComposerDraft } from '../runtime/chat/composer-draft';
 import { queueHold, replyBeingAnswered } from '../runtime/chat/queue-hold';
 import { historyWithApiAttachmentContext } from '../api-attachment-context';
 import { InlineModelSwitcher } from './InlineModelSwitcher';
@@ -2118,8 +2119,10 @@ export function ProjectView({
     || currentConversationHasActiveRun;
   const currentGamePlan = currentProject.metadata?.gamePlan;
   const planApproved = currentGamePlan?.status === 'approved' && !projectReadsHeld;
-  const planStore = useGamePlan(project.id, { enabled: planApproved, running: currentConversationControlStreaming || currentConversationHasActiveRun });
-  /** What the plan asks after the last turn is not known yet. It is as soon as the read ends, also when it failed. */
+  const planStore = useGamePlan(project.id, {
+    enabled: planApproved, running: currentConversationControlStreaming || currentConversationHasActiveRun, chat: activeConversationId,
+  });
+  /** What the plan asks after the last turn, or in the chat opened just now, is not known yet. It is as soon as the read ends, also when it failed. */
   const planBeingRead = planApproved && (!planStore.settled || planStore.behind);
   const planToDecide = planApproved && !planBeingRead ? planStore.view : null;
   const stageKickoffUnderWay = messages.length === 0 && pendingStageKickoff === activeConversationId;
@@ -6967,8 +6970,10 @@ export function ProjectView({
 
   // Starts a queued send. One that ends without a run stays in the queue, but
   // no longer holds its comments.
+  const queuedSendsStartingRef = useRef(new Set<string>());
   const startQueuedChatSend = useCallback(async (item: QueuedChatSend): Promise<boolean> => {
     let started = false;
+    queuedSendsStartingRef.current.add(item.id);
     try {
       started = await handleSend(
         item.prompt,
@@ -6977,6 +6982,8 @@ export function ProjectView({
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      queuedSendsStartingRef.current.delete(item.id);
     }
     return started;
   }, [handleSend,]);
@@ -7015,8 +7022,8 @@ export function ProjectView({
   const sendQueuedChatSendNow = useCallback((id: string) => {
     const item = queuedChatSendsRef.current.find((candidate) => candidate.id === id);
     if (!item) return;
-    // Already on its way into the running turn: a full send would repeat it.
-    if (queuedSteerer.isSteering(id)) return;
+    // Already on its way, into the running turn or as a turn whose files are still being read: another send would repeat it.
+    if (queuedSteerer.isSteering(id) || queuedSendsStartingRef.current.has(id)) return;
     if (currentConversationBusy) {
       // "Send now" while the agent is still working: the user has explicitly
       // chosen this turn over the in-flight one, so interrupt the running run
@@ -7641,6 +7648,13 @@ export function ProjectView({
     setCreatingConversation(true);
     try {
       const started = await startNextStageConversation(project.id, activeConversationId, locale);
+      if (!mountedRef.current) {
+        // The user has left the game, and may have it open again with a queue that went on. Nothing is sent
+        // or moved from here: the message waits in the box of the new conversation.
+        saveComposerDraft(composerDraftKey(project.id, started.conversation.id), started.firstMessage);
+        window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED_EVENT, { detail: { projectId: project.id } }));
+        return true;
+      }
       pendingStageKickoffRef.current = { conversationId: started.conversation.id, text: started.firstMessage };
       setPendingStageKickoff(started.conversation.id);
       // The first message goes out by itself, so it goes to the agent of this conversation, not the one picked last in some other game.
