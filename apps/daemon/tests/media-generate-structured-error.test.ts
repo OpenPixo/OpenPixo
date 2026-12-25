@@ -106,6 +106,24 @@ describe(`${PRODUCT_CLI_NAME} media generate structured daemon failures`, () => 
     expect(result.stderr).not.toContain("run-secret");
   });
 
+  it("names the running task to wait for when its file is still being written", async () => {
+    responseStatus = 409;
+    responseBody = JSON.stringify({
+      error: { code: "OUTPUT_IN_PROGRESS", message: "Task task-1 is still writing this file.", taskId: "task-1" },
+    });
+    const result = await runCli();
+
+    expect(result.code).toBe(4);
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: {
+        code: "OUTPUT_IN_PROGRESS",
+        message: "Task task-1 is still writing this file.",
+        taskId: "task-1",
+        nextStep: "wait-for-task",
+      },
+    });
+  });
+
   it("flushes a large structured error envelope before exiting", async () => {
     responseBody = JSON.stringify({
       error: {

@@ -267,6 +267,13 @@ const REGISTRY: readonly Entry[] = [
   },
   {
     file: 'packages/contracts/src/prompts/media-contract.ts',
+    match: 'Your Codex plan image limit has been reached',
+    chars: [260],
+    verdict: 'user-requested',
+    why: "The pictures the user asked for ran into the user's own Codex plan. The line gives the real way on: wait for the reset or pick another image model.",
+  },
+  {
+    file: 'packages/contracts/src/prompts/media-contract.ts',
     match: 'Never resubmit a pending or uncertain charge',
     chars: [228],
     verdict: 'self-report',

@@ -428,6 +428,8 @@ type GenerateMediaFileArgs = Parameters<typeof generateMediaFile>[0];
 async function generateMediaFile(args: {
   projectRoot: string; projectsRoot: string; projectId: string; surface: MediaSurface; model: string;
   runtimeDataDir?: string; provider?: string; count?: number; negativePrompt?: string; background?: 'transparent' | 'scene'; signal?: AbortSignal;
+  /** The output is the game itself, not a place to choose from, so Codex need not keep its own copy. */
+  discardCodexCopy?: boolean;
   metadata?: ProjectMetadata;
   prompt?: string; output?: string; aspect?: string; quality?: string; resolution?: string;
   /** Final image size; see `resolveImageOutputSize`. Images only. */
@@ -634,7 +636,7 @@ async function generateMediaFile(args: {
   if (def.provider === 'codex-cli') {
     return generateCodexImageFiles({ dataRoot: args.runtimeDataDir, projectsRoot, projectId, metadata: args.metadata,
       output: safeOut, prompt: prompt ?? '', negativePrompt: args.negativePrompt, background: args.background,
-      aspect: effectiveAspect, resolution, count: args.count, signal: args.signal, references: imageRefs,
+      aspect: effectiveAspect, resolution, count: args.count, signal: args.signal, references: imageRefs, discardCodexCopy: args.discardCodexCopy,
       finalSize: imagePlan?.size ?? undefined, keyColor: imagePlan?.keyColor,
       // Codex is asked to paint the margins a crop of its canvas cuts as bars (`letterboxInstruction`).
       shape: imagePlan && planNeedsShaping(imagePlan) ? (bytes: Buffer) => shapeImageOutput(bytes, {

@@ -26,6 +26,8 @@ export interface LiveMediaTask {
    * the live process needs it: after a restart an unfinished task is interrupted.
    */
   outputKey?: string | undefined;
+  /** Ends the work while it runs. Absent for a task paid with credits, which is followed to its file. */
+  stop?: (() => void) | undefined;
 }
 
 export interface CreateMediaTaskInfo {
@@ -34,6 +36,7 @@ export interface CreateMediaTaskInfo {
   runId?: string | undefined;
   /** `mediaOutputKey` of the file the task will write, when the caller named one. */
   outputKey?: string | undefined;
+  stop?: (() => void) | undefined;
 }
 
 /**
@@ -76,6 +79,7 @@ export function createMediaTaskStore(
   getLiveMediaTask(taskId: string): LiveMediaTask | null;
   createMediaTask(taskId: string, projectId: string, info?: CreateMediaTaskInfo): LiveMediaTask;
   liveTaskWritingOutput(projectId: string, outputKey: string): LiveMediaTask | null;
+  stopRunTasks(runId: string): void;
   persistMediaTask(task: LiveMediaTask): void;
   appendTaskProgress(task: LiveMediaTask, line: string): void;
   notifyTaskWaiters(task: LiveMediaTask): void;
@@ -124,6 +128,7 @@ export function createMediaTaskStore(
       endedAt: null,
       waiters: new Set(),
       ...(info.outputKey ? { outputKey: info.outputKey } : {}),
+      ...(info.stop ? { stop: info.stop } : {}),
     };
     mediaTasks.set(taskId, task);
     const insert: MediaTaskInsert = {
@@ -153,6 +158,13 @@ export function createMediaTaskStore(
       if (task.projectId === projectId && task.outputKey === outputKey && !MEDIA_TERMINAL_STATUSES.has(task.status)) return task;
     }
     return null;
+  }
+
+  /** The user stopped this turn: what it was still making stops too, where that is possible. */
+  function stopRunTasks(runId: string): void {
+    for (const task of mediaTasks.values()) {
+      if (task.runId === runId && !MEDIA_TERMINAL_STATUSES.has(task.status)) task.stop?.();
+    }
   }
 
   function persistMediaTask(task: LiveMediaTask): void {
@@ -230,6 +242,7 @@ export function createMediaTaskStore(
     getLiveMediaTask,
     createMediaTask,
     liveTaskWritingOutput,
+    stopRunTasks,
     persistMediaTask,
     appendTaskProgress,
     notifyTaskWaiters,

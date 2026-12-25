@@ -238,13 +238,17 @@ describe('the 生成 page surface', () => {
     const id = game();
     ledger.setLimit(id, 100);
     ledger.setMode(id, 'auto');
-    const bearer = toolTokenRegistry.mint({ runId: `run_${randomUUID()}`, projectId: id }).token;
+    const runId = `run_${randomUUID()}`;
+    const bearer = toolTokenRegistry.mint({ runId, projectId: id }).token;
+    const start = vi.spyOn(executor, 'start');
     const noGame = await post('/api/generate/runs', { recipeId: 'test-sprite', projectId: null }, bearer);
     expect(noGame.status).toBe(403);
     const other = await post('/api/generate/runs', { recipeId: 'test-sprite', projectId: game() }, bearer);
     expect(other.status).toBe(403);
     const own = await ready(await post('/api/generate/runs', { recipeId: 'test-sprite', projectId: id }, bearer));
     expect(own).toMatchObject({ projectId: id, origin: 'agent', status: 'ready' });
+    // Whose Stop button ends it.
+    expect(start.mock.lastCall?.at(-1)).toBe(runId);
     expect((await fetch(`${base}/api/generate/runs`, { headers: { Authorization: `Bearer ${bearer}` } })).status).toBe(403);
   });
 

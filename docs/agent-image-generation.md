@@ -116,7 +116,32 @@ In order, for one `pixo media generate` an agent runs:
 
 Failures follow the existing media failure contract (`error.nextStep`); an image
 that cannot be decoded for resizing fails the task rather than writing an
-unshaped file.
+unshaped file. A failure stays on the run and marks the turn unfinished, unless
+a later task of the same run makes the same requested file.
+
+### Codex picture jobs
+
+`apps/daemon/src/media/codex-image.ts` starts one Codex process per request.
+
+- A job may take 8 minutes for one picture, up to 20 for four. Codex sometimes
+  saves its pictures and then never ends: once every picture is there and whole,
+  it gets 30 seconds to finish and is then stopped, and the pictures are used.
+  The same holds when a job fails or runs out of time after drawing them.
+- Failures are read from Codex's own error events, and from its log output only
+  when there are none. A used-up plan is `CODEX_IMAGE_QUOTA_EXCEEDED` with
+  `nextStep: add-credit`, and the message carries the reset time when Codex gave one.
+- When the user picked no Codex model and Codex's own default is refused to this
+  sign-in, the job runs once more on the first other model Codex lists. Later
+  pictures keep to it until the daemon restarts.
+- A job goes by the last known state of Codex. Codex is checked again only before
+  a picture is refused.
+- Once the pictures are in the game, the job removes its own thread folder from
+  Codex's `generated_images`. A recipe's candidates keep theirs.
+- **Stop** also ends the Codex pictures and the recipe runs the turn started
+  (`CODEX_IMAGE_CANCELLED`, shown as stopped, not failed). A later turn makes
+  them again only if it still needs them. "Send now" and a normal end let them
+  finish. Images from the user's own API keys cannot be stopped, and a job paid
+  with credits is followed to its file.
 
 ## Known limits
 

@@ -466,7 +466,7 @@ export function registerRecipeRoutes(app: Express, ctx: RecipeRoutesDeps): Recip
     if (approval && !approval.stillHolds()) return sendRunStarted(res);
     res.status(202).json(await executor.start(detail, target.id, target.root, request, model, engine, artStyle, spending, target.grant ? 'agent' : 'user', prepared, () => {
       if (approval && !approval.stillHolds()) throw new RecipeSpendRefused(409, 'RUN_ACTIVE', UNSIGNED_WHILE_RUNNING_MESSAGE);
-    }));
+    }, target.grant?.runId));
   }
 
   async function list(scope: RunScope, query: Request['query']): Promise<RecipeRunListResponse> {

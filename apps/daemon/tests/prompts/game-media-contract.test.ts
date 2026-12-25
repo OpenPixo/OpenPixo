@@ -60,6 +60,30 @@ describe('game media contract (daemon vs contracts)', () => {
     expect(block).not.toContain('新建一个图片项目');
   });
 
+  it('has a used-up Codex plan and a file still being made answered for what they are', () => {
+    const block = renderGameMediaGenerationContract();
+    expect(block).toContain('send no more `codex-image` requests this turn');
+    expect(block).toContain('"Your Codex plan image limit has been reached. Wait for it to reset or choose another image model."');
+    expect(block).toContain('Codex 套餐的图片额度已用完');
+    expect(block).toContain('`wait-for-task`: nothing failed.');
+    expect(block).toContain('media wait <error.taskId>');
+  });
+
+  // After "Send now" the interrupted turn's picture is still being made. Told to use what it makes and never
+  // to dispatch again, the agent hands over the red hero to a user who has just asked for a blue one.
+  it('lets an agent ask again for a file whose earlier picture is no longer the one wanted', () => {
+    const rule = renderGameMediaGenerationContract().split('\n').find(line => line.startsWith('- `wait-for-task`'));
+    expect(rule).toContain('dispatch your request once that task has ended');
+    expect(rule).not.toContain('Do not dispatch again');
+  });
+
+  // `media wait` on a picture the user stopped answers `retry-later`, which alone means: send it again.
+  it('does not have a picture the user stopped drawn again on its own', () => {
+    const rule = renderGameMediaGenerationContract().split('\n').find(line => line.includes('CODEX_IMAGE_CANCELLED'));
+    expect(rule).toContain('the user stopped this picture');
+    expect(rule).toContain('only if their latest message still needs it');
+  });
+
   // A hosted model spends credits, so it is offered only with an art budget that can
   // pay. Offering one without only sets it up to fail in front of the user.
   it('offers a hosted model to an agent only when the art budget can pay', () => {

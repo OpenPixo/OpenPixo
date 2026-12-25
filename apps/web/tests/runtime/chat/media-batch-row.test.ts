@@ -170,3 +170,19 @@ describe('tool_use 到达后:M 认 batchSize,不认命令行里数出来的次�
     expect(rows[0]!.cells).toEqual([{ taskId: 'm1', status: 'pending' }]);
   });
 });
+
+/** 用户按了停止:daemon 停下还没画完的那张,它没有失败,也不该摆一枚「重试」。 */
+it('停止时没画完的图是「已停止」,不算失败', () => {
+  const blocks = buildTurnBlocks({
+    events: [],
+    mediaTasks: [
+      task({ taskId: 'm1', batchId: 'b1', batchIndex: 1, batchSize: 2, status: 'done', endedAt: 200, file: { name: 'a.png' } as never }),
+      task({ taskId: 'm2', batchId: 'b1', batchIndex: 2, batchSize: 2, status: 'failed', endedAt: 200,
+        error: { message: 'Codex image generation was cancelled.', code: 'CODEX_IMAGE_CANCELLED' } }),
+    ],
+    runStatus: 'canceled',
+  });
+  const row = images(firstShell(blocks).items)[0]!;
+  expect([row.total, row.done, row.failed, row.pending]).toEqual([2, 1, 0, false]);
+  expect(row.cells).toEqual([{ taskId: 'm1', status: 'done', path: 'a.png' }, { taskId: 'm2', status: 'stopped' }]);
+});

@@ -59,7 +59,7 @@ import {
 import {
   hostActionOf,
   isHostPlumbing,
-  isArtBudgetStop,
+  isHeldMediaRequest,
   isMediaGenerateCommand,
   mediaHandoffTaskId,
   mediaWaitCall,
@@ -1988,7 +1988,7 @@ function mediaCellLayout(
 
 /**
  * 一组媒体任务画成一行 —— 每一格照任务**自己的状态**画:done 是 done(带它的文件),
- * failed / interrupted 是失败,其余是进行中。
+ * failed / interrupted 是失败(用户按停止时 daemon 停下的那张不算,它是 stopped),其余是进行中。
  *
  * ⚠️ 轮询兜底那一行原来把每一格都写死成进行中(`done: 0`),理由是「任务还没被事件认领」。
  * 可「还没被认领」不等于「还没做完」:agent 自己的批量脚本做的任务永远不会被一条
@@ -2023,6 +2023,8 @@ function mediaTaskRow(args: {
     if (task.status === 'done') {
       done += 1;
       cells[slot] = { taskId: task.taskId, status: 'done' as const, ...(path ? { path } : {}) };
+    } else if (task.error?.code === 'CODEX_IMAGE_CANCELLED') {
+      cells[slot] = { taskId: task.taskId, status: 'stopped' as const };
     } else if (task.status === 'failed' || task.status === 'interrupted') {
       failed += 1;
       cells[slot] = { taskId: task.taskId, status: 'failed' as const };
@@ -2089,8 +2091,8 @@ function readImageCall(
   if (!isCommandTool(event.name)) return null;
   const command = commandOf(event.input);
   if (!isMediaGenerateCommand(command)) return null;
-  // 没有哪张图失败:预算到了上限,这一行不是一张坏图,交给普通工具行。
-  if (isArtBudgetStop(result?.content)) return null;
+  // 没有哪张图失败(预算到了上限、另一个任务还在画):这一行不是一张坏图,交给普通工具行。
+  if (isHeldMediaRequest(result?.content)) return null;
 
   /*
    * 有任务时任务是真相,格子数与位置由 `mediaCellLayout` 定:这次调用拿的正好是 daemon
@@ -2310,7 +2312,7 @@ function buildToolRow(
   const waitStillRunning = command !== '' && mediaWaitCall(command) != null
     && readMediaJobOutcome(result?.content)?.state === 'running';
   const stopped = result?.stoppedByAgent === true;
-  const failed = (Boolean(result?.isError) && !stopped && !waitStillRunning && !isArtBudgetStop(result?.content)) || verifyFailed;
+  const failed = (Boolean(result?.isError) && !stopped && !waitStillRunning && !isHeldMediaRequest(result?.content)) || verifyFailed;
   /*
    * 失败的那条命令不叫「使用技能」:命令常常顺带读了别的文件,失败的是整条命令,
    * 画成「使用技能 · X 失败」会把锅扣在技能上(真机 codex 2026-11-12)。照普通命令落行。

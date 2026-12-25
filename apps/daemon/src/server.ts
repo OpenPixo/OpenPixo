@@ -2403,6 +2403,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     currentAppVersionInfo()?.version ?? UNKNOWN_APP_VERSION;
   const { analyticsService } = telemetry;
   const gameFunnel = createGameFunnelRecorder({ analytics: analyticsService, dataDir: RUNTIME_DATA_DIR, appVersion: currentAppVersion, newInsertId });
+  const settleArtBudgetAtRunEnd = artBudgetRunEndHook(artBudgetLedger);
+  let cancelRecipesForChatRun: (runId: string) => Promise<void> = async () => {};
   const design = {
     runs: createChatRunService({
       createSseResponse,
@@ -2427,8 +2429,15 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         }
         if (status !== 'failed' && status !== 'canceled') return;
       },
-      // What a run that could not finish left of an art approval waits for the next run.
-      onTerminal: artBudgetRunEndHook(artBudgetLedger),
+      onTerminal: (run, status) => {
+        // What a run that could not finish left of an art approval waits for the next run.
+        settleArtBudgetAtRunEnd(run, status);
+        // Stop also ends the pictures the turn is still making. A turn that only makes way for
+        // the next message, or finishes by itself, lets them land.
+        if (status !== 'canceled' || run.cancelOrigin !== 'user_stop') return;
+        mediaTaskStore.stopRunTasks(run.id);
+        void cancelRecipesForChatRun(run.id).catch((error) => console.warn('[recipes] could not stop a stopped turn\'s runs', error));
+      },
     }),
     analytics: analyticsService,
     getAppVersion: currentAppVersion,
@@ -7536,6 +7545,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       hasSession: () => openPixoAccount.hasSession(),
       availableCredits: async () => (await openPixoAccount.balance()).available,
     }, readAgentImageModel: async () => (await readAppConfig(RUNTIME_DATA_DIR)).agentImageModel, gameFunnel });
+  cancelRecipesForChatRun = (runId) => recipeExecutor.cancelForChatRun(runId);
   registerImageLookRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectToolRequest, gateway: openPixoAgentGateway,
     cloudTools: () => cloudSkills.toolsForHostedRun(),
     recipeCandidateFile: (projectId, file) => recipeExecutor.stagedFileAt(projectId, file) });

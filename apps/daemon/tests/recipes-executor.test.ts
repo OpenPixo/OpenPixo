@@ -89,6 +89,24 @@ it('tells its observer once when a run settles, and never lets the observer brea
   expect(onRunSettled).toHaveBeenCalledTimes(1);
   expect(onRunSettled.mock.calls[0]?.[0]).toMatchObject({ id: started.id, status: settled.status, recipeId: 'test-sprite' });
 });
+it('stops what one chat turn started and nothing else', async () => {
+  const signals: AbortSignal[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const generate: typeof generateMedia = async args => { signals.push(args.signal!); await gate; return generateMedia({ ...args, output: 'primary.svg' }); };
+  const executor = new RecipeExecutor({ runtimeDataDir: data, projectRoot: root, db, mediaTasks: createMediaTaskStore(db), generate });
+  const start = (chatRunId?: string) => executor.start(recipeDetail(), 'p', project, { recipeId: 'test-sprite', inputs: {}, count: 1 }, model,
+    undefined, null, undefined, chatRunId ? 'agent' : 'user', undefined, undefined, chatRunId);
+  const stopped = await start('run-1'), other = await start('run-2'), own = await start();
+  await vi.waitFor(() => expect(signals).toHaveLength(3));
+  await executor.cancelForChatRun('run-1');
+  expect(signals.filter(signal => signal.aborted)).toHaveLength(1);
+  release();
+  expect((await executor.wait('p', stopped.id)).status).toBe('cancelled');
+  for (const run of [other, own]) expect((await executor.wait('p', run.id)).status).toBe('ready');
+  // The turn is the daemon's own bookkeeping, not part of the run a client reads.
+  expect(JSON.stringify(await executor.get('p', stopped.id))).not.toContain('run-1');
+});
 it('cancels during generation and rejects late candidates and production stub output', async () => {
   let release!: () => void, entered!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });

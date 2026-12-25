@@ -30,6 +30,7 @@ describe('mediaFailureNextStep', () => {
       'confirm-in-app',
       'raise-art-budget',
       'approve-art',
+      'wait-for-task',
       'retry-later',
       'update-app',
       'unsupported',
@@ -47,6 +48,16 @@ describe('mediaFailureNextStep', () => {
 
   it('reads a used-up art budget as the user\'s decision, which no retry can change', () => {
     expect(mediaFailureNextStep({ code: 'ART_BUDGET_EXHAUSTED', message: 'Art budget: 100 of 100 credits used.', status: 409 })).toBe('raise-art-budget');
+  });
+
+  it('does not send a used-up Codex plan back for another try', () => {
+    // As the Codex job reports it: 429, which without a code would read as throttling.
+    expect(mediaFailureNextStep({ code: 'CODEX_IMAGE_QUOTA_EXCEEDED', status: 429, retryable: false })).toBe('add-credit');
+    expect(mediaFailureNextStep({ code: 'CODEX_IMAGE_RATE_LIMITED', status: 429, retryable: true })).toBe('retry-later');
+  });
+
+  it('reads a file another task is still writing as something to wait for, not a fault of ours', () => {
+    expect(mediaFailureNextStep({ code: 'OUTPUT_IN_PROGRESS', status: 409, message: 'Task t1 is still writing this file.' })).toBe('wait-for-task');
   });
 
   it.each([

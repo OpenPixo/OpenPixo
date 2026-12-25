@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { SETTINGS_EXECUTION_PATH, type MediaProviderAvailability } from '@openpixo/contracts';
 import { agentCliEnvForAgent, readAppConfig } from '../app-config.js';
 import { cachedAgent, detectAgent } from '../runtimes/detection.js';
@@ -31,6 +32,8 @@ export interface CodexImageRuntime {
    * `model_not_found`) failed every image.
    */
   model?: string;
+  /** The models Codex itself lists for this sign-in, best first. Absent when it could not be asked. */
+  models?: string[];
 }
 
 // The same id shape app config accepts for a model. Anything else is not
@@ -55,13 +58,19 @@ export function pickedCodexImageModel(agentModels: Record<string, { model?: unkn
  * sign-out, and the image run itself reports a real one
  * (`CODEX_CLI_AUTH_REQUIRED`), so only a probe that says signed out stops a
  * generation. Before this, one slow probe failed an image mid-batch.
+ *
+ * A generation also goes by what is already known about Codex: a full check starts Codex several times
+ * and holds each picture up for seconds. Codex is only checked again before a refusal.
  */
 export async function resolveCodexImageRuntime(dataRoot?: string, options: { cached?: boolean; generating?: boolean } = {}): Promise<CodexImageRuntime> {
   const root = dataRoot ?? runtimeDataRoot;
   const appConfig = root ? await readAppConfig(root) : undefined;
   const configuredEnv = appConfig ? agentCliEnvForAgent(appConfig.agentCliEnv, 'codex') : {};
   const model = pickedCodexImageModel(appConfig?.agentModels);
-  const agent = await (options.cached ? cachedAgent : detectAgent)(codexAgentDef, configuredEnv);
+  let agent = await (options.cached || options.generating ? cachedAgent : detectAgent)(codexAgentDef, configuredEnv);
+  if (options.generating && (!agent.available || agent.authStatus === 'missing' || !agent.path || !existsSync(agent.path))) {
+    agent = await detectAgent(codexAgentDef, configuredEnv);
+  }
   if (!agent.path || (!agent.available && agent.authStatus !== 'missing')) {
     return { status: { available: false, keyless: true, reasonCode: 'CODEX_CLI_NOT_FOUND',
       reason: `Codex CLI is not available. Install it, then detect again in ${SETTINGS_EXECUTION_PATH}.` } };
@@ -79,7 +88,8 @@ export async function resolveCodexImageRuntime(dataRoot?: string, options: { cac
   const env = await applyAgentLaunchEnvAsync(
     await spawnEnvForAgentAsync('codex', process.env, configuredEnv, undefined, { resolvedBin: executable }), launch,
   );
-  return { status: { available: true, keyless: true }, executable, env, ...(model ? { model } : {}) };
+  const models = agent.modelsSource === 'live' ? agent.models.map(({ id }) => id).filter(id => id !== 'default') : [];
+  return { status: { available: true, keyless: true }, executable, env, ...(model ? { model } : {}), ...(models.length ? { models } : {}) };
 }
 
 export async function codexImageProviderStatus(dataRoot?: string, options: { cached?: boolean } = {}): Promise<MediaProviderAvailability> {

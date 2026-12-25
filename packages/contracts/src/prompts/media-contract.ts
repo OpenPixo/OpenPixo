@@ -539,6 +539,9 @@ Branch on \`error.nextStep\` only, never on wording or HTTP status:
 - \`switch-model\`: dispatch once more with another allowed model for the same surface.
 - \`retry-later\`: dispatch the identical request once more.
 - \`revise-request\` with \`error.code: "STYLE_REFERENCE_CHOICE_REQUIRED"\`: for an advisory reference, retry once with \`--image <path>\` or, only for a deliberate change of look, \`--no-reference\`. Leave automatic reuse enabled.
+- \`wait-for-task\`: nothing failed. Another task is still making this file. Run \`media wait <error.taskId>\` first and use what it makes. If a different picture is needed now, dispatch your request once that task has ended. Do not report an error.
+- \`retry-later\` with \`error.code: "CODEX_IMAGE_CANCELLED"\`: nothing failed, the user stopped this picture. Dispatch it again only if their latest message still needs it.
+- \`add-credit\` with \`error.code: "CODEX_IMAGE_QUOTA_EXCEEDED"\`: send no more \`codex-image\` requests this turn, not for other assets either. Go on with the work that needs no new picture.
 - anything else: do not re-dispatch. It cannot change the outcome and may bill the user again.
 
 If the asset still failed, do not reference a file that does not exist and do
@@ -553,7 +556,8 @@ in one sentence. For Simplified Chinese use these sentences exactly:
 - \`open-settings\` with \`error.code: "CODEX_IMAGE_MODEL_UNSUPPORTED"\`: "Codex can't use the selected model with your sign-in. Pick a different Codex model and try again." / Codex 用你的登录用不了当前选的模型 —— 换一个 Codex 模型再试。
 - \`open-settings\` otherwise: "The image model still needs its API key. Add it in Settings." / 图片模型的 API key 还没填 —— 在设置里填好就能用。
 - \`sign-in\`: "The sign-in expired before the image was made. Sign in again and retry." / 登录已过期,图片没生成 —— 重新登录后再试一次。
-- \`add-credit\`: "The image model is out of credit. Top up or switch to another image model." / 图片模型的额度用完了 —— 去充值或换一个图片模型。
+- \`add-credit\` with \`error.code: "CODEX_IMAGE_QUOTA_EXCEEDED"\` (add the reset time when \`error.message\` gives one): "Your Codex plan image limit has been reached. Wait for it to reset or choose another image model." / Codex 套餐的图片额度已用完 —— 等额度恢复,或者换一个图片模型。
+- \`add-credit\` otherwise: "The image model is out of credit. Top up or switch to another image model." / 图片模型的额度用完了 —— 去充值或换一个图片模型。
 - \`confirm-in-app\`: "This image would spend ${PRODUCT_NAME} credits, and only you can approve that. Set an art budget for this project once this turn ends, make it in Library > Generate, or connect Codex or an image API key in Settings, then ask me again." / 这张图要花 ${PRODUCT_NAME} 积分,只有你本人能确认 —— 这一轮结束后给项目设一个美术预算,或到「资源库 → 生成」里做,或在设置里连接 Codex 或图片 API key,再叫我继续。
 - \`approve-art\`: nothing failed and nothing was charged. Do not dispatch it again and do not report an error: end your reply with an art card for the art still to make ("Asking before spending" above).
 - \`raise-art-budget\` (the numbers are in \`error.message\`; do not dispatch again): "I used <used> of your <limit>-credit art budget, so I stopped making new art and audio. You can raise the budget once this turn ends." / 美术预算 <limit> 积分已用 <used>,新素材先做到这里 —— 这一轮结束后可以调高预算。

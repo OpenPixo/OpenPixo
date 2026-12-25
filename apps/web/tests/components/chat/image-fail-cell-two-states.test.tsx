@@ -265,3 +265,13 @@ describe('生图行的其它格子不受影响', () => {
     expect(container.textContent).toContain('2.6s');
   });
 });
+
+it('用户停下的那张只说「已停止」,不给红字也不给重试', () => {
+  const { container } = render(<ImageRow onRetry={vi.fn()} row={liveRow({
+    total: 2, failed: 0, pending: false,
+    cells: [{ taskId: 'one', status: 'done', path: 'a.png' }, { taskId: 'two', status: 'stopped' }],
+  })} />);
+  expect(container.querySelector('[data-image-cell="failed"]')).toBeNull();
+  expect(screen.queryByRole('button', { name: /重试/ })).toBeNull();
+  expect(container.querySelector('[data-image-cell="stopped"]')?.textContent).toBe('已停止');
+});

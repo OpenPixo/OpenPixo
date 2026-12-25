@@ -239,6 +239,13 @@ export function ImageRow({ row, onRetry, onOpenImage, imageSrc, running = false 
               </span>
             );
           }
+          if (status === 'stopped') {
+            return (
+              <span key={i} className={`${styles.shot} ${styles.stoppedShot}`} data-image-cell="stopped">
+                <span className={styles.stopped}>{t('chat.record.stopped')}</span>
+              </span>
+            );
+          }
           /* 还没出来的格子:柔和的流光(owner 2026-11-07 选定)。它不指向任何一张具体的图,
              只说「这里在动、东西还在长」。静止的灰块说不出这句话。 */
           return (
