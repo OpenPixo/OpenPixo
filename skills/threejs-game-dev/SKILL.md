@@ -143,29 +143,48 @@ A picture already holds painted light. Give it even light, or an unlit material,
 
 ## 4. In-canvas 2D HUD & menus
 
-Render a second, orthographic scene over the 3D pass. Two ways fill it, and they mix well: planes textured with the game's painted UI pieces, or an offscreen 2D canvas shown on a screen quad, below. The example shows the plumbing at a landscape design size. Layout, art and font come from this game's layout image. For portrait, reflow the layout before drawing.
+Render a second, orthographic scene over the 3D pass. Two ways fill it, and they mix well: planes textured with the game's painted UI pieces, or an offscreen 2D canvas shown on a screen quad, below. The example shows the plumbing. Layout, art and font come from this game's layout image. The layer takes the window's own shape at 720 units on the short side: a fixed 1280×720 layer spread over the window squeezes every word and badge on a wide screen or a phone. Place each piece from its nearest edge or the middle, using `hud.w` and `hud.h`. In portrait, stack the pieces for the narrow width and move the 3D camera back until the play area fits across.
 
 ```ts
+const hud = { w: 1280, h: 720 }; // Design units. Both change with the window.
 const hudCanvas = document.createElement('canvas');
-const hudW = 1280, hudH = 720;
-hudCanvas.width = hudW;
-hudCanvas.height = hudH;
 const hudCtx = hudCanvas.getContext('2d')!;
 const hudTexture = new THREE.CanvasTexture(hudCanvas);
 hudTexture.colorSpace = THREE.SRGBColorSpace;
 
 const hudScene = new THREE.Scene();
-const hudCam = new THREE.OrthographicCamera(-hudW / 2, hudW / 2, hudH / 2, -hudH / 2, 0, 10);
-hudScene.add(new THREE.Mesh(
-  new THREE.PlaneGeometry(hudW, hudH),
+const hudCam = new THREE.OrthographicCamera(-640, 640, 360, -360, 0, 10);
+const hudLayer = new THREE.Mesh(
+  new THREE.PlaneGeometry(1, 1),
   new THREE.MeshBasicMaterial({ map: hudTexture, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }), // Keeps UI art colours exact.
-));
+);
+hudScene.add(hudLayer);
+
+// Call at the start and on every resize, with the renderer's size in CSS pixels. Then redraw.
+function resizeHud(width: number, height: number): void {
+  if (!(width > 0 && height > 0)) return;
+  const [minW, minH] = width >= height ? [1280, 720] : [720, 1280];
+  const scale = Math.min(width / minW, height / minH);
+  hud.w = width / scale;
+  hud.h = height / scale;
+  hudCam.right = hud.w / 2;
+  hudCam.left = -hudCam.right;
+  hudCam.top = hud.h / 2;
+  hudCam.bottom = -hudCam.top;
+  hudCam.updateProjectionMatrix();
+  hudLayer.scale.set(hud.w, hud.h, 1);
+  const sharp = scale * Math.min(devicePixelRatio, 2);
+  hudCanvas.width = Math.round(hud.w * sharp);
+  hudCanvas.height = Math.round(hud.h * sharp);
+  hudCtx.setTransform(sharp, 0, 0, sharp, 0, 0); // Setting the size resets the context.
+  hudTexture.dispose(); // The GPU copy keeps its old size otherwise.
+}
 
 // One function per HUD piece, drawn with this game's art, colours and font.
 type HudPiece = (ctx: CanvasRenderingContext2D) => void;
 
 function drawHud(pieces: HudPiece[]): void {
-  hudCtx.clearRect(0, 0, hudW, hudH);
+  hudCtx.clearRect(0, 0, hud.w, hud.h);
   for (const draw of pieces) {
     hudCtx.save();
     draw(hudCtx); // e.g. ctx.drawImage(frame, …), then a clipped fill at hp / maxHp
@@ -181,7 +200,7 @@ function drawHud(pieces: HudPiece[]): void {
 // renderer.render(hudScene, hudCam);
 ```
 
-Await `document.fonts.load(…)` before drawing with a web font. Redraw from live state on entry and when values, selection or layout change. Map pointer coordinates using the displayed HUD rectangle in CSS pixels. For a full-canvas HUD use `r = renderer.domElement.getBoundingClientRect()`, `x = (e.clientX - r.left) * hudW / r.width` and `y = (e.clientY - r.top) * hudH / r.height`. For letterboxing use the inner viewport rectangle and ignore clicks in the margins.
+Await `document.fonts.load(…)` before drawing with a web font. Redraw from live state on entry and when values, selection or layout change. Map pointer coordinates using the displayed HUD rectangle in CSS pixels. For a full-canvas HUD use `r = renderer.domElement.getBoundingClientRect()`, `x = (e.clientX - r.left) * hud.w / r.width` and `y = (e.clientY - r.top) * hud.h / r.height`. For letterboxing use the inner viewport rectangle and ignore clicks in the margins.
 
 ## 5. Camera controls, playtest & GPU cleanup
 
@@ -209,6 +228,7 @@ export function disposeObject3D(root: THREE.Object3D): void {
 | `riggedGroup.clone()` on animated characters | `SkeletonUtils.clone(template)` so each actor gets its own bone bindings |
 | A bare flat floor where jumps and distance cannot be judged | Give the ground texture, props or shadows from this world's style |
 | Plain coloured walls and a bare floor beside a painted style reference | Paint the surfaces and flat props (section 3) |
+| A HUD layer fixed at 1280×720 and spread over the window | `resizeHud` (section 4): text and badges keep their shape in every window |
 | The same dark background, grid floor and plain bars in every game | Fill `Look` and the HUD from the approved style reference |
 | Allocate `new THREE.Vector3()` inside `setAnimationLoop` | Reuse module-scope scratch `Vector3` / `Box3` instances |
 | Add `vite.config.ts` without `--configLoader native` | Use `vite.config.mjs` and keep `--configLoader native` on `dev`, `build`, `preview` |
@@ -217,5 +237,5 @@ export function disposeObject3D(root: THREE.Object3D): void {
 
 - [ ] `.glb` models stand planted on the ground at coherent meter proportions, and depth reads from the gameplay camera.
 - [ ] Sky, light, ground and HUD match the approved style beside its reference image.
-- [ ] The affected HUD or menu remains legible at the target size (`>= 18 px` CJK and `>= 20 px` body at 1280×720). Controls align with their hit areas after resizing.
+- [ ] The affected HUD or menu remains legible at the target size (`>= 18 px` CJK and `>= 20 px` body at 1280×720). Controls align with their hit areas after resizing. At 2560×1080, 1024×768 and, for a game that runs on phones, 390×844, nothing on the HUD is stretched, cut off or overlapping.
 - [ ] Check the affected action with supported input and confirm the player-visible result matches game state. Report any untested devices or controls.
