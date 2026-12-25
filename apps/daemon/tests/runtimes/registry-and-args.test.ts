@@ -553,6 +553,12 @@ test('codex parses live model catalog from debug models JSON', () => {
         display_name: 'Hidden internal',
         visibility: 'hidden',
       },
+      {
+        // How Codex 0.177.4 marks what its own picker leaves out.
+        slug: 'codex-auto-review',
+        display_name: 'Codex Auto Review',
+        visibility: 'hide',
+      },
     ],
   }));
 

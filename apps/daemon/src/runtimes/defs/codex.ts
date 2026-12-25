@@ -81,7 +81,7 @@ export function parseCodexDebugModels(stdout: string): RuntimeModelOption[] | nu
       additional_speed_tiers?: unknown;
       service_tiers?: unknown;
     };
-    if (entry.visibility === 'hidden') continue;
+    if (entry.visibility === 'hide' || entry.visibility === 'hidden') continue;
     const id =
       typeof entry.slug === 'string'
         ? entry.slug.trim()
