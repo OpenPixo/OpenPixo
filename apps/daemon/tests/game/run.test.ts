@@ -151,18 +151,23 @@ it('opens a game at the address of its last run, and no other game there', async
   const after = manager();
   expect(await play(after, 'other')).toBe(other);
   expect(await play(after, 'game')).toBe(game);
+  expect(after.status('game').usualAddressTaken).toBeUndefined();
   await after.stop('game');
 
-  // Another program has the port: the game still starts, and is back at its saves the next time.
+  // Another program has the port: the game still starts, says why its saves are not there, and
+  // is back at them the next time.
   const program = createServer().listen(Number(new URL(game).port), '127.0.0.1');
   await new Promise<void>(resolve => program.once('listening', resolve));
   const moved = await play(after, 'game');
   expect([game, other]).not.toContain(moved);
+  expect(after.status('game').usualAddressTaken).toBe(true);
   await after.stop('game');
   expect(await play(after, 'game')).toBe(moved);
+  expect(after.status('game').usualAddressTaken).toBe(true);
   await after.stop('game');
   await new Promise(resolve => program.close(resolve));
   expect(await play(after, 'game')).toBe(game);
+  expect(after.status('game').usualAddressTaken).toBeUndefined();
 }, 60_000);
 
 it.each([
@@ -175,6 +180,8 @@ it.each([
   const runs = manager();
   await runs.start('game', async () => context());
   await vi.waitFor(() => expect(runs.status('game').status).toBe('running'), { timeout: 10_000 });
+  // No other program is the reason, so none is blamed.
+  expect(runs.status('game').usualAddressTaken).toBeUndefined();
 });
 
 it('accepts only complete loopback HTTP URLs at the selected port', () => {

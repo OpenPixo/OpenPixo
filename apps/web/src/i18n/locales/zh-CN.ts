@@ -4895,6 +4895,7 @@ export const zhCN: Dict = {
   'gameRun.openBrowser': '在浏览器中打开',
   'gameRun.openFailed': '无法打开游戏，请检查浏览器的弹出窗口设置后重试。',
   'gameRun.requestFailed': '无法连接 OpenPixo 本地服务。请重启 OpenPixo 后重试。',
+  'gameRun.usualAddressTaken': '这个游戏平时用的地址正被其他程序占用，所以这次运行看不到之前的进度和设置。它们没有丢失：先停止游戏，关闭那个程序，再重新运行。这次的进度会单独保存。',
   'gameRun.installDependencies': '请在项目文件夹中执行以下命令，然后重新运行：',
   'gameRun.enginePathHint': '请在游戏引擎设置中填写可执行文件路径，然后重新运行。',
   'gameRun.pathHint': '安装后请将工具加入 PATH 并重启 OpenPixo，然后重新运行。',

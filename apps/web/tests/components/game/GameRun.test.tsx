@@ -405,6 +405,34 @@ it('reloads the live game once when the daemon has refreshed it after an agent r
   expect(screen.getByTestId('panel-game-frame')).toBe(reloaded);
 });
 
+// A browser keeps saves by address: without a word, a game opened elsewhere looks as if it lost them.
+it.each([
+  ['en', 'Another program is using this game\'s usual address', 'They are not lost'],
+  ['zh-CN', '这个游戏平时用的地址正被其他程序占用', '它们没有丢失'],
+] as const)('says why earlier progress is missing while the game runs at another address (%s)', async (locale, reason, calm) => {
+  let run: GameRunStatus = { status: 'running', engine: 'phaser', url: 'http://127.0.0.1:5173/', usualAddressTaken: true };
+  vi.stubGlobal('fetch', vi.fn(async () => result(run)));
+  renderGameView(runOnly, locale);
+  await flush();
+  const text = screen.getByTestId('game-run-address-taken').textContent;
+  expect(text).toContain(reason);
+  expect(text).toContain(calm);
+  // The game is fine, so nothing about this looks like a failure.
+  expect(screen.getByTestId('game-run-notice').dataset.tone).toBeUndefined();
+  expect(screen.getByTestId('panel-game-frame')).toBeTruthy();
+  run = { ...run, status: 'exited' };
+  await act(async () => vi.advanceTimersByTimeAsync(1_500));
+  expect(screen.queryByTestId('game-run-notice')).toBeNull();
+});
+
+it('says nothing about a healthy run at its usual address', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => result({ status: 'running', engine: 'phaser', url: 'http://127.0.0.1:5173/' })));
+  renderGameView(runOnly);
+  await flush();
+  expect(screen.getByTestId('panel-game-frame')).toBeTruthy();
+  expect(screen.queryByTestId('game-run-notice')).toBeNull();
+});
+
 it.each(['https://example.com/', 'http://localhost.example.com/', 'javascript:alert(1)', 'http://user@127.0.0.1/'])(
   'does not frame or offer unsafe preview URL %s', async url => {
     vi.stubGlobal('fetch', vi.fn(async () => result({ status: 'running', engine: 'threejs', url })));

@@ -143,6 +143,11 @@ export interface GameRunStatus {
   /** For `WRONG_PORT`: the port the game's server was given in `PORT`, and the one it opened instead. */
   expectedPort?: number;
   actualPort?: number;
+  /**
+   * Another program has the port this game is usually opened on. A browser keeps saves by address,
+   * so the game's earlier progress does not show in this run.
+   */
+  usualAddressTaken?: boolean;
   installCommand?: string;
   packageManager?: GamePackageManager;
   requestedPackageManager?: GamePackageManager;

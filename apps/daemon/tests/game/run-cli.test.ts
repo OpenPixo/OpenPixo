@@ -69,6 +69,20 @@ describe('game lifecycle CLI', () => {
     ]);
   });
 
+  it('says why earlier progress is missing, while the game is open', async () => {
+    const lines = async (action: string, status: string) => {
+      vi.mocked(console.log).mockClear();
+      fetchMock.mockResolvedValue(new Response(JSON.stringify({ status, usualAddressTaken: true })));
+      await runGameCli([action, 'project']);
+      return vi.mocked(console.log).mock.calls.map(call => call[0]);
+    };
+    const reason = "Another program is using this game's usual address, so earlier progress and settings don't show in this run. They are not lost. Stop the game, close the other program and run the game again. Progress from this run is stored separately.";
+
+    expect(await lines('run', 'starting')).toEqual(['Game: starting', reason]);
+    expect(await lines('run-status', 'running')).toEqual(['Game: running', reason]);
+    expect(await lines('stop', 'exited')).toEqual(['Game: exited']);
+  });
+
   it('reports daemon request errors as JSON and sets a failure exit code', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: { message: 'Project not found' } }), { status: 404 }));
 

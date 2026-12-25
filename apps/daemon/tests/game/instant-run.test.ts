@@ -1,4 +1,5 @@
 import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -140,6 +141,20 @@ it('plays the sample before its packages are there, then from its dev server, at
   expect(await (await fetch((await run()).url!)).text()).toBe('from source');
   // A best score from the first minutes is still there: a browser keeps it for this address.
   expect((await run()).url).toBe(started.url);
+});
+
+// A browser keeps saves for an address, port included: elsewhere the game looks like a fresh one.
+it('says when another program has the port the sample is usually played on', async () => {
+  const program = createServer().listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => program.once('listening', resolve));
+  try {
+    const usual = (program.address() as { port: number }).port;
+    await writeFile(path.join(data, 'game-run-ports.json'), JSON.stringify({ game: [usual] }));
+    const started = await run('POST');
+    expect(started).toMatchObject({ status: 'running', usualAddressTaken: true });
+    expect(started.url).not.toBe(`http://127.0.0.1:${usual}/`);
+    expect(started.logTail).toContain(`Another program uses port ${usual}`);
+  } finally { await new Promise(resolve => program.close(resolve)); }
 });
 
 it('refuses stale cancellation and stops the specified dependency install without starting a game', async () => {

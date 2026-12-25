@@ -4913,6 +4913,7 @@ export const en = {
   'gameRun.openBrowser': 'Open in browser',
   'gameRun.openFailed': 'Could not open the game. Check your browser popup settings and try again.',
   'gameRun.requestFailed': "Couldn't reach OpenPixo's local service. Restart OpenPixo and try again.",
+  'gameRun.usualAddressTaken': "Another program is using this game's usual address, so earlier progress and settings don't show in this run. They are not lost. Stop the game, close the other program and run the game again. Progress from this run is stored separately.",
   'gameRun.installDependencies': 'Run this command in the project folder, then try Run again:',
   'gameRun.enginePathHint': 'Set the executable path in game engine settings, then try Run again.',
   'gameRun.pathHint': 'After installing, add the tool to PATH and restart OpenPixo, then try Run again.',
