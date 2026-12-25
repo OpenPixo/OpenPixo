@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -208,6 +208,81 @@ describe('going on to the next stage', () => {
     expect(await (await goOn('chat', 'zh-CN')).json()).toMatchObject({ stage: 3, total: 4, conversation: { title: 'Stage 3 of 4' } });
     await game.turn('Go on', { played: true, reply: 'Stage 4 of 4: the boss\n\nStage complete.' });
     expect(await refusal(await goOn())).toMatchObject({ status: 409, code: 'LAST_STAGE_DONE' });
+  });
+});
+
+describe('the starter of the approved plan', () => {
+  const scaffold = (templateId: string) => post('game/scaffold', { templateId });
+  const put = async (files: Record<string, string>) => {
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(game.folder(), file)), { recursive: true });
+      await writeFile(path.join(game.folder(), file), text);
+    }
+  };
+  const text = (file: string) => readFile(path.join(game.folder(), file), 'utf8');
+  /** What a build turn that only made style samples leaves in the folder (G4). */
+  const notes = { 'AGENTS.md': 'my notes', 'art/style-bible.md': 'soft light', 'concept/style-1.png': 'png' };
+
+  it('is copied beside the notes and samples an earlier turn wrote', async () => {
+    await open({ engine: null });
+    await put(notes);
+    const response = await scaffold('phaser3-vite');
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await text('package.json')).toContain('phaser');
+    for (const [file, content] of Object.entries(notes)) expect(await text(file)).toBe(content);
+  });
+
+  it('takes the place of the starter the project was made with while nobody has worked on that one (PR2)', async () => {
+    const target = 'concept/style-1.png';
+    await open({ engine: null, metadata: { gamePlan: { status: 'approved', startedAt: 1, approvedAt: 1, approvedPlan: 'Stage 1: Drive', visualTarget: target } } });
+    // The app drafts the first screen into the Phaser starter, which is not anyone's work either.
+    expect((await scaffold('phaser3-vite')).status).toBe(200);
+    expect(await text('src/visuals.json')).toContain(target);
+    await put({ [target]: 'png', 'references/kart.png': 'png', 'node_modules/phaser/index.js': 'x', 'package-lock.json': '{}' });
+
+    const response = await scaffold('threejs-vite');
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await response.json()).toMatchObject({ templateId: 'threejs-vite', engine: 'threejs' });
+    expect(game.project().metadata).toMatchObject({ templateId: 'threejs-vite', engineProfile: { engine: 'threejs' } });
+    const starter = path.join(repository, 'game-templates/threejs-vite/files');
+    for (const file of ['package.json', 'index.html', 'AGENTS.md', 'README.md']) expect(await text(file)).toBe(await readFile(path.join(starter, file), 'utf8'));
+    expect((await readdir(path.join(game.folder(), 'src'))).sort()).toEqual((await readdir(path.join(starter, 'src'))).sort());
+    expect(await readdir(game.folder())).not.toContain('VISUALS.md');
+    expect(await text(target)).toBe('png');
+    expect(await text('references/kart.png')).toBe('png');
+    expect(await game.readPlan()).toContain('Stage 1');
+  });
+
+  it('keeps notes written into the old starter, and picks up a switch that was cut short', async () => {
+    await open({ engine: null });
+    await scaffold('phaser3-vite');
+    // One file of the old starter is gone, and one of the new is there already.
+    await rm(path.join(game.folder(), 'src/main.ts'));
+    await put({ 'AGENTS.md': 'my notes', 'package.json': await readFile(path.join(repository, 'game-templates/threejs-vite/files/package.json'), 'utf8') });
+    expect((await scaffold('threejs-vite')).status).toBe(200);
+    expect(await text('AGENTS.md')).toBe('my notes');
+    expect(await text('package.json')).toContain('three');
+  });
+
+  it.each([
+    ['a changed file', { 'src/main.ts': 'mine' }],
+    ['a new file', { 'src/boss.ts': 'mine' }],
+  ])('leaves a starter with %s alone', async (_name, work) => {
+    await open({ engine: null });
+    await scaffold('phaser3-vite');
+    await put(work);
+    const before = await readdir(game.folder(), { recursive: true });
+    expect(await refusal(await scaffold('threejs-vite'))).toMatchObject({ status: 409, code: 'PROJECT_NOT_EMPTY' });
+    expect(await readdir(game.folder(), { recursive: true })).toEqual(before);
+    expect(await text('package.json')).toContain('phaser');
+    expect(game.project().metadata).toMatchObject({ templateId: 'phaser3-vite', engineProfile: { engine: 'phaser' } });
+  });
+
+  it('never replaces a starter in a project that has no plan', async () => {
+    await open({ engine: null });
+    await scaffold('phaser3-vite');
+    game.patchMetadata({ gamePlan: undefined } as never);
+    expect(await refusal(await scaffold('threejs-vite'))).toMatchObject({ status: 409, code: 'PROJECT_NOT_EMPTY' });
   });
 });
 

@@ -80,6 +80,35 @@ describe('what a run is told about the art budget', () => {
     expect(result.turnNote).toContain('0 of 20 credits used, 20 left');
   });
 
+  // A used-up budget said "nothing is connected, connect Codex" while the user could simply raise it (PR5).
+  it('offers to raise a used-up budget while planning, not while building', async () => {
+    ledger.setLimit('p1', 12);
+    charge('r1', 'f1', 12);
+    const used = await facts({ metadata: planning });
+    expect(used).toMatchObject({ budgetImages: false, budgetUnset: true });
+    // A run without the planning tool, or with a tool of the user's own, has no card in its media section.
+    expect(used.turnNote).toMatch(/used up.*When the media section offers an art card, ask for more on it/);
+    const prompt = composeGameSystemPrompt({ gamePlan: { status: 'planning' }, baseDir: '/game',
+      mediaExecution: { mode: 'enabled', usableProviders: [], budgetUnset: used.budgetUnset } as never });
+    expect(prompt).toContain('<art-request credits="');
+    expect(prompt).not.toContain('connecting Codex');
+    expect((await facts()).budgetUnset).toBe(false);
+  });
+
+  // A signed-out copy with Codex planned "about 164 credits" of art its own login draws for none (N5).
+  it('plans credits only for pictures that would be paid with them', () => {
+    const plan = (mediaExecution: object, extra: object = {}) => {
+      const prompt = composeGameSystemPrompt({ gamePlan: { status: 'planning' }, baseDir: '/game', mediaExecution: mediaExecution as never, ...extra });
+      return prompt.slice(prompt.indexOf('4. **Plan**'), prompt.indexOf('5. **Build**'));
+    };
+    for (const planTool of [true, false]) {
+      expect(plan({ mode: 'enabled', usableProviders: ['codex-cli'] }, { planTool })).toContain('say nothing about credits or an art budget');
+      expect(plan({ mode: 'enabled', usableProviders: ['codex-cli'], budgetUnset: true }, { planTool })).toContain('say nothing about credits or an art budget');
+      expect(plan({ mode: 'enabled', usableProviders: [], budgetImages: true }, { planTool })).toContain('credits a new image');
+    }
+    expect(plan({ mode: 'enabled', usableProviders: ['codex-cli'], budgetImages: true }, { agentImageModel: 'openpixo-image' })).toContain('credits a new image');
+  });
+
   it('offers hosted images while budget remains, and states this turn\'s figures', async () => {
     ledger.setLimit('p1', 100);
     charge('r1', 'f1', 12);

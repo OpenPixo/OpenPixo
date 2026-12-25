@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ASSET_OP_COMMANDS } from '../../src/assets/ops/asset-ops-cli.js';
 import { IMAGE_MODELS } from '../../src/media/models.js';
-import { connectedImageTools, gameMediaModelCatalog, renderGameMediaGenerationContract, usableMediaProviders } from '../../src/game/media-contract.js';
+import { canLoopSpriteClips, connectedImageTools, gameMediaModelCatalog, renderGameMediaGenerationContract, usableMediaProviders } from '../../src/game/media-contract.js';
 import { composeGameSystemPrompt } from '../../src/game/prompt.js';
 
 // The game path returns before the legacy media contract, so it carries its
@@ -354,6 +354,53 @@ describe('game media contract (daemon vs contracts)', () => {
     expect(free).not.toMatch(/looping sprite animation runs inside the animation recipes/);
     expect(gameMediaModelCatalog(['codex-cli'], true).budgetSpriteAnimation).toBe(true);
     expect(gameMediaModelCatalog(['codex-cli'], false).budgetSpriteAnimation).toBeUndefined();
+  });
+
+  // Two isometric builds with Codex alone followed the walk recipes to a sheet nothing could
+  // animate, then asked the user to choose between frames and a video model (review 2026-12-25, PR3).
+  describe('where no connected model can loop a clip', () => {
+    const codex = { mode: 'enabled', usableProviders: ['codex-cli'] } as const;
+    const moving = (block: string) => block.slice(block.indexOf(GAME_ANIMATED_CHARACTER_HEADING), block.indexOf('### Wire it in'));
+
+    it('makes every state, the walk included, from frame sheets for each direction', () => {
+      const rule = moving(renderGameMediaGenerationContract(codex, undefined, PHASER_PROFILE));
+      expect(rule).toMatch(/Nothing connected here can loop a video clip.*cannot run/s);
+      expect(rule).toMatch(/one sheet per state for each\s+direction the character faces/);
+      expect(rule).toMatch(/moves freely faces\s+eight/);
+      expect(rule).toMatch(/Do not ask the user to choose a\s+method or to connect a video model/);
+      expect(rule).not.toMatch(/recipe run sprite-|Pick the walk/);
+      expect(rule).toContain('--sheet <C>x<R> --frames');
+      expect(rule).toContain('asset frames check');
+    });
+
+    it('keeps the walk recipes when the art budget, or nothing known about this computer, allows them', () => {
+      for (const execution of [undefined, { ...codex, budgetImages: true }]) {
+        const rule = moving(renderGameMediaGenerationContract(execution, undefined, PHASER_PROFILE));
+        expect(rule).toContain('recipe run sprite-walk-8dir');
+        expect(rule).not.toContain('Nothing connected here can loop');
+        expect(canLoopSpriteClips(execution)).toBe(true);
+      }
+      expect(canLoopSpriteClips(codex)).toBe(false);
+    });
+  });
+
+  // The gecko heist drew idle, walk and hit sheets that its 3D game never showed (1.1.2, PR4).
+  it('asks a 3D game for no pose or walk sheets, by its view and then its starter', () => {
+    const three: EngineProfile = { ...PHASER_PROFILE, engine: 'threejs' };
+    const godot: EngineProfile = { ...PHASER_PROFILE, engine: 'godot' };
+    const moving = (input: Parameters<typeof composeGameSystemPrompt>[0]) => {
+      const prompt = composeGameSystemPrompt({ baseDir: '/game', mediaExecution: { mode: 'enabled', budgetImages: true } as never, ...input });
+      return prompt.slice(prompt.indexOf(GAME_ANIMATED_CHARACTER_HEADING), prompt.indexOf('### Wire it in'));
+    };
+    for (const input of [{ engineProfile: three }, { engineProfile: godot, templateId: 'godot4-3d' }]) {
+      expect(moving(input)).toMatch(/This game is 3D.*Draw no pose or walk sheets/s);
+      expect(moving(input)).not.toContain('sprite-walk-8dir');
+    }
+    for (const input of [{ engineProfile: godot, templateId: 'godot4-2d' }, { engineProfile: three, gameSetup: { perspective: 'hd-2d' as const } }]) {
+      expect(moving(input)).toContain('sprite-walk-8dir');
+    }
+    expect(renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: ['codex-cli'], budgetImages: true }, undefined, three, undefined, false, true))
+      .not.toContain('looping sprite animation runs inside');
   });
 
   // A 64 px icon is billed as the full render, so a set of small art is one sheet, cut by the host.

@@ -36,8 +36,8 @@ import { readAppConfig } from '../app-config.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { getConversation, getProject, insertConversation, updateProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
-import { approvedPlanText, folderHoldsExistingWork } from '../game/plan.js';
-import { copyGameTemplateInto, GameTemplateError, gameTemplateErrorCode, listGameTemplates, requireGameTemplate } from '../game/templates.js';
+import { approvedPlanText } from '../game/plan.js';
+import { copyGameTemplateInto, gameTemplateErrorCode, listGameTemplates, requireGameTemplate } from '../game/templates.js';
 import { GAME_PLAN_NOT_APPROVED, projectCallerRoute } from '../http/project-caller.js';
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
 import { requireUserApproval, sendRunStarted } from '../http/user-approval.js';
@@ -404,16 +404,16 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     // The plan picks the starter, so here the user waits for it too.
     if (gamePlanIsPending(project.metadata)) return http.sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, unapproved);
     try {
-      const template = requireGameTemplate(await listGameTemplates(ctx.templatesRoot), templateId, project.metadata?.gameSetup);
+      const templates = await listGameTemplates(ctx.templatesRoot);
+      const { templateId: madeWith, gamePlan, gameSetup } = project.metadata ?? {};
+      const template = requireGameTemplate(templates, templateId, gameSetup);
       const projectDir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata);
       await mkdir(projectDir, { recursive: true });
-      if (await folderHoldsExistingWork(projectDir, { ownPlan: true })) {
-        return http.sendApiError(res, 409, 'PROJECT_NOT_EMPTY', 'This project already holds files, so a starter would overwrite them');
-      }
-      const files = await copyGameTemplateInto(ctx.templatesRoot, template, projectDir, project.metadata?.gameSetup, ctx.sdkRoot);
-      if (templateId === 'phaser3-vite' && project.metadata?.gamePlan?.visualTarget) {
-        await seedVisualInventory(projectDir, project.metadata.gamePlan.visualTarget, project.metadata.gameSetup);
-      }
+      // The approved plan may name another engine than the starter the project was made with.
+      const old = gamePlan?.status === 'approved' ? templates.find(item => item.id === madeWith) : undefined;
+      const files = await copyGameTemplateInto(ctx.templatesRoot, template, projectDir, gameSetup, ctx.sdkRoot,
+        old && { template: old, visualTarget: gamePlan?.visualTarget });
+      if (templateId === 'phaser3-vite' && gamePlan?.visualTarget) await seedVisualInventory(projectDir, gamePlan.visualTarget, gameSetup);
       const config = await readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
       const profile = detectEngineProfile(projectDir, { enginePaths: config.gameEnginePaths ?? {} });
       const latest = store.get(id);
@@ -421,8 +421,9 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       const body: GameScaffoldResponse = { templateId, engine: profile.engine, projectDir, files };
       return res.json(body);
     } catch (error) {
-      const status = error instanceof GameTemplateError && error.reasonCode === 'TEMPLATE_NOT_FOUND' ? 404 : 400;
-      return http.sendApiError(res, status, gameTemplateErrorCode(error), error instanceof Error ? error.message : String(error));
+      const code = gameTemplateErrorCode(error), message = error instanceof Error ? error.message : String(error);
+      if (code === 'TARGET_EXISTS') return http.sendApiError(res, 409, 'PROJECT_NOT_EMPTY', message);
+      return http.sendApiError(res, code === 'TEMPLATE_NOT_FOUND' ? 404 : 400, code, message);
     }
   }));
 

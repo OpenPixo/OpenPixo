@@ -32,7 +32,7 @@ import { executionProfileFromStreamFormat, gamePlanIsPending, isOpenPixoAgentAut
 
 
 import { composeGameSystemPrompt, gamePromptProjectInputs, promptEngineProfile } from './game/prompt.js';
-import { connectedImageTools, runMediaExecutionForPrompt, usableMediaProviders } from './game/media-contract.js';
+import { canLoopSpriteClips, connectedImageTools, runMediaExecutionForPrompt, usableMediaProviders } from './game/media-contract.js';
 import { artBudgetRunEndHook, artBudgetRunFacts, ArtBudgetLedger } from './game/art-budget.js';
 import { firstScreenTurnNote } from './game/first-screen-note.js';
 import { registerArtBudgetRoutes } from './routes/art-budget.js';
@@ -524,7 +524,7 @@ import { openCodeRunExtraConfig } from './runtimes/opencode-permissions.js';
 import { stageOpenCodeProjectNotes } from './runtimes/opencode-project-notes.js';
 import { createRunAttempt, freshAttemptState, onRunFinalize } from './runtimes/run-attempt.js';
 import { PLAN_CODEX_APPROVED_TOOLS, PLAN_CODEX_MCP_SERVER, planMcpServers, planSkillPaths, planSkillsFile, readOnlyTurnHasPlanTool, restrictPlanningEnv } from './runtimes/read-only-turn.js';
-import { resolveTurnApproval, resolveTurnPolicy } from './runtimes/turn-policy.js';
+import { resolveTurnApproval, resolveTurnPolicy, turnToolPrompt } from './runtimes/turn-policy.js';
 
 import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
@@ -3731,7 +3731,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       && openpixoAgentUsesImageViewer(openpixoAgentRunModel);
     const providerOpenCodeConfig = byokOpenCodeProvider?.config
       ?? (openpixoAgentRunModel ? buildOpenPixoAgentOpenCodeConfig(daemonUrl, openpixoAgentRunModel, { imageLook: openpixoAgentImageLook }) : null);
-    const runtimeToolPrompt = turn.toolPrompt ?? createAgentRuntimeToolPrompt(daemonUrl, toolTokenGrant);
+    const turnHasPlanTool = readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId });
+    const runtimeToolPrompt = turnToolPrompt(turn, turnHasPlanTool) ?? createAgentRuntimeToolPrompt(daemonUrl, toolTokenGrant);
 
     // Resolve external MCP config + stored OAuth tokens up-front so the
     // system prompt can warn the model away from Claude Code's synthetic
@@ -4010,7 +4011,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // Its tools are resolved for this run, so a missing engine is stated before the agent builds for it.
     const planEngineProfile = promptEngineProfile(metadata, cwd, { enginePaths: gameEnginePaths });
     const gamePlan = await gamePlanPromptInput(metadata, {
-      engineKnown: Boolean(planEngineProfile && planEngineProfile.engine !== 'unknown' && planEngineProfile.confidence !== 'unknown'),
       engineOptions: async () => gameEngineOptions(await listGameTemplates(gameTemplatesRoot), gameToolResolver(gameEnginePaths)),
       artStyles: () => planArtStyles(listArtStyles(db, typeof locale === 'string' ? locale : undefined), metadata?.gameSetup),
     });
@@ -4026,7 +4026,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         return style ? { ...style, advisory: projectHasUserArtDirection(metadata) } : null;
       })(),
       agentId, skillBody, skillName,
-      recipes: gameRecipePromptEntries(BUNDLED_PLUGINS_DIR, planEngineProfile?.engine, typeof locale === 'string' ? locale : undefined, metadata),
+      recipes: gameRecipePromptEntries(BUNDLED_PLUGINS_DIR, planEngineProfile?.engine, typeof locale === 'string' ? locale : undefined, metadata, canLoopSpriteClips(mediaExecution)),
       characters: await characterFacts.promptFacts(projectId),
       motion: await motionFacts.promptFacts(projectId),
       locale: typeof locale === 'string' ? locale : undefined,
@@ -4085,7 +4085,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   // Per turn, outside the cached prefix: a stale first-screen proof and why (`renderFirstScreenProofTurnNote`).
   const firstScreenNote = !turn.workNotes || typeof projectId !== 'string' || !projectId ? ''
     : await firstScreenTurnNote({ artifactsRoot: ARTIFACTS_DIR, projectsRoot: PROJECTS_DIR, projectId, metadata: projectRecord?.metadata });
-  const turnHasPlanTool = Boolean(def) && readOnlyTurnHasPlanTool({ def, toolToken: toolTokenGrant?.token, cwd, projectId });
   // The approved plan as this conversation carries it, and where it stands this turn. Without one the recorded text is used as before.
   const textOnly = (def?.streamFormat ?? 'plain') === 'plain';
   const planTurn = typeof projectId === 'string' && projectId && projectRecord?.metadata?.gamePlan?.status === 'approved'
