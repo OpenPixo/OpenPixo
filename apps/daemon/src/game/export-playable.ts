@@ -13,6 +13,7 @@
  * sibling file under file://. The usual Vite build of a starter is one script.
  */
 import type { GameExportErrorCode } from '@openpixo/contracts';
+import { parse, tokTypes, type Token } from 'acorn';
 import { load } from 'cheerio';
 import { prependAfterDoctype } from '@openpixo/contracts/runtime/html-injection-points';
 
@@ -62,6 +63,33 @@ const LOCAL_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'`]((?:\.{1,2})?\/[^"'`\s
 
 function dirOf(key: string): string {
   return key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : '';
+}
+
+/** A module with `address` in place of each `import.meta.url`. The same words in a string, a comment or a regular expression stay. */
+function withScriptAddress(code: string, address: string): string {
+  if (!code.includes('import.meta.url')) return code;
+  const spans: { start: number; end: number }[] = [];
+  const last: Token[] = [];
+  try {
+    parse(code, { ecmaVersion: 'latest', sourceType: 'module', onToken: token => {
+      last.push(token);
+      if (last.length > 6) last.shift();
+      if (token.type !== tokTypes.name || code.slice(token.start, token.end) !== 'url') return;
+      const words = last.slice(-5), before = last.at(-6)?.type;
+      if (words.map(({ start, end }) => code.slice(start, end)).join('') !== 'import.meta.url') return;
+      // After a dot, `import` is only the name of some object's property.
+      if (before !== tokTypes.dot && before !== tokTypes.questionDot) spans.push({ start: words[0]!.start, end: token.end });
+    } });
+  } catch {
+    // Syntax this parser does not know. A game that uses its address has to get it all the same.
+    return code.replace(/\bimport\.meta\.url\b/gu, () => address);
+  }
+  let out = '', cursor = 0;
+  for (const { start, end } of spans) {
+    out += code.slice(cursor, start) + address;
+    cursor = end;
+  }
+  return out + code.slice(cursor);
 }
 
 /**
@@ -115,7 +143,8 @@ export function buildPlayableHtml(indexHtml: string, files: ReadonlyMap<string, 
       if (key) {
         const module = attrs.type?.toLowerCase() === 'module';
         // A build with relative paths finds a file from the script that asks for it, and that script now is the page.
-        const code = files.get(key)!.toString('utf8').replace(/\bimport\.meta\.url\b/gu, () => `new URL(${JSON.stringify(key)},location.href).href`);
+        const source = files.get(key)!.toString('utf8');
+        const code = module ? withScriptAddress(source, `new URL(${JSON.stringify(key)},location.href).href`) : source;
         if (module) {
           for (const match of code.matchAll(LOCAL_IMPORT)) {
             if (localKey(match[1]!, files, dirOf(key))) {

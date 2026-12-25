@@ -785,8 +785,8 @@ type GameFacts = Pick<GameProjectPromptInput, 'gameSetup' | 'templateId' | 'engi
  */
 export function gameIs3d(game: GameFacts): boolean {
   if (game.gameSetup?.perspective) return game.gameSetup.perspective.endsWith('-3d');
-  const [planned] = plannedStarters(game);
-  if (planned) return planned.templates.every(template => template.perspectives?.some(view => view.endsWith('-3d')));
+  const { starters: [planned], sure } = plannedStarters(game);
+  if (planned && sure) return planned.templates.every(template => template.perspectives?.some(view => view.endsWith('-3d')));
   return game.templateId === 'godot4-3d' || game.engineProfile?.engine === 'threejs';
 }
 
@@ -810,35 +810,43 @@ function otherStarters(options: readonly GameEngineOption[], fits: (template: Ga
   });
 }
 
-/** The engine line planning asks for when the user takes another starter: "Engine: Three.js (`threejs-vite`)", "引擎：…". */
-const PLAN_ENGINE_LINE = /^[\s>#*-]*(?:engine|引擎)[^\n:：]{0,12}[:：](.*\p{L}.*)$/gimu;
-const PLAN_SWITCH = /\b(?:from|switch|replac|chang|mov)|->|[→换改]/iu;
+/** The line on which a plan gives its engine: "Engine: Three.js (`threejs-vite`)", "4. **引擎：** …". */
+const PLAN_ENGINE_LINE = /^[\s>#*-]*(?:\d+[.、)][\s*]*)?(?:game\s+)?(?:engine|(?:游戏)?引擎)[^\n:：]{0,12}[:：](.*\p{L}.*)$/gimu;
+/** What a plan says of its engine; empty when it has no line for it. */
+export const planEngineLines = (plan: string) => [...plan.matchAll(PLAN_ENGINE_LINE)].map(line => line[1]).join('\n');
 
-/** What to build from when the approved plan names another starter than the project's own; empty when it does not. */
-function plannedStarters({ gamePlan, gameSetup, engineProfile, templateId }: GameFacts): GameEngineOption[] {
-  if (gamePlan?.status !== 'approved' || !templateId || !engineIsKnown(engineProfile)) return [];
+interface PlannedStarters {
+  starters: GameEngineOption[];
+  /** The plan leaves the project's own starter out. A text with both ("from A to B", "A, not B") is for the agent to read. */
+  sure: boolean;
+}
+
+/** The starters the approved plan names beside the project's own; none when that one is there for this plan. */
+function plannedStarters({ gamePlan, gameSetup, engineProfile, templateId }: GameFacts): PlannedStarters {
+  const none = { starters: [], sure: false };
+  if (gamePlan?.status !== 'approved' || !templateId || !engineIsKnown(engineProfile)) return none;
   const { engine } = engineProfile;
+  const plan = gamePlan.planNow ?? gamePlan.approvedPlan ?? '';
+  const lines = planEngineLines(plan);
+  if (gamePlan.settledEngine === lines) return none;
+  const text = (lines || plan).toLowerCase();
+  const names = (name: string) => text.includes(name.toLowerCase());
+  const own = names(GAME_ENGINE_NAMES[engine] ?? engine) || names(templateId);
   const all = gamePlan.engineOptions ?? [];
-  const options = compatibleEngineOptions(all, gameSetup);
-  const plan = gamePlan.approvedPlan ?? '';
-  const lines = [...plan.matchAll(PLAN_ENGINE_LINE)].map(line => line[1]);
-  const text = (lines.length ? lines.join('\n') : plan).toLowerCase();
-  const first = (items: readonly GameEngineOption[], name: (item: GameEngineOption) => string) => items
-    .map(item => ({ item, at: text.indexOf(name(item).toLowerCase()) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at)[0]?.item;
-  // "From `phaser3-vite` to `threejs-vite`" picks the second; "`phaser3-vite`, not `threejs-vite`" keeps the first.
-  const starter = first(options.flatMap(option => option.templates.filter(({ id }) => id !== templateId).map(template => ({ ...option, templates: [template] }))),
-    option => option.templates[0]!.id);
-  if (starter) {
-    const own = text.indexOf(templateId.toLowerCase());
-    if (own >= 0 && own < text.indexOf(starter.templates[0]!.id.toLowerCase()) && !PLAN_SWITCH.test(text)) return [];
+  const madeWith = all.find(option => option.templates.some(({ id }) => id === templateId))?.engine;
+  const starters = compatibleEngineOptions(all, gameSetup).flatMap(option => {
     // Its files are of that engine already: an earlier turn switched by hand, and there is nothing to swap.
-    const madeWith = all.find(option => option.templates.some(({ id }) => id === templateId))?.engine;
-    return starter.engine === engine && madeWith !== engine ? [] : [starter];
-  }
-  // Without that line the plan has to leave the project's engine out: it may only mention the other one.
-  if (!lines.length && [templateId, GAME_ENGINE_NAMES[engine] ?? engine].some(own => text.includes(own.toLowerCase()))) return [];
-  const named = first(options.filter(option => option.templates.length), option => option.name);
-  return named && named.engine !== engine ? [named] : [];
+    if (option.engine === engine && madeWith !== engine) return [];
+    const named = option.templates.filter(({ id }) => id !== templateId && names(id));
+    // Without an engine line the plan has to leave the project's engine out: it may only mention the other one.
+    const templates = named.length || option.engine === engine || !names(option.name) || (own && !lines) ? named : option.templates;
+    return templates.length ? [{ ...option, templates }] : [];
+  });
+  // "Three.js. Godot is not installed here": the one it names first is the one it asks for.
+  const mentioned = ({ name, templates }: GameEngineOption) => Math.min(...[name, ...templates.map(({ id }) => id)].map(item => text.indexOf(item.toLowerCase())).filter(at => at >= 0));
+  starters.sort((a, b) => mentioned(a) - mentioned(b));
+  // The name of the engine alone does not mean the project's own starter when the other one is of that engine too.
+  return { starters, sure: !(starters.some(option => option.engine === engine) ? names(templateId) : own) };
 }
 
 const NO_MATCHING_STARTER = 'No compatible starter matches this setup. Explain the mismatch and ask the user how to proceed. Never silently change the camera, systems or engine.';
@@ -961,8 +969,9 @@ export function renderGamePlanBlock(
   const options = compatibleEngineOptions(plan.engineOptions ?? [], setup);
   const quick = setup?.scope === 'quick';
   if (plan.status === 'approved') {
-    const starters = engineChosen ? plannedStarters({ gamePlan: plan, gameSetup: setup, engineProfile, templateId }) : options;
-    return renderApprovedPlanBlock(plan, engineChosen, starters, canRunTools, quick, engineChosen ? gameEngineHasPlaytest(engineProfile.engine) : null);
+    const { starters, sure } = engineChosen ? plannedStarters({ gamePlan: plan, gameSetup: setup, engineProfile, templateId }) : { starters: options, sure: true };
+    const now = engineChosen && !sure ? `${GAME_ENGINE_NAMES[engineProfile.engine] ?? engineProfile.engine} game now (starter \`${templateId}\`)` : null;
+    return renderApprovedPlanBlock(plan, engineChosen, starters, now, canRunTools, quick, engineChosen ? gameEngineHasPlaytest(engineProfile.engine) : null);
   }
 
   const engineName = engineChosen ? GAME_ENGINE_NAMES[engineProfile.engine] ?? engineProfile.engine : '';
@@ -1072,7 +1081,7 @@ export function renderGamePlanBlock(
       : 'its states, one image each, plus its design'}).${starters.some(option => option.templates.some(template => template.perspectives?.some(view => view.endsWith('-3d')))) ? ' In 3D they are models or shapes moved in code and need none of these pictures.' : ''}`;
   const stages = quick ? '3' : '3 to 6';
   const writtenPlan = [
-    `4. **Plan** (计划): only once steps 1 to 3 are confirmed. Short, in the user's language and plain words: the game in a sentence, the confirmed one minute of play, ${deferSamples ? 'the look the user picked' : `the style reference image${canRunTools ? ' by its path' : ''}`} and art direction, and the engine. Then ${stages} build stages (阶段), numbered: stage 1 is the smallest playable version of the core loop, and each stage says what the user will be able to try at its end, which screens it adds and which art it needs. When a length was agreed, each stage says how much of that length it adds, so that the last one reaches it. When a stage needs pictures, end its text with their number on a line of its own, "Pictures: 8" or "图片：8", so a later change that needs more can be seen.${deferSamples ? ` Stage 1 opens with the style samples: its text says first that it makes ${sampleCount} samples in the picked look for the user to choose from (先出 ${quick ? 2 : 3} 张画风样图供你挑选，再……), and you count them in the art.` : ''} ${canRunTools ? 'Every screen the style reference does not show (a character, bag, shop or upgrade screen, a map, a menu hub) gets its own layout image before it is built; count those images in the art.' : 'Every screen the style reference does not show gets a short written layout (what the player needs to see first, where the controls and supporting information sit) before it is built.'} ${artList} ${artEstimate} ${approveAsk}`,
+    `4. **Plan** (计划): only once steps 1 to 3 are confirmed. Short, in the user's language and plain words: the game in a sentence, the confirmed one minute of play, ${deferSamples ? 'the look the user picked' : `the style reference image${canRunTools ? ' by its path' : ''}`} and art direction, and the engine on a line of its own ("Engine: <name>" or "引擎：<名字>") that names no other engine. Then ${stages} build stages (阶段), numbered: stage 1 is the smallest playable version of the core loop, and each stage says what the user will be able to try at its end, which screens it adds and which art it needs. When a length was agreed, each stage says how much of that length it adds, so that the last one reaches it. When a stage needs pictures, end its text with their number on a line of its own, "Pictures: 8" or "图片：8", so a later change that needs more can be seen.${deferSamples ? ` Stage 1 opens with the style samples: its text says first that it makes ${sampleCount} samples in the picked look for the user to choose from (先出 ${quick ? 2 : 3} 张画风样图供你挑选，再……), and you count them in the art.` : ''} ${canRunTools ? 'Every screen the style reference does not show (a character, bag, shop or upgrade screen, a map, a menu hub) gets its own layout image before it is built; count those images in the art.' : 'Every screen the style reference does not show gets a short written layout (what the player needs to see first, where the controls and supporting information sit) before it is built.'} ${artList} ${artEstimate} ${approveAsk}`,
     `The approved gameplay concept is the first checkpoint. When there is a chosen image, put its exact project-relative path (a sample under concept/, or the user's own reference image when that is the chosen look) on a separate plain line in the written plan using "Gameplay target: <path>" or "画面目标：<path>". Include only the selected image on this line. Omit that line when samples were skipped. Never invent a path for skipped samples. For each screen say what it shows and what the player can do there.${experience === 'experienced' ? '' : ' Leave pixel sizes, other file and folder names and version numbers to the build.'} Count illustrated frames, controls, bars and the main subject in the art.`,
     'Under one short heading (成品包含 / The finished game), the plan also names the parts every finished game has: a title screen, the controls shown on screen when they are first needed, a pause with music and effects volume, every ending with a way back to a new game, and what is saved. Put each in a stage, the last one unless play needs it sooner, and count its art. Keep them light in a short game: one title picture, and one panel that serves pause and endings. When this game has no use for one, or the user does not want it, say so in the plan.',
     ...(threeDimensional ? ['This game is 3D, so say how its characters and props are made: ready models, generated models, or shapes built in code with painted surfaces. Shapes built in code look simpler than the sample, so tell the user. Count only pictures the player will see, such as wall and floor textures, flat props, interface art and the title. A sheet of poses drawn as a guide is not game art.'] : []),
@@ -1097,6 +1106,8 @@ function renderApprovedPlanBlock(
   plan: GamePlanPromptInput,
   engineChosen: boolean,
   options: ReadonlyArray<GameEngineOption>,
+  /** What the project is, when the plan names its starter as well as those in `options`. */
+  projectNow: string | null,
   canRunTools: boolean,
   quick: boolean,
   /** Null while the game has no engine yet: the first building turn picks one, and it may have no playtest. */
@@ -1137,6 +1148,7 @@ function renderApprovedPlanBlock(
     '- End the turn with a <question-form>: go on to the next stage (name it), or what to change first. Never start the next stage until the user says so. Apply the changes they ask for before moving on, and ask again.',
     '- Before generating any art, list what you will make (what, how many, the animation states of each character that moves, and about how many credits when it is paid from the art budget) and wait for the user\'s OK, unless they already approved that exact list in this stage. When it is paid from the art budget and the project asks before spending, that list is the art card ("Asking before spending" in the media section); when the turn note says the project spends without asking, list it and go ahead. Keep new art matching the style reference the plan names.',
     '- In the last stage, build the finishing parts the plan lists. When the plan names none, say which of these the game still lacks (title screen, controls on screen, pause with volume, endings, saving) and ask in this stage\'s form whether to add them.',
+    ...(canRunTools ? ['- In the last stage, also rewrite `README.md` for this game (its name, what it is, the controls, how to start it), keeping only the starter notes that still apply.'] : []),
     canRunTools
       ? '- Before you call the last stage complete, play the whole game the way a new player would, in as many replays as it takes: from the title to an ending and into a second game, with a pause and a volume change on the way, once with the mouse alone and once with the keys alone when it takes both. This last check is worth several minutes: the 60 to 90 seconds in Verification are for one changed screen. Then play one whole round at its planned length as three different players: one who only confirms menus, one who makes sensible moves but ignores the rule the game is about (never uses the hook, plants the same crop every time), and one who uses it. A web game plays them in seconds with \`game playtest --fast --player\`, to the end of the round: these three results and the minutes you report come from the game itself, never from a simulation you wrote. When runs differ, play the one who uses the rule on three of them, and when that player keeps losing, the game is too hard or the player too simple: find out which. For other engines use a rules-only simulation where the rules allow it, otherwise one replay each. The first two have to lose or do clearly worse, and something new has to arrive until close to the end. When that is not so, the levels or numbers are not finished: change them, or tell the user. In a story or a game nobody can lose, check instead that different choices lead somewhere different.'
       : '- Before you call the last stage complete, trace the whole game in the code: from the title to an ending and into a second game, and whether a player who ignores the rule the game is about would lose or do clearly worse. Count how many minutes it holds and say that beside the length the plan names. When runs are meant to differ, check that every start takes a new random seed. Say that it has not been played.',
@@ -1148,8 +1160,11 @@ function renderApprovedPlanBlock(
     '- After the last stage, say what the finished game has and ask what the user wants next.',
   ];
   if (canRunTools && options.some(option => option.templates.length > 0)) {
+    const swap = 'the command below replaces a starter nobody has changed, and keeps the plan, `concept/`, `references/` and your notes. When it answers that the project already holds files, delete nothing: go on with them if a stage was already built there, otherwise ask the user whether you may replace them yourself.';
     lines.push('', `${engineChosen
-      ? 'This project was made with another starter than the approved plan names. Before anything else, swap it: the command below replaces a starter nobody has changed, and keeps the plan, `concept/`, `references/` and your notes. When it answers that the project already holds files, delete nothing: go on with them if a stage was already built there, otherwise ask the user whether you may replace them yourself. When the plan only mentions that engine and keeps the project\'s own, skip this.'
+      ? projectNow
+        ? `This project is a ${projectNow}, and the approved plan also names ${options.length === 1 && options[0]!.templates.length === 1 ? 'the starter' : 'the starters'} below. Read which one it asks for. When it keeps the project's own, skip this. When it asks for the other, swap it before anything else: ${swap}`
+        : `This project was made with another starter than the approved plan names. Before anything else, swap it: ${swap} When the plan only mentions that engine and keeps the project's own, skip this.`
       : 'This project has no engine yet.'} Begin from the starter for the chosen engine, not hand-rolled files: \`${HOST_CLI} game scaffold --template <id> --json\` copies it into this folder and records the engine for verification. When a starter is a kit for the approved game's genre, begin from it only if the camera and systems also fit the approved plan. Otherwise use a compatible plain starter. Then install its dependencies with \`${HOST_CLI} game install-deps --json\`. When the approved engine is not on this machine, do not scaffold or build around it: tell the user plainly and ask them to install it or switch engine first. Starters:`, ...options.map(option => renderEngineOption(option, true).trimStart()));
   } else if (!engineChosen && !options.length && plan.engineOptions?.length) {
     lines.push('', NO_MATCHING_STARTER);
@@ -1303,7 +1318,7 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
     : 'Use only skill text provided in this turn. Skip unavailable references and do not search hidden folders or use shell commands to read them.');
   // A new project has no engine to inspect; the plan block asks for one instead.
   // Nobody has to install what only the starter the approved plan replaces would need.
-  const engineProfile = input.engineProfile && plannedStarters(input).length
+  const engineProfile = input.engineProfile && plannedStarters(input).starters.length
     ? { ...input.engineProfile, tools: input.engineProfile.tools?.filter(tool => tool.resolved) } : input.engineProfile;
   if (!planning || engineIsKnown(engineProfile)) parts.push(renderEngineProfileBlock(engineProfile, canBuild));
   const artStyleBlock = renderGameArtStyleBlock(input.artStyle, canBuild);

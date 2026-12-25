@@ -2,7 +2,6 @@ import type { Express } from 'express';
 import type Database from 'better-sqlite3';
 import type {
   ListProjectCheckpointsResponse,
-  ProjectCheckpoint,
   RestoreProjectCheckpointResponse,
   RewindConversationFiles,
   RewindConversationRequest,
@@ -12,7 +11,7 @@ import { getProject } from '../../db.js';
 import { isAgentToken } from '../../http/tool-request-auth.js';
 import { recheckUserApproval } from '../../http/user-approval.js';
 import type { ProjectMutations } from '../../projects/mutations.js';
-import { restorePlanWith, showRestoredFiles, type PlanRestored, type RefreshGamePreview } from '../project-checkpoints.js';
+import { restoreGameStateWith, showRestoredFiles, type PlanRestored, type RefreshGamePreview } from '../project-checkpoints.js';
 import { publicFileMutationHandler } from '../public-file-mutation-handler.js';
 import { resolveProjectDir } from '../../projects.js';
 import { checkpointStore } from '../../projects/checkpoint-store.js';
@@ -31,8 +30,8 @@ export interface RewindCheckpoints {
 export interface RewindConversationDeps {
   db: SqliteDb;
   checkpoints: RewindCheckpoints;
-  /** Called with the checkpoint the files went back to. */
-  restored?: (checkpoint: ProjectCheckpoint) => Promise<void>;
+  /** Called once the files went back. */
+  restored?: (result: RestoreProjectCheckpointResponse) => Promise<void>;
 }
 
 export class RewindError extends Error {
@@ -95,7 +94,7 @@ async function restoreBefore({ checkpoints, restored }: RewindConversationDeps, 
   const checkpoint = list.checkpoints.find(item => item.kind === 'run' && item.runId === firstRunId);
   if (!checkpoint) return { restored: false, reason: 'no_checkpoint' };
   const result = await checkpoints.restore(checkpoint.id, { scope: 'run' });
-  await restored?.(checkpoint);
+  await restored?.(result);
   return { restored: true, checkpointId: checkpoint.id, restoredFiles: result.restoredFiles };
 }
 
@@ -143,8 +142,8 @@ export function registerConversationRewindRoutes(app: Express, ctx: RegisterConv
     const checkpoints = ctx.checkpointsFor?.(projectId, folder)
       ?? new ProjectCheckpoints(folder, undefined, checkpointStore(ctx.paths.RUNTIME_DATA_DIR, projectId), ctx.planKept?.(projectId));
     try {
-      const result = await rewindConversation({ db: ctx.db, checkpoints, restored: async checkpoint => {
-        await restorePlanWith(ctx.planRestored, projectId, checkpoint, 'run');
+      const result = await rewindConversation({ db: ctx.db, checkpoints, restored: async result => {
+        await restoreGameStateWith(ctx, projectId, result, 'run');
         ctx.onListChanged?.(projectId);
       } }, conversationId, {
         fromMessageId: body.fromMessageId,

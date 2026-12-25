@@ -1,15 +1,18 @@
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import type { ApiErrorResponse, ApproveGamePlanResponse, EditGamePlanResponse, GamePlanResponse, GamePlanViewResponse, StartNextStageConversationResponse } from '@openpixo/contracts';
+import type { ApiErrorResponse, ApproveGamePlanResponse, EditGamePlanResponse, GamePlanResponse, GamePlanViewResponse, RestoreProjectCheckpointResponse, StartNextStageConversationResponse } from '@openpixo/contracts';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { insertProject, upsertMessage } from '../../src/db.js';
 import * as verification from '../../src/game/verify-store.js';
 import { sendApiError } from '../../src/http/api-errors.js';
 import type { UserConfirmation } from '../../src/http/confirm-native-action.js';
+import { checkpointStore } from '../../src/projects/checkpoint-store.js';
+import { ProjectCheckpoints } from '../../src/projects/checkpoints.js';
 import { registerGamePlanRoutes } from '../../src/routes/game-plan.js';
+import { registerProjectCheckpointRoutes } from '../../src/routes/project-checkpoints.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
 import { signedHeaders } from '../http/signed-request.js';
 import { openPlanGame, recordReplay, type PlanGame, type PlanGameOptions } from './plan-game-fixture.js';
@@ -32,7 +35,7 @@ async function open(options?: PlanGameOptions): Promise<void> {
   confirmed.mockReset().mockResolvedValue(true);
   const app = express();
   app.use(express.json());
-  registerGamePlanRoutes(app, {
+  const shared = {
     db: game.db,
     http: {
       sendApiError, requireLocalDaemonRequest: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
@@ -41,10 +44,12 @@ async function open(options?: PlanGameOptions): Promise<void> {
     paths: { PROJECTS_DIR: game.projectsRoot, RUNTIME_DATA_DIR: game.root, ARTIFACTS_DIR: game.artifactsRoot } as never,
     authorizeProjectRequest: (async () => true) as never,
     authorizeProjectToolRequest: (async () => true) as never,
-    templatesRoot: path.join(repository, 'game-templates'), sdkRoot: path.join(repository, 'game-sdk'),
-    isProjectBusy: projectId => projectId === game.id && game.active.size > 0,
-    planKeeper: game.keeper,
+    isProjectBusy: (projectId: string) => projectId === game.id && game.active.size > 0,
+  };
+  registerGamePlanRoutes(app, {
+    ...shared, templatesRoot: path.join(repository, 'game-templates'), sdkRoot: path.join(repository, 'game-sdk'), planKeeper: game.keeper,
   });
+  registerProjectCheckpointRoutes(app, { ...shared, planRestored: game.keeper.restored.bind(game.keeper), planKept: game.keeper.keeps.bind(game.keeper) });
   server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server!.once('listening', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/projects`;
@@ -239,11 +244,17 @@ describe('the starter of the approved plan', () => {
     expect((await scaffold('phaser3-vite')).status).toBe(200);
     expect(await text('src/visuals.json')).toContain(target);
     await put({ [target]: 'png', 'references/kart.png': 'png', 'node_modules/phaser/index.js': 'x', 'package-lock.json': '{}' });
+    const { gamePlan } = game.project().metadata!;
+    const first = [{ at: 0 }, { at: expect.any(Number), templateId: 'phaser3-vite', planned: '' }];
+    expect(gamePlan).toMatchObject({ approvedPlan: 'Stage 1: Drive', starters: first });
 
     const response = await scaffold('threejs-vite');
     expect(response.status, await response.clone().text()).toBe(200);
     expect(await response.json()).toMatchObject({ templateId: 'threejs-vite', engine: 'threejs' });
     expect(game.project().metadata).toMatchObject({ templateId: 'threejs-vite', engineProfile: { engine: 'threejs' } });
+    // The plan's line can still name the old starter, so the plan remembers which one it got.
+    expect(game.project().metadata!.gamePlan).toEqual({ ...gamePlan, starters: [...first, { at: expect.any(Number), templateId: 'threejs-vite', planned: '' }] });
+    expect((await scaffold('threejs-vite')).status).toBe(200);
     const starter = path.join(repository, 'game-templates/threejs-vite/files');
     for (const file of ['package.json', 'index.html', 'AGENTS.md', 'README.md']) expect(await text(file)).toBe(await readFile(path.join(starter, file), 'utf8'));
     expect((await readdir(path.join(game.folder(), 'src'))).sort()).toEqual((await readdir(path.join(starter, 'src'))).sort());
@@ -251,6 +262,131 @@ describe('the starter of the approved plan', () => {
     expect(await text(target)).toBe('png');
     expect(await text('references/kart.png')).toBe('png');
     expect(await game.readPlan()).toContain('Stage 1');
+  });
+
+  const checkpoints = () => new ProjectCheckpoints(game.folder(), undefined, checkpointStore(game.root, game.id), true);
+  /** A run that copies in a starter; answers with its undo point. */
+  const begun = async (runId: string, conversationId = 'chat') => (await checkpoints().snapshot({ runId, conversationId, summary: 'Work' }))!.id;
+  const swap = async (runId: string, templateId: string) => {
+    const before = await begun(runId);
+    const response = await scaffold(templateId);
+    expect(response.status, await response.clone().text()).toBe(200);
+    await checkpoints().finish(before);
+    return before;
+  };
+  const undo = async (id: string, scope?: 'run') => {
+    const response = await post(`checkpoints/${id}/restore`, { confirmed: true, ...(scope ? { scope } : {}) });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return await response.json() as RestoreProjectCheckpointResponse;
+  };
+
+  // The project kept the new starter's name after the undo, and a second swap was refused over files nobody made.
+  it.each([['phaser3-vite', 'threejs-vite'], ['godot4-2d', 'godot4-3d']])('goes back with an undo from %s and %s can be swapped in again', async (first, planned) => {
+    await open({ engine: null });
+    await scaffold(first);
+    const { metadata } = game.project();
+    const before = (await checkpoints().snapshot({ runId: 'swap', conversationId: 'chat', summary: 'Swap the starter' }))!;
+    expect((await scaffold(planned)).status).toBe(200);
+    // The agent went on with it and wrote a file anew, with the line endings of agents.
+    await put({ 'README.md': (await text('README.md')).replaceAll('\r\n', '\n') });
+    await checkpoints().finish(before.id);
+
+    const { backupCheckpoint } = await undo(before.id);
+    const back = { ...metadata, gamePlan: { ...metadata!.gamePlan, starters: expect.any(Array) }, engineProfile: { ...metadata!.engineProfile, detectedAt: expect.any(Number) } };
+    expect(game.project().metadata).toEqual(back);
+    // Undoing the undo brings the new starter back, and once more the old one.
+    await undo(backupCheckpoint!.id);
+    expect(await text('README.md')).toBe(await readFile(path.join(repository, `game-templates/${planned}/files/README.md`), 'utf8').then(readme => readme.replaceAll('\r\n', '\n')));
+    expect(game.project().metadata).toMatchObject({ templateId: planned, engineProfile: { engine: planned === 'threejs-vite' ? 'threejs' : 'godot' } });
+    await undo(before.id);
+    expect(game.project().metadata).toEqual(back);
+
+    const again = await scaffold(planned);
+    expect(again.status, await again.clone().text()).toBe(200);
+    expect(game.project().metadata).toMatchObject({ templateId: planned, gamePlan: { status: 'approved' } });
+  });
+
+  it('goes back over two swaps, in one undo or in two', async () => {
+    await open({ engine: null });
+    await scaffold('phaser3-vite');
+    const one = await swap('one', 'threejs-vite'), two = await swap('two', 'godot4-2d');
+    const { backupCheckpoint } = await undo(one);
+    expect(game.project().metadata).toMatchObject({ templateId: 'phaser3-vite', engineProfile: { engine: 'phaser' } });
+    await undo(backupCheckpoint!.id);
+    expect(game.project().metadata).toMatchObject({ templateId: 'godot4-2d', engineProfile: { engine: 'godot' } });
+    await undo(two);
+    expect(game.project().metadata).toMatchObject({ templateId: 'threejs-vite', engineProfile: { engine: 'threejs' } });
+    await undo(one);
+    expect(game.project().metadata).toMatchObject({ templateId: 'phaser3-vite', engineProfile: { engine: 'phaser' } });
+    expect((await scaffold('godot4-2d')).status).toBe(200);
+  });
+
+  it('keeps the starter the project was made with when an undo takes back a second copy of it', async () => {
+    await open({ engine: null });
+    await scaffold('phaser3-vite');
+    // As the starter gallery makes a project: nothing was copied in for the plan yet.
+    const { starters: _none, ...gamePlan } = game.project().metadata!.gamePlan!;
+    game.patchMetadata({ gamePlan });
+    await undo(await swap('again', 'phaser3-vite'));
+    expect(game.project().metadata).toMatchObject({ templateId: 'phaser3-vite', engineProfile: { engine: 'phaser' } });
+    expect((await scaffold('threejs-vite')).status).toBe(200);
+  });
+
+  it.each<[string, Record<string, string>]>([['wrote nothing', {}], ['wrote a note', { 'notes.md': 'theirs' }]])('goes back also when another chat that %s ran beside the swap', async (_name, files) => {
+    await open({ engine: null });
+    await scaffold('phaser3-vite');
+    const other = await begun('beside', 'other'), before = await begun('swap');
+    await put(files);
+    await checkpoints().finish(other, { reportedWrites: Object.keys(files) });
+    await scaffold('threejs-vite');
+    expect((await checkpoints().finish(before)).overlap?.runs).toHaveLength(1);
+    expect((await undo(before, 'run')).keptFiles?.map(file => file.path)).toEqual(Object.keys(files));
+    expect(game.project().metadata).toMatchObject({ templateId: 'phaser3-vite', engineProfile: { engine: 'phaser' } });
+    expect((await scaffold('threejs-vite')).status).toBe(200);
+  });
+
+  it('keeps the new starter when nobody can say which of two chats copied it in, so its files stay', async () => {
+    await open({ engine: null });
+    await scaffold('godot4-2d');
+    const other = await begun('beside', 'other'), before = await begun('swap');
+    await scaffold('godot4-3d');
+    await checkpoints().finish(other);
+    await checkpoints().finish(before);
+    expect((await undo(before, 'run')).keptFiles?.map(file => file.path)).toContain('project.godot');
+    expect(await text('project.godot')).toBe(await readFile(path.join(repository, 'game-templates/godot4-3d/files/project.godot'), 'utf8'));
+    expect(game.project().metadata).toMatchObject({ templateId: 'godot4-3d' });
+  });
+
+  it('keeps the starter another chat copied in beside the undone run', async () => {
+    await open({ engine: null });
+    await scaffold('godot4-2d');
+    const talk = await begun('talk'), other = await begun('swap', 'other');
+    await scaffold('godot4-3d');
+    await checkpoints().finish(other, { reportedWrites: ['project.godot'] });
+    await checkpoints().finish(talk);
+    await undo(talk, 'run');
+    expect(await text('project.godot')).toBe(await readFile(path.join(repository, 'game-templates/godot4-3d/files/project.godot'), 'utf8'));
+    expect(game.project().metadata).toMatchObject({ templateId: 'godot4-3d' });
+  });
+
+  // The user can change the engine and then change it back: the first line is asked for again then.
+  it.each(['that changed the plan', 'after it'])('remembers what the plan in force said of the engine, swapped in the turn %s', async when => {
+    await open({ engine: null });
+    await scaffold('phaser3-vite');
+    const turn = await game.begin('Make it 3D');
+    await game.work(turn, { plan: plan => plan.replace(/\n## Stage 1/u, '\nEngine: Three.js (`threejs-vite`)\n\n## Stage 1') });
+    if (when === 'after it') await game.finish(turn);
+    await scaffold('threejs-vite');
+    expect(game.project().metadata!.gamePlan!.starters!.map(({ planned }) => planned)).toEqual([undefined, '', ' Three.js (`threejs-vite`)']);
+  });
+
+  it('takes the place of an old one whose files came back with other line endings', async () => {
+    await open({ engine: null });
+    await scaffold('phaser3-vite');
+    const main = await text('src/main.ts');
+    await put({ 'src/main.ts': main.includes('\r\n') ? main.replaceAll('\r\n', '\n') : main.replaceAll('\n', '\r\n') });
+    const swapped = await scaffold('threejs-vite');
+    expect(swapped.status, await swapped.clone().text()).toBe(200);
   });
 
   it('keeps notes written into the old starter, and picks up a switch that was cut short', async () => {
@@ -283,6 +419,64 @@ describe('the starter of the approved plan', () => {
     await scaffold('phaser3-vite');
     game.patchMetadata({ gamePlan: undefined } as never);
     expect(await refusal(await scaffold('threejs-vite'))).toMatchObject({ status: 409, code: 'PROJECT_NOT_EMPTY' });
+  });
+
+  /** What Godot 4.7 wrote into the 2D starter when Run was pressed before the plan was approved (2026-12-25). */
+  const godotRun = {
+    'game/player.gd.uid': 'uid://b1xq2m\n', 'autoload/settings.gd.uid': 'uid://dk3v0\n', '.godot/uid_cache.bin': 'x',
+    'concept/style-1.png': 'png', 'concept/style-1.png.import': '[remap]\nimporter="texture"\n',
+  };
+
+  it.each(['phaser3-vite', 'godot4-3d'])('makes way for %s after Godot has run it', async next => {
+    await open({ engine: null });
+    await scaffold('godot4-2d');
+    await put(godotRun);
+    const response = await scaffold(next);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const left = (await readdir(game.folder(), { recursive: true })).map(file => file.replaceAll('\\', '/'));
+    expect(left.filter(file => file.endsWith('.uid'))).toEqual([]);
+    if (next === 'phaser3-vite') for (const folder of ['game', 'autoload', 'ui', 'i18n']) expect(left).not.toContain(folder);
+    // The picture can have import settings the user chose.
+    for (const file of ['concept/style-1.png', 'concept/style-1.png.import'] as const) expect(await text(file)).toBe(godotRun[file]);
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['a script of the user\'s with its id', { 'game/boss.gd': 'extends Node', 'game/boss.gd.uid': 'uid://boss\n' }],
+    ['an id whose script is gone', { 'game/lost.gd.uid': 'uid://lost\n' }],
+    ['an id in other letters than its script', { 'game/Game.gd.uid': 'uid://b1xq2m\n' }],
+    ['notes where an id would be', { 'game/game.gd.uid': 'uid://b1xq2m\nremember the boss' }],
+    ['import settings whose picture is gone', { 'concept/gone.png.import': '[remap]' }],
+    ['import settings in other letters than their picture', { 'concept/moon.png': 'png', 'concept/Moon.png.import': '[remap]' }],
+    ['import settings beside a folder', { 'concept/set.png/a.png': 'png', 'concept/set.png.import': 'mine' }],
+    ['a folder named like import settings', { 'concept/set.png': 'png', 'concept/set.png.import/notes.json': 'mine' }],
+    ['a file of the user\'s with import settings', { 'art/hero.glb': 'mine', 'art/hero.glb.import': '[remap]' }],
+    ['changed import settings of its own', { 'i18n/strings.csv.import': '[remap]\nimporter="csv_translation"\n' }],
+    ['a project the Godot editor saved', { 'project.godot': 'config_version=5\n' }],
+  ])('leaves a Godot starter alone that holds %s', async (_name, work) => {
+    await open({ engine: null });
+    await scaffold('godot4-2d');
+    await put({ ...godotRun, ...work });
+    const files = async () => {
+      const entries = await readdir(game.folder(), { recursive: true, withFileTypes: true });
+      return Promise.all(entries.filter(entry => entry.isFile()).map(entry => path.join(entry.parentPath, entry.name)).sort()
+        .map(async file => [path.relative(game.folder(), file), await readFile(file, 'utf8')]));
+    };
+    const before = await files();
+    for (const next of ['phaser3-vite', 'godot4-3d']) expect(await refusal(await scaffold(next))).toMatchObject({ status: 409, code: 'PROJECT_NOT_EMPTY' });
+    expect(await files()).toEqual(before);
+  });
+
+  it('never reaches through a linked folder', async () => {
+    await open({ engine: null });
+    await scaffold('godot4-2d');
+    await put(godotRun);
+    const elsewhere = path.join(game.root, 'elsewhere');
+    await rename(path.join(game.folder(), 'game'), elsewhere);
+    await symlink(elsewhere, path.join(game.folder(), 'game'), process.platform === 'win32' ? 'junction' : 'dir');
+    const before = await readdir(elsewhere);
+    expect(await refusal(await scaffold('phaser3-vite'))).toMatchObject({ status: 409, code: 'PROJECT_NOT_EMPTY' });
+    expect(await readdir(elsewhere)).toEqual(before);
+    expect(before).toContain('player.gd.uid');
   });
 });
 

@@ -31,6 +31,7 @@ import {
   type GameScaffoldRequest,
   type GameScaffoldResponse,
   type Project,
+  planEngineLines,
 } from '@openpixo/contracts';
 import { readAppConfig } from '../app-config.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -416,8 +417,12 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
       if (templateId === 'phaser3-vite' && gamePlan?.visualTarget) await seedVisualInventory(projectDir, gamePlan.visualTarget, gameSetup);
       const config = await readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
       const profile = detectEngineProfile(projectDir, { enginePaths: config.gameEnginePaths ?? {} });
+      const planNow = await ctx.planKeeper?.planNow(id);
       const latest = store.get(id);
-      if (latest?.metadata) store.update(id, { metadata: { ...latest.metadata, templateId, engineProfile: profile } });
+      const plan = latest?.metadata?.gamePlan;
+      const starters = [...(plan?.starters ?? [{ at: 0, ...(madeWith ? { templateId: madeWith } : {}) }]),
+        { at: Date.now(), templateId, planned: planEngineLines(planNow ?? plan?.approvedPlan ?? '') }];
+      if (latest?.metadata) store.update(id, { metadata: { ...latest.metadata, templateId, engineProfile: profile, ...(plan?.status === 'approved' ? { gamePlan: { ...plan, starters } } : {}) } });
       const body: GameScaffoldResponse = { templateId, engine: profile.engine, projectDir, files };
       return res.json(body);
     } catch (error) {

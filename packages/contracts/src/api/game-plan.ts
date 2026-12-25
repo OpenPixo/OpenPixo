@@ -53,6 +53,17 @@ export interface GamePlanState {
   approvedRevision?: string;
   /** Number of stages explicitly reviewed by the user. */
   stageCount?: number;
+  /** Where the project's files came from since its first starter for the approved plan, oldest first. An undo goes back by it. */
+  starters?: GamePlanStarter[];
+}
+
+/** The starter a project has from `at` on. */
+export interface GamePlanStarter {
+  at: number;
+  /** None while the project had no starter. */
+  templateId?: string;
+  /** What the plan said of the engine (`planEngineLines`) when this starter was copied in for it. */
+  planned?: string;
 }
 
 /** Whether work on this project must wait for the user to approve its plan. */
@@ -217,6 +228,10 @@ export interface GamePlanPromptInput {
   artStyles?: ReadonlyArray<GamePlanArtStyle> | undefined;
   /** The plan as this conversation first got it, or `GamePlanState.approvedPlan` when it has no plan file. */
   approvedPlan?: string | undefined;
+  /** The approved plan as it stands, when `approvedPlan` may be an earlier copy. */
+  planNow?: string | undefined;
+  /** What the plan said of the engine when the project's starter was copied in for it (`GamePlanStarter.planned`). */
+  settledEngine?: string | undefined;
   /** The approved plan is kept in the project as `GAME_PLAN_FILE`, and the turn note says how far it is. */
   planFile?: boolean | undefined;
 }

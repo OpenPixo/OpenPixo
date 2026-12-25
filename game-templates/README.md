@@ -148,8 +148,8 @@ and dedicated kits keep their own starter files.
 
 ## Godot starters and playable kits
 
-Open either Godot starter's `project.godot` in Godot 4 and press F5. No editor plugin
-or C# toolchain is needed. Both open on a title screen and ship what a game sold on
+Open either Godot starter's `project.godot` in Godot 4.3 or newer and press F5. No editor
+plugin or C# toolchain is needed. Both open on a title screen and ship what a game sold on
 Steam needs from its first scene, so a project extends them instead of rewriting them:
 
 - A title screen, a pause menu, and a settings screen with windowed and fullscreen

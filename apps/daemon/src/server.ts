@@ -4049,7 +4049,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       baseDir: cwd ?? PROJECT_ROOT,
       ...gamePromptProjectInputs(metadata),
       engineProfile: planEngineProfile,
-      ...(metadata?.gamePlan ? { gamePlan: gamePlan && approvedPlan ? { ...gamePlan, approvedPlan: approvedPlan.text, planFile: approvedPlan.file } : gamePlan } : {}),
+      ...(metadata?.gamePlan ? { gamePlan: gamePlan && approvedPlan ? { ...gamePlan, ...approvedPlan } : gamePlan } : {}),
       gameExperience: appConfigForPrompt?.gameExperience ?? null,
       artStyle: (() => {
         const style = projectId ? getProjectArtStyle(db, PROJECT_ROOT, projectId, typeof locale === 'string' ? locale : undefined).style : null;
@@ -4138,7 +4138,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         hostedRun: Boolean(openpixoAgentRunModel),
         cloudTools: openpixoAgentRunModel && toolTokenGrant ? await cloudSkills.toolsForHostedRun() : [],
         planTool: turnHasPlanTool,
-        ...(planTurn ? { approvedPlan: { text: planTurn.approvedPlan, file: !textOnly } } : {}),
+        ...(planTurn ? { approvedPlan: { approvedPlan: planTurn.approvedPlan, planNow: planTurn.planNow, planFile: !textOnly } } : {}),
         // Plan §3.M2 / §3.V1 — forward the run's snapshot id so the
         // prompt composer can splice in `## Active stage` blocks.
         // Default ON; set PIXO_BUNDLED_ATOM_PROMPTS=0 to opt out.
