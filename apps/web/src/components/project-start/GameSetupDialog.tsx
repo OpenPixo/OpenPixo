@@ -133,7 +133,7 @@ export function GameSetupDialog({ projectId, setup, projectName, onClose, onSave
         </header>
         <DialogBody className={styles.launcherBody}>
           {problem ? <p className={styles.alert} role="alert">{problem}</p> : null}
-          <IdeaField inputRef={ideaRef} value={draft.pitch} onChange={pitch => update({ pitch })} disabled={busy}
+          <IdeaField inputRef={ideaRef} value={draft.pitch} onChange={pitch => update({ pitch })} disabled={busy} limit={GAME_SETUP_LIMITS.pitch}
             references={references} onReferences={setReferences} existingReferences={stored.length} />
           <LookPicker looks={looks} loading={loading} failed={failed} onRetry={retry} disabled={busy}
             picked={draft.styleIds} onPick={styleIds => update({ styleIds })}

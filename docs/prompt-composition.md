@@ -190,7 +190,7 @@ and focus markers remain outside that cached prefix in the per-turn host protoco
 `GameProjectPromptInput.gameSetup` is the explicit optional `GameProjectSetup`
 from `packages/contracts/src/api/game-setup.ts`: title and studio, genre, perspective,
 optional world, combat and progression choices (`architecture`),
-pitch, similar games, player modes, the game's size (`scope`: quick, crafted or long),
+pitch (the start of a long idea; the first message has all of it), similar games, player modes, the game's size (`scope`: quick, crafted or long),
 release answers, target platforms,
 art direction (who makes the art, installed style id or up to three looks to compare, written direction, palette, pixel grid,
 project-relative reference images, style-sample request), base resolution and

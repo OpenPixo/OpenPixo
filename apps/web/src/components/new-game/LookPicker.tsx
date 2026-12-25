@@ -27,9 +27,9 @@ export interface LookPickerProps {
 
 /**
  * The game's look, as pictures to compare. Nothing is required and nothing is
- * final: planning shows samples of the user's own game first. No look is
- * greyed out or hidden for not matching another answer, and every pick is a
- * toggle, so there is always a way back.
+ * final: the look is settled in chat, from samples when the agent can make
+ * them. No look is greyed out or hidden for not matching another answer, and
+ * every pick is a toggle, so there is always a way back.
  */
 export function LookPicker({ looks, loading, failed, onRetry, picked, onPick, direction, onDirection, startsIn = null, disabled }: LookPickerProps) {
   const { t, locale } = useI18n();

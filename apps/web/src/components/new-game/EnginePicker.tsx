@@ -31,13 +31,15 @@ export function useStarterText() {
  * What the game is built with. Most people never need to choose, so it is one
  * line saying what was picked and by whom; "Change" opens every engine as cards.
  */
-export function EnginePicker({ choices, starter, recommended, chosen, engines, loading, open, onOpen, onPick, onAuto, disabled, children }: {
+export function EnginePicker({ choices, starter, recommended, chosen, for3d = false, engines, loading, open, onOpen, onPick, onAuto, disabled, children }: {
   choices: readonly GameTemplateSummary[];
   /** What the game will start on. */
   starter: GameTemplateSummary | undefined;
   recommended: string;
   /** The user picked an engine themselves. */
   chosen: boolean;
+  /** Nobody picked it: the user's own words ask for a 3D game. */
+  for3d?: boolean;
   engines: readonly GameEngineOption[] | undefined;
   loading: boolean;
   open: boolean;
@@ -60,7 +62,7 @@ export function EnginePicker({ choices, starter, recommended, chosen, engines, l
           {starter ? (
             <>
               <strong>{text.name(starter)}</strong>
-              {starter.id === SAMPLE_TEMPLATE_ID ? null : <span>{t(chosen ? 'game.engine.yours' : 'game.engine.auto')}</span>}
+              {starter.id === SAMPLE_TEMPLATE_ID ? null : <span>{t(chosen ? 'game.engine.yours' : for3d && templateDimension(starter) === '3d' ? 'game.engine.autoFor3d' : 'game.engine.auto')}</span>}
             </>
           ) : t(loading ? 'game.loading' : 'game.noTemplates')}
         </span>

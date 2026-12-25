@@ -2,10 +2,16 @@ import type { CheckGameTargetRequest } from '@openpixo/contracts';
 import { authorizeHostGameParent } from '@openpixo/host';
 import { checkGameTarget } from '../../state/game-templates';
 
-/** Preflight and immediate submit must use the same folder and its matching grant. */
+/** How many numbered names to try before asking the user for one. */
+const LAST_NUMBER = 99;
+
+/**
+ * Preflight and immediate submit must use the same folder and its matching grant.
+ * With `numbered` (a name the user did not type) a taken name moves on to "name-2", "name-3"…
+ */
 export async function checkLocation(
   input: CheckGameTargetRequest,
-  options: { token?: string; hostMode: boolean; renew: boolean; createDefault: boolean },
+  options: { token?: string; hostMode: boolean; renew: boolean; createDefault: boolean; numbered?: boolean },
   signal?: AbortSignal,
 ) {
   let target = input;
@@ -31,6 +37,11 @@ export async function checkLocation(
       target = { ...target, createParent: true };
       result = await check();
     }
+  }
+  for (let number = 2; options.numbered && result.status === 'exists' && number <= LAST_NUMBER; number += 1) {
+    signal?.throwIfAborted();
+    target = { ...target, name: `${input.name}-${number}` };
+    result = await check();
   }
   return { target, token, result };
 }
