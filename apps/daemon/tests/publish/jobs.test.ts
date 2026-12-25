@@ -164,6 +164,8 @@ it('starts a new link when the saved one no longer exists', async () => {
 it('shows a failed build with its reason and uploads nothing', async () => {
   build.mockRejectedValue(new PublishBuildError('The game failed to build.\nsrc/main.ts(1): error'));
   expect(await finish(jobs())).toMatchObject({ phase: 'failed', error: { code: 'PUBLISH_BUILD_FAILED', message: expect.stringContaining('src/main.ts(1)') } });
+  build.mockRejectedValueOnce(new PublishBuildError("The game's packages are not installed.", true));
+  expect(await finish(jobs())).toMatchObject({ phase: 'failed', error: { code: 'PUBLISH_PACKAGES_MISSING' } });
   expect(account.publishBegin).not.toHaveBeenCalled();
 });
 

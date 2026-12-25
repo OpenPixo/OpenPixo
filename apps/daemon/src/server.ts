@@ -2860,18 +2860,20 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     projectFiles: projectFileDeps,
     authorizeProjectRequest,
   });
-  const gameVerifyRouteDeps = { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, captureGameWeb: captureWithBrowserFallback(captureGameWeb), gameFunnel };
-  registerGameVerifyRoutes(app, gameVerifyRouteDeps);
-  registerGamePlaytestRoutes(app, gameVerifyRouteDeps);
   const gameTemplatesRoot = resolveDaemonResourceDir(
     DAEMON_RESOURCE_ROOT, 'game-templates', path.join(PROJECT_ROOT, 'game-templates'),
   );
   const gameSdkRoot = resolveDaemonResourceDir(DAEMON_RESOURCE_ROOT, 'game-sdk', path.join(PROJECT_ROOT, 'game-sdk'));
   const stopGameRuns = registerGameRunRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, templatesRoot: gameTemplatesRoot });
   refreshGamePreview = stopGameRuns.control.refresh;
+  const gameVerifyRouteDeps = { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, captureGameWeb: captureWithBrowserFallback(captureGameWeb), gameFunnel,
+    installPackages: stopGameRuns.control.installPackages };
+  registerGameVerifyRoutes(app, gameVerifyRouteDeps);
+  registerGamePlaytestRoutes(app, gameVerifyRouteDeps);
   registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
   registerGameContentRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
-  const publishService = registerPublishRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, account: openPixoAccount });
+  const publishService = registerPublishRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, account: openPixoAccount,
+    installPackages: stopGameRuns.control.installPackages });
   registerPublishedGamesRoutes(app, { http: httpDeps, publish: publishService });
   registerGameExportRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, publish: publishService });
   registerRoomsRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, publish: publishService, gameRuns: stopGameRuns.control,
@@ -2959,8 +2961,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   registerProjectEngineRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest });
   const projectAssetRoutes = registerProjectAssetRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
   registerProjectNextStepsRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, mediaAssetCount: projectAssetRoutes.mediaAssetCount });
-  registerProjectCheckpointRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper), onListChanged: emitCheckpointsChanged });
-  registerConversationRewindRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper), onListChanged: emitCheckpointsChanged });
+  registerProjectCheckpointRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper), refreshGamePreview: stopGameRuns.control.refresh, onListChanged: emitCheckpointsChanged });
+  registerConversationRewindRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper), refreshGamePreview: stopGameRuns.control.refresh, onListChanged: emitCheckpointsChanged });
   registerAssetOpRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
   registerProjectExtensionRoutes(app, {
     db,

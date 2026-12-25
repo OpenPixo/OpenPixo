@@ -475,6 +475,21 @@ describe('recvqaRqM0dv2x — per-card Duplicate menu item', () => {
     fireEvent.click(duplicateItem);
     expect(onDuplicate).toHaveBeenCalledWith('project-1');
   });
+
+  it('says so when the copy failed', async () => {
+    render(
+      <RecentProjectsStrip
+        projects={[project({ id: 'project-1', name: 'My project' })]}
+        onOpen={() => {}}
+        onDuplicate={async () => { throw new Error('no space left'); }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Duplicate project' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Couldn\'t duplicate "My project"');
+    expect(alert.textContent).toContain('no space left');
+  });
 });
 
 describe('Project deletion confirmation', () => {

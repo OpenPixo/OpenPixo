@@ -89,6 +89,14 @@ describe('a playable single-file export', () => {
     finally { dom.window.close(); }
   });
 
+  // Vite with `--base ./` (the starters' build) finds an imported picture from the script's own address.
+  it('still finds the files a script looks for next to itself', () => {
+    const page = '<html><head><script type="module" src="./assets/index.js"></script></head><body></body></html>';
+    const { html } = buildPlayableHtml(page, files('const hero=""+new URL("hero.png",import.meta.url).href;'));
+    const expression = /const hero=(.+?);<\/script>/u.exec(html)![1]!;
+    expect(new Function('location', `return ${expression}`)({ href: 'file:///C:/Games/farm.html' })).toBe('file:///C:/Games/assets/hero.png');
+  });
+
   it('refuses a game split into several script files, which file:// cannot load', () => {
     const split = files('import{a}from"./vendor.js";a();');
     split.set('assets/vendor.js', Buffer.from('export const a=()=>{};'));

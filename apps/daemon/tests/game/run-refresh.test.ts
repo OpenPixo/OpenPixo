@@ -1,12 +1,16 @@
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import express from 'express';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EngineProfile } from '@openpixo/contracts';
 import { createRunCheckpointHook } from '../../src/projects/checkpoint-run.js';
 import { ProjectCheckpoints } from '../../src/projects/checkpoints.js';
 import { GameRunManager, type GameRunContext } from '../../src/game/run.js';
 import { gameToolResolver } from '../../src/game/verify.js';
+import { closeDatabase, insertProject, openDatabase } from '../../src/db.js';
+import { sendApiError } from '../../src/http/api-errors.js';
+import { registerProjectCheckpointRoutes, type RegisterProjectCheckpointRoutesDeps } from '../../src/routes/project-checkpoints.js';
 
 // D4 (2026-12-17, 毒茶 run): after an agent turn edited a scene, the preview that Run started
 // kept serving the old module. Its dev server never saw the change (the Windows watcher
@@ -123,6 +127,38 @@ it('serves every file a run changed when the run ends, even when the dev server 
   // Then the game view is told to reload.
   await vi.waitFor(() => expect(runs.status('game').refreshedAt).toEqual(expect.any(Number)), { timeout: 5_000 });
 }, 30_000);
+
+// 2026-12-25: a dev server does not report a changed picture that no module imports, so after an
+// undo the game on screen still showed the picture that was undone.
+it('reloads the view when an undo changes or removes files', async () => {
+  await mkdir(path.join(projectDir, 'public'));
+  const hero = path.join(projectDir, 'public', 'hero.png');
+  await writeFile(hero, 'first');
+  const checkpoints = new ProjectCheckpoints(projectDir);
+  await checkpoints.enable();
+  const { runs } = await runningPreview();
+  const agent = agentRun(runs);
+  const { finished, worked } = agent.start(() => writeFile(path.join(projectDir, 'public', 'extra.png'), 'added'));
+  await worked; agent.end(); await finished;
+  await vi.waitFor(() => expect(runs.status('game').refreshedAt).toEqual(expect.any(Number)), { timeout: 5_000 });
+  const before = runs.status('game').refreshedAt!;
+
+  const db = openDatabase(root, { dataDir });
+  insertProject(db, { id: 'game', name: 'Game', metadata: { baseDir: projectDir }, createdAt: 1, updatedAt: 1 });
+  const app = express(); app.use(express.json());
+  registerProjectCheckpointRoutes(app, { db, paths: { PROJECTS_DIR: root, RUNTIME_DATA_DIR: dataDir }, isProjectBusy: () => false, refreshGamePreview: runs.refresh.bind(runs),
+    http: { sendApiError, requireLocalDaemonRequest: (_req: unknown, _res: unknown, next: () => void) => next(), isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 } },
+    authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true } as unknown as RegisterProjectCheckpointRoutesDeps);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/projects/game/checkpoints`;
+  try {
+    const { checkpoints: [checkpoint] } = await (await fetch(base)).json() as { checkpoints: Array<{ id: string }> };
+    const undone = await fetch(`${base}/${checkpoint!.id}/restore`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmed: true }) });
+    expect(await undone.json()).toMatchObject({ restoredFiles: [{ path: 'public/extra.png', status: 'deleted' }] });
+    await vi.waitFor(() => expect(runs.status('game').refreshedAt).toBeGreaterThan(before), { timeout: 5_000 });
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); closeDatabase(); }
+}, 60_000);
 
 it('leaves the preview alone after a run that changed nothing', async () => {
   await new ProjectCheckpoints(projectDir).enable();

@@ -24,7 +24,10 @@ export interface GameExportStatusResponse {
   message?: string;
 }
 
-/** GET /api/projects/:id/game/export?review=1 lists eligible files before a static game leaves the project. */
+/**
+ * GET /api/projects/:id/game/export?review=1 lists eligible files before a static game goes on a public link.
+ * `?review=export` lists them for a file on the user's own disk, which takes more file types and larger files.
+ */
 export interface PublicGameFile {
   path: string;
   size: number;
@@ -51,9 +54,13 @@ export interface GameExportRequest {
 /** Response header on a successful export: how many built files the HTML carries. */
 export const GAME_EXPORT_FILES_HEADER = 'x-openpixo-export-files';
 
+/** Set to `1` on a ZIP whose page or code asks for the game's files at the top of the site, so it breaks in a subfolder. */
+export const GAME_EXPORT_ROOT_PATHS_HEADER = 'x-openpixo-export-root-paths';
+
 export const GAME_EXPORT_ERROR_CODES = [
   'GAME_EXPORT_UNSUPPORTED',
   'GAME_EXPORT_BUILD_FAILED',
+  'GAME_EXPORT_PACKAGES_MISSING',
   'GAME_EXPORT_NO_OUTPUT',
   'GAME_EXPORT_TOO_LARGE',
   'GAME_EXPORT_SPLIT_SCRIPTS',

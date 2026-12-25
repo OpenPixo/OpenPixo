@@ -1,8 +1,10 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
+import { connect } from 'node:net';
 import nodeModule from 'node:module';
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { resolveSafeReal } from '../projects.js';
 import path from 'node:path';
+import { pipeline, type Duplex } from 'node:stream';
 import { findRealTagEnd, HTML_TAG_PATTERNS, prependAfterDoctype } from '@openpixo/contracts/runtime/html-injection-points';
 import { isLoopbackHostname, normalizeLocalAuthority } from '../http/local-daemon-request.js';
 import { mimeForPath } from './export-playable.js';
@@ -40,7 +42,7 @@ const PAGE_SCRIPT = `(() => {
 export interface InstantServer {
   readonly url: string;
   readonly handedOver: boolean;
-  /** Sends every later load of the page to the dev server. The page on screen keeps playing. */
+  /** Answers every later load from the dev server, at the same address. The page on screen keeps playing. */
   handOver(devServerUrl: string): void;
   close(): Promise<void>;
 }
@@ -66,7 +68,8 @@ export async function playsBeforeInstall(cwd: string, packages: InstantPackages)
  * public folder), with the shipped packages in place of `node_modules`. It answers this
  * computer only, reads nothing outside the game and nothing hidden in it.
  */
-export async function startInstantServer({ root: folder, packages, watch, log }: {
+export async function startInstantServer({ port, root: folder, packages, watch, log }: {
+  port: number;
   root: string;
   packages: InstantPackages;
   /** Calls back with the game's changed files, relative to `root` with `/`. */
@@ -76,6 +79,7 @@ export async function startInstantServer({ root: folder, packages, watch, log }:
   const root = await realpath(folder);
   const loaded = new Set<string>();
   const pages = new Set<ServerResponse>();
+  const upgraded = new Set<Duplex>();
   let devServer: string | null = null;
   let reload: ReturnType<typeof setTimeout> | undefined;
 
@@ -109,10 +113,8 @@ export async function startInstantServer({ root: folder, packages, watch, log }:
     };
     const refuse = (status: number, reason: string) => send(status, 'text/plain; charset=utf-8', reason);
     const script = (body: string | Buffer) => send(200, 'text/javascript', body);
-    // A website that points its own name at this computer still sends that name.
-    const host = normalizeLocalAuthority(req.headers.host);
-    if (!host || !isLoopbackHostname(host.hostname)) return refuse(403, 'Forbidden');
-    if (req.method !== 'GET' && req.method !== 'HEAD') return refuse(405, 'Method not allowed');
+    if (!asksThisComputer(req)) return refuse(403, 'Forbidden');
+    if (!devServer && req.method !== 'GET' && req.method !== 'HEAD') return refuse(405, 'Method not allowed');
     const [rawPath = '', query = ''] = (req.url ?? '').split(/\?(.*)/su);
     let pathname: string;
     try { pathname = decodeURIComponent(rawPath); } catch { return refuse(400, 'Bad request'); }
@@ -132,8 +134,17 @@ export async function startInstantServer({ root: folder, packages, watch, log }:
       const module = JSON.stringify(`./${encodeURIComponent(name)}.module.js`);
       return script(`import * as all from ${module};\nexport * from ${module};\nexport default all.default ?? all;\n`);
     }
+    if (devServer) {
+      const onward = request(devServer, { path: req.url, method: req.method, headers: req.headers }, response => {
+        res.writeHead(response.statusCode!, response.headers);
+        pipeline(response, res, () => {});
+      });
+      onward.on('error', () => { if (res.headersSent) res.destroy(); else refuse(502, 'The game server did not answer'); });
+      res.once('close', () => onward.destroy());
+      req.pipe(onward);
+      return;
+    }
     if (pathname === '/' || pathname === '/index.html') {
-      if (devServer) { res.writeHead(302, { Location: devServer, 'Cache-Control': 'no-store' }); res.end(); return; }
       loaded.add('index.html');
       const entry = await gameFile(root, 'index.html').catch(() => null);
       if (!entry) return refuse(404, 'Not found');
@@ -154,8 +165,22 @@ export async function startInstantServer({ root: folder, packages, watch, log }:
   const server = createServer((req, res) => {
     answer(req, res).catch(error => { if (!res.headersSent) res.writeHead(500); res.end(); log(error instanceof Error ? error.message : String(error)); });
   });
+  // The dev server tells its page about changed files over a WebSocket, which the page opens at this address.
+  server.on('upgrade', (req, socket, head) => {
+    if (!devServer || !asksThisComputer(req)) { socket.destroy(); return; }
+    const { hostname, port } = new URL(devServer);
+    const onward = connect(Number(port), hostname.replace(/^\[|\]$/gu, ''));
+    const headers = req.rawHeaders.map((value, index) => index % 2 ? `${value}\r\n` : `${value}: `).join('');
+    onward.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers}\r\n`);
+    onward.write(head);
+    for (const [from, to] of [[socket, onward], [onward, socket]] as const) {
+      upgraded.add(from);
+      from.on('error', () => {}).once('close', () => { upgraded.delete(from); to.destroy(); });
+      from.pipe(to);
+    }
+  });
   try {
-    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   } catch (error) { await unwatch(); throw error; }
   let closing: Promise<void> | undefined;
   return {
@@ -165,9 +190,16 @@ export async function startInstantServer({ root: folder, packages, watch, log }:
     close: () => closing ??= (async () => {
       clearTimeout(reload);
       server.closeAllConnections();
+      for (const socket of upgraded) socket.destroy();
       await Promise.all([unwatch(), new Promise<void>(resolve => server.close(() => resolve()))]);
     })(),
   };
+}
+
+/** A website that points its own name at this computer still sends that name. */
+function asksThisComputer(req: IncomingMessage): boolean {
+  const host = normalizeLocalAuthority(req.headers.host);
+  return !!host && isLoopbackHostname(host.hostname);
 }
 
 function withPageScript(html: string, packages: InstantPackages): string {

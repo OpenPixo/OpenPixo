@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import type { PublishedGamesResponse, PublishJob, PublishRequest, PublishStatusResponse, RoomsUsage } from '@openpixo/contracts';
+import type { GameInstallDepsResult, PublishedGamesResponse, PublishJob, PublishRequest, PublishStatusResponse, RoomsUsage } from '@openpixo/contracts';
 import { AccountError, PublishCloudError } from '../account/errors.js';
 import type { ShareStatusResult } from '../account/publish-cloud.js';
 import { readAppConfig } from '../app-config.js';
@@ -7,7 +7,7 @@ import { getProject, listProjects, updateProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { gameToolResolver } from '../game/verify.js';
 import { resolveProjectDir } from '../projects.js';
-import { runProjectBuild } from './build.js';
+import { runProjectBuild, type ProjectBuildInput } from './build.js';
 import { PublishJobs, type PublishAccount, type PublishProjectContext } from './jobs.js';
 import { isWebProject, unsupportedEngineMessage } from './web-project.js';
 
@@ -23,6 +23,8 @@ export interface PublishServiceDeps {
   account?: PublishAccount | undefined;
   /** Test seam; production runs the project's own build script. */
   build?: (context: PublishProjectContext) => Promise<void>;
+  /** Installs a game's missing packages the way Run does. */
+  installPackages?: ((projectId: string) => Promise<GameInstallDepsResult>) | undefined;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -47,7 +49,9 @@ export class PublishService {
     try { profile = detectEngineProfile(projectDir, { enginePaths: config.gameEnginePaths ?? {} }); }
     catch { throw new PublishRequestError(422, 'VALIDATION_FAILED', 'This project has no game files yet.'); }
     const shareId = project.metadata?.publishShareId;
-    return { projectDir, profile, title: project.name, ...(shareId ? { shareId } : {}) };
+    const { installPackages } = this.deps;
+    return { projectDir, profile, title: project.name, ...(shareId ? { shareId } : {}),
+      ...(installPackages ? { installPackages: () => installPackages(projectId) } : {}) };
   }
 
   /** Throws the plain refusal for anything that is not a web game. */
@@ -59,15 +63,15 @@ export class PublishService {
     return context;
   }
 
-  private async defaultBuild(context: PublishProjectContext, retry?: string): Promise<void> {
+  private async defaultBuild(context: PublishProjectContext, options: Pick<ProjectBuildInput, 'retry' | 'relativePaths'> = {}): Promise<void> {
     const config = await readAppConfig(this.deps.dataDir);
     await runProjectBuild({ profile: context.profile, projectDir: context.projectDir, resolveTool: gameToolResolver({ ...(config.gameEnginePaths ?? {}) }),
-      ...(retry ? { retry } : {}), ...(context.stillHolds ? { stillHolds: context.stillHolds } : {}) });
+      ...options, installPackages: context.installPackages, ...(context.stillHolds ? { stillHolds: context.stillHolds } : {}) });
   }
 
   /** The project's own build for the creator, outside a publish (the offline export uses it). */
-  async build(context: PublishProjectContext, retry: string): Promise<void> {
-    await (this.deps.build ? this.deps.build(context) : this.defaultBuild(context, retry));
+  async build(context: PublishProjectContext, options: Pick<ProjectBuildInput, 'retry' | 'relativePaths'>): Promise<void> {
+    await (this.deps.build ? this.deps.build(context) : this.defaultBuild(context, options));
   }
 
   private saveShareId(projectId: string, shareId: string | null): void {

@@ -92,9 +92,11 @@ it.each([5, 4])('runs nested Godot config version %s with its resolved cwd as --
   await vi.waitFor(() => expect(['exited', 'failed']).toContain(manager.status('game').status), { timeout: 5000 });
   const state = manager.status('game');
   expect(state).toMatchObject({ status: 'exited', exitCode: 0 });
-  const log = JSON.parse(state.logTail!);
+  // Its files are imported first, by the profile's own check.
+  const [imported, played] = state.logTail!.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
   const cwd = await realpath(path.join(projectDir, 'godot'));
-  expect(log).toEqual({ cwd, args: ['--path', cwd] });
+  expect(imported).toEqual({ cwd, args: profile.commands.check!.argv.slice(1) });
+  expect(played).toEqual({ cwd, args: ['--path', cwd] });
 });
 
 it('installs nested build-only web dependencies from the agent CLI context', async () => {

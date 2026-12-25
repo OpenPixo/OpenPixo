@@ -8,10 +8,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EngineProfile, GameVerifyResult } from '@openpixo/contracts';
 import { gameToolResolver, verifyGame, VERIFY_LOG_LIMIT } from '../../src/game/verify.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
+import { godotNeedsImport } from '../../src/game/godot-import.js';
 import { firstScreenReview, firstScreenReviewStatus, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { pruneGameVerifyArtifacts } from '../../src/game/frame-store.js';
 import { playtestGame } from '../../src/game/playtest.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from '../../src/routes/game-verify.js';
+import { registerGamePlaytestRoutes } from '../../src/game/playtest-routes.js';
+import { sendApiError } from '../../src/http/api-errors.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
 import { firstScreenLine, runGameCli } from '../../src/game/verify-cli.js';
 import { requireLocalDaemonRequest } from '../../src/http/local-daemon-request.js';
@@ -77,6 +80,25 @@ it('executes check then build by default, bounds logs, and skips absent requeste
   expect(skipped.status).toBe('passed'); expect(skipped.steps[0]?.status).toBe('skipped');
   expect((await run(profile({}), { steps: ['check'] })).status).toBe('unavailable');
   expect(await readdir(projectDir)).toEqual([]);
+});
+
+it('counts a passed Godot check as the import a run needs, until a file changes', async () => {
+  const check = () => run(profile({ check: command('ok') }, 'godot'), { steps: ['check'] });
+  await mkdir(path.join(projectDir, '.godot'));
+  await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n');
+  expect(await godotNeedsImport(projectDir)).toBe(true);
+  await run(profile({ check: command('fail') }, 'godot'), { steps: ['check'] });
+  expect(await godotNeedsImport(projectDir)).toBe(true);
+  await check();
+  // What the import writes, and a folder that Godot is told to leave out.
+  await writeFile(path.join(projectDir, 'hero.png.import'), '');
+  await mkdir(path.join(projectDir, 'notes'));
+  await writeFile(path.join(projectDir, 'notes', '.gdignore'), '');
+  await writeFile(path.join(projectDir, 'notes', 'idea.png'), '');
+  expect(await godotNeedsImport(projectDir)).toBe(false);
+  await mkdir(path.join(projectDir, 'art'));
+  await writeFile(path.join(projectDir, 'art', 'hero.png'), '');
+  expect(await godotNeedsImport(projectDir)).toBe(true);
 });
 
 it("does not fail a GDScript project on the .NET build's missing-SDK message", async () => {
@@ -215,8 +237,17 @@ it('keeps the approved first screen through pruning and rejects stale, missing o
   await registerGameVerifyResult(artifactDir, replay, 'test-run', target);
   expect(await stageReplayPassed(artifactDir, 'test-run')).toBe(true);
   expect(await stageReplayPassed(artifactDir, 'other-run')).toBe(false);
-  const altered = { ...replay, playtest: { ...replay.playtest, inputReplayed: false } };
-  await registerGameVerifyResult(artifactDir, altered, 'test-run', target);
+  // Watching the game afterwards, or the user's own Playtest, takes nothing back from the replay that passed.
+  const { inputReplayed: _input, ...watched } = replay.playtest, { visual: _visual, ...unplayed } = replay;
+  const watch = { ...unplayed, playtest: watched };
+  await registerGameVerifyResult(artifactDir, watch, 'test-run', target);
+  expect(await stageReplayPassed(artifactDir, 'test-run')).toBe(true);
+  await registerGameVerifyResult(artifactDir, { ...watch, status: 'failed' }, undefined, target);
+  expect(await stageReplayPassed(artifactDir, 'test-run')).toBe(true);
+  // A later replay that did not get through its input does.
+  await registerGameVerifyResult(artifactDir, { ...replay, status: 'failed', playtest: { ...watched, completed: false, inputReplayed: false } }, 'test-run', target);
+  expect(await stageReplayPassed(artifactDir, 'test-run')).toBe(false);
+  await registerGameVerifyResult(artifactDir, watch, 'test-run', target);
   expect(await stageReplayPassed(artifactDir, 'test-run')).toBe(false);
   expect(await review()).toBe(false);
   await registerGameVerifyResult(artifactDir, replay, 'test-run', target);
@@ -262,6 +293,20 @@ it('captures a web URL then stops the server, and reports an absent desktop as u
   expect((await readFile(result.screenshots[0]!.path!)).subarray(0, 3).toString('hex')).toBe('ffd8ff');
   const unavailable = await run(p, { steps: ['run'], screenshot: true });
   expect(unavailable).toMatchObject({ status: 'unavailable', steps: [{ status: 'unavailable', exitCode: null }] });
+});
+
+// 2026-12-25: the picture of a game that threw in its first frame was black, and the check said passed.
+it('fails the run step on errors the page reported and keeps the picture', async () => {
+  const errorText = 'The game reported errors:\nTypeError: scene is undefined';
+  let timeoutMs = 0;
+  const result = await verifyGame({ profile: profile({ run: command('server') }, 'threejs'), projectDir, artifactDir, resolveTool: gameToolResolver(),
+    request: { steps: ['run'], screenshot: true },
+    captureWeb: async input => { timeoutMs = input.timeoutMs; return { status: 'passed', pngBase64: png, width: 1, height: 1, errorText }; } });
+  expect(result).toMatchObject({ status: 'failed', steps: [{ name: 'run', status: 'failed', message: errorText }] });
+  expect(result.screenshots).toHaveLength(1);
+  expect((await registerGameVerifyResult(artifactDir, result)).steps[0]!.message).toBe(errorText);
+  // The capture gives up before the command does, or its own words about the page would be lost.
+  expect(timeoutMs).toBeLessThanOrEqual(command('server').timeoutMs - 1000);
 });
 
 it('passes the requested screenshot viewport to the capture host, from the CLI --viewport flag too', async () => {
@@ -618,6 +663,36 @@ it('still screenshots from the game view when the carried-over compare image is 
     const latest = await (await fetch(`${base}/latest`)).json() as GameVerifyResult;
     expect(latest.comparisonSkipped).toEqual({ target: 'concept/screen-bag.png', reason: 'missing' });
     expect(latest).not.toHaveProperty('comparison');
+  } finally {
+    listening.closeAllConnections(); await new Promise<void>(resolve => listening.close(() => resolve())); closeDatabase();
+  }
+});
+
+// 2026-12-25: a copied or imported game that was never run has no packages, so both buttons ended in
+// a log about a tool that is not found, and nothing said that Run would have installed them.
+it.each([['verify', { steps: ['check'] }], ['playtest', { durationMs: 100 }]])('installs missing packages before the %s button starts the game', async (action, body) => {
+  await writeFile(path.join(projectDir, 'package.json'), JSON.stringify({ dependencies: { phaser: '^3.90.0' }, scripts: { check: 'tsc' } }));
+  await writeFile(path.join(projectDir, 'index.html'), '<!doctype html>');
+  const db = openDatabase(root, { dataDir: root });
+  insertProject(db, { id: 'game', name: 'Game', metadata: { baseDir: projectDir }, createdAt: 1, updatedAt: 1 });
+  const installPackages = vi.fn<NonNullable<RegisterGameVerifyRoutesDeps['installPackages']>>(async () => ({ status: 'failed', reasonCode: 'INSTALL_FAILED' }));
+  const app = express(); app.use(express.json());
+  const deps = { db, paths: { PROJECTS_DIR: root, ARTIFACTS_DIR: artifactDir, RUNTIME_DATA_DIR: root }, installPackages, authorizeProjectRequest: async () => true,
+    http: { requireLocalDaemonRequest, isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 }, sendApiError } } as unknown as RegisterGameVerifyRoutesDeps;
+  registerGameVerifyRoutes(app, deps); registerGamePlaytestRoutes(app, deps);
+  const listening = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => listening.once('listening', resolve));
+  const post = () => fetch(`http://127.0.0.1:${(listening.address() as { port: number }).port}/api/projects/game/game/${action}`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    const refused = await post();
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { message: expect.stringContaining('Press Run'), details: { reasonCode: 'DEPENDENCIES_MISSING' } } });
+    installPackages.mockImplementation(async () => { await mkdir(path.join(projectDir, 'node_modules/phaser'), { recursive: true }); return { status: 'installed' }; });
+    expect((await post()).status).toBe(200);
+    expect((await post()).status).toBe(200);
+    expect(installPackages).toHaveBeenCalledTimes(2);
+    expect(installPackages).toHaveBeenCalledWith('game');
   } finally {
     listening.closeAllConnections(); await new Promise<void>(resolve => listening.close(() => resolve())); closeDatabase();
   }

@@ -43,8 +43,10 @@ export async function playtestGame(options: {
   assertGamePlaytestProvenance(request);
   const web = ['phaser', 'threejs', 'web-generic'].includes(profile.engine);
   const inputSupported = web || profile.engine === 'godot';
+  const scriptInput = request.script.some(input => 'key' in input || 'click' in input || 'mouseDown' in input || 'drag' in input || 'move' in input);
   // Godot opens at its project's window size, so a requested viewport is reported only for web games.
-  const provenance = { ...(request.preset ? { preset: request.preset } : {}), ...(request.seed !== undefined ? { seed: request.seed } : {}),
+  const provenance = { ...(inputSupported && (scriptInput || request.player) ? { inputReplayed: false } : {}),
+    ...(request.preset ? { preset: request.preset } : {}), ...(request.seed !== undefined ? { seed: request.seed } : {}),
     ...(web && request.viewport ? { viewport: request.viewport } : {}), ...(web && request.query ? { query: request.query } : {}),
     ...(web && request.fast ? { fast: true, ...(request.player ? { player: request.player } : {}) } : {}) };
   const result: GamePlaytestResult = { status: 'unavailable', steps: [], screenshots: [], missingTools: [],
@@ -127,6 +129,8 @@ export async function playtestGame(options: {
       if (!capture.playtest) { step.status = 'unavailable'; return unavailable('CAPTURE_UNAVAILABLE'); }
       await saveFrames(capture.playtest);
       fastInput = request.fast === true && capture.playtest.played === true;
+      // A player that only looked on replayed nothing.
+      if (!scriptInput && !fastInput) delete result.playtest.inputReplayed;
       if (profile.engine === 'phaser' && !request.fast && capture.visualProbe && request.script.some(input =>
         'key' in input || 'click' in input || 'mouseDown' in input || 'drag' in input)) {
         const visual = await auditVisualScreen(options.projectDir, capture.visualProbe, undefined, options.visualTarget);
@@ -166,11 +170,7 @@ export async function playtestGame(options: {
           imageBase64: (await readFile(path.join(movieDir!, file))).toString('base64'), width: 0, height: 0,
           atMs, ...(label ? { label } : {}) }))) });
     }
-    if (result.playtest.inputSupported && result.playtest.completed && request.script.some(input =>
-      'key' in input || 'click' in input || 'mouseDown' in input || 'drag' in input || 'move' in input)) {
-      result.playtest.inputReplayed = true;
-    }
-    if (fastInput && result.playtest.completed) result.playtest.inputReplayed = true;
+    if (inputSupported && result.playtest.completed && (scriptInput || fastInput)) result.playtest.inputReplayed = true;
     const unmet = result.playtest.assertions?.checks.find(check => !check.ok);
     if (unmet && !step.message) step.message = `Gameplay check failed at ${unmet.step} (${unmet.path}): ${unmet.message}`;
     const lost = request.script.flatMap(input => 'capture' in input && !result.playtest.frames.some(({ label }) => label === input.capture) ? [input.capture] : []);

@@ -4,7 +4,7 @@ import { readAppConfig } from '../app-config.js';
 import { getProject } from '../db.js';
 import { resolveProjectDir } from '../projects.js';
 import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
-import type { RegisterGameVerifyRoutesDeps } from '../routes/game-verify.js';
+import { gamePackagesReady, type RegisterGameVerifyRoutesDeps } from '../routes/game-verify.js';
 import { detectEngineProfile } from './engine-detect.js';
 import { gameToolResolver } from './verify.js';
 import { gameVerifyArtifactDir, registerGameVerifyResult } from './verify-store.js';
@@ -29,6 +29,7 @@ export function registerGamePlaytestRoutes(app: Express, ctx: RegisterGameVerify
       const artifactDir = gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, id);
       const profile = detectEngineProfile(projectDir, config.gameEnginePaths ? { enginePaths: config.gameEnginePaths } : {});
       const firstTarget = project.metadata?.templateId === 'phaser3-vite' ? project.metadata.gamePlan?.visualTarget : undefined;
+      if (!await gamePackagesReady(ctx, req, res, projectDir, profile)) return;
       const result = await playtestGame({ projectDir, artifactDir, request, profile, ...(firstTarget ? { visualTarget: firstTarget } : {}),
         resolveTool: gameToolResolver({ ...config.gameEnginePaths }), ...(ctx.captureGameWeb ? { captureWeb: ctx.captureGameWeb } : {}) });
       const registered = await registerGameVerifyResult(artifactDir, result, undefined, firstTarget);

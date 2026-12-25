@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 // Run in the 游戏 view (specs/current/openpixo-game-panel.md §4): same daemon
 // calls as the former Run dialog, rendered inline.
-import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameRunStatus } from '@openpixo/contracts';
+import { GameFailure } from '../../../src/components/game/GameFailure';
 import { callsTo, gameStatus, gameToolbar, renderGameView } from './game-view-harness';
 
 const { openExternalUrl, notifyStarterFactsChanged } = vi.hoisted(() => ({
@@ -281,6 +282,12 @@ it('keeps unknown errors behind a technical-details disclosure', async () => {
   await flush();
   expect(screen.getByText('The operation could not finish. Open the technical details for more information.')).toBeTruthy();
   expect(screen.getByText('opaque backend detail').closest('details')?.open).toBe(false);
+});
+
+it.each(['verify', 'playtest'] as const)('says to press Run when %s could not install the packages', context => {
+  render(<GameFailure failure={{ code: 'DEPENDENCIES_MISSING', detail: 'cli text' }} context={context} fallback="gameRun.requestFailed" />);
+  expect(screen.getByText(/Press Run and wait until you can play it/)).toBeTruthy();
+  expect(screen.queryByText('cli text')).toBeNull();
 });
 
 it('captures installation failure without starting a game', async () => {

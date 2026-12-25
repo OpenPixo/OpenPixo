@@ -2,18 +2,19 @@
  * `/api/projects/:id/game/export`, the route behind the export menu and
  * `pixo game export`. See `export-playable.test.ts` for the file it makes.
  */
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import JSZip from 'jszip';
 import type { PublicGameFile } from '@openpixo/contracts';
-import { GAME_EXPORT_FILES_HEADER, type GameExportStatusResponse } from '@openpixo/contracts';
+import { GAME_EXPORT_FILES_HEADER, GAME_EXPORT_ROOT_PATHS_HEADER, type GameExportStatusResponse } from '@openpixo/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeDatabase, openDatabase, updateProject } from '../../src/db.js';
 import { sendApiError } from '../../src/http/api-errors.js';
 import { PublishBuildError } from '../../src/publish/build.js';
+import { collectBundle, PUBLISH_PRECHECK_CAPS } from '../../src/publish/bundle.js';
 import { registerPublishRoutes, type RegisterPublishRoutesDeps } from '../../src/routes/publish.js';
 import { registerGameExportRoutes } from '../../src/routes/game-export.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
@@ -125,11 +126,57 @@ describe('exporting a web game as one offline file', () => {
       message: "1 file in this build can't be exported (file type not allowed): art/hero.psd", details: { refusedFiles: ['art/hero.psd'] } } });
   });
 
+  // 2026-12-25: an export stays on the creator's disk, but it refused the file types and sizes that
+  // only a public link has to forbid, so a 3D game with an .fbx model could not be saved at all.
+  it('exports the game files that only a public link refuses', async () => {
+    await writeFile(path.join(projectDir, 'dist', 'art', 'boat.fbx'), 'model');
+    await writeFile(path.join(projectDir, 'dist', 'art', 'sea.glsl'), 'void main() {}');
+    const film = await open(path.join(projectDir, 'dist', 'art', 'film.mp4'), 'w');
+    await film.truncate(PUBLISH_PRECHECK_CAPS.fileBytes + 1); await film.close();
+    const zip = await request('POST', { format: 'zip' });
+    expect(zip.status).toBe(200);
+    expect(Object.keys((await JSZip.loadAsync(await zip.arrayBuffer())).files)).toEqual(expect.arrayContaining(['art/boat.fbx', 'art/sea.glsl', 'art/film.mp4']));
+    await expect(collectBundle({ rootDir: path.join(projectDir, 'dist'), staticRoot: false })).rejects.toMatchObject({ code: 'PUBLISH_REFUSED' });
+  });
+
+  it('offers those files for a static export and leaves them out of a public link', async () => {
+    await rm(path.join(projectDir, 'package.json'));
+    await rm(path.join(projectDir, 'dist'), { recursive: true });
+    await writeFile(path.join(projectDir, 'index.html'), 'game');
+    await writeFile(path.join(projectDir, 'boat.fbx'), 'model');
+    const review = async (kind: string) => (await (await fetch(`${base}/api/projects/game/game/export?review=${kind}`)).json() as { files: PublicGameFile[] }).files;
+    expect((await review('1')).map(file => file.path)).toEqual(['index.html']);
+    const publicFiles = await review('export');
+    expect(publicFiles.map(file => file.path)).toEqual(['boat.fbx', 'index.html']);
+    expect((await request('POST', { publicFiles, format: 'zip' })).status).toBe(200);
+  });
+
   it('says plainly when the build fails', async () => {
     build.mockRejectedValueOnce(new PublishBuildError('The game failed to build. Fix the errors below, then export again.\nsrc/main.ts(3): error'));
     const response = await request('POST', {});
     expect(response.status).toBe(422);
     expect(await response.json()).toMatchObject({ error: { code: 'GAME_EXPORT_BUILD_FAILED', message: expect.stringContaining('then export again') } });
+  });
+
+  it('gives missing packages their own reason', async () => {
+    build.mockRejectedValueOnce(new PublishBuildError("The game's packages are not installed.", true));
+    const response = await request('POST', {});
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ error: { code: 'GAME_EXPORT_PACKAGES_MISSING' } });
+  });
+
+  it('warns that a ZIP with paths from the top of the site breaks in a subfolder', async () => {
+    expect((await request('POST', { format: 'zip' })).headers.get(GAME_EXPORT_ROOT_PATHS_HEADER)).toBe('1');
+    const index = path.join(projectDir, 'dist', 'index.html');
+    await writeFile(index, (await readFile(index, 'utf8')).replace('src="/assets', 'src="./assets') + '<a href="//example.com">site</a>');
+    expect((await request('POST', { format: 'zip' })).headers.get(GAME_EXPORT_ROOT_PATHS_HEADER)).toBeNull();
+    expect((await request('POST', {})).headers.get(GAME_EXPORT_ROOT_PATHS_HEADER)).toBeNull();
+    // The build tool makes the page's own paths relative, but not a path written in the game's code.
+    const script = path.join(projectDir, 'dist', 'assets', 'index.js');
+    await writeFile(script, 'this.load.image("sea","/art/sea.png");fetch("/api/scores")');
+    expect((await request('POST', { format: 'zip' })).headers.get(GAME_EXPORT_ROOT_PATHS_HEADER)).toBeNull();
+    await writeFile(script, 'this.load.image("hero","/art/hero.png")');
+    expect((await request('POST', { format: 'zip' })).headers.get(GAME_EXPORT_ROOT_PATHS_HEADER)).toBe('1');
   });
 
   it('is not offered for an engine that has its own exporter', async () => {

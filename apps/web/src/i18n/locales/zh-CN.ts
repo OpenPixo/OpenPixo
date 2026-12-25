@@ -3849,6 +3849,7 @@ export const zhCN: Dict = {
     "正在导出第 {current}/{total} 页 · 约剩 {seconds} 秒",
   "fileViewer.exportFailedTitle": "导出失败",
   "fileViewer.exportFailedDescription": "本次导出未完成，请重新尝试。",
+  "fileViewer.exportRootPaths": "压缩包已导出，但只能放在网站的根目录。放进子目录（例如 itch.io）可能显示空白页，或缺少图片和声音。可以让 AI 改用相对路径，再导出一次。",
   "fileViewer.exportRefusedFiles": "以下文件导致无法导出：{files}。它们的类型、大小、名称或内容不符合要求，可以让 AI 修改。",
   "fileViewer.exportDone": "导出完成",
   "fileViewer.exportImageFailed":
@@ -4201,6 +4202,7 @@ export const zhCN: Dict = {
   'settings.updateStatusReadyUnknown': '更新已准备好安装。',
   'settings.updateStatusInstalling': '正在安装更新…',
   'designs.menuDuplicate': '复制项目',
+  'designs.duplicateFailed': '没能复制「{name}」。',
   'filesPanel.projectMenu': '项目操作',
   'filesPanel.duplicateProject': '复制项目',
   'fileViewer.versions.entry': '版本',
@@ -5101,6 +5103,7 @@ export const zhCN: Dict = {
   'game.dialog.invalidName': '请为游戏填写有效的文件夹名称。',
   'game.dialog.templateMissing': '这个模板已不可用，请重新打开窗口并选择其他模板。',
   'game.dialog.authorizationPending': '桌面应用仍在连接中，请稍候再点击“浏览…”。',
+  'game.packagesMissing': '游戏需要的软件包没能装好。先点「运行」，等游戏能玩了再试一次。',
   'game.errorDetails': '查看技术详情',
   'gameRun.installAndRun': '安装并运行',
   'gameRun.installOnly': '仅安装',

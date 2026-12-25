@@ -6,7 +6,7 @@
 // directory to prevent path traversal — see resolveSafe().
 
 import { constants as fsConstants } from 'node:fs';
-import { link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { writePrivateFileAtomic } from './storage/private-file.js';
 import { containsPath, isPortableSegment } from './projects/path-policy.js';
 import path from 'node:path';
@@ -28,7 +28,7 @@ import {
   isPublicationGuardedArtifactKind,
 } from './artifacts/publication-guard.js';
 import { normalizeArtifactRuntimeImports } from './artifacts/runtime-compat.js';
-import { isEngineCacheDirAt, isIgnoredProjectDirName, isSkippedProjectDir } from './project-ignored-dirs.js';
+import { isEngineCacheDirAt, isEngineCacheDirName, isIgnoredProjectDirName, isSkippedProjectDir, PACKAGE_STORE_DIR_NAMES } from './project-ignored-dirs.js';
 import { isReservedProjectFilePath, isReservedProjectFileSegment } from './project-reserved-paths.js';
 import {
   isSandboxImportedProjectRootAllowed,
@@ -188,6 +188,38 @@ export async function listFiles(projectsRoot, projectId, opts = {}) {
     return out.filter((f) => Number(f.mtime) > since);
   }
   return out;
+}
+
+// Installed again, or OpenPixo's own: its copy of the skills, and the record that names the original project.
+const UNCOPIED_NAMES = new Set(['.git', 'node_modules', '.venv', 'venv', '.pixo', '.pixo-skills', ...PACKAGE_STORE_DIR_NAMES]);
+
+/**
+ * Copies a game's folder with its exact names and bytes, including what the file panel hides.
+ * Leaves out dependencies, engine caches and OpenPixo's own folders. A link may point outside
+ * the game, so it stops the copy instead of going missing from it. Returns the copied paths.
+ */
+export async function copyProjectFolder(source: string, target: string): Promise<string[]> {
+  const copied: string[] = [];
+  const copyInto = async (dir: string) => {
+    const entries = await readdir(path.join(source, dir), { withFileTypes: true });
+    const siblings = entries.map((entry) => entry.name);
+    for (const entry of entries) {
+      if (UNCOPIED_NAMES.has(entry.name.toLowerCase()) || isReservedProjectFileSegment(entry.name)
+        || (entry.isDirectory() && isEngineCacheDirName(entry.name, siblings))) continue;
+      const rel = dir ? `${dir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        await mkdir(path.join(target, rel), { recursive: true });
+        await copyInto(rel);
+        continue;
+      }
+      const info = await lstat(path.join(source, rel));
+      if (!info.isFile() || info.nlink > 1) throw new Error(`"${rel}" is a link to another file. Replace it with a normal file, then duplicate the game again.`);
+      await copyFile(path.join(source, rel), path.join(target, rel), fsConstants.COPYFILE_EXCL);
+      copied.push(rel);
+    }
+  };
+  await copyInto('');
+  return copied;
 }
 
 export async function listProjectFolders(projectsRoot, projectId, opts = {}) {

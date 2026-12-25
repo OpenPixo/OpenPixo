@@ -89,6 +89,11 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     await writePrivateFileAtomic(path.join(dir, result.playtest ? 'first-input.json' : 'first-visual.json'), data);
   }
   await writePrivateFileAtomic(path.join(dir, value.playtest ? 'latest-playtest.json' : 'latest.json'), data);
+  // Only another input replay of an agent run replaces the one a stage counts: watching the game
+  // afterwards, or the user's own Playtest, takes nothing back from it.
+  if (runId && result.playtest?.inputReplayed !== undefined && result.status !== 'unavailable') {
+    await writePrivateFileAtomic(path.join(dir, 'latest-replay.json'), data);
+  }
   // Housekeeping must never cost the user a registered result.
   await pruneGameVerifyArtifacts(dir).catch(() => 0);
   return result;
@@ -108,7 +113,10 @@ async function hasReplay(dir: string, result: GameVerifyResult): Promise<boolean
 /** Only registration with a validated, project-scoped tool token supplies run lineage. */
 export async function stageReplayPassed(dir: string, runId: string): Promise<boolean> {
   try {
-    const latest = JSON.parse(await readFile(path.join(dir, 'latest-playtest.json'), 'utf8')) as GameVerifyResult;
+    const replay = await readFile(path.join(dir, 'latest-replay.json'), 'utf8')
+      // Projects played before replays had a file of their own.
+      .catch(() => readFile(path.join(dir, 'latest-playtest.json'), 'utf8'));
+    const latest = JSON.parse(replay) as GameVerifyResult;
     return Boolean(runId) && latest.runId === runId && await hasReplay(dir, latest);
   } catch { return false; }
 }

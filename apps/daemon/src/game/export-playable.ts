@@ -24,7 +24,7 @@ const MIME: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml',
   ico: 'image/x-icon', bmp: 'image/bmp', json: 'application/json', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css',
   mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac',
-  mp4: 'video/mp4', webm: 'video/webm', ttf: 'font/ttf', otf: 'font/otf', woff: 'font/woff', woff2: 'font/woff2', txt: 'text/plain',
+  mp4: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', ttf: 'font/ttf', otf: 'font/otf', woff: 'font/woff', woff2: 'font/woff2', txt: 'text/plain',
   xml: 'application/xml', csv: 'text/csv', wasm: 'application/wasm', glb: 'model/gltf-binary', gltf: 'model/gltf+json',
   bin: 'application/octet-stream', fnt: 'text/plain', atlas: 'text/plain', tmx: 'application/xml', tsx: 'application/xml',
 };
@@ -113,8 +113,9 @@ export function buildPlayableHtml(indexHtml: string, files: ReadonlyMap<string, 
     if (script && attrs.src && location.endTag) {
       const key = localKey(attrs.src, files);
       if (key) {
-        const code = files.get(key)!.toString('utf8');
         const module = attrs.type?.toLowerCase() === 'module';
+        // A build with relative paths finds a file from the script that asks for it, and that script now is the page.
+        const code = files.get(key)!.toString('utf8').replace(/\bimport\.meta\.url\b/gu, () => `new URL(${JSON.stringify(key)},location.href).href`);
         if (module) {
           for (const match of code.matchAll(LOCAL_IMPORT)) {
             if (localKey(match[1]!, files, dirOf(key))) {

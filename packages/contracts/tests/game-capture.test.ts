@@ -3,6 +3,8 @@ import {
   GAME_CAPTURE_WAIT_MAX_MS,
   gameCaptureConditionMet,
   gameCaptureWaitFailure,
+  gameLoadFailure,
+  gamePageErrorText,
   gameUrlWithQuery,
   parseGameCaptureCondition,
   parseGameCaptureConditionText,
@@ -59,6 +61,28 @@ describe('capturing after an intro', () => {
     expect(parseGameCaptureDelayText('0')).toBe(0);
     expect(parseGameCaptureDelayText(String(GAME_CAPTURE_WAIT_MAX_MS / 1000))).toBe(GAME_CAPTURE_WAIT_MAX_MS);
     for (const bad of ['31', '-1', 'two', '1e3', '']) expect(() => parseGameCaptureDelayText(bad), bad).toThrow(/delay/);
+  });
+});
+
+describe('errors behind a screenshot', () => {
+  it('names a file that did not load and blames the game only for its own', () => {
+    const missing = 'Failed to load resource: the server responded with a status of 404 (Not Found)';
+    expect(gameLoadFailure(missing, 'http://127.0.0.1:20123/assets/hero.png?v=2')).toEqual({ level: 'error', text: `${missing} /assets/hero.png` });
+    expect(gameLoadFailure(missing, 'http://localhost:5199/favicon.ico')).toMatchObject({ level: 'warning' });
+    const offline = 'Failed to load resource: net::ERR_INTERNET_DISCONNECTED', font = 'https://fonts.example.com/css2';
+    expect(gameLoadFailure(offline, `${font}?family=Noto`)).toEqual({ level: 'warning', text: `${offline} ${font}` });
+    expect(gameLoadFailure(offline, 'http://localhost.example.com/a.js')).toMatchObject({ level: 'warning' });
+    expect(gameLoadFailure('Failed to load resource: net::ERR_FILE_NOT_FOUND', 'blob:http://localhost:5199/1')).toMatchObject({ level: 'error' });
+    expect(gameLoadFailure('Failed to load hero', 'http://localhost:5199/')).toBeNull();
+  });
+  it('names uncaught exceptions first, then console errors, once each and bounded', () => {
+    const error = (text: string) => ({ level: 'error' as const, text, atMs: 0 });
+    expect(gamePageErrorText({ pageErrors: [], console: [{ level: 'warning', text: 'slow', atMs: 0 }] })).toBe('');
+    expect(gamePageErrorText({ pageErrors: ['TypeError: hero is undefined'], console: [error('Failed to load model'), error('Failed to load model')] }))
+      .toBe('The game reported errors:\nTypeError: hero is undefined\nFailed to load model');
+    const many = gamePageErrorText({ pageErrors: ['a', 'b', 'c', 'd', 'e'].map(name => name.repeat(9000)), console: [] });
+    expect(many).toMatch(/and 2 more$/);
+    expect(many.length).toBeLessThan(1700);
   });
 });
 

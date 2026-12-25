@@ -13,7 +13,7 @@
  */
 import type http from 'node:http';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdir, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -95,6 +95,40 @@ describe('GET /api/projects/:id resolvedDir', () => {
     expect(moved.project.metadata.styleReference).toBe('style.png');
     expect(moved.project.metadata.styleReferenceAuto).toBeUndefined();
     expect(moved.project.metadata.styleReferenceDigest).toBeUndefined();
+  });
+
+  // 2026-12-25: a copy of an imported game had renamed pictures and no `vendor`, `debug` or dotfiles, and said nothing.
+  it('duplicates a game with its exact file names and bytes, without packages and caches', async () => {
+    const folder = makeFolder();
+    const kept: Record<string, Buffer> = {
+      'project.godot': Buffer.from('config_version=5'), '.gitignore': Buffer.from('node_modules'),
+      'assets/Idle (32x32).png': Buffer.from([0x89, 0x50, 0, 0xff, 0x0d, 0x0a]), 'assets/Idle-_32x32_.png': Buffer.from('another picture'),
+      'assets/\u8d85\u7ea7 \u82f1\u96c4.txt': Buffer.from('hero'), 'src/vendor/a.ts': Buffer.from('export {}'), 'src/debug/b.ts': Buffer.from('export {}'), 'dist/index.html': Buffer.from('<p>built</p>'),
+    };
+    const left = ['node_modules/a/index.js', 'game/node_modules/b.js', '.pnpm-store/v3/x', '.git/config', '.godot/imported/x.ctex', '.file-versions/1.json', '.pixo/project.json'];
+    for (const [name, bytes] of [...Object.entries(kept), ...left.map(name => [name, Buffer.from('x')] as const)]) {
+      await mkdir(path.dirname(path.join(folder, name)), { recursive: true });
+      await writeFile(path.join(folder, name), bytes);
+    }
+    const send = (url: string, body: unknown) => fetch(`${baseUrl}/api${url}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const { project } = await (await send('/import/folder', { baseDir: folder })).json() as { project: { id: string } };
+    const answer = await send(`/projects/${project.id}/duplicate`, {});
+    expect(answer.status).toBe(200);
+    const copy = await answer.json() as { project: { id: string }; copiedFiles: string[] };
+    const { resolvedDir } = await (await fetch(`${baseUrl}/api/projects/${copy.project.id}`)).json() as { resolvedDir: string };
+    const names = (await readdir(resolvedDir, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile())
+      .map(entry => path.relative(resolvedDir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
+    expect(names.sort()).toEqual(Object.keys(kept).sort());
+    expect(copy.copiedFiles.sort()).toEqual(names);
+    for (const [name, bytes] of Object.entries(kept)) expect(await readFile(path.join(resolvedDir, name))).toEqual(bytes);
+
+    // A link can reach outside the game, so the copy stops and names it instead of leaving it out.
+    const outside = path.join(makeFolder(), 'secret.txt');
+    await writeFile(outside, 'secret');
+    await link(outside, path.join(folder, 'linked.txt'));
+    const refused = await send(`/projects/${project.id}/duplicate`, {});
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain('linked.txt');
   });
 
   it('returns resolvedDir === metadata.baseDir for an imported-folder project', async () => {

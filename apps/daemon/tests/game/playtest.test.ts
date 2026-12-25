@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, utimes, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { gamePlaytestPreset, parseGamePlaytestRequest, type EngineProfile, type GameWebCaptureResult } from '@openpixo/contracts';
+import { gamePlaytestPreset, parseGamePlaytestRequest, type EngineProfile, type GamePlaytestStep, type GameWebCaptureResult } from '@openpixo/contracts';
 import { assertGamePlaytestProvenance, playtestGame, godotMovieArgs } from '../../src/game/playtest.js';
 import { registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { normalizeGamePlaytestReport } from '../../src/game/playtest-store.js';
@@ -104,6 +104,15 @@ it('fails on captured page errors even when the server was ready', async () => {
   const result = await playtestGame({ profile: profile(['node', '-e', "console.log('http://localhost:5199/');setInterval(()=>{},1000)"]),
     projectDir, artifactDir, request: { durationMs: 100 }, resolveTool: () => process.execPath, captureWeb: async () => captured(['Uncaught fixture failure']) });
   expect(result.status).toBe('failed'); expect(result.playtest.pageErrors).toEqual(['Uncaught fixture failure']);
+});
+
+// A stage counts the run's latest input replay, so one that broke off must not look like a run that only watched.
+it('tells an input replay that did not finish from a playtest without input', async () => {
+  const play = (script: GamePlaytestStep[]) => playtestGame({ profile: profile(['node', '-e', "console.log('http://localhost:5199/');setInterval(()=>{},1000)"]),
+    projectDir, artifactDir, request: { durationMs: 200, script }, resolveTool: () => process.execPath,
+    captureWeb: async () => ({ status: 'failed', message: 'Game capture timed out' }) });
+  expect(await play([{ key: 'Space', press: true }])).toMatchObject({ status: 'failed', playtest: { completed: false, inputReplayed: false } });
+  expect((await play([{ capture: 'title' }])).playtest).not.toHaveProperty('inputReplayed');
 });
 
 /** A package-manager stand-in that records its arguments and serves a page. */

@@ -1,4 +1,4 @@
-import { PRODUCT_NAME, gameExportFileName, type GameExportRequest, type GameExportStatusResponse } from '@openpixo/contracts';
+import { GAME_EXPORT_ROOT_PATHS_HEADER, PRODUCT_NAME, gameExportFileName, type GameExportRequest, type GameExportStatusResponse } from '@openpixo/contracts';
 // Client-side export helpers used by the Share menu in the HTML viewer.
 // Export formats run entirely in the browser:
 //   - PDF  : open the artifact in a popup window and trigger window.print().
@@ -171,8 +171,9 @@ export class GameExportRefusedError extends Error {
 /**
  * Builds the web game and saves it as one HTML file that plays offline
  * (`POST /api/projects/:id/game/export`, the same route as `pixo game export`).
+ * `onRootPaths` is called for a ZIP that breaks in a subfolder of a site.
  */
-export async function exportPlayableGame(opts: { projectId: string; fallbackTitle: string } & Pick<GameExportRequest, 'format' | 'publicFiles'>): Promise<DownloadExportResult> {
+export async function exportPlayableGame(opts: { projectId: string; fallbackTitle: string; onRootPaths?: () => void } & Pick<GameExportRequest, 'format' | 'publicFiles'>): Promise<DownloadExportResult> {
   const resp = await fetch(`/api/projects/${encodeURIComponent(opts.projectId)}/game/export`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -181,16 +182,19 @@ export async function exportPlayableGame(opts: { projectId: string; fallbackTitl
   if (!resp.ok) {
     let message = `game export request failed (${resp.status})`;
     let refused: unknown;
+    let code: unknown;
     try {
       const body = await resp.json();
       if (body?.error?.message) message = String(body.error.message);
       refused = body?.error?.details?.refusedFiles;
+      code = body?.error?.code;
     } catch {
       // Keep the status-based fallback when the response is not JSON.
     }
     if (Array.isArray(refused) && refused.length) throw new GameExportRefusedError(message, refused.map(String));
-    throw new Error(message);
+    throw Object.assign(new Error(message), typeof code === 'string' ? { code } : {});
   }
+  if (resp.headers.get(GAME_EXPORT_ROOT_PATHS_HEADER)) opts.onRootPaths?.();
   const blob = await resp.blob();
   const filename = filenameFromContentDisposition(resp) ?? gameExportFileName(opts.fallbackTitle).replace(/\.html$/u, opts.format === 'zip' ? '.zip' : '.html');
   return saveExportDownload(blob, filename);

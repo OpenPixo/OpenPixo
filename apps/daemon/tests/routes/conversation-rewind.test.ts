@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ListProjectCheckpointsResponse, ProjectCheckpoint, RewindConversationResponse } from '@openpixo/contracts';
 import { resolveAgentResumeContext } from '../../src/agent-session-resume.js';
 import { closeDatabase, insertConversation, insertProject, listMessages, openDatabase, upsertAgentSession, upsertMessage } from '../../src/db.js';
@@ -30,10 +30,12 @@ describe('POST /api/projects/:id/conversations/:cid/rewind', () => {
   let listed: ListProjectCheckpointsResponse;
   let restored: string[] = [];
   let restoreFails = false;
+  const refreshGamePreview = vi.fn(async () => true);
 
   beforeEach(async () => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'pixo-rewind-'));
     busy = false;
+    refreshGamePreview.mockClear();
     restored = [];
     restoreFails = false;
     listed = { status: 'available', busy: false, checkpoints: [checkpoint('cp-2', 'run-2'), checkpoint('cp-1', 'run-1')] };
@@ -69,6 +71,7 @@ describe('POST /api/projects/:id/conversations/:cid/rewind', () => {
       authorizeProjectRequest: async () => true,
       isProjectBusy: () => busy,
       checkpointsFor: () => checkpoints,
+      refreshGamePreview,
     });
     await new Promise<void>((resolve) => { server = app.listen(0, '127.0.0.1', () => resolve()); });
     const address = server!.address();
@@ -94,6 +97,15 @@ describe('POST /api/projects/:id/conversations/:cid/rewind', () => {
     expect(body.files).toEqual({ restored: true, checkpointId: 'cp-2', restoredFiles: [{ path: 'game.js', status: 'modified' }] });
     expect(restored).toEqual(['cp-2']);
     expect(ids()).toEqual(['u1', 'a1']);
+    // The game that is running shows the files that came back.
+    expect(refreshGamePreview).toHaveBeenCalledExactlyOnceWith('proj-1', ['game.js']);
+  });
+
+  it('does not reload the game for files that stay, or fail when it cannot be reloaded', async () => {
+    await rewind({ fromMessageId: 'u2', restoreFiles: false });
+    expect(refreshGamePreview).not.toHaveBeenCalled();
+    refreshGamePreview.mockRejectedValueOnce(new Error('preview gone'));
+    expect((await rewind({ fromMessageId: 'u1', restoreFiles: true })).status).toBe(200);
   });
 
   it('starts the next turn without the agent session that heard the removed replies', async () => {
