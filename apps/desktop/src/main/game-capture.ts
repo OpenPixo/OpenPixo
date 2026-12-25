@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, type Session } from 'electron';
 import { GAME_STATE_PROBE, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, gameCaptureConditionDeadline, parseGameCaptureCondition, parseGameCaptureWait,
   waitForGameCaptureCondition, type GameCaptureCondition } from '@openpixo/contracts';
 import { parseGamePlaytestRequest, parseGameViewport, sameGameViewport, type GameViewport, type GameWebCaptureRequest,
@@ -7,6 +7,11 @@ import { parseGamePlaytestRequest, parseGameViewport, sameGameViewport, type Gam
 import { captureGamePlaytest } from './game-capture-playtest.js';
 
 export type GameCaptureInput = Omit<GameWebCaptureRequest, 'playtest' | 'viewport' | 'waitFor'> & { playtest?: unknown; viewport?: unknown; waitFor?: unknown };
+
+/** Electron keeps every session until the app quits. A check's own one must not keep its connections, storage and cache. */
+async function emptySession(session: Session): Promise<void> {
+  try { await session.closeAllConnections(); await session.clearStorageData(); await session.clearCache(); } catch { /* the app is quitting */ }
+}
 
 /** Isolated, hidden Chromium capture. No preload, Node, shared cookies, or file navigation. */
 export async function captureGamePage(input: GameCaptureInput): Promise<GameWebCaptureResult> {
@@ -34,7 +39,7 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
   // fires and WebGL/canvas captures come back black. Offscreen rendering keeps the page painting.
   const window = new BrowserWindow({ show: false, width: viewport.width, height: viewport.height, useContentSize: true,
     webPreferences: { offscreen: true, nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false, partition: 'game-capture-' + randomUUID() } });
-  const contents = window.webContents;
+  const contents = window.webContents, { session } = contents;
   contents.setFrameRate(60);
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   const guard = (event: Electron.Event, target: string) => {
@@ -42,14 +47,14 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
     event.preventDefault();
   };
   contents.on('will-navigate', guard); contents.on('will-redirect', guard);
-  contents.session.webRequest.onBeforeRequest((details, callback) => {
+  session.webRequest.onBeforeRequest((details, callback) => {
     try {
       const target = new URL(details.url);
       const safeScheme = ['http:', 'https:', 'ws:', 'wss:', 'data:', 'blob:'].includes(target.protocol);
       callback({ cancel: !safeScheme || (details.resourceType === 'mainFrame' && target.origin !== url.origin) });
     } catch { callback({ cancel: true }); }
   });
-  contents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+  session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const capture = async (): Promise<GameWebCaptureResult> => {
@@ -76,5 +81,5 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
     };
     return await Promise.race([capture(), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Game capture timed out')), input.timeoutMs); })]);
   } catch (error) { return { status: 'failed', message: error instanceof Error ? error.message : String(error) }; }
-  finally { clearTimeout(timer); if (!window.isDestroyed()) window.destroy(); }
+  finally { clearTimeout(timer); if (!window.isDestroyed()) window.destroy(); void emptySession(session); }
 }

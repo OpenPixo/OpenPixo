@@ -9,7 +9,8 @@ it('uses a hidden sandboxed window, waits for canvas, captures, and destroys it'
   const events: string[] = [];
   const contents = {
     setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
-    session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
+    session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn(),
+      closeAllConnections: vi.fn(async () => { events.push('disconnect'); }), clearStorageData: vi.fn(async () => { events.push('forget'); }), clearCache: vi.fn(async () => { events.push('empty'); }) },
     executeJavaScript: vi.fn(async (script: string) => {
       if (script.includes('window.openpixoVisuals')) { events.push('probe'); return '{"screen":"combat"}'; }
       events.push('canvas');
@@ -24,7 +25,9 @@ it('uses a hidden sandboxed window, waits for canvas, captures, and destroys it'
   expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ show: false, webPreferences: expect.objectContaining({ offscreen: true, sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false }) }));
   expect(contents.setFrameRate).toHaveBeenCalledExactlyOnceWith(60);
   expect(contents.executeJavaScript.mock.calls[0]?.[0]).toContain("document.querySelector('canvas')");
-  expect(events).toEqual(['load', 'canvas', 'capture', 'probe', 'destroy']);
+  // Electron keeps a session until the app quits. A check that leaves its connections and cache behind
+  // cost a long build thousands of sockets and a gigabyte, until the main window died.
+  await vi.waitFor(() => expect(events).toEqual(['load', 'canvas', 'capture', 'probe', 'destroy', 'disconnect', 'forget', 'empty']));
 });
 
 it('waits for the game state the request names before the delay and the screenshot', async () => {
