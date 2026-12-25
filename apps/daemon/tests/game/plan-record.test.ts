@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gamePlanFileNotes, readGamePlanFile, renderGamePlanFile, type GamePlanChange, type GamePlanChangeState } from '@openpixo/contracts';
+import { gamePlanFileNotes, readGamePlanFile, renderGamePlanFile, renderNextStageKickoff, type GamePlanChange, type GamePlanChangeState } from '@openpixo/contracts';
 import {
   applyPlanEdit, approvedStages, approvePlanChange, marksFromReplies, markPlanStage, newPlanRecord, planEdit, planView, restorePlanRecord, settlePlanRun,
   takeBackPlanChange, toldChanges, withoutUnreadable, type GamePlanRecord, type PlanRunEnd,
@@ -90,6 +90,8 @@ interface End {
   reply?: string;
   /** It wrote game files too. */
   built?: boolean;
+  /** It wrote files no game loads, such as style samples. */
+  painted?: boolean;
   failed?: boolean;
   unchecked?: PlanRunEnd['unchecked'];
   /** It deleted the file. */
@@ -157,11 +159,11 @@ function openPlan(approved = MOTH) {
       record = { ...record, runs: [...record.runs, { runId, conversationId: 'chat', assistantMessageId: `reply-${count}`, holds: options.holds ?? true, editedOutside: options.editedOutside ?? false, told: toldChanges(record) }] };
       return runId;
     },
-    end(runId: string, { plan: edit, reply = 'Done.', built = false, failed = false, unchecked = [], deleted = false }: End = {}) {
+    end(runId: string, { plan: edit, reply = 'Done.', built = false, painted = false, failed = false, unchecked = [], deleted = false }: End = {}) {
       if (edit) plan.editFile(edit);
       const read = parse();
       set(settlePlanRun(record, {
-        runId, succeeded: !failed, at: clock += 10, reply, changedGame: built, unchecked,
+        runId, succeeded: !failed, at: clock += 10, reply, wrote: built || painted, changedGame: built, unchecked,
         file: deleted ? { document: null, problem: 'missing' } : read.document ? read : { ...read, hash: 'broken' },
         request: { messageId: `message-${runId}`, conversationId: 'chat', text: messages.get(runId)! },
       }));
@@ -217,6 +219,18 @@ describe('the first record of an approved plan', () => {
     // Stage 2 went on in another chat, and the first chat was used once more after it.
     expect(fromChats(MOTH, [planning, first, 'Stage 2 of 4: Rain\nHalf way.', 'Stage 1 of 4: First flight\nThe street lamp is fixed.'])).toEqual(['done', 'doing', 'todo', 'todo']);
     expect(fromChats(CLOCK, ['阶段 1 / 共 2：第一口钟\n做好了。\n阶段完成。', '阶段 2 / 共 2：钟楼\n做好了。\n阶段完成。'])).toEqual(['done', 'ready']);
+  });
+
+  // The last stage of a real game (2026-12-22) was complete, and a fix after it had the label only.
+  it('does not take a small fix after a finished stage for that stage being unfinished', () => {
+    const last = 'Stage 4 of 4: Sunrise\nDone.\nStage complete.';
+    expect(fromChats(MOTH, [last, 'Stage 4 of 4: Sunrise\nFixed a typo.'])).toEqual(['done', 'done', 'done', 'ready']);
+    expect(fromChats(MOTH, ['Stage 4 of 4: Sunrise\nHalf way.', last])).toEqual(['done', 'done', 'done', 'ready']);
+  });
+
+  it('takes no stage from a side job with fewer stages of its own', () => {
+    const first = 'Stage 1 of 4: First flight\nIt works.\nStage complete.';
+    expect(fromChats(MOTH, [first, 'Stage 1 of 2: New icons\nStage complete.', 'Stage 2 of 2: Icons in the game\nHalf way.'])).toEqual(['ready', 'todo', 'todo', 'todo']);
   });
 
   it('counts a reply from after a stage was added in chat', () => {
@@ -299,6 +313,11 @@ describe('building a stage', () => {
     moved.build('First flight');
     moved.turn('Market before the rain, and go on', { built: true, plan: all(move('Night market', 'Rain'), done('Night market')), reply: 'Stage 2 of 4: Night market\nIt works.\nStage complete.' });
     expect(moved.stages()).toEqual(['1 First flight: done', '2 Night market: ready', '3 Rain: todo', '4 Sunrise: todo']);
+    // A marker of the app on the same line is not part of the title.
+    const marked = openPlan();
+    marked.build('First flight');
+    marked.turn('Market before the rain, and go on', { built: true, plan: all(move('Night market', 'Rain'), done('Night market')), reply: '<pixo-focus key="a7f3c91ed2b40561" open="index.html"/>Stage 2 of 4: Night market<pixo-done key="a7f3c91ed2b40561"/>\nIt works.\nStage complete.' });
+    expect(marked.stages()).toEqual(['1 First flight: done', '2 Night market: ready', '3 Rain: todo', '4 Sunrise: todo']);
     const longer = openPlan();
     longer.build('First flight');
     longer.turn('Letters in bottles next, and build the rain', { built: true, plan: all(put(LETTERS, { before: 'Rain' }), done('Rain')), reply: '**Stage 3 of 5: Rain**\nIt works.\nStage complete.' });
@@ -376,6 +395,131 @@ describe('building a stage', () => {
     expect(played.stage('Rain').state).toBe('ready');
   });
 
+  describe('that comes next', () => {
+    const tried = () => { const plan = openPlan(); plan.build('First flight'); return plan; };
+    const two = (plan: ReturnType<typeof openPlan>) => plan.stages().slice(0, 2);
+
+    it('is begun by a reply that names it below notes on the work', () => {
+      const plan = tried();
+      plan.turn('Good, go on', { built: true, reply: 'Waiting for `rain.png`.\nStage 2 of 4: Rain\nHalf way.', unchecked: ['playtest'] });
+      expect(two(plan)).toEqual(['1 First flight: done', '2 Rain: doing']);
+      const stopped = tried();
+      stopped.turn('Good, go on', { built: true, failed: true, reply: '<pixo-done key="687cc6f07b22742e"/>Waiting for `rain.png`.\nStage 2 of 4: Rain' });
+      expect(two(stopped)).toEqual(['1 First flight: done', '2 Rain: doing']);
+      // Neither the list of stages in an answer nor a stage further on.
+      const asked = tried();
+      asked.turn('What comes next?', { reply: 'These are left:\nStage 2 of 4: Rain\nStage 3 of 4: Night market', unchecked: ['playtest'] });
+      expect(two(asked)).toEqual(['1 First flight: ready', '2 Rain: todo']);
+      const further = tried();
+      further.turn('A faster moth', { built: true, reply: 'Faster now. Still to come:\nStage 4 of 4: Sunrise', unchecked: ['playtest'] });
+      expect(further.stages()).toEqual(['1 First flight: doing', '2 Rain: todo', '3 Night market: todo', '4 Sunrise: todo']);
+    });
+
+    it('is begun by the message that opens a new conversation for it, whatever the reply says', () => {
+      const kickoff = renderNextStageKickoff({ stage: 2, total: 4, locale: 'en' });
+      for (const end of [{ failed: true, reply: '' }, { reply: 'Drops fall.', unchecked: ['playtest'] }] satisfies End[]) {
+        const plan = tried();
+        plan.turn(kickoff, { built: true, ...end });
+        expect(two(plan)).toEqual(['1 First flight: done', '2 Rain: doing']);
+        expect(plan.view().stages[0]!.missing).toEqual([]);
+      }
+      // Stopped before it made anything, or sent once more when the stage was built.
+      const early = tried();
+      early.turn(kickoff, { failed: true, reply: '' });
+      expect(two(early)).toEqual(['1 First flight: ready', '2 Rain: todo']);
+      const again = tried();
+      again.build('Rain');
+      again.turn(kickoff, { built: true, reply: 'Bigger drops, and played.' });
+      expect(two(again)).toEqual(['1 First flight: done', '2 Rain: ready']);
+    });
+
+    it('may have been begun by a turn that was stopped before it said so', () => {
+      const plan = tried();
+      plan.turn('Good, go on', { built: true, failed: true, reply: '' });
+      expect(two(plan)).toEqual(['1 First flight: doing', '2 Rain: todo']);
+      expect(plan.stage('First flight').stopped).toBe(true);
+      plan.build('Rain');
+      expect(two(plan)).toEqual(['1 First flight: done', '2 Rain: ready']);
+      // Half of it is enough.
+      const half = tried();
+      half.turn('Good, go on', { built: true, failed: true, reply: '' });
+      half.turn('Go on', { built: true, reply: 'Stage 2 of 4: Rain\nHalf way.', unchecked: ['playtest'] });
+      expect(two(half)).toEqual(['1 First flight: done', '2 Rain: doing']);
+      // Or it was the stage they were trying that was changed.
+      const same = tried();
+      same.turn('A faster moth', { built: true, failed: true, reply: '' });
+      same.build('First flight');
+      expect(same.stage('First flight')).toMatchObject({ state: 'ready', missing: [] });
+      expect(same.stage('First flight').stopped).toBeUndefined();
+    });
+
+    it('is not begun by an answer about it', () => {
+      const plan = tried();
+      plan.turn('What is in stage 2?', { reply: 'Stage 2 of 4: Rain\nIt will have drops.', unchecked: ['playtest'] });
+      expect(two(plan)).toEqual(['1 First flight: ready', '2 Rain: todo']);
+      const stopped = tried();
+      stopped.turn('Good, go on', { failed: true, reply: 'Stage 2 of 4: Rain\nI start with the drops.' });
+      expect(two(stopped)).toEqual(['1 First flight: ready', '2 Rain: todo']);
+      // It asks for pictures first, or has painted samples.
+      for (const end of [{ reply: 'Stage 2 of 4: Rain\n<art-request id="a">[]</art-request>' }, { painted: true, reply: 'Stage 2 of 4: Rain\nWhich look do you like?' }] satisfies End[]) {
+        const begun = tried();
+        begun.turn('Good, go on', { ...end, unchecked: ['playtest'] });
+        expect(two(begun)).toEqual(['1 First flight: done', '2 Rain: doing']);
+      }
+    });
+  });
+
+  it('is ready with a play test that was missing, also when that turn does not say again that the stage is complete', () => {
+    const complete: End = { built: true, plan: addTo('First flight', 'Built: as planned.'), reply: 'Stage 1 of 4: First flight\nIt works.\nStage complete.', unchecked: ['comparison', 'playtest'] };
+    const plan = openPlan();
+    plan.turn('Start building', complete);
+    expect(plan.stage('First flight').missing).toEqual(['comparison', 'playtest']);
+    plan.turn('Which key flies?', { reply: 'The space bar.', unchecked: ['comparison', 'playtest'] });
+    expect(plan.stage('First flight').missing).toEqual(['comparison', 'playtest']);
+    plan.turn('Just play it once', { reply: 'It ran without errors.', unchecked: ['comparison'] });
+    expect(plan.stage('First flight')).toMatchObject({ state: 'doing', missing: ['comparison'] });
+    plan.turn('And compare it', { reply: 'It looks like the picture.' });
+    expect(plan.stage('First flight')).toMatchObject({ state: 'ready', missing: [] });
+    // The note is a line only the agent can add, and a turn that was stopped proves nothing.
+    const { plan: _note, ...unwritten } = complete, open = openPlan();
+    open.turn('Start building', unwritten);
+    open.turn('Play it', { failed: true, reply: 'It ran without errors.' });
+    expect(open.stage('First flight').missing).toEqual(['built-note', 'comparison', 'playtest']);
+    open.turn('Play it', { reply: 'It ran without errors.' });
+    expect(open.stage('First flight')).toMatchObject({ state: 'doing', missing: ['built-note'] });
+  });
+
+  it('has to pass every check again after a stopped turn, with one that is missing as well', () => {
+    const plan = openPlan();
+    plan.turn('Start building', { built: true, plan: addTo('First flight', 'Built: as planned.'), reply: 'Stage 1 of 4: First flight\nIt works.\nStage complete.', unchecked: ['playtest'] });
+    plan.turn('Faster', { built: true, failed: true });
+    plan.turn('Just play it once', { reply: 'It ran.', unchecked: ['comparison'] });
+    expect(plan.stage('First flight')).toMatchObject({ state: 'doing', stopped: true });
+    plan.turn('And compare it', { reply: 'It ran and looks right.' });
+    expect(plan.stage('First flight')).toMatchObject({ state: 'ready', missing: [] });
+  });
+
+  it('is ready again when the turn after a stopped one worked on the game and played it, whatever its reply says', () => {
+    const plan = openPlan();
+    plan.build('First flight');
+    plan.turn('A red moth', { built: true, failed: true, reply: '' });
+    plan.turn('Which key flies?', { reply: 'The space bar.' });
+    expect(plan.stage('First flight')).toMatchObject({ state: 'doing', stopped: true });
+    plan.turn('Leave it as it was', { built: true, reply: 'It is back.', unchecked: ['playtest'] });
+    expect(plan.stage('First flight')).toMatchObject({ state: 'doing', stopped: true });
+    plan.turn('Is that all?', { built: true, reply: 'I removed one more file and played it.' });
+    expect(plan.stage('First flight')).toMatchObject({ state: 'ready', missing: [] });
+    expect(plan.stage('First flight').stopped).toBeUndefined();
+  });
+
+  it('stays ready when a turn made something beside the game', () => {
+    const plan = openPlan();
+    plan.build('First flight');
+    plan.turn('A cover for the shop', { painted: true, reply: 'The cover is in concept/cover.png.', unchecked: ['playtest'] });
+    plan.turn('And another', { painted: true, reply: 'Done.', unchecked: ['playtest'] }, { holds: false });
+    expect(plan.stage('First flight')).toMatchObject({ state: 'ready', missing: [] });
+  });
+
   it('is what the user goes on from, also to a stage they had left out', () => {
     const plan = openPlan();
     plan.build('Rain', 'Rain first');
@@ -401,6 +545,10 @@ describe('building a stage', () => {
     plan.turn('Leave it, go on', { built: true, reply: 'Stage 3 of 4: Night market\nStalls.' });
     expect(plan.stages().slice(0, 3)).toEqual(['1 First flight: doing', '2 Rain: done', '3 Night market: doing']);
     expect(plan.current()).toBe('Night market');
+    // Painting the first samples for the next stage is going on too.
+    plan.mark('Rain', false);
+    plan.turn('Leave it, go on', { painted: true, reply: 'Stage 4 of 4: Sunrise\nWhich look do you like?', unchecked: ['playtest'] });
+    expect(plan.current()).toBe('Sunrise');
   });
 
   it('does not have to be played again after a turn that played the new version itself', () => {
@@ -420,7 +568,7 @@ describe('building a stage', () => {
     expect(markPlanStage(record, 's1', true)).toBe(record);
     expect(markPlanStage(record, 's9', true)).toBeNull();
     // Written in a turn that did not finish the stage again: only the play test is missing now, and the user played it.
-    plan.turn('Write it down', { plan: addTo('First flight', 'Built: as planned.'), reply: 'Written.' });
+    plan.turn('Write it down', { plan: addTo('First flight', 'Built: as planned.'), reply: 'Written.', unchecked: ['playtest'] });
     expect(plan.stage('First flight')).toMatchObject({ state: 'doing', missing: ['playtest'] });
     plan.mark('First flight');
     expect(plan.stage('First flight').state).toBe('done');
@@ -464,6 +612,9 @@ describe('building a stage', () => {
     plan.build('First flight');
     expect(plan.record.interrupted).toBeUndefined();
     expect(plan.changes()).toEqual(['edit First flight: built']);
+    // Samples it had painted are there as well.
+    plan.turn('Go on', { failed: true, painted: true, reply: '' });
+    expect(plan.record.interrupted).toBe(true);
   });
 
   it('works through a plan of twelve stages', () => {
@@ -1116,7 +1267,7 @@ describe('the file', () => {
     const undone = restorePlanRecord({ ...plan.record, fileBehind: true }, before);
     expect(undone).toMatchObject({ undoneEdit: { text: 'Two letters' }, fileBehind: true });
     const told = (runId: string): GamePlanRecord => ({ ...undone, undoneEdit: { text: 'Two letters', runId: 'told' }, runs: [{ runId, conversationId: null, assistantMessageId: null, holds: false, editedOutside: false, told: [] }] });
-    const end = (runId: string) => settlePlanRun(told(runId), { runId, succeeded: true, at: 1, file: { document: null, problem: 'missing' }, reply: '', request: null, changedGame: false, unchecked: [] });
+    const end = (runId: string) => settlePlanRun(told(runId), { runId, succeeded: true, at: 1, file: { document: null, problem: 'missing' }, reply: '', request: null, wrote: false, changedGame: false, unchecked: [] });
     expect(end('told')).not.toHaveProperty('undoneEdit');
     expect(end('another')).toHaveProperty('undoneEdit');
   });

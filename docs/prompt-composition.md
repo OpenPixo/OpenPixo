@@ -406,7 +406,8 @@ how the engine is checked.
 For a plan file `renderGamePlanProgressNote` adds the "Game plan" note to the same slice, outside
 the cached prefix. It gives the current stage with its exact label and what is still missing, what
 changed in the plan since the conversation's copy, and what waits for the user's yes and must not
-be built. It names what was agreed for the stage the user is trying and is not built yet, to be
+be built. When only the `Built:` line is missing it asks for that line and no new replay. For the last
+stage it says that the user marks it finished on the Plan page. It names what was agreed for the stage the user is trying and is not built yet, to be
 built before the next stage, and what was taken back or undone. It also says when another
 conversation is building, when the file was edited outside a turn, when an edit left it unreadable,
 and how a turn that cannot write files changes the plan. A turn that must not build gets no order to

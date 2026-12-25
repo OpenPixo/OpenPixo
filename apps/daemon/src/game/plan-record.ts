@@ -4,8 +4,8 @@
  * database around it. The rules for users are in docs/game-planning.md.
  */
 import {
-  compareGamePlans, finishedGameStage, GAME_STAGE_MAX, gamePlanChangeNeedsApproval, gamePlanDocument, gamePlanInForce, gameStagePictures, gameStageText,
-  gameStageTitleKey, moreGamePictures, parseGameStageLabel, sameGamePlanText,
+  ART_REQUEST_TAG, compareGamePlans, finishedGameStage, firstGameStageLabel, GAME_STAGE_MAX, gamePlanChangeNeedsApproval, gamePlanDocument, gamePlanInForce, gameStagePictures, gameStageText,
+  gameStageTitleKey, kickoffStage, moreGamePictures, parseGameStageLabel, sameGamePlanText, withoutHostMarkers,
   type GamePlanChange, type GamePlanChangeRequest, type GamePlanChangeView, type GamePlanDifference, type GamePlanDocument, type GamePlanFileProblem,
   type GamePlanFileState, type GamePlanStage, type GamePlanView, type GameStageLabel, type GameStageMissing, type GameStageView,
 } from '@openpixo/contracts';
@@ -15,7 +15,10 @@ export interface GameStageMark {
   /** The run that made the mark; null when the user did, or when it was read from old chats. */
   runId: string | null;
   missing?: GameStageMissing[];
-  /** A turn that was stopped changed the game since, so every check has to run again. */
+  /**
+   * A turn that was stopped changed the game since, so every check has to run again. Without
+   * `missing` the stage was ready, and that turn may have been building the next one already.
+   */
   unproven?: true;
   /** A yes to more for a built stage opened it again: the change, and the mark to go back to when the user takes that back. */
   reopened?: { changeId: string; from: GameStageMark };
@@ -89,17 +92,19 @@ export function newPlanRecord(approvedPlan: string | null | undefined): GamePlan
 
 /**
  * How far a game approved before the app kept progress has come, from the stage labels of its
- * replies, oldest first. A later stage means the user went on from the earlier ones.
+ * replies, oldest first. A later stage means the user went on from the earlier ones. A reply with
+ * the label alone does not open a finished stage again: nobody can say what that turn changed.
  */
 export function marksFromReplies(document: GamePlanDocument, replies: readonly string[]): Record<string, GameStageMark> {
   const marks: Record<string, GameStageMark> = {};
   for (const reply of replies) {
     const finished = finishedGameStage(reply);
     const label = finished ?? parseGameStageLabel(reply);
-    if (!label) continue;
+    // Fewer stages than the plan has are the steps of a side job. More are from after one was added in chat.
+    if (!label || label.total < document.stages.length) continue;
     document.stages.forEach((stage, i) => {
       if (i + 1 < label.stage) marks[stage.id] = { state: 'done', runId: null };
-      else if (i + 1 === label.stage && marks[stage.id]?.state !== 'done') marks[stage.id] = { state: finished ? 'ready' : 'doing', runId: null };
+      else if (i + 1 === label.stage && marks[stage.id]?.state !== 'done' && (finished || !marks[stage.id])) marks[stage.id] = { state: finished ? 'ready' : 'doing', runId: null };
     });
   }
   return marks;
@@ -269,6 +274,8 @@ export interface PlanRunEnd {
   reply: string;
   request: GamePlanChangeRequest | null;
   /** The run wrote something in the project besides the plan. */
+  wrote: boolean;
+  /** Some of that can be part of the running game: more than notes and style samples. */
   changedGame: boolean;
   /** What the app's own checks of this run did not find. */
   unchecked: Array<'playtest' | 'comparison'>;
@@ -279,7 +286,7 @@ export interface PlanRunEnd {
  * moved the numbers: it counts them as they stood when the run began (`before`), or as it left them.
  */
 function labelledStage(before: readonly GamePlanStage[], record: GamePlanRecord, end: PlanRunEnd, label: GameStageLabel): string | undefined {
-  const line = end.reply.split(/\r?\n/u).find(item => parseGameStageLabel(item)) ?? '';
+  const line = withoutHostMarkers(end.reply).split(/\r?\n/u).find(item => parseGameStageLabel(item)) ?? '';
   const title = gameStageTitleKey(line.slice(line.search(/[:：]/u) + 1));
   const now = approvedStages(record);
   const titled = title ? [...now, ...record.document.stages, ...before].filter(stage => gameStageTitleKey(stage.title) === title).map(stage => stage.id) : [];
@@ -294,12 +301,44 @@ function labelledStage(before: readonly GamePlanStage[], record: GamePlanRecord,
   return now.find(stage => stage.id === numbered)?.id;
 }
 
-/** The note was all that was missing of a stage called complete. */
-const onlyNoteMissed = (mark: GameStageMark) => mark.missing?.length === 0 && !mark.unproven;
+/**
+ * The stage a turn worked on, or undefined when it worked on none or does not say which. An answer
+ * can name a stage as well, so an unfinished reply counts only when the turn made something or asks for pictures.
+ */
+function workedStage(before: readonly GamePlanStage[], record: GamePlanRecord, end: PlanRunEnd, finished: GameStageLabel | null): string | undefined {
+  if (!finished && !end.wrote && !end.reply.includes(`<${ART_REQUEST_TAG}`)) return undefined;
+  const opening = finished ?? parseGameStageLabel(end.reply);
+  if (opening) return labelledStage(before, record, end, opening);
+  // Below notes on the work the label can also be part of what the reply tells, so it counts only for the stage they are on or the next.
+  const tried = currentStageId(record), next = approvedStages(record).find(stage => stage.id !== tried && !record.marks[stage.id])?.id;
+  const label = firstGameStageLabel(end.reply), named = label ? labelledStage(before, record, end, label) : undefined;
+  if (named && (named === tried || named === next)) return named;
+  // Without one, a new conversation still opens with the stage it is for.
+  const asked = end.wrote ? kickoffStage(end.request?.text, before.length) : null, id = asked ? before[asked - 1]!.id : undefined;
+  return id && !record.marks[id] ? id : undefined;
+}
+
+/** Nothing is missing any more of a stage called complete. */
+const isComplete = (mark: GameStageMark) => mark.missing?.length === 0 && !mark.unproven;
+
+/**
+ * A turn that played the game without errors proves it for a stage called complete earlier, also when its reply does not
+ * say so again. After a turn that was stopped it has to have worked on the game: in an engine the app cannot play,
+ * nothing is unchecked after an answer either.
+ */
+function checkedAgain(mark: GameStageMark, end: PlanRunEnd): GameStageMark {
+  if (!mark.missing?.some(item => item !== 'built-note') && !(mark.unproven && end.changedGame)) return mark;
+  if (mark.unproven && end.unchecked.length) return mark;
+  const { unproven: _unproven, ...checked } = mark;
+  return { ...checked, missing: (mark.missing ?? []).filter(item => item === 'built-note' || end.unchecked.includes(item)) };
+}
+
+/** The user can go on from it: they were trying it, or did when a turn that was stopped changed the game. */
+const wasTried = (mark: GameStageMark | undefined) => mark?.state === 'ready' || Boolean(mark?.unproven && !mark.missing?.length);
 
 /** The stages that were complete but for the note, once the user has written it. */
 export function readyWithNote(record: GamePlanRecord): GamePlanRecord {
-  return { ...record, marks: Object.fromEntries(Object.entries(record.marks).map(([id, mark]) => [id, onlyNoteMissed(mark) ? { state: 'ready', runId: mark.runId } : mark])) };
+  return { ...record, marks: Object.fromEntries(Object.entries(record.marks).map(([id, mark]) => [id, isComplete(mark) ? { state: 'ready', runId: mark.runId } : mark])) };
 }
 
 /** A stage that was ready, after a run that changed the game and did not play it. Null when it did. */
@@ -340,7 +379,7 @@ export function settlePlanRun(record: GamePlanRecord, end: PlanRunEnd): GamePlan
   if (end.changedGame && next.dropped) {
     next.dropped = Object.fromEntries(Object.entries(next.dropped).map(([id, { mark: _mark, stage: { built: _built, ...stage }, ...left }]) => [id, { ...left, stage }]));
   }
-  if (end.changedGame && !end.succeeded) {
+  if (end.wrote && !end.succeeded) {
     next.interrupted = true;
     next.half = withIds(next.half, next.changes.filter(change => change.state === 'applied' && (change.runId === end.runId || (open.holds && open.told.includes(change.id)))).map(change => change.id));
   }
@@ -357,23 +396,22 @@ export function settlePlanRun(record: GamePlanRecord, end: PlanRunEnd): GamePlan
   if (end.changedGame && end.succeeded) delete next.leftOver;
 
   const finished = end.succeeded ? finishedGameStage(end.reply) : null;
-  const label = finished ?? parseGameStageLabel(end.reply);
-  const stageId = label ? labelledStage(approvedStages(record), next, end, label) : undefined;
+  const stageId = workedStage(approvedStages(record), next, end, finished);
   const marks = end.changedGame ? withoutProof(next.marks, end) : { ...next.marks };
   let completed: string | null = null;
-  // The turn that wrote the missing note does not have to call the stage complete again.
-  for (const [id, mark] of Object.entries(marks)) {
-    if (!end.succeeded || !onlyNoteMissed(mark)) continue;
-    marks[id] = { state: 'ready', runId: end.runId };
-    completed = id;
+  // The turn that wrote the missing note or passed the missing check does not have to call the stage complete again.
+  for (const [id, was] of end.succeeded ? Object.entries(marks) : []) {
+    const mark = checkedAgain(was, end);
+    marks[id] = isComplete(mark) ? { state: 'ready', runId: end.runId } : mark;
+    if (isComplete(mark)) completed = id;
   }
   if (stageId) {
     // Building a later stage, or any for the first time, is how the user goes on from the one they were trying.
     for (const other of marks[stageId] ? stagesBefore(next.document, stageId) : Object.keys(marks)) {
-      if (marks[other]?.state === 'ready') marks[other] = { state: 'done', runId: end.runId };
+      if (wasTried(marks[other])) marks[other] = { state: 'done', runId: end.runId };
     }
     // They can also leave one they had opened again as it is.
-    if (end.changedGame) for (const [id, { again, ...mark }] of Object.entries(marks)) if (again && id !== stageId) marks[id] = mark;
+    if (end.wrote) for (const [id, { again, ...mark }] of Object.entries(marks)) if (again && id !== stageId) marks[id] = mark;
     const mark = marks[stageId], again = mark?.again ? { again: true as const } : {};
     if (finished && mark?.state !== 'done') {
       // A check that passed in an earlier turn still holds when this one left the game as it was.
@@ -388,7 +426,7 @@ export function settlePlanRun(record: GamePlanRecord, end: PlanRunEnd): GamePlan
   }
   // The game they are trying is not the one that was played any more.
   const changed = end.changedGame ? unplayed(end) : null;
-  if (changed && tried && tried !== stageId && marks[tried]?.state === 'ready') marks[tried] = changed;
+  if (changed && tried && tried !== stageId && marks[tried]?.state === 'ready') marks[tried] = end.succeeded ? changed : { ...changed, unproven: true };
   next = { ...next, marks };
   next.document = keepNumbers(next, next.document);
   if (!end.succeeded) return next;
@@ -623,7 +661,7 @@ export function planView(record: GamePlanRecord, facts: { file: GamePlanFileStat
       const waiting = waitingFor(record.changes, stage.id);
       const mark = record.marks[stage.id];
       return { id: stage.id, number: approved?.number ?? null, title: shown.title, text: shown.body, pictures: gameStagePictures(shown), built: stage.built ?? null,
-        state: mark?.state ?? 'todo', missing: mark?.missing ?? [],
+        state: mark?.state ?? 'todo', missing: mark?.missing ?? [], ...(mark?.unproven ? { stopped: true as const } : {}),
         waiting: waiting ? { changeId: waiting.id, kind: waiting.kind as 'add' | 'drop' | 'edit' } : null };
     }),
     currentStageId: currentStageId(record),

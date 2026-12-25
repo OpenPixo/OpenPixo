@@ -10,6 +10,7 @@
 // which reads the label and the completion line of each building turn's reply when the turn
 // ends. An approved plan without numbered stages has no record: there the newest label in
 // the conversation still says which stage comes next.
+import { withoutHostMarkers } from './game-plan-reply.js';
 import type { Conversation } from './projects.js';
 
 /** The most stages a plan has; a larger number in a label is not a stage label. */
@@ -28,6 +29,8 @@ export interface GameStageLabel {
 const OPENING = String.raw`^\s*(?:#{1,6}\s*)?(?:\*\*|__|\*|_)?\s*`;
 const ZH_LABEL = new RegExp(`${OPENING}阶段\\s*(\\d{1,2})\\s*[/／]\\s*(?:共\\s*)?(\\d{1,2})\\s*(?:个阶段)?\\s*[：:]`, 'u');
 const EN_LABEL = new RegExp(`${OPENING}stage\\s+(\\d{1,2})\\s*(?:of|\\/)\\s*(\\d{1,2})\\s*[：:]`, 'iu');
+/** The reply's last line. Its words are fixed; marks of emphasis and a missing full stop do not matter. */
+const COMPLETION = /\n[*_]{0,3}(?:stage complete|阶段完成)[.。]?[*_]{0,3}[.。]?$/iu;
 
 /**
  * The stage label a build reply opens with (`renderApprovedPlanBlock`), or null.
@@ -36,7 +39,7 @@ const EN_LABEL = new RegExp(`${OPENING}stage\\s+(\\d{1,2})\\s*(?:of|\\/)\\s*(\\d
  */
 export function parseGameStageLabel(text: string | null | undefined): GameStageLabel | null {
   if (!text) return null;
-  const opening = text.trimStart().replace(/^(?:hello|hi|hey|你好|您好|大家好)[!,，！.。]?\s+/iu, '');
+  const opening = withoutHostMarkers(text).trimStart().replace(/^(?:hello|hi|hey|你好|您好|大家好)[!,，！.。]?\s+/iu, '');
   const zh = ZH_LABEL.exec(opening);
   const match = zh ?? EN_LABEL.exec(opening);
   if (!match) return null;
@@ -49,21 +52,21 @@ export function parseGameStageLabel(text: string | null | undefined): GameStageL
 /** Explicit handoff signal. A stage heading can also appear on an unfinished turn. */
 export function finishedGameStage(text?: string | null): GameStageLabel | null {
   if (!text) return null;
-  const body = text.replace(/<question-form\b[^>]*>[\s\S]*?<\/question-form>\s*$/iu, '').trimEnd();
-  return /\n(?:stage complete\.|阶段完成。)$/iu.test(body) ? reportStageLabel(body) : null;
+  const body = withoutHostMarkers(text).replace(/<question-form\b[^>]*>[\s\S]*?<\/question-form>\s*$/iu, '').trimEnd();
+  return COMPLETION.test(body) ? firstGameStageLabel(body) : null;
 }
 
 /**
- * The label a finished stage's report opens with: the first line of the reply that
- * starts with a stage label. Usually that is the reply's first line. Some runtimes
- * stream progress notes into the same reply ahead of the report: Antigravity joins
- * its "Waiting for …" messages and the final report into one text, so the label
- * follows them, after a blank line or none (Ricochet Dungeon, 2026-12-16). Those
+ * The first line of the reply that starts with a stage label. Usually that is the reply's
+ * first line. Some runtimes stream progress notes into the same reply ahead of the report:
+ * Antigravity joins its "Waiting for …" messages and the final report into one text, so the
+ * label follows them, after a blank line or none (Ricochet Dungeon, 2026-12-16). Those
  * notes carry no label. A label further down, such as the next stage named in the
- * summary, does not count, and a reply without the completion line is not read here.
+ * summary, does not count. In a reply without the completion line it can be the plan's list
+ * of stages, so there the caller has to know that a stage was worked on.
  */
-function reportStageLabel(body: string): GameStageLabel | null {
-  for (const line of body.split(/\r?\n/u)) {
+export function firstGameStageLabel(text: string | null | undefined): GameStageLabel | null {
+  for (const line of (text ?? '').split(/\r?\n/u)) {
     const label = parseGameStageLabel(line);
     if (label) return label;
   }
@@ -103,6 +106,14 @@ export function renderNextStageKickoff(next: NextGameStage): string {
   const label = total ? `stage ${stage} of ${total}` : `stage ${stage}`;
   const done = stage > 1 ? `Stage${stage > 2 ? `s 1–${stage - 1} are` : ' 1 is'} built and confirmed.` : 'The plan is approved.';
   return `Continuing in this new conversation: ${done} Build ${label} of the approved plan.`;
+}
+
+/** The stage a message written by `renderNextStageKickoff` asks for, whatever the user added below it. */
+export function kickoffStage(message: string | null | undefined, total: number): number | null {
+  for (let stage = 1; stage <= total; stage += 1) {
+    if ((['en', 'zh-CN'] as const).some(locale => message?.startsWith(renderNextStageKickoff({ stage, total, locale })))) return stage;
+  }
+  return null;
 }
 
 /** The new conversation's title in the list. */

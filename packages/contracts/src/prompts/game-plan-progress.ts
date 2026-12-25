@@ -132,6 +132,8 @@ function currentStage({ view, readOnly }: GamePlanProgressInput, stage: GameStag
   const name = `Stage ${stage.number} of ${total}, "${stage.title}"`;
   const replay = view.checkedByUser ? '' : 'replay its loop with real input, ';
   const agreed = agreedFor(view, stage);
+  // The app offers the same one, also when an earlier stage was left out.
+  const next = approved.find(item => item.id !== stage.id && item.state === 'todo');
 
   if (stage.state === 'todo') {
     return `${name}, is next and not started.` + (!builds ? '' : toDrop(stage) ? askAboutDrop('it')
@@ -140,18 +142,24 @@ function currentStage({ view, readOnly }: GamePlanProgressInput, stage: GameStag
   if (stage.state === 'ready') {
     const tried = `${name}, is built and the user is trying it.`;
     if (!builds) return readOnly ? tried + agreed : tried;
-    // The app offers the same one, also when an earlier stage was left out.
-    const next = approved.find(item => item.id !== stage.id && item.state === 'todo');
     const last = stage.number === total ? ' It is the last stage.' : approved.every(item => item === stage || item.state === 'done') ? ' All other stages are finished.' : '';
+    const finishing = last && !agreed && !toDrop(stage) ? ' When the user says they are happy with it, tell them they can mark it as finished on the Plan page (计划 in the Chinese app). You cannot mark it yourself.' : '';
     const finish = `start your reply with ${label(stage)} and finish the stage again in the same turn (${replay}check its \`Built:\` line, write the completion line)`;
     return tried + (toDrop(stage) ? askAboutDrop('it') : agreed ? `${agreed} Build that first: ${finish}.` : ` If they ask for a change to it, ${finish}. Otherwise the app no longer counts it as built.`)
       + (approved.some(item => item.state === 'done') ? ` A fix to a finished stage takes no stage label${view.checkedByUser ? '' : ', and the game still has to be played after it'}.` : '')
-      + (!next ? last : toDrop(next) ? askAboutDrop(`the next stage, "${next.title}"`)
+      + (!next ? last + finishing : toDrop(next) ? askAboutDrop(`the next stage, "${next.title}"`)
         : agreed ? ` Only then comes the next stage, ${label(next)}.` : ` If they say to go on, build the next stage and start with ${label(next)}.`);
   }
   const missing = stage.missing.length ? ` You called it complete, but the app does not count it yet: ${stage.missing.map(item => MISSING[item]).join('; ')}.` : '';
   if (!builds) return `${name}, is being built.${missing}${readOnly ? agreed : ''}`;
   if (toDrop(stage)) return `${name}, is being built.${askAboutDrop('it')}`;
+  if (stage.stopped && !missing && next && !toDrop(next)) {
+    return `${name}, was built and being tried when a turn that changed the game was stopped. If that turn was already building the next stage, go on with that one and start your reply with ${label(next)}. Otherwise start with ${label(stage)},${agreed ? ` build what was agreed for it,` : ''} check and finish this stage first.${agreed}`;
+  }
+  // The checks of the turn that called it complete still hold.
+  if (stage.missing.every(item => item === 'built-note') && missing && !stage.stopped && !agreed) {
+    return `${name}, is being built. Start your reply with ${label(stage)}.${missing} Put that right in this turn: write its \`Built:\` line and the completion line again.${view.checkedByUser ? '' : ' The game does not have to be played again unless you change it.'}`;
+  }
   return `${name}, is being built. Start your reply with ${label(stage)}.${agreed}${agreed ? ' Build that too before you finish it.' : ''}` + (missing
     ? `${missing} Put that right and finish the stage again in this turn: ${replay}${stage.built ? 'bring its `Built:` line up to date' : 'write its `Built:` line'} and write the completion line again.`
     : `${stage.built ? ' Its `Built:` line may be from before: check the game against the plan and bring it up to date before the completion line.' : ''} If the user says to go on, check and finish this stage first, under this label, and only then offer the next one.`);

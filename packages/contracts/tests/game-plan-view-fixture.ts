@@ -54,12 +54,14 @@ export interface PlanViewFacts extends Partial<Omit<GamePlanView, 'changes' | 's
   /** How far the stages have come; the rest are not started. */
   states?: Record<string, GameStageState>;
   missing?: Record<string, GameStageMissing[]>;
+  /** Stages a turn that was stopped changed after they were called complete. */
+  stopped?: string[];
   /** Newest first, as the daemon sends them. One agreed for a begun stage is still to be built, unless `work` says otherwise. */
   changes?: Array<GamePlanChange & Pick<GamePlanChangeView, 'work'>>;
 }
 
 /** The daemon's view of a plan, so a test names only what matters to it. */
-export function planView(document: GamePlanDocument, { states = {}, missing = {}, changes = [], ...facts }: PlanViewFacts = {}): GamePlanView {
+export function planView(document: GamePlanDocument, { states = {}, missing = {}, stopped = [], changes = [], ...facts }: PlanViewFacts = {}): GamePlanView {
   const inForce = gamePlanInForce(document, changes).stages;
   const begun = inForce.filter(stage => states[stage.id] === 'doing' || states[stage.id] === 'ready');
   return {
@@ -73,6 +75,7 @@ export function planView(document: GamePlanDocument, { states = {}, missing = {}
       return {
         id: stage.id, number: at < 0 ? null : at + 1, title: shown.title, text: shown.body, pictures: gameStagePictures(shown), built: stage.built ?? null,
         state: states[stage.id] ?? 'todo', missing: missing[stage.id] ?? [],
+        ...(stopped.includes(stage.id) ? { stopped: true as const } : {}),
         waiting: waiting ? { changeId: waiting.id, kind: waiting.kind as 'add' | 'drop' | 'edit' } : null,
       };
     }),

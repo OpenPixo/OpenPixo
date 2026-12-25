@@ -43,6 +43,7 @@ export * from './api/game-art-plan.js';
 export * from './api/game-composition.js';
 export * from './api/game-plan.js';
 export * from './api/game-plan-file.js';
+export { withoutHostMarkers } from './api/game-plan-reply.js';
 export * from './api/game-plan-record.js';
 export * from './api/game-stage.js';
 export * from './api/game-export.js';
