@@ -212,10 +212,11 @@ function step(dt: number, wish: THREE.Vector3, jumpPressed: boolean): void {
 }
 ```
 
+- What stops the character and the camera is the surface the player sees. Put the visible mesh of a cliff, rock or wall into `level` as it is (a few thousand triangles are fine for the `Octree`), or build a lighter collider from the same outline function, never inside the visible one. A plain cylinder behind a bulging cliff lets the character sink into the rock up to its hat while the wall fills the window.
 - Reuse module-level `stepDelta` / `pushVec` scratch vectors instead of allocating `new THREE.Vector3()` per frame, and iterate `capsuleIntersect` up to 3 times so touching a wall while standing on a floor still resolves both normals and keeps `grounded = true`.
 - Rotate visual 3D characters using shortest-angle wrap (`let diff = Math.atan2(wish.x, wish.z) - mesh.rotation.y; diff = Math.atan2(Math.sin(diff), Math.cos(diff)); mesh.rotation.y += diff * Math.min(1, 14 * dt)`), and place a `GridHelper`/patterned ground plus a dark circular blob shadow (`y = groundY + 0.02`) beneath the player so jumps and depth read clearly.
 - Pair `PointerLockControls` mouse look with `ArrowLeft` / `ArrowRight` keyboard yaw (`yaw += (Number(left) - Number(right)) * 2.2 * dt`) so laptop trackpads and automated `pixo game playtest` scripts can turn the camera without pointer lock.
-- Third person: cast a `THREE.Raycaster` from the head pivot to the desired boom position against static level meshes and pull the camera forward of the closest hit.
+- Third person: cast a `THREE.Ray` from the head pivot to the desired boom position through the same `Octree` (`const hit = world.rayIntersect(ray)`, then `hit && hit.distance < boom`) and pull the camera forward of the hit. The camera then stops at the same surface as the character. `Raycaster.intersectObject` over the level tests every triangle of each mesh the ray comes near: in one island game such rays took 1 to 2 ms of every frame on a fast PC, which a weak laptop does not have.
 
 ## Camera collision or lock-on, when requested
 
@@ -233,11 +234,13 @@ function step(dt: number, wish: THREE.Vector3, jumpPressed: boolean): void {
 | Use pitched camera forward directly | Use yaw-only axes; looking up must not lift movement |
 | Multiply Godot velocity by delta before sliding | Integrate acceleration and gravity with delta; slide integrates velocity |
 | Multiply mouse relative motion by delta | Scale the motion directly; otherwise sensitivity changes with FPS |
+| A simple box or cylinder as the collider of an uneven cliff or rock | The visible mesh, or a collider made from its outline; the camera's ray tests the same surface |
 | Test with only a stationary screenshot | Exercise jump timing, slope contact and camera walls interactively |
 
 ## Done when
 
 - [ ] Relevant checks pass: diagonal and analog speed, jump edges, ceiling, slope boundary, platform departure, respawn, pause and focus loss.
+- [ ] Held against each kind of wall, cliff and large rock for three seconds, from the front, the side and in a corner, the whole character stays outside it and in sight, and the wall does not fill the window. Look at the pictures.
 - [ ] Camera and lock-on checks cover only requested features; targets can disappear safely.
 - [ ] Compare different render rates at the same physics tick; record changed tunables and observations.
 - [ ] Verification logs are clean or limitations are explicit. Godot 4 and web playtests can replay keys and pointer actions. List any untested controls, including gamepads.

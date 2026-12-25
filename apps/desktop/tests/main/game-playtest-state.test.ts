@@ -55,7 +55,7 @@ it('plays a whole round on the fast clock through the debugger, muted, and gives
     return JSON.stringify({ now, ...(now === 40_000 && expression.includes(', true, ') ? { wish: { hold: ['D'], done: false } } : {}) });
   };
   const contents = {
-    setAudioMuted: (muted: boolean) => { events.push('muted ' + muted); },
+    setAudioMuted: (muted: boolean) => { events.push('muted ' + muted); }, setFrameRate: (rate: number) => { events.push('rate ' + rate); },
     debugger: {
       attach() {}, on() {}, removeListener() {}, detach() {}, isAttached() { return true; },
       async sendCommand(method: string, params: Record<string, unknown> = {}) {
@@ -69,7 +69,7 @@ it('plays a whole round on the fast clock through the debugger, muted, and gives
   const request = parseGamePlaytestRequest({ fast: true, durationMs: 480_000, player: 'checks/player.js' });
   const result = await captureGamePlaytest(contents as unknown as WebContents, request, async () => { events.push('load'); }, () => 60_000);
   if (result.status !== 'passed') throw new Error('Capture failed');
-  expect(events).toEqual(['muted true', 'load']);
+  expect(events).toEqual(['muted true', 'load', 'rate 240']);
   const installed = commands.filter(([method]) => method === 'Page.addScriptToEvaluateOnNewDocument').map(([, params]) => params.source);
   // The clock, and a mouse lock a hidden window can grant: a first-person game's own request used to fail its playtest.
   expect(installed).toEqual([GAME_POINTER_LOCK, expect.stringContaining('__openpixoClock')]);

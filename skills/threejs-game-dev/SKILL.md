@@ -229,6 +229,7 @@ export function disposeObject3D(root: THREE.Object3D): void {
 | A bare flat floor where jumps and distance cannot be judged | Give the ground texture, props or shadows from this world's style |
 | Plain coloured walls and a bare floor beside a painted style reference | Paint the surfaces and flat props (section 3) |
 | A HUD layer fixed at 1280×720 and spread over the window | `resizeHud` (section 4): text and badges keep their shape in every window |
+| A plain cylinder or box as the collider of an uneven cliff | Collide with the visible mesh or its own outline, or the character and the camera sink into the rock (`character-controller-3d`) |
 | The same dark background, grid floor and plain bars in every game | Fill `Look` and the HUD from the approved style reference |
 | Allocate `new THREE.Vector3()` inside `setAnimationLoop` | Reuse module-scope scratch `Vector3` / `Box3` instances |
 | Add `vite.config.ts` without `--configLoader native` | Use `vite.config.mjs` and keep `--configLoader native` on `dev`, `build`, `preview` |
