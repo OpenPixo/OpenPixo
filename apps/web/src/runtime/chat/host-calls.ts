@@ -215,16 +215,17 @@ export function readMediaJobOutcome(content: string | undefined): MediaJobOutcom
 }
 
 /**
- * 美术预算让 `media generate` 停下的两种情况:用户定的上限到了(`raise-art-budget`),或者
- * 项目设成「先问我」而用户还没批准这批素材(`approve-art`,智能体接着会给出素材卡片)。
- * 退出码非零,但什么也没失败、什么也没扣。界面不把这件事说成红色的失败。
+ * `media generate` 没有开工、但什么也没失败的三种情况:用户定的美术预算到了上限
+ * (`raise-art-budget`);项目设成「先问我」而用户还没批准这批素材(`approve-art`,智能体接着会
+ * 给出素材卡片);同一个文件另一个任务还在画(`wait-for-task`)。
+ * 退出码非零,但什么也没扣。界面不把这件事说成红色的失败。
  */
-const ART_BUDGET_STOP_STEPS: ReadonlySet<unknown> = new Set(['raise-art-budget', 'approve-art']);
+const HELD_STEPS: ReadonlySet<unknown> = new Set(['raise-art-budget', 'approve-art', 'wait-for-task']);
 
-export function isArtBudgetStop(content: string | undefined): boolean {
+export function isHeldMediaRequest(content: string | undefined): boolean {
   return (content ?? '').split('\n').some((line) => {
     const error = jsonLine(line)?.error;
-    return Boolean(error) && typeof error === 'object' && ART_BUDGET_STOP_STEPS.has((error as Record<string, unknown>).nextStep);
+    return Boolean(error) && typeof error === 'object' && HELD_STEPS.has((error as Record<string, unknown>).nextStep);
   });
 }
 

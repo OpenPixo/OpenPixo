@@ -46,6 +46,8 @@ interface StoredRun {
   run: RecipeRun; prompt: string; resolution?: string | undefined; background?: 'transparent' | undefined; output: { dir: string; name: string }; referenceHashes: string[];
   /** A video recipe's clip: its exact length, size and whether it loops back to its picture. */
   video?: RecipeVideo | undefined;
+  /** The chat turn whose agent started it. Stopping that turn stops this run. */
+  chatRunId?: string | undefined;
   /**
    * The recipe's output templates, kept so a run made with no game is saved at the paths of
    * the game it goes into. Absent on runs recorded before no-game runs, and on runs whose
@@ -369,7 +371,7 @@ export class RecipeExecutor {
    * `projectId` null is a run the user made on the 生成 page with no game: `projectRoot` is
    * then the daemon's generate area, where its uploaded references live.
    */
-  async start(detail: RecipeDetail, projectId: string | null, projectRoot: string, request: RecipeRunRequest, model: MediaModel, engine?: EngineProfile | null, look: RecipeLook | ArtStyle | null = null, hosted?: RecipeHostedSpending, origin: RecipeRunOrigin = 'user', selected?: PreparedRecipe, checkPlan?: (plan: RecipePlan) => void): Promise<RecipeRun> {
+  async start(detail: RecipeDetail, projectId: string | null, projectRoot: string, request: RecipeRunRequest, model: MediaModel, engine?: EngineProfile | null, look: RecipeLook | ArtStyle | null = null, hosted?: RecipeHostedSpending, origin: RecipeRunOrigin = 'user', selected?: PreparedRecipe, checkPlan?: (plan: RecipePlan) => void, chatRunId?: string): Promise<RecipeRun> {
     const artStyle = recipeLook(look).artStyle;
     await this.initialized;
     const recipe = detail.manifest.pixo!.recipe!;
@@ -426,7 +428,7 @@ export class RecipeExecutor {
       ...(style ? { styleReference: style.path } : {}),
       model: { provider: model.provider, id: model.id }, status: 'queued', candidates: Array.from({ length: count }, (_, index) => ({ id: randomUUID(), index, stagedFiles: [], checks: [] })), createdAt: Date.now(), updatedAt: Date.now() },
       prompt, ...(plan.resolution ? { resolution: plan.resolution } : {}),
-      ...(plan.background ? { background: plan.background } : {}), ...(plan.video ? { video: plan.video } : {}), output, referenceHashes,
+      ...(plan.background ? { background: plan.background } : {}), ...(plan.video ? { video: plan.video } : {}), ...(chatRunId ? { chatRunId } : {}), output, referenceHashes,
       ...(namesCharacter ? {} : { outputTemplate: { dir: recipe.output!.dir, name: recipe.output!.name } }), ...(prepared.standIn ? { standIn: prepared.standIn } : {}),
       ...(paid ? { finish: { steps, checks: recipe.checks ?? [], variables: prepared.variables, ...(aspect ? { aspect } : {}) } } : {}) };
     this.records.set(id, record);
@@ -629,6 +631,12 @@ export class RecipeExecutor {
     }
     // Free providers that finish after abort still leave their results quarantined.
     return this.get(scope, id);
+  }
+  /** The user stopped a chat turn: stops the runs its agent started, on the same terms as `cancel`. */
+  async cancelForChatRun(chatRunId: string): Promise<void> {
+    await Promise.all([...this.records.values()]
+      .filter(record => record.chatRunId === chatRunId && !terminal(record.run))
+      .map(record => this.cancel(ALL_GAMES, record.run.id)));
   }
   /** A check, synchronous once made, of whether any of the run's candidates has a hosted job. */
   private async paidJobRecorded(record: StoredRun): Promise<() => boolean> {

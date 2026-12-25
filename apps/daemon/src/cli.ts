@@ -1195,6 +1195,7 @@ async function exitWithMediaError(error, exitCode) {
     code: error.code,
     message: error.message,
     ...(typeof error.retryable === 'boolean' ? { retryable: error.retryable } : {}),
+    ...(typeof error.taskId === 'string' ? { taskId: error.taskId } : {}),
     nextStep: mediaFailureNextStep({
       code: error.code,
       message: error.message,

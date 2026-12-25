@@ -381,7 +381,7 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     sendApiError(res, 409, 'OUTPUT_IN_PROGRESS',
       `Task ${busy.id} is still writing this file (started ${seconds}s ago). Wait for it with \`media wait ${busy.id}\` `
       + `(the same ${PRODUCT_CLI_NAME} command you generate with) and look at what it made, or write the new picture to another --output. `
-      + 'Starting the same file twice lets the later one replace the earlier, even after someone chose it.');
+      + 'Starting the same file twice lets the later one replace the earlier, even after someone chose it.', { taskId: busy.id });
     return true;
   };
 
@@ -561,12 +561,20 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
           taskId,
           surface,
           model,
+          ...(outputKey ? { outputKey } : {}),
           failedAt: Date.now(),
           error,
         });
       } catch (err) {
         console.warn('[media] run failure association failed', err);
       }
+    };
+    /** The other half: a retry that made the file leaves nothing missing. */
+    const reportDeliveryToRun = (): void => {
+      const runId = options.grant?.runId;
+      if (!runId || !outputKey) return;
+      try { design.runs.noteMediaTaskDelivered(runId, outputKey); }
+      catch (err) { console.warn('[media] run delivery association failed', err); }
     };
 
     const artStyle = surface === 'image'
@@ -626,11 +634,14 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         try { projectQuotes.confirm(confirmedPlan, hosted.quoteId, hosted.cloudRequestId); }
         catch (error) { const failure = accountError(error); return res.status(failure.status).json(failure.response()); }
       }
+      // Stopping the turn stops this too. A job paid with credits is followed to its file instead.
+      const stopped = hosted ? null : new AbortController();
       task = createMediaTask(taskId, projectId, {
         surface: body?.surface,
         model: body?.model,
         runId: options.grant?.runId,
         ...(outputKey ? { outputKey } : {}),
+        ...(stopped ? { stop: () => stopped.abort() } : {}),
       });
       // Persist a failed attempt and notify its run without consuming a quote or sending media.
       if ('error' in proxyDispatcher) throw proxyDispatcher.error;
@@ -701,6 +712,8 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         provider: typeof body?.provider === 'string' ? body.provider : undefined,
         count: body?.count,
         background: body?.background,
+        signal: stopped?.signal,
+        discardCodexCopy: true,
         runtimeDataDir: RUNTIME_DATA_DIR,
         // A user's hosted request must reach the cloud exactly as they saw it quoted, so
         // no art-style rewrite. An agent's was merged before the daemon priced it.
@@ -784,6 +797,8 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
               taskId,
             });
           }
+          // Before the waiters: the agent they wake may end its turn at once.
+          reportDeliveryToRun();
           notifyTaskWaiters(task);
           console.error(formatMediaTaskDiagnostic({
             ...diagnosticContext,
@@ -832,8 +847,8 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
           }));
           // Last, and only after the waiters have been told: the run that asked
           // for this generation must not be able to report itself complete when
-          // the host just watched its deliverable fail.
-          reportFailureToRun(taskId, task.error);
+          // the host just watched its deliverable fail. A picture the user stopped did not fail.
+          if (task.error.code !== 'CODEX_IMAGE_CANCELLED') reportFailureToRun(taskId, task.error);
         })
         .finally(() => proxyDispatcher.close());
       closeUnusedProxy = undefined; // The dispatched request owns it now.

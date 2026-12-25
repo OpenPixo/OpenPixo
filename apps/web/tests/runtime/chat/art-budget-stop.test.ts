@@ -7,11 +7,12 @@ import { describe, expect, it } from 'vitest';
 import type { PersistedAgentEvent } from '@openpixo/contracts';
 import { buildTurnBlocks } from '../../../src/runtime/chat/build-turn-blocks';
 import type { ExecutionShell, ImageRow, ShellItem, ToolRow } from '../../../src/runtime/chat/contract';
-import { isArtBudgetStop } from '../../../src/runtime/chat/host-calls';
+import { isHeldMediaRequest } from '../../../src/runtime/chat/host-calls';
 
 const GENERATE = '"$PIXO_NODE_BIN" "$PIXO_BIN" media generate --surface image --model openpixo-image --output assets/hero.png --prompt hero';
 const STOP = '{"error":{"code":"ART_BUDGET_EXHAUSTED","message":"Art budget: 100 of 100 credits used.","nextStep":"raise-art-budget"}}';
 const ASK = '{"error":{"code":"ART_APPROVAL_REQUIRED","message":"This project asks before spending credits on art.","nextStep":"approve-art"}}';
+const WAIT = '{"error":{"code":"OUTPUT_IN_PROGRESS","message":"Task t1 is still writing this file.","taskId":"t1","nextStep":"wait-for-task"}}';
 const REFUSED = '{"error":{"code":"CLOUD_UNAVAILABLE","message":"cloud down","nextStep":"retry-later"}}';
 
 const use = (id: string): PersistedAgentEvent => ({ kind: 'tool_use', id, name: 'Bash', input: { command: GENERATE }, startedAt: 100 } as PersistedAgentEvent);
@@ -31,19 +32,25 @@ function rows(events: PersistedAgentEvent[]) {
 
 describe('a used-up art budget in the execution record', () => {
   it('recognises only the budget stop', () => {
-    expect(isArtBudgetStop(`some stderr\n${STOP}`)).toBe(true);
-    expect(isArtBudgetStop(REFUSED)).toBe(false);
-    expect(isArtBudgetStop('raise-art-budget')).toBe(false);
-    expect(isArtBudgetStop(undefined)).toBe(false);
+    expect(isHeldMediaRequest(`some stderr\n${STOP}`)).toBe(true);
+    expect(isHeldMediaRequest(REFUSED)).toBe(false);
+    expect(isHeldMediaRequest('raise-art-budget')).toBe(false);
+    expect(isHeldMediaRequest(undefined)).toBe(false);
   });
 
   it('reads an unapproved request in ask mode the same way: nothing failed, nothing was charged', () => {
-    expect(isArtBudgetStop(ASK)).toBe(true);
-    expect(isArtBudgetStop('approve-art')).toBe(false);
+    expect(isHeldMediaRequest(ASK)).toBe(true);
+    expect(isHeldMediaRequest('approve-art')).toBe(false);
     const { images, tools } = rows([use('a'), result('a', ASK)]);
     expect(images).toHaveLength(0);
     expect(tools[0]!.failed).toBe(false);
     expect(tools[0]!.failReason ?? null).toBeNull();
+  });
+
+  it('does not call a file another task is still making a failed picture', () => {
+    const { images, tools } = rows([use('a'), result('a', WAIT)]);
+    expect(images).toHaveLength(0);
+    expect(tools[0]!.failed).toBe(false);
   });
 
   it('shows no failed image and no failed step', () => {

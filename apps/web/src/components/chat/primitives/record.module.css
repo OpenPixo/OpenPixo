@@ -1517,6 +1517,8 @@
   color: var(--chat-red);
 }
 .shot.fail .failNote svg { width: 14px; height: 14px; }
+/* 用户停下的那张:不是失败,不用红字。 */
+.stoppedShot { display: grid; place-items: center; }
 
 .strip {
   display: flex;

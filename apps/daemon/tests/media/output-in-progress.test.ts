@@ -128,7 +128,7 @@ describe('a second generation to a file a running task is writing', () => {
     for (const output of ['concept/style-1.png', 'concept\\style-1.png', 'Concept/Style-1.PNG']) {
       const second = await generate('pixel forge hero', output);
       expect(second.status, output).toBe(409);
-      expect(second.body.error).toMatchObject({ code: 'OUTPUT_IN_PROGRESS' });
+      expect(second.body.error).toMatchObject({ code: 'OUTPUT_IN_PROGRESS', taskId: first.body.taskId });
       expect(second.body.error.message).toContain(first.body.taskId);
       expect(second.body.error.message).toContain('media wait');
     }
