@@ -268,7 +268,7 @@ const REGISTRY: readonly Entry[] = [
   {
     file: 'packages/contracts/src/prompts/media-contract.ts',
     match: 'Never resubmit a pending or uncertain charge',
-    chars: [228],
+    chars: [229],
     verdict: 'self-report',
     why: 'A failed sample cannot be shown as finished. The agent accounts for missing work without disclosing provider details or retrying a possible charge.',
   },
@@ -295,8 +295,22 @@ const REGISTRY: readonly Entry[] = [
   },
   {
     file: 'packages/contracts/src/prompts/openpixo-game.ts',
+    match: '1. **Gameplay** (玩法), as many turns as it takes',
+    chars: [1664],
+    verdict: 'unrelated',
+    why: 'Design talk about what a losing or a small version of the game means. No host state is involved.',
+  },
+  {
+    file: 'packages/contracts/src/prompts/game-plan-progress.ts',
+    match: 'Begun earlier and not finished:',
+    chars: [249],
+    verdict: 'self-report',
+    why: 'Stages of the user\'s own plan that were begun and still miss a reply, a build or an approval.',
+  },
+  {
+    file: 'packages/contracts/src/prompts/openpixo-game.ts',
     match: 'already chosen: ${engineName}, so do not ask which engine again',
-    chars: [651],
+    chars: [714],
     verdict: 'user-requested',
     why: 'The selected engine is unavailable. The user decides whether to install it or choose another engine before work continues.',
   },
