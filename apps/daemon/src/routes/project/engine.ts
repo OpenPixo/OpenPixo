@@ -5,15 +5,16 @@ import { getProject, updateProject } from '../../db.js';
 import { detectEngineProfile, ENGINE_DETECTOR_VERSION } from '../../game/engine-detect.js';
 import { publicErrorMessage } from '../../http/api-errors.js';
 import { resolveProjectDir } from '../../projects.js';
+import { starterSwapsSince } from '../../projects/starter-swaps.js';
 import type { PathDeps, RouteDeps } from '../../server-context.js';
 
 export interface RegisterProjectEngineRoutesDeps extends RouteDeps<'db' | 'http' | 'paths' | 'authorizeProjectRequest'> {}
 
 /**
  * After an undo to `at`, which can bring back the files of another starter. They are back by now, so this never fails it.
- * `mixed`: files of runs that went on beside the undone one stayed.
+ * `keepRunIds`: the runs beside the undone one, whose files stay.
  */
-export async function followRestoredStarter({ db, paths }: RouteDeps<'db'> & { paths: Pick<PathDeps, 'PROJECTS_DIR' | 'RUNTIME_DATA_DIR'> }, id: string, at: number, mixed: boolean): Promise<void> {
+export async function followRestoredStarter({ db, paths }: RouteDeps<'db'> & { paths: Pick<PathDeps, 'PROJECTS_DIR' | 'RUNTIME_DATA_DIR'> }, id: string, at: number, keepRunIds: readonly string[]): Promise<void> {
   try {
     if (!getProject(db, id)?.metadata?.engineProfile) return;
     const config = await readAppConfig(paths.RUNTIME_DATA_DIR);
@@ -21,13 +22,14 @@ export async function followRestoredStarter({ db, paths }: RouteDeps<'db'> & { p
     if (!metadata?.engineProfile) return;
     const profile = detectEngineProfile(resolveProjectDir(paths.PROJECTS_DIR, id, metadata), { enginePaths: config.gameEnginePaths ?? {} });
     const { gamePlan, templateId: _undone, ...rest } = metadata;
-    const starters: GamePlanStarter[] = gamePlan?.starters ?? [], sameEngine = profile.engine === metadata.engineProfile.engine;
-    // Files that stayed can be the swap itself. Then the engine did not change either.
-    const then = mixed && sameEngine ? undefined : starters.filter(starter => starter.at <= at).at(-1);
-    if (gamePlan && then && then !== starters.at(-1)) {
-      const { templateId } = then;
-      updateProject(db, id, { metadata: { ...rest, gamePlan: { ...gamePlan, starters: [...starters, { ...then, at: Date.now() }] }, ...(templateId ? { templateId } : {}), engineProfile: profile } });
-    } else if (!sameEngine) updateProject(db, id, { metadata: { ...metadata, engineProfile: profile } });
+    const starters: GamePlanStarter[] = gamePlan?.starters ?? [], then = starters.filter(starter => starter.at <= at).at(-1);
+    const { stay, files, runIds } = starterSwapsSince(starters, at, keepRunIds);
+    if (gamePlan && then && then !== starters.at(-1) && !stay) {
+      const { templateId, planned } = then;
+      // The same files moved again. They still count as that run's when only one had moved them.
+      const back: GamePlanStarter = { at: Date.now(), ...(templateId ? { templateId } : {}), ...(planned === undefined ? {} : { planned }), ...(runIds.length === 1 && runIds[0] ? { runId: runIds[0] } : {}), files };
+      updateProject(db, id, { metadata: { ...rest, gamePlan: { ...gamePlan, starters: [...starters, back] }, ...(templateId ? { templateId } : {}), engineProfile: profile } });
+    } else if (profile.engine !== metadata.engineProfile.engine) updateProject(db, id, { metadata: { ...metadata, engineProfile: profile } });
   } catch (error) { console.warn('[checkpoints] the starter did not go back with the files', { projectId: id, error }); }
 }
 

@@ -95,7 +95,7 @@ import {
   writeProjectTextFile,
 } from '../providers/registry';
 import { useProjectFileEvents, type ProjectEvent } from '../providers/project-events';
-import { refreshGamePlan } from './game-plan/useGamePlan';
+import { refreshGamePlan, useGamePlan } from './game-plan/useGamePlan';
 import { claimProjectTurnIndex, claimRunTurnIndex } from '../analytics/identity';
 import {
   buildInitialTaskAnalytics,
@@ -1838,6 +1838,9 @@ export function ProjectView({
   const streamingConversationIdRef = useRef<string | null>(null);
   const [queuedChatSends, setQueuedChatSends] = useState<QueuedChatSend[]>([]);
   const queuedChatSendsRef = useRef<QueuedChatSend[]>([]);
+  /** The first message of a conversation opened for a stage, until it is handed to the sender (`handleStartNextStageConversation`). */
+  const pendingStageKickoffRef = useRef<{ conversationId: string; text: string } | null>(null);
+  const [pendingStageKickoff, setPendingStageKickoff] = useState<string | null>(null);
   // A BYOK preflight can reject a send before any Run exists. Keep that
   // submission's task identity in memory so fixing Settings and resubmitting
   // the same draft completes the original task funnel instead of fabricating a
@@ -2113,11 +2116,17 @@ export function ProjectView({
   const currentConversationBusy = currentConversationReadPending
     || currentConversationStreaming
     || currentConversationHasActiveRun;
-  /** Why queued messages wait for the user instead of following the last turn. */
   const currentGamePlan = currentProject.metadata?.gamePlan;
+  const planApproved = currentGamePlan?.status === 'approved' && !projectReadsHeld;
+  const planStore = useGamePlan(project.id, { enabled: planApproved, running: currentConversationControlStreaming || currentConversationHasActiveRun });
+  /** What the plan asks after the last turn is not known yet. It is as soon as the read ends, also when it failed. */
+  const planBeingRead = planApproved && (!planStore.settled || planStore.behind);
+  const planToDecide = planApproved && !planBeingRead ? planStore.view : null;
+  const stageKickoffUnderWay = messages.length === 0 && pendingStageKickoff === activeConversationId;
+  /** Why queued messages wait for the user instead of following the last turn. */
   const currentConversationQueueHold = useMemo(
-    () => (currentConversationBusy ? null : queueHold(messages, currentGamePlan)),
-    [currentConversationBusy, messages, currentGamePlan],
+    () => (currentConversationBusy || stageKickoffUnderWay ? null : queueHold(messages, currentGamePlan, planToDecide)),
+    [currentConversationBusy, stageKickoffUnderWay, messages, currentGamePlan, planToDecide],
   );
   const currentConversationAwaitingActiveRunAttach =
     currentConversationHasActiveRun
@@ -2412,6 +2421,8 @@ export function ProjectView({
   // running turn is only detached here: the daemon run keeps going, and the
   // cleanup effect below releases its local stream consumer.
   const beginConversationSwitch = useCallback((id: string) => {
+    // A text offered in this chat stays here: ChatPane mounts anew for the next one and would take it again.
+    setComposerDraftSignal(undefined);
     setMessages([]);
     setArtifact(null);
     setStreaming(false);
@@ -7087,13 +7098,16 @@ export function ProjectView({
     const rows = queuedChatSendsRef.current.filter((item) => item.conversationId === activeConversationId);
     const released = rows[0]?.id === releasedQueuedSendIdRef.current;
     // What the user sent under the question goes out as its answer, ahead of the rows from before it.
-    const question = currentConversationQueueHold === 'asked' && !released ? replyBeingAnswered(messages) : null;
+    const waitsForUser = currentConversationQueueHold === 'asked' || currentConversationQueueHold === 'plan';
+    const question = waitsForUser && !released ? replyBeingAnswered(messages) : null;
     const answer = question ? rows.find((item) => item.answersReplyId === question) : undefined;
     const next = answer ?? rows[0];
     if (!next) return;
+    // The first message is still on its way, or back in the message box. Nothing overtakes it, not even a released row.
+    if (messages.length === 0) return;
     // Its steer is still on its way; it settles before this row may go out.
     if (queuedSteerer.isSteering(next.id)) return;
-    if (!released && (latestReplyIsBeingReadBack() || (currentConversationQueueHold && !answer))) return;
+    if (!released && (latestReplyIsBeingReadBack() || (!answer && (currentConversationQueueHold || planBeingRead)))) return;
     startingQueuedChatSendIdRef.current = next.id;
     void (async () => {
       const started = await startQueuedChatSend(next);
@@ -7111,7 +7125,7 @@ export function ProjectView({
         setQueuedAutoStartTick((tick) => tick + 1);
       }, 0);
     })();
-  }, [activeConversationId, config.mode, config.agentId, currentConversationBusy, currentConversationQueueHold, latestWatchedRunId, messages, queuedAutoStartTick, queuedChatSends, queuedSteerer, startQueuedChatSend, removeQueuedChatSend, scheduleProjectTimeout]);
+  }, [activeConversationId, config.mode, config.agentId, currentConversationBusy, currentConversationQueueHold, planBeingRead, latestWatchedRunId, messages, queuedAutoStartTick, queuedChatSends, queuedSteerer, startQueuedChatSend, removeQueuedChatSend, scheduleProjectTimeout]);
 
   /*
    * 〔更换模型〕(E3)。交付稿 `error-ux-design.md:130`(S08)写的是
@@ -7547,6 +7561,7 @@ export function ProjectView({
   const adoptFreshConversation = useCallback((fresh: Conversation) => {
     // Eagerly clear messages and update ref so rapid clicks don't create
     // duplicate empty conversations before the effect resolves.
+    setComposerDraftSignal(undefined);
     setMessages([]);
     setArtifact(null);
     savedArtifactRef.current = null;
@@ -7620,8 +7635,6 @@ export function ProjectView({
   // A new game's next stage in a fresh conversation of this project: the daemon creates it
   // (plan and notes reach it on their own) and returns the message naming the stage, which
   // is sent once that conversation is shown and empty (see the effect below).
-  const pendingStageKickoffRef = useRef<{ conversationId: string; text: string } | null>(null);
-  const [pendingStageKickoff, setPendingStageKickoff] = useState<string | null>(null);
   const handleStartNextStageConversation = useCallback(async (): Promise<boolean> => {
     if (projectReadsHeld || creatingConversationRef.current || !activeConversationId) return false;
     creatingConversationRef.current = true;
@@ -7635,6 +7648,12 @@ export function ProjectView({
       if (config.mode === 'daemon' && agentId) {
         setConversationAgentChoices(choices => ({ ...choices, [`${project.id}:${started.conversation.id}`]: agentId }));
       }
+      // What the user queued in this chat comes along and follows that message. The question it may have answered stays behind.
+      commitQueuedChatSends(queuedChatSendsRef.current.map((item) => {
+        if (item.conversationId !== activeConversationId) return item;
+        const { answersReplyId: _answersReplyId, ...row } = item;
+        return { ...row, conversationId: started.conversation.id };
+      }));
       adoptFreshConversation(started.conversation);
       setError(null);
       return true;
@@ -7645,7 +7664,7 @@ export function ProjectView({
       creatingConversationRef.current = false;
       setCreatingConversation(false);
     }
-  }, [project.id, activeConversationId, adoptFreshConversation, projectReadsHeld, locale, config]);
+  }, [project.id, activeConversationId, adoptFreshConversation, commitQueuedChatSends, projectReadsHeld, locale, config]);
 
   const handleSelectConversation = useCallback((id: string, measureNavigation = true) => {
     if (id === activeConversationId && failedMessagesConversationId !== id) return;
@@ -7688,6 +7707,7 @@ export function ProjectView({
       // it here the `Needs input` badge survives the deletion until
       // the next manual reload.
       onProjectsRefresh();
+      if (id === activeConversationId) setComposerDraftSignal(undefined);
       setConversations((curr) => {
         const next = curr.filter((c) => c.id !== id);
         if (next.length === 0) {
@@ -7861,6 +7881,7 @@ export function ProjectView({
          * `apps/daemon/src/routes/project/conversations.ts` 的 fork 分支。
          * 放在 daemon 还顺带白拿了 CLI 那条路(`pixo project conversation --fork-after`)。
          */
+        setComposerDraftSignal(undefined);
         setMessages([]);
         setArtifact(null);
         setStreaming(false);
@@ -8574,8 +8595,12 @@ export function ProjectView({
     if (streaming || messages.length > 0) return;
     pendingStageKickoffRef.current = null;
     setPendingStageKickoff(null);
-    void handleSend(pending.text, []);
-  }, [pendingStageKickoff, activeConversationId, messagesInitialized, streaming, messages.length, handleSend]);
+    void handleComposerSend(pending.text, []).then((outcome) => {
+      // Refused before it was shown: the user sends it once that is put right, and the queue waits behind it.
+      const unseen = activeConversationIdRef.current === pending.conversationId && messagesRef.current.length === 0;
+      if (outcome === 'restore-draft' && unseen) setComposerDraftSignal({ text: pending.text, nonce: Date.now(), onlyWhenEmpty: true });
+    });
+  }, [pendingStageKickoff, activeConversationId, messagesInitialized, streaming, messages.length, handleComposerSend]);
 
   // PluginLoopHome auto-send: when the user submits on Home, app.tsx
   // sets `sessionStorage['pixo:auto-send-first:<projectId>']` and routes

@@ -2,6 +2,7 @@ import type { GamePlanState } from '@openpixo/contracts';
 import { describe, expect, it } from 'vitest';
 import { queueHold, replyBeingAnswered } from '../../../src/runtime/chat/queue-hold';
 import type { ChatMessage } from '../../../src/types';
+import { planChange, planFile, planView, waitingPlanView } from '../../helpers/game-plan';
 
 const user = (extra: Partial<ChatMessage> = {}): ChatMessage => ({ id: 'u', role: 'user', content: 'go', createdAt: 1, ...extra });
 const reply = (runStatus: ChatMessage['runStatus'], content = 'ok'): ChatMessage => ({ id: 'a', role: 'assistant', content, createdAt: 2, startedAt: 2, runId: 'r', runStatus });
@@ -23,7 +24,7 @@ describe('queueHold', () => {
     ['a message that could not be sent', [user({ sendFailed: true })], 'unfinished'],
     ['a finished turn', [user(), reply('succeeded')], null],
     ['a finished turn after a failed one', [user(), reply('failed'), user({ id: 'u2' }), reply('succeeded')], null],
-    ['an empty conversation', [], null],
+    ['nothing, in a conversation whose first message is not out yet', [], 'unfinished'],
     ['a question', [user(), reply('succeeded', FORM)], 'asked'],
     ['a question in a turn the user had steered', [user(), reply('succeeded', FORM), user({ id: 's', steeredRunId: 'r' })], 'asked'],
     ['a question the user has answered', [user(), reply('succeeded', FORM), user({ id: 'u2' }), reply('succeeded')], null],
@@ -56,6 +57,24 @@ describe('queueHold', () => {
     ['another plan than the approved one', 2, PLAN.replace('Race', 'Boss')],
   ])('waits for nothing when a plan is approved and the reply shows %s', (_name, createdAt, content) => {
     expect(queueHold([user(), { ...reply('succeeded', content), createdAt }], APPROVED)).toBeNull();
+  });
+});
+
+describe('queueHold, with what the plan asks', () => {
+  const edited = planView({ file: planFile({ status: 'changed' }) });
+  const brokenByTheAi = planView({ file: planFile({ status: 'unreadable', problem: 'no-stages', byAgent: true }) });
+
+  it.each([
+    ['a change that waits for a yes', [user(), reply('succeeded')], waitingPlanView(), 'plan'],
+    ['a plan file edited by hand', [user(), reply('succeeded')], edited, 'plan'],
+    ['a change, under a finished stage with its question', [user(), reply('succeeded', `${STAGE_DONE}\n${FORM}`)], waitingPlanView(), 'plan'],
+    ['nothing any more', [user(), reply('succeeded')], planView({ changes: [planChange('c1')] }), null],
+    // The next message is what repairs it.
+    ['nothing of the user about a file the AI broke itself', [user(), reply('succeeded')], brokenByTheAi, null],
+    ['a change, after a question in the chat', [user(), reply('succeeded', FORM)], waitingPlanView(), 'asked'],
+    ['a change, after a turn that was stopped', [user(), reply('canceled')], waitingPlanView(), 'unfinished'],
+  ])('when the plan asks %s', (_name, messages, view, hold) => {
+    expect(queueHold(messages as ChatMessage[], APPROVED, view)).toBe(hold);
   });
 });
 

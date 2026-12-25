@@ -2481,6 +2481,8 @@ export const en = {
   'chat.queuedHeld': 'The last turn did not finish, so these wait. Press “Send now” to go on.',
   /** The same while a question, an art card or a plan waits for the user. */
   'chat.queuedHeldAsked': 'The AI is waiting for your answer, so these wait. Answer it, or press “Send now”.',
+  /** The same while the approved plan asks the user something, above the message box or in the Plan view. */
+  'chat.queuedHeldPlan': 'The plan has a question for you, so these wait. Answer it, or press “Send now”.',
   /** Sidebar mark on a conversation that still holds queued messages. */
   'chat.queuedWaiting': 'Queued messages are waiting here',
   /** B11: visible label on the queue row's third button. */

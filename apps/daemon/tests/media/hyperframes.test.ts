@@ -1,17 +1,32 @@
-import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { link, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { isProcessAlive } from '@openpixo/platform';
+import sharp from 'sharp';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   generateMedia,
   hyperFramesCompositionMetrics,
   injectHyperFramesFrameBridge,
 } from '../../src/media/index.js';
+
+// The real programs, but the test sees which ones the renderer started.
+const started = vi.hoisted(() => [] as ChildProcess[]);
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return { ...actual, spawn: (...args: Parameters<typeof actual.spawn>) => {
+    const child = actual.spawn(...args);
+    started.push(child);
+    return child;
+  } };
+});
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -256,6 +271,112 @@ ${withAudio ? '<audio src="tone.wav" data-start="0" data-duration="0.1"></audio>
       output: 'unavailable.mp4',
       compositionDir: compRel,
     })).rejects.toThrow(/desktop frame renderer is unavailable/i);
+  });
+
+  describe('when the user presses Stop', () => {
+    const compositionDir = '.hyperframes-cache/film';
+    const frameName = (frame: number) => `frame-${String(frame).padStart(8, '0')}.png`;
+    let project: string;
+    let temp: string;
+    let stop: AbortController;
+
+    beforeEach(async () => {
+      project = path.join(projectsRoot, 'project-1');
+      const compDir = path.join(project, compositionDir);
+      await mkdir(compDir, { recursive: true });
+      await writeFile(path.join(compDir, 'hyperframes.json'), '{}');
+      await writeFile(path.join(compDir, 'meta.json'), '{}');
+      await writeFile(path.join(compDir, 'index.html'), '<main data-composition-id="main" data-duration="9" data-width="320" data-height="180"></main>');
+      temp = path.join(root, 'temp');
+      await mkdir(temp);
+      for (const name of ['TEMP', 'TMP', 'TMPDIR']) vi.stubEnv(name, temp);
+      stop = new AbortController();
+      started.length = 0;
+    });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    const render = (options: Pick<Parameters<typeof generateMedia>[0], 'desktopFrameRenderer' | 'onProgress'>) => {
+      const outcome = generateMedia({ projectRoot, projectsRoot, projectId: 'project-1', surface: 'video', model: 'hyperframes-html',
+        output: 'film.mp4', compositionDir, signal: stop.signal, ...options })
+        .then(file => `made ${file.name}`, error => error.code ?? String(error));
+      return async () => {
+        stop.abort();
+        expect(await Promise.race([outcome, sleep(300).then(() => 'still working')])).toBe('MEDIA_CANCELLED');
+      };
+    };
+    const expectNothingLeft = async () => {
+      await vi.waitFor(async () => expect((await readdir(temp)).filter(name => name.startsWith('openpixo-hf-'))).toEqual([]), { timeout: 10_000 });
+      expect(await readdir(project)).toEqual(['.hyperframes-cache']);
+    };
+
+    it('ends at once and makes the desktop app stop at its next frame', async () => {
+      let frames = 0;
+      let failure: unknown;
+      const pressStop = render({ desktopFrameRenderer: async (input) => {
+        await mkdir(input.outputDir);
+        const write = (frame: number) => writeFile(path.join(input.outputDir, frameName(frame)), 'png');
+        // So many that the next ones are written while the folder is being removed.
+        for (; frames < 2_000; frames += 100) await Promise.all(Array.from({ length: 100 }, (_, index) => write(frames + index)));
+        try {
+          for (; frames < 4_000; frames += 1) {
+            await write(frames);
+            await sleep(5);
+          }
+        } catch (error) {
+          failure = error;
+          throw error;
+        }
+        return { fps: 30, frameCount: frames, framePattern: path.join(input.outputDir, 'frame-%08d.png'), ok: true };
+      } });
+      await vi.waitFor(() => expect(frames).toBeGreaterThan(2_020), { timeout: 15_000 });
+      await pressStop();
+      await vi.waitFor(() => expect(failure).toBeInstanceOf(Error), { timeout: 5_000 });
+      await expectNothingLeft();
+      expect(started).toEqual([]);
+    }, 40_000);
+
+    it('ends the encoder', async () => {
+      const frame = path.join(root, 'noise.png');
+      await sharp(randomBytes(3840 * 2160 * 3), { raw: { width: 3840, height: 2160, channels: 3 } }).png({ compressionLevel: 0 }).toFile(frame);
+      let encoding = false;
+      const pressStop = render({
+        desktopFrameRenderer: async (input) => {
+          await mkdir(input.outputDir);
+          for (let index = 0; index < 90; index += 1) await link(frame, path.join(input.outputDir, frameName(index)));
+          return { fps: 30, frameCount: 90, framePattern: path.join(input.outputDir, 'frame-%08d.png'), ok: true };
+        },
+        onProgress: (line) => { encoding ||= line.startsWith('Encoding'); },
+      });
+      await vi.waitFor(() => expect(encoding).toBe(true), { timeout: 5_000 });
+      await sleep(300);
+      expect(started.map(child => isProcessAlive(child.pid))).toEqual([true]);
+      await pressStop();
+      await vi.waitFor(() => expect(started.map(child => isProcessAlive(child.pid))).toEqual([false]), { timeout: 2_000 });
+      await expectNothingLeft();
+    }, 60_000);
+
+    it('ends the headless command and the browser it started', async () => {
+      const cli = path.join(root, 'slow-hyperframes.mjs');
+      await writeFile(cli, `
+        import { spawn } from 'node:child_process';
+        import { writeFile } from 'node:fs/promises';
+        const browser = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore', windowsHide: true });
+        await writeFile(process.argv[process.argv.indexOf('--output') + 1], 'half a film');
+        console.log(process.pid + ' ' + browser.pid);
+        setTimeout(() => {}, 30000);
+      `);
+      vi.stubEnv('PIXO_HYPERFRAMES_BIN', cli);
+      vi.stubEnv('PIXO_NODE_BIN', process.execPath);
+      vi.stubEnv('HYPERFRAMES_BROWSER_PATH', '/explicit/headless-browser');
+      let pids: number[] = [];
+      const pressStop = render({ onProgress: (line) => { pids = line.split(' ').map(Number); } });
+      await vi.waitFor(() => expect(pids).toHaveLength(2), { timeout: 10_000 });
+      await pressStop();
+      // Only Windows is asked for the whole tree; elsewhere the command alone is ended.
+      const ended = process.platform === 'win32' ? pids : pids.slice(0, 1);
+      await vi.waitFor(() => expect(ended.filter(isProcessAlive)).toEqual([]), { timeout: 15_000 });
+      await expectNothingLeft();
+    }, 60_000);
   });
 
   it('reads composition metrics and injects after the real body boundary', () => {

@@ -4,6 +4,7 @@ import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import type { GameEngineId, GameTemplateSummary } from '@openpixo/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { copyGameTemplate, copyGameTemplateInto, defaultGameParentDir, listGameTemplates, resolveGameTemplateCover } from '../../src/game/templates.js';
 import { discoverGameTuning, setGameTuningValue } from '../../src/game/tuning.js';
@@ -276,10 +277,60 @@ it('keeps the notes and ignore list a folder already has, and copies the rest of
   const own = { 'AGENTS.md': 'my notes', 'readme.md': 'my game', '.gitignore': 'secret/' };
   for (const [name, text] of Object.entries(own)) await writeFile(path.join(dir, name), text);
   const template = (await listGameTemplates(templatesRoot)).find(item => item.id === 'phaser3-vite')!;
-  const files = await copyGameTemplateInto(templatesRoot, template, dir);
+  const { entries: files } = await copyGameTemplateInto(templatesRoot, template, dir);
   expect(files.sort()).toEqual(['VISUALS.md', 'checks', 'index.html', 'package.json', 'src', 'tsconfig.json']);
   for (const [name, text] of Object.entries(own)) expect(await readFile(path.join(dir, name), 'utf8')).toBe(text);
   expect((await readdir(dir)).sort()).toEqual([...Object.keys(own), ...files].sort());
+});
+
+/** A starter of a catalogue made up for one test. */
+async function madeUp(root: string, id: string, engine: GameEngineId, files: Record<string, string>): Promise<GameTemplateSummary> {
+  for (const [file, text] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(root, id, 'files', file)), { recursive: true });
+    await writeFile(path.join(root, id, 'files', file), text);
+  }
+  return { id, name: id, engine, description: id };
+}
+
+it('takes what Godot wrote beside a starter\'s own pictures and scripts away with them, and tells every file it changed', async () => {
+  const root = await parent(), dir = await parent();
+  const old = await madeUp(root, 'old', 'godot', { 'project.godot': 'godot', 'README.md': 'both', 'art/icon.png': 'icon', 'art/font.ttf': 'font', 'main.gd': 'code' });
+  const next = await madeUp(root, 'next', 'godot', { 'project.godot': 'godot 2', 'README.md': 'both', 'boss.gd': 'code' });
+  await copyGameTemplateInto(root, old, dir);
+  for (const [file, text] of [['art/icon.png.import', '[remap]\n'], ['art/font.ttf.import', '[remap]\n'], ['main.gd.uid', 'uid://a1\n']] as const) await writeFile(path.join(dir, file), text);
+  const changed = new Set<string>();
+  const { entries, swapped } = await copyGameTemplateInto(root, next, dir, undefined, undefined, { replaces: old, changed });
+  expect(entries.sort()).toEqual(['README.md', 'boss.gd', 'project.godot']);
+  expect(swapped.sort()).toEqual(['art/font.ttf', 'art/icon.png', 'boss.gd', 'main.gd', 'project.godot']);
+  expect((await readdir(dir)).sort()).toEqual(['README.md', 'boss.gd', 'project.godot']);
+  // The same file is in both starters, so it never changed.
+  expect([...changed].sort()).toEqual(['art/font.ttf', 'art/font.ttf.import', 'art/icon.png', 'art/icon.png.import', 'boss.gd', 'main.gd', 'main.gd.uid', 'project.godot']);
+});
+
+it('changes nothing when the same starter is copied again, the draft of its first screen included', async () => {
+  const dir = await parent(), changed = new Set<string>(), visualTarget = 'concept/style-1.png';
+  const template = (await listGameTemplates(templatesRoot)).find(item => item.id === 'phaser3-vite')!;
+  await copyGameTemplateInto(templatesRoot, template, dir, undefined, undefined, { visualTarget, changed });
+  expect(changed).toContain('src/visuals.json');
+  expect(await readFile(path.join(dir, 'src/visuals.json'), 'utf8')).toContain(visualTarget);
+  changed.clear();
+  const again = await copyGameTemplateInto(templatesRoot, template, dir, undefined, undefined, { replaces: template, visualTarget, changed });
+  expect(again.entries).toContain('package.json');
+  expect(again.swapped).toEqual([]);
+  expect([...changed]).toEqual([]);
+});
+
+it('tells what it changed before it failed', async () => {
+  const root = await parent(), dir = await parent();
+  const old = await madeUp(root, 'old', 'threejs', { 'main.ts': 'old' });
+  const next = await madeUp(root, 'next', 'phaser', { 'a.ts': 'new', 'notes.md/b.ts': 'new' });
+  await copyGameTemplateInto(root, old, dir);
+  // A file where the starter needs a folder.
+  await writeFile(path.join(dir, 'notes.md'), 'mine');
+  const changed = new Set<string>();
+  await expect(copyGameTemplateInto(root, next, dir, undefined, undefined, { replaces: old, changed })).rejects.toThrow();
+  expect((await readdir(dir)).sort()).toEqual(['a.ts', 'notes.md']);
+  expect([...changed].sort()).toEqual(['a.ts', 'main.ts']);
 });
 
 it('writes nothing when the folder holds another file of the starter', async () => {

@@ -1,4 +1,5 @@
 import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
 import type Database from 'better-sqlite3';
 import type { Express, NextFunction, Request, Response } from 'express';
 import {
@@ -43,6 +44,8 @@ import { GAME_PLAN_NOT_APPROVED, projectCallerRoute } from '../http/project-call
 import { bearerTokenFromRequest, isAgentToken } from '../http/tool-request-auth.js';
 import { requireUserApproval, sendRunStarted } from '../http/user-approval.js';
 import { resolveProjectDir } from '../projects.js';
+import { ProjectCheckpoints } from '../projects/checkpoints.js';
+import { noteRunFileWrites } from '../projects/run-file-writes.js';
 import type { RouteDeps } from '../server-context.js';
 import { firstScreenReview, gameVerifyArtifactDir, stageReplayPassed } from '../game/verify-store.js';
 import { GamePlanError, type GamePlanKeeper } from '../game/plan-keeper.js';
@@ -395,10 +398,10 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     return open(next);
   });
 
-  const unapproved = 'The user has not approved the plan yet';
+  const unapproved = 'The user has not approved the plan yet', noToken = 'A valid token for this project is required';
   app.post('/api/projects/:id/game/scaffold', http.requireLocalDaemonRequest, projectCallerRoute(ctx, {
-    operation: 'game:scaffold', write: true, refusals: { token: 'A valid token for this project is required', planning: unapproved },
-  }, async (req, res, { project }) => {
+    operation: 'game:scaffold', write: true, refusals: { token: noToken, planning: unapproved },
+  }, async (req, res, { project, grant }) => {
     const { id } = project;
     const { templateId } = (req.body ?? {}) as Partial<GameScaffoldRequest>;
     if (typeof templateId !== 'string' || !templateId) return http.sendApiError(res, 400, 'BAD_REQUEST', 'templateId required');
@@ -406,25 +409,31 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     if (gamePlanIsPending(project.metadata)) return http.sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, unapproved);
     try {
       const templates = await listGameTemplates(ctx.templatesRoot);
-      const { templateId: madeWith, gamePlan, gameSetup } = project.metadata ?? {};
-      const template = requireGameTemplate(templates, templateId, gameSetup);
       const projectDir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata);
       await mkdir(projectDir, { recursive: true });
-      // The approved plan may name another engine than the starter the project was made with.
-      const old = gamePlan?.status === 'approved' ? templates.find(item => item.id === madeWith) : undefined;
-      const files = await copyGameTemplateInto(ctx.templatesRoot, template, projectDir, gameSetup, ctx.sdkRoot,
-        old && { template: old, visualTarget: gamePlan?.visualTarget });
-      if (templateId === 'phaser3-vite' && gamePlan?.visualTarget) await seedVisualInventory(projectDir, gamePlan.visualTarget, gameSetup);
       const config = await readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
-      const profile = detectEngineProfile(projectDir, { enginePaths: config.gameEnginePaths ?? {} });
       const planNow = await ctx.planKeeper?.planNow(id);
-      const latest = store.get(id);
-      const plan = latest?.metadata?.gamePlan;
-      const starters = [...(plan?.starters ?? [{ at: 0, ...(madeWith ? { templateId: madeWith } : {}) }]),
-        { at: Date.now(), templateId, planned: planEngineLines(planNow ?? plan?.approvedPlan ?? '') }];
-      if (latest?.metadata) store.update(id, { metadata: { ...latest.metadata, templateId, engineProfile: profile, ...(plan?.status === 'approved' ? { gamePlan: { ...plan, starters } } : {}) } });
-      const body: GameScaffoldResponse = { templateId, engine: profile.engine, projectDir, files };
-      return res.json(body);
+      // In the order of the project's undo points: none is taken half way through, and another chat's copy comes before or after.
+      const body = await new ProjectCheckpoints(projectDir).edit(async (): Promise<GameScaffoldResponse | null> => {
+        // The user may have stopped this chat while it waited for its turn. Its undo point is complete by then.
+        if (grant && !toolTokenRegistry.validate(bearerTokenFromRequest(req), { operation: 'game:scaffold' }).ok) return null;
+        const { templateId: madeWith, gamePlan, gameSetup } = store.get(id)?.metadata ?? {};
+        const template = requireGameTemplate(templates, templateId, gameSetup);
+        // The approved plan may name another engine than the starter the project was made with.
+        const old = gamePlan?.status === 'approved' ? templates.find(item => item.id === madeWith) : undefined;
+        const changed = new Set<string>();
+        // An agent only ran a command for these files: they are its run's own, however far the copy got.
+        const { entries, swapped } = await copyGameTemplateInto(ctx.templatesRoot, template, projectDir, gameSetup, ctx.sdkRoot, { replaces: old, visualTarget: gamePlan?.visualTarget, changed })
+          .finally(() => noteRunFileWrites(grant?.runId, [...changed].map(file => path.join(projectDir, file))));
+        const profile = detectEngineProfile(projectDir, { enginePaths: config.gameEnginePaths ?? {} });
+        const latest = store.get(id);
+        const plan = latest?.metadata?.gamePlan;
+        const starters = [...(plan?.starters ?? [{ at: 0, ...(madeWith ? { templateId: madeWith } : {}) }]),
+          { at: Date.now(), templateId, planned: planEngineLines(planNow ?? plan?.approvedPlan ?? ''), ...(grant && { runId: grant.runId }), files: [...new Set([...changed, ...swapped])] }];
+        if (latest?.metadata) store.update(id, { metadata: { ...latest.metadata, templateId, engineProfile: profile, ...(plan?.status === 'approved' ? { gamePlan: { ...plan, starters } } : {}) } });
+        return { templateId, engine: profile.engine, projectDir, files: entries };
+      });
+      return body ? res.json(body) : http.sendApiError(res, 403, 'FORBIDDEN', noToken);
     } catch (error) {
       const code = gameTemplateErrorCode(error), message = error instanceof Error ? error.message : String(error);
       if (code === 'TARGET_EXISTS') return http.sendApiError(res, 409, 'PROJECT_NOT_EMPTY', message);

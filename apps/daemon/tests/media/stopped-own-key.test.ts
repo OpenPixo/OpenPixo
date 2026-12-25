@@ -46,7 +46,7 @@ afterEach(async () => {
 interface Work {
   args: Pick<Parameters<typeof generateMedia>[0], 'surface' | 'model'> & Partial<Parameters<typeof generateMedia>[0]>;
   answer(url: string, method: string, nth: number): Response | Promise<Response>;
-  /** The provider's answer cannot be interrupted, like a render on this computer. */
+  /** The provider's answer cannot be interrupted. */
   deaf?: boolean;
 }
 

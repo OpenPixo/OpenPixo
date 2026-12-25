@@ -2503,6 +2503,7 @@ export const zhCN: Dict = {
   "chat.queuedWhileOpen": "这个对话打开时，消息会依次发送。",
   "chat.queuedHeld": "上一轮没有完成，先不自动发送。点“立即发送”继续。",
   "chat.queuedHeldAsked": "上一轮在等你回答，先不自动发送。回答后会继续，或点“立即发送”。",
+  "chat.queuedHeldPlan": "计划里有一处要你决定，先不自动发送。决定后会继续，或点“立即发送”。",
   "chat.queuedWaiting": "这里有消息在排队",
   "chat.queuedSteer": "引导对话",
   "chat.queuedSteerInterrupts": "引导对话:会中断当前运行",

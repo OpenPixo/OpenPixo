@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 // The plan is written in most turns. Its events reach the plan and the file list, and never
-// restart the game the user is playing.
+// restart the game the user is playing. A stage started in a new conversation begins with the
+// message that names it, and takes the user's queued messages along.
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +19,7 @@ import type {
 } from '../../src/types';
 import {
   createConversation,
+  deleteConversation,
   listConversations,
   listMessages,
   loadTabs,
@@ -30,7 +32,7 @@ import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
 import { CHECKPOINTS_CHANGED } from '../../src/components/checkpoints/client';
 import { PROJECT_FILE_CHANGED } from '../../src/components/changes/client';
 import { useProjectFileEvents, type ProjectEvent } from '../../src/providers/project-events';
-import { streamViaDaemon } from '../../src/providers/daemon';
+import { fetchChatRunStatus, reattachDaemonRun, streamViaDaemon } from '../../src/providers/daemon';
 import { fetchProjectFiles } from '../../src/providers/registry';
 import type { ProjectFile } from '../../src/types';
 
@@ -94,6 +96,7 @@ vi.mock('../../src/state/projects', async () => {
   return {
     ...actual,
     createConversation: vi.fn(),
+    deleteConversation: vi.fn(),
     listConversations: vi.fn(),
     listMessages: vi.fn(),
     loadTabs: vi.fn(),
@@ -163,8 +166,10 @@ const conversation: Conversation = {
   updatedAt: 1,
 };
 
-function renderProjectView(over: { config?: AppConfig; agents?: AgentInfo[]; onOpenSettings?: () => void } = {}) {
-  return render(
+interface ViewOptions { config?: AppConfig; agents?: AgentInfo[]; onOpenSettings?: () => void }
+
+function projectView(over: ViewOptions = {}) {
+  return (
     <ProjectView
       project={project}
       routeFileName={null}
@@ -183,9 +188,10 @@ function renderProjectView(over: { config?: AppConfig; agents?: AgentInfo[]; onO
       onTouchProject={vi.fn()}
       onProjectChange={vi.fn()}
       onProjectsRefresh={vi.fn()}
-    />,
+    />
   );
 }
+const renderProjectView = (over: ViewOptions = {}) => render(projectView(over));
 
 const file = (name: string, mtime: number): ProjectFile => ({
   name, path: name, type: 'file', size: 10, mtime, kind: name.endsWith('.html') ? 'html' : 'text', mime: 'text/plain',
@@ -193,7 +199,12 @@ const file = (name: string, mtime: number): ProjectFile => ({
 const PLAN = 'openpixo-plan.md';
 
 const workspace = () => fileWorkspaceSpy.mock.calls.at(-1)![0] as { files: ProjectFile[]; filesRefreshKey: number; gamePlanApproved: boolean; onPlanGoOn?: () => Promise<void> };
-const chat = () => chatPaneSpy.mock.calls.at(-1)![0] as { messages: ChatMessage[]; composerDraftSignal?: unknown; activeConversationId: string | null; onStartNextStageConversation?: () => Promise<boolean> };
+const chat = () => chatPaneSpy.mock.calls.at(-1)![0] as {
+  messages: ChatMessage[]; composerDraftSignal?: unknown; activeConversationId: string | null; streaming: boolean;
+  queuedItems: Array<{ id: string }>; queueHold: string | null; onStartNextStageConversation?: () => Promise<boolean>;
+  onSend: (prompt: string, attachments: []) => Promise<unknown>; onSendQueuedNow: (id: string) => void; onSelectConversation: (id: string) => void;
+  onNewConversation: () => void; onDeleteConversation: (id: string) => Promise<void>; onForkFromMessage: (message: ChatMessage) => Promise<void>;
+};
 const events = () => vi.mocked(useProjectFileEvents).mock.calls.at(-1)! as [string, boolean, (event: ProjectEvent) => void, { onReady: () => void }];
 const send = (event: ProjectEvent) => act(async () => { events()[2](event); });
 /** Longer than the wait that folds a burst of file events into one refresh. */
@@ -339,5 +350,140 @@ describe('the plan and the game the user is playing', () => {
     expect(refreshGamePlan).toHaveBeenCalledWith(project.id);
     expect(workspace().filesRefreshKey).toBe(before + reloads);
     expect(workspace().files).toEqual([page, plan]);
+  });
+});
+
+describe('messages the user queued before a stage starts in a new conversation', () => {
+  const STORE = `pixo:chat-queued-sends:${project.id}:v1`;
+  const CODEX: ViewOptions = {
+    config: { ...config, mode: 'daemon', agentId: 'codex' },
+    agents: [{ id: 'codex', name: 'Codex', available: true } as AgentInfo],
+  };
+  const row = (id: string, conversationId: string, extra: object = {}) => ({ id, conversationId, prompt: `words of ${id}`, attachments: [], createdAt: 1, ...extra });
+  const inOldChat = [
+    row('a', 'conv-1', { attachments: [{ path: 'boat.png', name: 'boat.png', kind: 'image' }], meta: { skillIds: ['pixel'] }, answersReplyId: 'last' }),
+    row('elsewhere', 'conv-9'),
+    row('b', 'conv-1'),
+  ];
+  const inNewChat = [
+    row('a', 'conv-2', { attachments: [{ path: 'boat.png', name: 'boat.png', kind: 'image' }], meta: { skillIds: ['pixel'] } }),
+    row('elsewhere', 'conv-9'),
+    row('b', 'conv-2'),
+  ];
+  const stored = () => JSON.parse(window.localStorage.getItem(STORE) ?? '[]') as unknown[];
+  const sent = () => vi.mocked(streamViaDaemon).mock.calls.map(([call]) => [call.conversationId, call.history.at(-1)?.content]);
+  const pause = () => act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+  const last = (runStatus: ChatMessage['runStatus']): ChatMessage[] => [
+    { id: 'ask', role: 'user', content: 'go on', createdAt: 1 },
+    { id: 'last', role: 'assistant', content: 'Half of it', createdAt: 2, startedAt: 2, runId: 'run-0', runStatus, ...(runStatus === 'running' ? {} : { endedAt: 3 }) },
+  ];
+
+  beforeEach(() => {
+    window.localStorage.setItem(STORE, JSON.stringify(inOldChat));
+    mockedUseIframeKeepAlivePool.mockReturnValue({
+      attach: vi.fn(), release: vi.fn(), evict: vi.fn(), evictProject: evictProjectMock, evictMatching: vi.fn(),
+      subscribe: vi.fn(() => () => {}), revision: vi.fn(() => 0),
+    });
+    mockedListConversations.mockResolvedValue([conversation]);
+    mockedListMessages.mockImplementation(async (_project, id) => (id === 'conv-1' ? last('canceled') : []));
+    mockedLoadTabs.mockResolvedValue({ tabs: [], active: null });
+    vi.mocked(fetchProjectFiles).mockResolvedValue([]);
+    vi.mocked(streamViaDaemon).mockImplementation(async (call) => { call.onRunCreated?.(`run-${sent().length}`); });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => Response.json(String(input).endsWith('/next-stage-conversation')
+      ? { conversation: { ...conversation, id: 'conv-2', title: 'Stage 1' }, firstMessage: 'Build stage 1.', stage: 1, total: 3 } : {})));
+  });
+  afterEach(() => { cleanup(); window.localStorage.clear(); vi.unstubAllGlobals(); vi.resetAllMocks(); });
+
+  async function startTheStage(options: ViewOptions) {
+    const page = renderProjectView(options);
+    await waitFor(() => expect(chat().messages).toHaveLength(2));
+    expect(chat().queuedItems.map((item) => item.id)).toEqual(['a', 'b']);
+    await act(async () => { await chat().onStartNextStageConversation!(); });
+    await pause();
+    expect(chat().activeConversationId).toBe('conv-2');
+    return page;
+  }
+  async function finishTheTurn() {
+    const call = vi.mocked(streamViaDaemon).mock.calls.at(-1)![0];
+    await act(async () => { call.handlers.onDelta('Built.'); call.onRunStatus?.('succeeded'); call.handlers.onDone(''); });
+    await pause();
+  }
+
+  it('come along and go out one by one after the message that starts the stage', async () => {
+    await startTheStage(CODEX);
+    expect(sent()).toEqual([['conv-2', 'Build stage 1.']]);
+    expect(stored()).toEqual(inNewChat);
+    expect(chat().composerDraftSignal).toBeUndefined();
+    // Not even for a moment does the new chat say that its last turn did not finish.
+    expect(chatPaneSpy.mock.calls.filter(([props]) => props.activeConversationId === 'conv-2' && props.queueHold !== null)).toEqual([]);
+    await finishTheTurn();
+    expect(sent().slice(1)).toEqual([['conv-2', 'words of a']]);
+    await finishTheTurn();
+    expect(sent().slice(2)).toEqual([['conv-2', 'words of b']]);
+    await finishTheTurn();
+    expect(sent()).toHaveLength(3);
+    expect(stored()).toEqual([row('elsewhere', 'conv-9')]);
+  });
+
+  it.each([
+    ['no agent is chosen', { config: { ...config, mode: 'daemon' } }],
+    ['the own API key is not set up', { config }],
+  ] as Array<[string, ViewOptions]>)('wait behind that message, which goes to the message box, when %s', async (_name, blocked) => {
+    const onOpenSettings = vi.fn();
+    await startTheStage({ ...blocked, onOpenSettings });
+    expect(onOpenSettings).toHaveBeenCalledWith('execution', { modal: true });
+    expect(chat().composerDraftSignal).toMatchObject({ text: 'Build stage 1.', onlyWhenEmpty: true });
+    expect(chat().messages).toEqual([]);
+    expect(chat().queueHold).toBe('unfinished');
+    expect(sent()).toEqual([]);
+    expect(stored()).toEqual(inNewChat);
+
+    // They still wait after a restart, until the user has sent the first message.
+    cleanup();
+    mockedListConversations.mockResolvedValue([{ ...conversation, id: 'conv-2', title: 'Stage 1' }, conversation]);
+    renderProjectView(CODEX);
+    await waitFor(() => expect(chat().queueHold).toBe('unfinished'));
+    await pause();
+    expect(sent()).toEqual([]);
+    await act(async () => { await chat().onSend('Build stage 1.', []); });
+    await finishTheTurn();
+    expect(sent()).toEqual([['conv-2', 'Build stage 1.'], ['conv-2', 'words of a']]);
+  });
+
+  it('do not overtake that message when one of them had just been picked to go out', async () => {
+    mockedListMessages.mockImplementation(async (_project, id) => (id === 'conv-1' ? last('running') : []));
+    vi.mocked(fetchChatRunStatus).mockResolvedValue({ id: 'run-0', status: 'running', createdAt: 1, updatedAt: 1, exitCode: null, signal: null } as never);
+    vi.mocked(reattachDaemonRun).mockImplementation(() => new Promise(() => {}));
+    const page = renderProjectView();
+    await waitFor(() => expect(chat().streaming).toBe(true));
+    // It stops the turn and stays the row to go out, because no key is set up.
+    await act(async () => { chat().onSendQueuedNow('b'); });
+    await pause();
+    await act(async () => { await chat().onStartNextStageConversation!(); });
+    await pause();
+    page.rerender(projectView(CODEX));
+    await pause();
+    expect(chat()).toMatchObject({ activeConversationId: 'conv-2', queueHold: 'unfinished' });
+    expect(chat().queuedItems.map((item) => item.id)).toEqual(['b', 'a']);
+    expect(sent()).toEqual([]);
+  });
+
+  // The message box of the next chat is a new one, and would take the text again.
+  it.each<[string, string, () => unknown]>([
+    ['another chat', 'conv-1', () => chat().onSelectConversation('conv-1')],
+    ['a new chat', 'conv-3', () => chat().onNewConversation()],
+    ['a chat forked from a reply', 'conv-3', () => chat().onForkFromMessage(chat().messages.at(-1)!)],
+    ['the chat left after deleting this one', 'conv-1', () => chat().onDeleteConversation('conv-2')],
+  ])('leave the message of the stage in its own chat: not in %s', async (_name, next, leave) => {
+    vi.mocked(createConversation).mockResolvedValue({ ...conversation, id: 'conv-3' });
+    vi.mocked(deleteConversation).mockResolvedValue(true);
+    const page = await startTheStage({ config });
+    expect(chat().composerDraftSignal).toBeDefined();
+    page.rerender(projectView(CODEX));
+    await act(async () => { await chat().onSend('Build stage 1.', []); });
+    await finishTheTurn();
+    await act(async () => { await leave(); });
+    await waitFor(() => expect(chat().activeConversationId).toBe(next));
+    expect(chatPaneSpy.mock.calls.filter(([props]) => props.activeConversationId === next && props.composerDraftSignal)).toEqual([]);
   });
 });
