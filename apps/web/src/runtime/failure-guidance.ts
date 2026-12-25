@@ -173,6 +173,11 @@ export function resolveRunErrorCardDescription(input: {
   turnEndedInTerminalFailure: boolean;
 }): RunErrorCardDescription {
   if (input.handedToAnotherSurface) return { render: 'none' };
+  // What the app itself says now (the conversation would not load, signing in is needed) is newer
+  // than the run's ending. The copy for that ending would hide the reason the user is stuck.
+  if (input.paneError && !input.paneErrorCameFromARun) {
+    return { render: 'app-text', text: input.paneError };
+  }
   if (input.mappedMessageKey) {
     return { render: 'mapped', messageKey: input.mappedMessageKey };
   }
@@ -180,11 +185,7 @@ export function resolveRunErrorCardDescription(input: {
   // (being the higher-priority source) and take the card down with it, which is
   // the same silence this function now refuses everywhere else. Only a slot
   // with words in it decides anything.
-  if (input.paneError) {
-    return input.paneErrorCameFromARun
-      ? { render: 'fallback' }
-      : { render: 'app-text', text: input.paneError };
-  }
+  if (input.paneError) return { render: 'fallback' };
   // Nothing in the pane slot, so the only text left is the run's own — raw by
   // definition, whether or not a `runFailureUi` was resolved for it.
   if (input.failedRunRawDetail) return { render: 'fallback' };

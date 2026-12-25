@@ -1585,11 +1585,12 @@ export function ChatPane({
    * 恢复入口这一族本来就共用它当锚点,兜底卡没有理由另立一套。
    */
   const turnEndedInTerminalFailure = !!retryAssistant && !failedTurnIsAnEmptyResponse;
+  const mappedMessageKey = retryAssistant?.resultDeliveryState === 'delivery_failed' && failedRunErrorEvent?.code === 'ARTIFACT_NOT_FOUND'
+    ? 'chat.runError.saveFilesFailed'
+    : runFailureUi?.messageKey ?? null;
   const cardDescription = resolveRunErrorCardDescription({
     handedToAnotherSurface: anotherSurfaceOwnsFailure,
-    mappedMessageKey: retryAssistant?.resultDeliveryState === 'delivery_failed' && failedRunErrorEvent?.code === 'ARTIFACT_NOT_FOUND'
-      ? 'chat.runError.saveFilesFailed'
-      : runFailureUi?.messageKey ?? null,
+    mappedMessageKey,
     paneError: currentGlobalError,
     paneErrorCameFromARun,
     failedRunRawDetail: failedRunErrorEvent?.detail ?? null,
@@ -1625,9 +1626,12 @@ export function ChatPane({
     if (!displayError) return;
   }, [displayError, failedRunErrorEvent?.code, retryAssistant?.runId, projectId, activeConversationId]);
 
+  // The app's own message is about something else than how the run ended, so that title does not fit.
+  const appErrorIsNews = cardDescription.render === 'app-text'
+    && !(mappedMessageKey && cardDescription.text === t(mappedMessageKey, runFailureCopyVars));
   const displayErrorTitle = accessErrorCopy
     ? t(accessErrorCopy.titleKey)
-    : t(runFailureUi?.titleKey ?? 'chat.runError.title.generic', runFailureCopyVars);
+    : t(appErrorIsNews ? 'chat.runError.title.generic' : runFailureUi?.titleKey ?? 'chat.runError.title.generic', runFailureCopyVars);
   /*
    * 这张顶层报错卡代表**哪一轮**。
    *
