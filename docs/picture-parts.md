@@ -27,8 +27,9 @@ All in `apps/daemon/src/game/picture/`. Each knows only the ones before it.
 - **Pixels**: `raster`, `images`, `outline`, `register` (how far an edit moved, and back).
 - **Edits**: `requests` (what the image model is asked), `painter` (the media route), `workshop` (the folder
   with every edit and what it was made from, so a changed list repaints only what it changes).
-- **Cutting**: `segment`, `matte`, `cut`, `stage`, `writing`, `walk`, `beyond`, `light`, `attach`, `shards`, and
-  `peel`, which runs them. `compose` puts everything together again to compare it.
+- **Cutting**: `segment`, `matte`, `cut`, `stage`, `writing`, `walk`, `beyond`, `light`, `attach`, `overhang`
+  (what the picture's edge cut off), `fracture` (where a thing gives way), `shards` (its pieces and their
+  painted edges), and `peel`, which runs them. `compose` puts everything together again to compare it.
 - **Out**: `atlas`, `sheet`, `save`, `player` (installs the player and leaves one changed by hand alone).
 - **On the screen**: `screen` (the entry in `src/visuals.json`), `presence` (the check).
 
@@ -40,6 +41,15 @@ spend credits, because nobody confirmed a price.
 
 There is no button in the app: the list is the agent's reading of the picture, and the user sees the
 result in the game view, where 上次验证 also shows what the check found.
+
+## Windows of another shape
+
+The whole picture always fits into the window, so a 4:3 tablet shows more above and below it, and a long phone
+more at the sides. One edit paints that scenery around the empty stage (`beyond.png`). It is asked for unless
+the list says `"beyond": false`, which is meant for a moment that opens over another screen. Things the edge
+cut off, such as a pillar up to the ceiling, are drawn on outside as well. Without the edit, and in windows
+even longer than it covers, the player goes on by itself: mirrored at the sides, slowed down and out of focus
+above and below.
 
 ## Limits
 

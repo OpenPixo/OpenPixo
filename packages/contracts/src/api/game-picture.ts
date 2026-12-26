@@ -36,7 +36,10 @@ export interface GamePictureLayer { name: string; note?: string; remove?: string
 export interface GamePictureList {
   /** The picture, relative to the project. */
   picture: string;
-  /** Paint what lies past the picture's edges, for windows of another shape. */
+  /**
+   * What lies past the picture's edges is painted too, because players open a game on phones, tablets and PCs.
+   * False leaves that edit out, for a moment that opens over another screen and never shows its own backdrop.
+   */
   beyond?: boolean;
   /** The nearest first. */
   layers: GamePictureLayer[];
@@ -86,6 +89,8 @@ const MAX_LAYERS = 8;
 /** Also the id of its screen in `src/visuals.json`. */
 const NAME = /^[a-z][a-z0-9_-]{0,39}$/iu;
 
+/** Whether the scenery is painted on past the picture's edges. */
+export const goesBeyond = (list: Pick<GamePictureList, 'beyond'>): boolean => list.beyond !== false;
 export const isGamePictureName = (value: string): boolean => NAME.test(value);
 
 /** The agent's list, or what is wrong with it in words the agent can act on. */

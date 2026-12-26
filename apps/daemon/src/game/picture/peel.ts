@@ -1,18 +1,19 @@
-import type { GamePictureCut, GamePictureList, GamePictureScene, GamePictureScenePart } from '@openpixo/contracts';
+import { goesBeyond, type GamePictureCut, type GamePictureList, type GamePictureScene, type GamePictureScenePart } from '@openpixo/contracts';
 import { attach } from './attach.js';
-import { settle, wideCanvas } from './beyond.js';
+import { settle, wideBox, wideCanvas } from './beyond.js';
 import { compose, restLight } from './compose.js';
 import { cutOut } from './cut.js';
 import { overlay, sprite } from './images.js';
 import { thrownLights, type Lamp, type ThrownLight } from './light.js';
 import { hull, pieces } from './outline.js';
-import { add, blur, boxOf, boxesOf, count, crop, delta, expand, grayOf, grown, maskOf, nearest, pixels, resample, type Box, type Ids, type Mask, type Rgb, type Sprite } from './raster.js';
+import { overhang } from './overhang.js';
+import { add, blur, boxOf, boxesOf, count, crop, delta, density, expand, fade, grayOf, grown, maskOf, mix, nearest, pixels, resample, type Box, type Ids, type Mask, type Rgb, type Size, type Sprite } from './raster.js';
 import { seat } from './register.js';
 import { PictureReport } from './report.js';
 import { cutLayers, EXTEND, liveWriting, thrownLights as lightWords, walkPrompt } from './requests.js';
 import { layerThings, readMap, type LayerThings } from './segment.js';
 import { shards } from './shards.js';
-import { emptyStage } from './stage.js';
+import { emptyStage, retone } from './stage.js';
 import { walkFrames, walkSheet } from './walk.js';
 import { takeWriting } from './writing.js';
 
@@ -56,7 +57,7 @@ export async function peel(list: GamePictureList, source: PictureSource): Promis
   }
 
   const lit = lightWords(list).length > 0, last = lit ? await read('unlit') : plates[layers.length]!, spill: Mask = maskOf(picture, () => false), blocked: Mask = maskOf(picture, () => false);
-  const parts: GamePictureScenePart[] = [], sprites = new Map<string, Sprite>(), lamps: Lamp[] = [];
+  const around = goesBeyond(list) ? wideBox(picture) : { x: 0, y: 0 }, parts: GamePictureScenePart[] = [], sprites = new Map<string, Sprite>(), lamps: Lamp[] = [];
   for (const [i, { ids, things }] of found.entries()) {
     const before = plates[i]!, below = plates[i + 1]!, deeper: Ids = found[i + 1]?.ids ?? { w, h, data: new Int32Array(w * h) }, deeperSizes = sizesOf(deeper), boxes = boxesOf(ids);
     // The original's own pixels wherever nothing nearer or lit was in the way.
@@ -81,7 +82,7 @@ export async function peel(list: GamePictureList, source: PictureSource): Promis
       const shade = maskOf(window, at => cut.shadow.data[at]! > 0.04);
       stamp(removed, shade, window); stamp(spill, shade, window);
       if (thing.light) lamps.push({ id: thing.name, layer: i, box });
-      const part = await dress(thing, cut, window, u, source);
+      const part = await dress(thing, cut, window, u, source, picture, around);
       for (const [key, image] of part.sprites) {
         if (sprites.has(key)) throw new Error(`${key}: give each item a unique id`);
         sprites.set(key, image);
@@ -107,7 +108,7 @@ export async function peel(list: GamePictureList, source: PictureSource): Promis
   attach(parts, list, sprites, u);
   const scene: GamePictureScene = { name: source.name, source: list.picture, width: w, height: h, shaded: true, parts, writing, lights: [] };
   let beyond: Rgb | undefined;
-  if (list.beyond) {
+  if (goesBeyond(list)) {
     const wide = wideCanvas(stage), answer = await source.late('beyond', wide.canvas, EXTEND);
     if (answer) { beyond = settle(stage, answer, wide.box, u); scene.beyond = wide.box; }
   }
@@ -129,12 +130,14 @@ function fill(mask: Mask, box: Box): void { for (let y = box.y; y < box.y + box.
 function stamp(mask: Mask, part: Mask, box: Box): void {
   for (let i = 0; i < part.data.length; i++) if (part.data[i]) mask.data[(box.y + Math.floor(i / box.w)) * mask.w + box.x + i % box.w] = 1;
 }
+/** The picture's own pixels where nothing nearer was in the way, and the edit in the picture's tone where something was. */
 function original(plate: Rgb, clean: Rgb, picture: Rgb, spill: Mask, blocked: Mask, written: boolean, u: number): Rgb {
-  const change = delta(clean, plate), broad = blur(grayOf(plate, i => Math.min(change.data[i]!, 54)), 7 * u), erased = written ? delta(picture, clean) : null, data = plate.data.slice();
-  for (let i = 0; i < change.data.length; i++) {
-    if (!spill.data[i] && !blocked.data[i] && (change.data[i]! < 25 || broad.data[i]! < 40 || (erased && erased.data[i]! > 0))) data.set(clean.data.subarray(i * 3, i * 3 + 3), i * 3);
-  }
-  return { ...plate, data };
+  // Right beside a figure lies the rest of its outline: faint on a dark wall, and plain to see once the figure has gone.
+  const beside = expand(blocked, pixels(6 * u)), before = delta(clean, plate), toned = retone(clean, plate, maskOf(plate, i => !beside.data[i] && !spill.data[i] && before.data[i]! < 40), u);
+  const change = delta(clean, toned), broad = blur(grayOf(plate, i => Math.min(change.data[i]!, 54)), 7 * u), erased = written ? delta(picture, clean) : null;
+  const own = maskOf(plate, i => !spill.data[i] && !blocked.data[i] && (beside.data[i] ? change.data[i]! < 10 : change.data[i]! < 25 || broad.data[i]! < 40 || (erased && erased.data[i]! > 0)));
+  const sure = density(own, 4 * u);
+  return mix(toned, clean, i => own.data[i] ? fade((sure.data[i]! - 0.45) / 0.4) : 0);
 }
 /** How much the colours of a thing vary, averaged over the channels. */
 function evenness(art: Rgb, ids: Ids, id: number, box: Box): number {
@@ -150,7 +153,7 @@ function evenness(art: Rgb, ids: Ids, id: number, box: Box): number {
 }
 
 /** The sprite with its shadow painted under it, its walking pictures and its broken pieces, and where it all stands. */
-async function dress(thing: LayerThings['things'][number], cut: ReturnType<typeof cutOut>, window: Box, u: number, source: PictureSource) {
+async function dress(thing: LayerThings['things'][number], cut: ReturnType<typeof cutOut>, window: Box, u: number, source: PictureSource, picture: Size, around: { x: number; y: number }) {
   const { colour, alpha, shadow } = cut, body = sprite(window.w, window.h);
   for (let i = 0; i < alpha.data.length; i++) {
     for (let c = 0; c < 3; c++) body.data[i * 4 + c] = Math.round(colour.data[i * 3 + c]!);
@@ -170,12 +173,18 @@ async function dress(thing: LayerThings['things'][number], cut: ReturnType<typeo
     overlay(frame, image, own.x - left - (k ? pad : 0), own.y - all.y);
     return [thing.name + (k ? `#${k}` : ''), frame];
   });
-  const first = images[0]![1], at = { x: window.x + left, y: window.y + all.y };
-  let mask = maskOf(first, i => { const x = i % width + left, y = Math.floor(i / width) + all.y; return x >= 0 && x < window.w && body.data[(y * window.w + x) * 4 + 3]! > 127; });
+  const cutOff = { image: images[0]![1], x: window.x + left, y: window.y + all.y }, whole = frames ? cutOff : overhang(cutOff, thing.does, picture, { x: -around.x, y: -around.y });
+  const first = whole.image, at = { x: whole.x, y: whole.y }, { w, h } = first;
+  images[0]![1] = first;
+  // Its body without the shadow. What was added outside the picture has none.
+  let mask = maskOf(first, i => {
+    const x = i % w + at.x - window.x, y = Math.floor(i / w) + at.y - window.y;
+    return x >= 0 && y >= 0 && x < window.w && y < window.h ? body.data[(y * window.w + x) * 4 + 3]! > 127 : first.data[i * 4 + 3]! > 127;
+  });
   if (!count(mask)) mask = maskOf(first, i => first.data[i * 4 + 3]);
   const shapes = pieces(mask, u), bits: GamePictureCut[] = [];
   if (thing.breaks) shards(first, thing.breaks, thing.area, u).forEach(({ sprite: image, cut: bit }, k) => { images.push([`${thing.name}.${k}`, image]); bits.push({ ...bit, x: bit.x + at.x, y: bit.y + at.y }); });
-  return { sprites: images, place: { ...at, w: width, h: all.h, outline: hull(mask), ...(shapes.length > 1 ? { shapes } : {}), ...(frames ? { poses: 4, pad } : {}), ...(bits.length ? { bits } : {}) } };
+  return { sprites: images, place: { ...at, w, h, outline: hull(mask), ...(shapes.length > 1 ? { shapes } : {}), ...(frames ? { poses: 4, pad } : {}), ...(bits.length ? { bits } : {}) } };
 }
 
 /** What does not come back like the picture is worth a better word in the list. */

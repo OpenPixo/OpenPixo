@@ -1,13 +1,18 @@
 import type { GamePictureBox } from '@openpixo/contracts';
-import { clamp, edges, fade, quantile, resample, type Rgb } from './raster.js';
+import { clamp, edges, fade, quantile, resample, type Rgb, type Size } from './raster.js';
 import { shift } from './register.js';
 
-/** The empty stage on a grey canvas wide and high enough for any window. */
+/** What windows of other shapes show around a picture: as wide as the longest phone, and as high as a tablet, or that phone upright. */
+export function wideBox(picture: Size): GamePictureBox {
+  const w = Math.max(picture.w, Math.floor(2.2 * picture.h)), h = Math.max(picture.h, Math.round((picture.h > picture.w ? 2.2 : 0.75) * picture.w));
+  return { x: 0 - Math.floor((w - picture.w) / 2), y: 0 - Math.floor((h - picture.h) / 2), w, h };
+}
+/** The empty stage in the middle of a grey canvas of that size. */
 export function wideCanvas(stage: Rgb): { canvas: Rgb; box: GamePictureBox } {
-  const w = Math.max(stage.w, Math.floor(2.2 * stage.h)), h = Math.max(stage.h, Math.round(0.75 * stage.w)), x = Math.floor((w - stage.w) / 2), y = Math.floor((h - stage.h) / 2);
+  const box = wideBox(stage), { w, h } = box, x = -box.x, y = -box.y;
   const data = new Float32Array(w * h * 3).fill(136);
   for (let j = 0; j < stage.h; j++) data.set(stage.data.subarray(j * stage.w * 3, (j + 1) * stage.w * 3), ((y + j) * w + x) * 3);
-  return { canvas: { w, h, data }, box: { x: -x, y: -y, w, h } };
+  return { canvas: { w, h, data }, box };
 }
 /** The painted surroundings with the original stage laid back into the middle. */
 export function settle(stage: Rgb, answer: Rgb, box: GamePictureBox, u: number): Rgb {

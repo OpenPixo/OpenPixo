@@ -2,15 +2,18 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { wideCanvas } from '../../../src/game/picture/beyond.js';
 import { writeRgb } from '../../../src/game/picture/images.js';
 import type { PaintOrder, Painter } from '../../../src/game/picture/painter.js';
 import { peel } from '../../../src/game/picture/peel.js';
 import { installPicturePlayer } from '../../../src/game/picture/player.js';
 import { pictureEditCount, pictureEdits, STAY } from '../../../src/game/picture/requests.js';
 import { StillPainting, PictureWorkshop } from '../../../src/game/picture/workshop.js';
+import { delta, type Rgb } from '../../../src/game/picture/raster.js';
 import { drift } from '../../../src/game/picture/register.js';
 import { list, moved, saved } from './painted.js';
 
+const off = (a: Rgb, b: Rgb, over = 24) => delta(a, b).data.reduce((n, v) => n + (v > over ? 1 : 0), 0) / (a.w * a.h);
 let root = '';
 beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), 'pixo-picture-')); await mkdir(path.join(root, 'art/target'), { recursive: true }); await writeRgb(path.join(root, list.picture), saved.plate0!); });
 afterEach(() => rm(root, { recursive: true, force: true }));
@@ -37,8 +40,10 @@ describe('the folder where a picture is taken apart', () => {
     await shop.paint();
     expect(first.keys().sort()).toEqual(pictureEdits(list).map(edit => edit.key).sort());
     expect(first.orders.find(order => order.output.includes('map2-'))).toMatchObject({ input: 'art/picture/level/plate1.png', width: 480, height: 320 });
-    expect(shop.progress()).toEqual({ done: 6, total: 6 });
+    // The scenery past the edges is the seventh. It starts from the empty stage, so it comes with the cut.
+    expect(shop.progress()).toEqual({ done: 6, total: 7 });
     expect((await peel(list, shop)).scene.parts).toHaveLength(4);
+    expect(shop.progress()).toEqual({ done: 7, total: 7 });
 
     const none = fakePainter();
     await (await open(none.painter)).paint();
@@ -79,13 +84,29 @@ describe('the folder where a picture is taken apart', () => {
   });
 
   it('cuts without what only the painter could add, and never leaves the project', async () => {
-    const full = fakePainter(), wanted = { ...structuredClone(list), beyond: true };
+    const full = fakePainter();
     await (await open(full.painter)).paint();
-    const shop = await open(null, wanted);
+    const shop = await open(null);
     await shop.paint();
-    expect((await peel(wanted, shop)).beyond).toBeUndefined();
-    expect(pictureEditCount(wanted)).toBe(7);
+    expect((await peel(list, shop)).beyond).toBeUndefined();
     await expect(open(null, { ...list, picture: '../elsewhere.png' })).rejects.toThrow('must be a file of this project');
+  });
+});
+
+describe('what lies past the edges of the picture', () => {
+  it('is painted unless the list says no, and goes on from the empty stage without a seam', async () => {
+    const moment = { ...structuredClone(list), beyond: false }, asked = fakePainter(), shop = await open(asked.painter);
+    expect([pictureEditCount(list), pictureEditCount(moment)]).toEqual([7, 6]);
+    await shop.paint();
+    const { scene, beyond } = await peel(list, shop);
+    expect(scene.beyond).toEqual({ x: -112, y: -20, w: 704, h: 360 });
+    expect(off(beyond!, saved.beyond!)).toBeLessThan(0.002);
+  });
+
+  it('leaves room for a tablet and for the longest phone, whichever way the picture stands', () => {
+    const room = (w: number, h: number) => { const { box } = wideCanvas({ w, h, data: new Float32Array(w * h * 3) }); return [box.w, box.h]; };
+    expect(room(160, 90)).toEqual([198, 120]);
+    expect(room(90, 160)).toEqual([352, 198]);
   });
 });
 
