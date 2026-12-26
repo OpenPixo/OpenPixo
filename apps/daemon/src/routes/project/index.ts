@@ -2,6 +2,7 @@
 import { checkpointStoreDir } from '../../projects/checkpoint-store.js';
 import { isoWorkDir } from '../../assets/ops/iso/store.js';
 import { createCoalescedScan } from '../../projects/coalesced-scan.js';
+import { saveDocumentPictures } from '../../projects/document-pictures.js';
 import { type ProjectMutations } from '../../projects/mutations.js';
 
 
@@ -4622,7 +4623,7 @@ export function registerProjectUploadRoutes(app: Express, ctx: RegisterProjectUp
   const { handleProjectUpload } = ctx.uploads;
   const { PROJECTS_DIR } = ctx.paths;
   const { getProject } = ctx.projectStore;
-  const { readProjectFile } = ctx.projectFiles;
+  const { readProjectFile, resolveProjectDir } = ctx.projectFiles;
   const { fs } = ctx.node;
   const authorizeProjectRequest =
     ctx.authorizeProjectRequest ??
@@ -4670,6 +4671,13 @@ export function registerProjectUploadRoutes(app: Express, ctx: RegisterProjectUp
             }
           } catch {
             // skip files that vanished mid-flight
+          }
+        }
+        // The screens in a design page become files, so the plan can name each as a screen's target.
+        if (project?.metadata?.gamePlan) {
+          const dir = resolveProjectDir(PROJECTS_DIR, project.id, project.metadata);
+          for (const file of out) {
+            await saveDocumentPictures(dir, file.path).catch((error) => console.warn('[upload] could not save the pictures of a document', { projectId: project.id, error }));
           }
         }
         /** @type {import('@openpixo/contracts').UploadProjectFilesResponse} */

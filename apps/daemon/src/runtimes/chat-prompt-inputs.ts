@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { renderResearchCommandContract } from '../research/prompt-contract.js';
 import { gameVerifyArtifactDir } from '../game/verify-store.js';
+import type { DocumentPicture } from '../projects/document-pictures.js';
 import { gamePackageCacheRoot } from '../game/package-caches.js';
 import { isoWorkDir } from '../assets/ops/iso/store.js';
 import {
@@ -324,14 +325,22 @@ export function resolveSafeProjectAttachments(
   return out;
 }
 
-export function formatProjectAttachmentHint(attachments: readonly string[] | null | undefined) {
+export function formatProjectAttachmentHint(
+  attachments: readonly string[] | null | undefined,
+  pictures: ReadonlyMap<string, readonly DocumentPicture[]> = new Map(),
+) {
   if (!Array.isArray(attachments) || attachments.length === 0) return '';
+  const inside = attachments.some((attachment) => pictures.get(attachment)?.length);
   return [
     '',
     '',
     'Attached project files in user-visible order:',
-    ...attachments.map((p, index) => `${index + 1}. \`${p}\``),
+    ...attachments.flatMap((p, index) => [
+      `${index + 1}. \`${p}\`${pictures.get(p)?.length ? ', with these pictures in it, saved as files:' : ''}`,
+      ...(pictures.get(p) ?? []).map((picture) => `   - \`${picture.path}\`${picture.shows ? `: ${picture.shows}` : ''}`),
+    ]),
     '',
+    ...(inside ? ['Look at the saved pictures themselves: the document only has them as encoded text. One that shows a finished screen of the game is that screen\'s target.', ''] : []),
     'When the user says "first attachment", "second file", or similar, map those references to the numbered list above.',
   ].join('\n');
 }

@@ -83,6 +83,7 @@ import { applyBakedPreviews, PLUGIN_PREVIEWS_ROUTE } from './plugins/plugin-prev
 import { userFacingAgentLabel } from './user-facing-agent-label.js';
 import { resolveTurnCutShort } from './runtimes/turn-cut-short.js';
 import { stageAntigravityStandingRules } from './runtimes/antigravity-standing-rules.js';
+import { documentPictures } from './projects/document-pictures.js';
 import { UPLOAD_DIR, composeChatAgentTextPayload, composeLiveInstructionPrompt, formatDesignFilesWorkspaceHint, formatProjectAttachmentHint, resolveChatExtraAllowedDirs, chatToolOutputDirs, describeStablePromptCache, resolveResearchCommandContract, resolveSafeProjectAttachments, resolveSafePromptImagePaths } from './runtimes/chat-prompt-inputs.js';
 import {
   recordPromptDeliveredAtSpawn,
@@ -3739,7 +3740,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           linkedDirs.map((d) => `- \`${d}\``).join('\n')
         }`
       : '';
-    const attachmentHint = formatProjectAttachmentHint(safeAttachments);
+    const attachmentPictures = new Map(await Promise.all(safeAttachments.map(async (file) => [file, cwd ? await documentPictures(cwd, file) : []] as const)));
+    const attachmentHint = formatProjectAttachmentHint(safeAttachments, attachmentPictures);
     const inactivityTimeoutMs = resolveChatRunInactivityTimeoutMs();
     const toolTokenTtlMs = resolveChatToolTokenTtlMs(inactivityTimeoutMs);
     const toolTokenGrant = cwd && typeof projectId === 'string' && projectId

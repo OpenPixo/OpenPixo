@@ -50,6 +50,10 @@ const NOT_WORK = /^(\.git|\.gitignore|\.gitattributes|\.openpixo|\.pixo-skills|\
 // Art and sound alone are not a game yet: concept samples from planning, or the
 // references someone gathered before starting, must not block a starter.
 const MEDIA_FILE = /\.(png|jpe?g|webp|gif|svg|avif|bmp|wav|mp3|ogg|m4a|flac|mp4|webm|mov)$/i;
+// A design handed over as a document is not a game either. A page is a design only in the
+// project's root, and never as `index.html`, which a web game opens with.
+const DOCUMENT_FILE = /\.(md|txt|pdf|docx?|odt|rtf|xlsx?|csv)$/iu;
+const DESIGN_PAGE = /^(?!index\.)[^/]+\.html?$/iu;
 const MAX_ENTRIES_CHECKED = 5000;
 
 // What installing, running or building a starter leaves beside it.
@@ -60,7 +64,7 @@ const GENERATED = /^(node_modules|dist|logs|\.godot|\.pnpm-store|\.file-versions
  * contain: any file other than notes, tool state, Workshop packs and media, at
  * any depth. A folder too large to walk cheaply is not a new one.
  * A plan file counts: someone planned a game there. `ownPlan` leaves it out, for a project whose
- * own plan it is. `texts` leaves out Markdown and plain text, the agent's notes among them.
+ * own plan it is. `texts` leaves out documents: the agent's notes, and a design the user gave.
  * `starter`: files of a starter nobody has changed, by project path. They and what comes from running it are left out,
  * such as the import settings Godot puts beside a picture or a sound.
  */
@@ -85,7 +89,7 @@ export async function folderHoldsExistingWork(
       if (entry.isDirectory()) {
         if (inProject.toLowerCase() === 'assets/packs') continue;
         pending.push(next);
-      } else if (!starter?.has(inProject) && !MEDIA_FILE.test(entry.name) && !(texts && /\.(md|txt)$/iu.test(entry.name))) {
+      } else if (!starter?.has(inProject) && !MEDIA_FILE.test(entry.name) && !(texts && (DOCUMENT_FILE.test(entry.name) || DESIGN_PAGE.test(inProject)))) {
         const imported = starter?.size && entry.isFile() ? /^(.+)\.import$/u.exec(entry.name)?.[1] : undefined;
         if (!imported || !MEDIA_FILE.test(imported) || !entries.some(item => item.name === imported && item.isFile())) return true;
       }
