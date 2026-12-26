@@ -31,6 +31,21 @@ describe('taking a picture apart', () => {
     expect([...image.data.subarray(((268 - fire.y) * image.w + 398 - fire.x) * 4, ((268 - fire.y) * image.w + 398 - fire.x) * 4 + 3)]).toEqual([190, 50, 60]);
   });
 
+  it('says so when a detail far away was taken for part of a thing', async () => {
+    const one = structuredClone(list);
+    delete one.layers[2]!.parts![1]!.count;
+    const { report } = await peel(one, source), apart = { ...source, read: async (key: string) => {
+      const got = await source.read(key);
+      if (key !== 'map2') return got;
+      const data = got.data.slice(); // One coin, and a speck of its colour beside the hero.
+      for (let y = 70; y < 110; y++) for (let x = 280; x < 320; x++) data.fill(0, (y * got.w + x) * 3, (y * got.w + x) * 3 + 3);
+      for (let y = 180; y < 200; y++) for (let x = 60; x < 80; x++) data.set([0, 255, 0], (y * got.w + x) * 3);
+      return { ...got, data };
+    } };
+    expect(report.join()).not.toContain('far apart');
+    expect((await peel(one, apart)).report.join()).toMatch(/coin: came out in places far apart/u);
+  });
+
   it('names what the list has to say better when things are missing', async () => {
     const more = structuredClone(list);
     more.layers[2]!.parts![1]!.count = 3;

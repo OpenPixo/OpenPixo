@@ -83,11 +83,18 @@ function instances(mask: Mask, part: GamePicturePart, art: Rgb, report: PictureR
 }
 
 /** Every single thing of a layer. Three coins become coin1 to coin3, from left to right. */
+/** One of the pieces is far from every other: most likely a neighbour's detail in the wrong colour. */
+function strays(groups: Mask[], far: number): boolean {
+  const boxes = groups.map(group => boxOf(group));
+  return boxes.length > 1 && boxes.some((a, i) => boxes.every((b, j) => i === j || Math.hypot(Math.max(0, a.x - b.x - b.w, b.x - a.x - a.w), Math.max(0, a.y - b.y - b.h, b.y - a.y - a.h)) > far));
+}
+
 export function layerThings(layer: GamePictureLayer, map: Ids, art: Rgb, report: PictureReport): LayerThings {
   const ids: Ids = { w: map.w, h: map.h, data: new Int32Array(map.data.length) }, things: Thing[] = [];
   layer.parts!.forEach((part, k) => {
     const own = maskOf(map, i => map.data[i] === k + 1), box: Box = boxOf(own, 1), groups = box.w ? instances(crop(own, box), part, crop(art, box), report) : [];
     if (!groups.length) report.warn(100, part.id, 'missing. Rewrite "what" to specify the visible location');
+    if (!part.count && strays(groups, 0.25 * Math.max(map.w, map.h))) report.warn(88, part.id, 'came out in places far apart. One of them is something else: list that as a part of its own, or set "count" when all are meant');
     groups.forEach((group, j) => {
       things.push({ ...part, name: part.id + (groups.length > 1 ? j + 1 : ''), area: count(group) });
       for (let y = 0; y < box.h; y++) for (let x = 0; x < box.w; x++) if (group.data[y * box.w + x]) ids.data[(box.y + y) * ids.w + box.x + x] = things.length;

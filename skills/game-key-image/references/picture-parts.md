@@ -52,7 +52,7 @@ Winning, losing, pausing, a shop, a reward: players remember these, and the firs
 The same game screen a moment later: the player has just won. A victory panel has appeared in the middle, painted by the same artist in the same materials as the panels and buttons of this screen. On it the title "<words>", below it three gold stars in a row, at the bottom one button "<words>" in the same material as <the main button>. Everything around the panel stays exactly where it is, same size, same framing, same colours, not dimmed. No other text.
 ```
 
-Save it as `concept/screen-<moment>.png`, list only what is new in it (the button and the stars in one layer, the panel in the next, 4 to 8 edits), cut it under its own name and bring it in with `moment`. One panel can serve pause and losing when its title and buttons are parts of their own. A screen that is another place, such as a map or a menu, gets a layout image and a cut of its own.
+Save it as `concept/screen-<moment>.png`, list only what is new in it (the button and the stars in one layer, the panel in the next, 4 to 8 edits), cut it under its own name and bring it in with `moment`. A state the picture does not show is new art as well: a lit star, a full bar, a chosen or used-up button. Put it in one of these edits and list it as a part of its own. Drawn in code over a painted part, it is the first thing that looks cheap. One panel can serve pause and losing when its title and buttons are parts of their own. A screen that is another place, such as a map or a menu, gets a layout image and a cut of its own.
 
 ## 5. Check it
 
