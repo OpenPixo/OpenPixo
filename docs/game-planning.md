@@ -313,7 +313,9 @@ This works in any project and engine, apart from the single `Gameplay target:` l
 `gameStageScreens` reads the lines. The Plan page, `pixo game plan` and the note of a building
 turn say how each screen stood at its last `pixo game verify --screenshot --compare <picture>`:
 not compared, compared, how many problems, or that the picture is missing. The daemon keeps the
-last comparison of every picture (`gameScreenStates`). A later change to the game does not reset
+last comparison of every picture (`gameScreenStates`). While no stage has such a line, that note
+lists the screen-sized pictures in `references/` and `concept/` (`screenSizedPictures`) and asks
+for the lines, so a plan older than them is compared too. A later change to the game does not reset
 it, and it holds no stage back. Only the first screen's own review above does, and its
 comparison fails on the faults below too.
 

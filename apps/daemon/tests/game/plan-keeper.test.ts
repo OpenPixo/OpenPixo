@@ -1,9 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import sharp from 'sharp';
 import { GAME_PLAN_FILE, renderNextStageKickoff, type GamePlanView } from '@openpixo/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordConversationCompaction } from '../../src/conversation-compaction.js';
 import { appendMessageAgentEvents, deleteProject, insertProject, upsertMessage } from '../../src/db.js';
+import { saveGameFrame } from '../../src/game/frame-store.js';
+import { gameVerifyArtifactDir, registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { LIGHTHOUSE_PLAN, openPlanGame, recordReplay, TEAHOUSE_PLAN, type PlanGame, type PlanGameOptions } from './plan-game-fixture.js';
 
 /** Another program holds the plan file. Not one of the errors that are tried again, so no test waits. */
@@ -36,6 +40,7 @@ const mergeConflict = (plan: string) => `<<<<<<< mine\n${plan}`;
 /** The user's yes to the edit the page shows now. */
 const accept = async () => game.keeper.resolveFile('game', 'accept', (await game.view()).file.hash);
 const HASH = expect.stringMatching(/^[0-9a-f]{64}$/u);
+const log = async (dir: string) => { const ref = randomUUID(); await writeFile(path.join(dir, `${ref}.log`), 'ran'); return ref; };
 
 describe('approving a plan', () => {
   it.each([
@@ -75,6 +80,31 @@ describe('the screens of a stage', () => {
     expect(view.stages.map(stage => stage.screens)).toEqual([[], [
       { name: 'Storm', target: 'concept/storm.png', check: 'none', faults: 0 }, { name: 'Bag', target: 'concept/bag.png', check: 'no-picture', faults: 0 },
     ], []]);
+  });
+
+  // The note said "not compared yet" whatever the comparison had found.
+  it('tells the next turn how each screen stood beside its picture', async () => {
+    await open();
+    await game.turn('Use my picture', { plan: inStage('s1', 'Screen target: Tide = concept/tide.png'), reply: 'It is in the plan.' });
+    const picture = await sharp({ create: { width: 1280, height: 720, channels: 3, background: '#406080' } }).png().toBuffer();
+    await mkdir(path.join(game.folder(), 'concept'), { recursive: true });
+    await writeFile(path.join(game.folder(), 'concept', 'tide.png'), picture);
+    expect((await game.begin('Go on')).facts!.note).toContain('"Tide" of stage 1 (`concept/tide.png`): not compared yet');
+    const dir = gameVerifyArtifactDir(game.artifactsRoot, 'game');
+    await mkdir(dir, { recursive: true });
+    const image = async () => saveGameFrame(dir, picture);
+    await registerGameVerifyResult(dir, { engine: 'phaser', status: 'failed', steps: [{ name: 'run', argv: ['node'], exitCode: 0, status: 'failed', durationMs: 1, timedOut: false, logRef: await log(dir) }], screenshots: [await image()], missingTools: [],
+      drawing: [{ kind: 'too-sharp', name: 'castle', share: 0.7 }], comparison: { target: 'concept/tide.png', image: await image() } });
+    expect((await game.begin('Go on')).facts!.note).toContain('"Tide" of stage 1 (`concept/tide.png`): 1 problem in the last comparison');
+  });
+
+  it('names the screen-sized pictures of a plan that has no line for any', async () => {
+    await open();
+    await mkdir(path.join(game.folder(), 'concept', 'refs'), { recursive: true });
+    const save = async (name: string, width: number, height: number) => writeFile(path.join(game.folder(), 'concept', name), await sharp({ create: { width, height, channels: 3, background: '#406080' } }).png().toBuffer());
+    await save('refs/ref-02.png', 1600, 900); await save('refs/ref-10.png', 1600, 900); await save('icon.png', 256, 256); await save('sheet.png', 1024, 1024);
+    await writeFile(path.join(game.folder(), 'concept', 'broken.png'), 'no picture');
+    expect((await game.begin('Go on')).facts!.note).toContain('may show one: `concept/refs/ref-02.png`; `concept/refs/ref-10.png`. Look at them.');
   });
 });
 

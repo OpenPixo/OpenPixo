@@ -45,6 +45,17 @@ describe('where the plan stands, as a turn is told', () => {
     }
   });
 
+  // The redo of that game's level select, 2026-12-27: its plan was older than the lines, so nothing was compared.
+  it('names pictures that may show a screen while no stage names one', () => {
+    const facts: PlanViewFacts = { states: { s1: 'done', s2: 'doing' } }, loosePictures = ['concept/refs/ref-03.jpg', 'concept/refs/ref-06.jpg'];
+    expect(note(facts, { document: built('s1'), loosePictures })).toMatch(/No stage names the picture of a screen.*`concept\/refs\/ref-03\.jpg`; `concept\/refs\/ref-06\.jpg`.*`Screen target:` line.*--compare <picture>/u);
+    // A fix after the last stage gets it too.
+    expect(note({ states: { s1: 'done', s2: 'done', s3: 'done' } }, { document: built('s1', 's2', 's3'), loosePictures })).toContain('No stage names the picture');
+    for (const quiet of [note(facts, { document: built('s1') }), note(facts, { document: built('s1'), loosePictures, readOnly: 'none' }), note({ ...facts, checkedByUser: true }, { document: built('s1'), loosePictures })]) {
+      expect(quiet).not.toContain('No stage names the picture');
+    }
+  });
+
   it('stays on a stage that is being built, also when the user says to go on', () => {
     const text = note({ states: { s1: 'done', s2: 'doing' } }, { document: built('s1') });
     expect(text).toContain('Stage 2 of 3, "The owls wake", is being built.');

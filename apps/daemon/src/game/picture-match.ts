@@ -19,8 +19,8 @@ const DEPTH_TIMES = 1.7;
 /** How well a piece's outline is found in the picture before anything is said about it. A bar matches itself at any length. */
 const FOUND = 0.55, FOUND_LONG = 0.62;
 const SIZE_LEAST = 0.08, SIZE_GAIN = 0.05;
-/** CIE76 distance between two flat faces. The same piece repainted by hand stays under 6. */
-const COLOUR_LEAST = 14;
+/** CIE76 distance between two faces. Matching pieces stayed under 7, a locked tile painted as an open one had 13.6. */
+const COLOUR_LEAST = 11;
 const MAX_PIECES = 14;
 
 interface Pixels { width: number; height: number; data: Buffer }
@@ -135,18 +135,20 @@ function lab([r, g, b]: number[]): [number, number, number] {
   return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 }
 
-/** The colour most of a piece has between its rim and its lettering, or null when no colour stands out (a figure, a scene). */
+/** The middle colour of a piece between its rim and its lettering, so that neither a highlight nor a crack decides, or null when no colour stands out there (a figure, a scene). */
 function faceColour({ width, height, data }: Pixels, [left, top, w, h]: Box): number[] | null {
-  const bins = new Map<number, number[]>();
+  const bins = new Map<number, number>();
   let total = 0;
+  const counts = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
   for (let y = Math.max(0, Math.round(top)); y < Math.min(height, top + h); y++) for (let x = Math.max(0, Math.round(left)); x < Math.min(width, left + w); x++) {
     const u = (x - left) / w, v = (y - top) / h, inside = Math.min(u, 1 - u, v, 1 - v);
     if (inside < 0.12 || inside > 0.28) continue;
-    const i = (y * width + x) * 3, key = (data[i]! >> 4) << 8 | (data[i + 1]! >> 4) << 4 | data[i + 2]! >> 4, bin = bins.get(key) ?? [0, 0, 0, 0];
-    bin[0]! += data[i]!; bin[1]! += data[i + 1]!; bin[2]! += data[i + 2]!; bin[3]!++; bins.set(key, bin); total++;
+    const i = (y * width + x) * 3, key = (data[i]! >> 4) << 8 | (data[i + 1]! >> 4) << 4 | data[i + 2]! >> 4;
+    bins.set(key, (bins.get(key) ?? 0) + 1); total++;
+    for (let c = 0; c < 3; c++) counts[c]![data[i + c]!]!++;
   }
-  const most = [...bins.values()].sort((a, b) => b[3]! - a[3]!)[0];
-  return most && most[3]! / total >= 0.12 ? most.slice(0, 3).map(sum => Math.round(sum / most[3]!)) : null;
+  if (!total || Math.max(...bins.values()) / total < 0.12) return null;
+  return counts.map(channel => { let seen = 0; return channel.findIndex(count => (seen += count) >= total / 2); });
 }
 const hex = (colour: number[]) => `#${colour.map(value => value.toString(16).padStart(2, '0')).join('')}`;
 
