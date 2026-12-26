@@ -5,7 +5,7 @@ import { useT } from '../../i18n';
 import { Icon } from '../Icon';
 import { PlanCollapse } from './PlanDisclosure';
 import { PlanQuote } from './PlanDifference';
-import { planPicturesText, STAGE_MISSING_KEYS, STAGE_STATE_KEYS } from './plan-text';
+import { planPicturesText, planScreenText, STAGE_MISSING_KEYS, STAGE_STATE_KEYS } from './plan-text';
 import { PlanText, type PlanTextScope } from './PlanText';
 import type { GamePlanStore } from './useGamePlan';
 import type { PlanAct, PlanLock } from './usePlanActions';
@@ -80,6 +80,19 @@ function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewe
               <p className={styles.label}>{t('gamePlan.builtTitle')}</p>
               <PlanText text={stage.built} scope={scope} />
             </>
+          ) : null}
+          {/* What is still open is only news once the stage was begun. */}
+          {stage.screens.length && stage.state !== 'todo' ? (
+            <div data-testid="game-plan-screens">
+              <p className={styles.label}>{t('gamePlan.screens')}</p>
+              <ul className={styles.screens}>
+                {stage.screens.map((screen) => (
+                  <li key={`${screen.name} ${screen.target}`} data-check={screen.check}>
+                    <span>{screen.name}</span>{' '}<span className={styles.quiet}>{planScreenText(t, screen)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ) : null}
           {stage.missing.length ? (
             <div className={styles.missing}>

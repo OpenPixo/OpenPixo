@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_SCREENSHOT_HOST_UNAVAILABLE, gameUrlWithQuery, parseGameCompareTarget, type EngineProfile, type GameCaptureSettings,
+import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_SCREENSHOT_HOST_UNAVAILABLE, gameDrawingFaults, gameDrawingFaultText, gameUrlWithQuery, parseGameCompareTarget, parseGameDrawing,
+  type EngineProfile, type GameCaptureSettings, type GameDrawing,
   type GameVerifyRequest, type GameVerifyResult, type GameVerifyStep, type GameVerifyStepName, type GameWebCaptureRequest, type GameWebCaptureResult } from '@openpixo/contracts';
 import { missingGameToolGuidance } from './verify-tools.js';
 import { resolveGameCommandDirectory, resolveGameCommandTool, supportsGameScripts, type GameToolContext, type GameToolResolver } from './install-deps.js';
@@ -10,7 +11,7 @@ import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './veri
 import sharp from 'sharp';
 import { GAME_VISUAL_TIMEOUT_MS } from '@openpixo/contracts';
 import { auditVisualScreen } from './visual-check.js';
-import { saveGameComparison, saveGameFrame } from './frame-store.js';
+import { gameCompareViewport, saveGameCloseups, saveGameComparison, saveGameFrame } from './frame-store.js';
 import { godotMovieArgs } from './playtest-godot.js';
 import { godotHomeEnv } from './godot-home.js';
 import { rememberGodotImport } from './godot-import.js';
@@ -152,6 +153,10 @@ export async function verifyGame(options: {
   const boundaryStep = names.find(name => name === 'check' || name === 'build');
   const outside = boundaryStep ? await findOutsideProjectReferences(options.projectDir) : [];
   let executed = false, unavailable = false;
+  // The capture at its own size: the stored screenshot is smaller, which hides a blurred edge.
+  let captured: Buffer | undefined, drawing: GameDrawing | null = null;
+  // Seen beside its picture, a screen is captured at the picture's size, so both show the same detail.
+  const viewport = request.viewport ?? (web && compareFile ? await gameCompareViewport(compareFile) : undefined);
   const projectUsesCSharp = profile.engine === 'godot' ? await godotProjectUsesCSharp(options.projectDir) : true;
   const engineEnv = profile.engine === 'godot' ? await godotHomeEnv(artifactDir) : {};
   for (const name of names) {
@@ -194,7 +199,7 @@ export async function verifyGame(options: {
           // The capture ends first, so a page that never got a canvas can still say why.
           return request.screenshot ? options.captureWeb!({ url, timeoutMs: Math.max(1, remainingMs() - CAPTURE_REPLY_MS), waitMs: request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS,
             ...(request.waitFor ? { waitFor: request.waitFor } : {}),
-            ...(request.viewport ? { viewport: request.viewport } : {}) }) : undefined;
+            ...(viewport ? { viewport } : {}) }) : undefined;
         } } : {}),
       });
       if (outcome.value && outcome.value.status !== 'passed') {
@@ -204,7 +209,8 @@ export async function verifyGame(options: {
         step.exitCode = name === 'run' && web ? 0 : outcome.exitCode;
         step.status = (command.successExitCodes ?? [0]).includes(step.exitCode!) ? 'passed' : 'failed';
         if (outcome.value?.status === 'passed' && !outcome.value.playtest) {
-          result.screenshots.push(await saveGameFrame(artifactDir, Buffer.from(outcome.value.pngBase64, 'base64')));
+          captured = Buffer.from(outcome.value.pngBase64, 'base64');
+          result.screenshots.push(await saveGameFrame(artifactDir, captured));
           if (profile.engine === 'phaser') {
             const visual = await auditVisualScreen(options.projectDir, outcome.value.visualProbe,
               comparisonSkipped ? undefined : request.compare, options.visualTarget);
@@ -219,6 +225,15 @@ export async function verifyGame(options: {
               }
             }
           }
+          drawing = parseGameDrawing(outcome.value.drawing);
+          if (drawing) {
+            result.drawing = gameDrawingFaults(drawing);
+            // Without a picture to match they are for the agent to weigh. Beside one, the material is what is checked.
+            if (result.drawing.length && (compareFile || result.visual?.target)) {
+              step.status = 'failed';
+              step.message = [step.message, ...result.drawing.map(gameDrawingFaultText)].filter(Boolean).join('\n');
+            }
+          }
           // The picture stays: it shows how far the game got.
           if (outcome.value.errorText) {
             step.status = 'failed';
@@ -229,7 +244,8 @@ export async function verifyGame(options: {
       if (movieDir && request.screenshot && step.status === 'passed') {
         const last = (await readdir(movieDir)).filter(file => /^frame\d*\.png$/i.test(file)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1);
         if (!last) throw new Error('Godot produced no movie frames; a working graphics/display driver is required, without --headless');
-        result.screenshots.push(await saveGameFrame(artifactDir, await readFile(path.join(movieDir, last))));
+        captured = await readFile(path.join(movieDir, last));
+        result.screenshots.push(await saveGameFrame(artifactDir, captured));
       }
       if (profile.engine === 'godot') {
         const errors = godotErrors.finish();
@@ -252,7 +268,8 @@ export async function verifyGame(options: {
       await writeFile(path.join(artifactDir, logRef + '.log'), log);
       if (movieDir) await rm(movieDir, { recursive: true, force: true });
     }
-    if (step.status === 'failed' && !result.visual) { result.status = 'failed'; return result; }
+    // With a screenshot there is still something to compare, whatever failed.
+    if (step.status === 'failed' && !result.screenshots.length) { result.status = 'failed'; return result; }
   }
   if (request.screenshot && !result.screenshots.length) unavailable = true;
   result.status = result.steps.some(step => step.status === 'failed') ? 'failed' : executed && !unavailable ? 'passed' : 'unavailable';
@@ -260,7 +277,10 @@ export async function verifyGame(options: {
   if (shot && !comparisonSkipped && (compareFile || result.visual?.target)) {
     const target = parseGameCompareTarget(request.compare ?? result.visual?.target);
     const file = compareFile ?? (await gameCompareFile(options.projectDir, target, 'skip')).file;
-    if (file) result.comparison = { target, image: await saveGameComparison(artifactDir, file, target, shot) };
+    if (file) {
+      const closeups = captured && await saveGameCloseups(artifactDir, file, captured, drawing);
+      result.comparison = { target, image: await saveGameComparison(artifactDir, file, target, shot), ...(closeups ? { closeups } : {}) };
+    }
     else result.comparisonSkipped = { target, reason: 'missing' };
   }
   if (options.visualTarget && result.status === 'passed' && result.visual?.target === options.visualTarget &&

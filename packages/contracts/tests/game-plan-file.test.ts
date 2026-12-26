@@ -4,6 +4,7 @@ import {
   gamePlanChangeNeedsApproval,
   gamePlanDocument,
   gameStagePictures,
+  gameStageScreens,
   readGamePlanFile,
   renderGamePlanFile,
   renderGamePlanText,
@@ -155,6 +156,18 @@ describe('gamePlanDocument', () => {
 
   it('counts the pictures a stage names', () => {
     expect(plan().stages.map(gameStagePictures)).toEqual([6, 9, null]);
+  });
+
+  it('reads the screens a stage has a picture for, however the line is written', () => {
+    const body = ['Try the map.', 'Screen target: World map = concept/screen-map.png', '- **Screen target:** Level select -> `concept/refs/ref-03.jpg`', '界面目标：过关 = [图](references/弹弓小巫师/06.jpg)。',
+      '界面目标：图鉴：concept/refs/ref 11.jpg', 'Screen target: World map = concept/screen-map.png', 'Screen target: Shop', 'Screen target: Bag = ../outside.png', 'Gameplay target: concept/hero.png', 'The screen target: none'].join('\n');
+    expect(gameStageScreens({ body })).toEqual([
+      { name: 'World map', target: 'concept/screen-map.png' }, { name: 'Level select', target: 'concept/refs/ref-03.jpg' },
+      { name: '过关', target: 'references/弹弓小巫师/06.jpg' }, { name: '图鉴', target: 'concept/refs/ref 11.jpg' },
+    ]);
+  });
+
+  it('keeps an amount that is no plain number out of the count', () => {
     expect(gameStagePictures({ body: '**图片**：约 12 张' })).toBeNull();
     expect(gameStagePictures({ body: '- **图片：** 12 张' })).toBe(12);
   });

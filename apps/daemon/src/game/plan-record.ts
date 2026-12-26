@@ -4,10 +4,10 @@
  * database around it. The rules for users are in docs/game-planning.md.
  */
 import {
-  ART_REQUEST_TAG, compareGamePlans, finishedGameStage, firstGameStageLabel, GAME_STAGE_MAX, gamePlanChangeNeedsApproval, gamePlanDocument, gamePlanInForce, gameStagePictures, gameStageText,
+  ART_REQUEST_TAG, compareGamePlans, finishedGameStage, firstGameStageLabel, GAME_STAGE_MAX, gamePlanChangeNeedsApproval, gamePlanDocument, gamePlanInForce, gameStagePictures, gameStageScreens, gameStageText,
   gameStageTitleKey, kickoffStage, moreGamePictures, parseGameStageLabel, sameGamePlanText, withoutHostMarkers,
   type GamePlanChange, type GamePlanChangeRequest, type GamePlanChangeView, type GamePlanDifference, type GamePlanDocument, type GamePlanFileProblem,
-  type GamePlanFileState, type GamePlanStage, type GamePlanView, type GameStageLabel, type GameStageMissing, type GameStageView,
+  type GamePlanFileState, type GamePlanStage, type GamePlanView, type GameScreenView, type GameStageLabel, type GameStageMissing, type GameStageView,
 } from '@openpixo/contracts';
 
 export interface GameStageMark {
@@ -648,8 +648,11 @@ function isPossible(record: GamePlanRecord): boolean {
   return stages > 0 && stages <= GAME_STAGE_MAX;
 }
 
+/** How a screen's picture stands, by the picture's path. */
+export type GameScreenState = Pick<GameScreenView, 'check' | 'faults'>;
+
 /** Everything the page, the CLI and the turn note show. */
-export function planView(record: GamePlanRecord, facts: { file: GamePlanFileState; checkedByUser: boolean }): GamePlanView {
+export function planView(record: GamePlanRecord, facts: { file: GamePlanFileState; checkedByUser: boolean; screens?: ReadonlyMap<string, GameScreenState> }): GamePlanView {
   const inForce = new Map(approvedStages(record).map((stage, i) => [stage.id, { stage, number: i + 1 }]));
   return {
     locale: record.document.locale,
@@ -660,7 +663,8 @@ export function planView(record: GamePlanRecord, facts: { file: GamePlanFileStat
       const shown = approved?.stage ?? stage;
       const waiting = waitingFor(record.changes, stage.id);
       const mark = record.marks[stage.id];
-      return { id: stage.id, number: approved?.number ?? null, title: shown.title, text: shown.body, pictures: gameStagePictures(shown), built: stage.built ?? null,
+      return { id: stage.id, number: approved?.number ?? null, title: shown.title, text: shown.body, pictures: gameStagePictures(shown),
+        screens: gameStageScreens(shown).map(screen => ({ ...screen, ...(facts.screens?.get(screen.target) ?? { check: 'none' as const, faults: 0 }) })), built: stage.built ?? null,
         state: mark?.state ?? 'todo', missing: mark?.missing ?? [], ...(mark?.unproven ? { stopped: true as const } : {}),
         waiting: waiting ? { changeId: waiting.id, kind: waiting.kind as 'add' | 'drop' | 'edit' } : null };
     }),

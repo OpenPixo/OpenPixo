@@ -9,7 +9,7 @@ import type { EngineProfile, GameVerifyResult } from '@openpixo/contracts';
 import { gameToolResolver, verifyGame, VERIFY_LOG_LIMIT } from '../../src/game/verify.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
 import { godotNeedsImport } from '../../src/game/godot-import.js';
-import { firstScreenReview, firstScreenReviewStatus, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult } from '../../src/game/verify-store.js';
+import { firstScreenReview, firstScreenReviewStatus, gameScreenStates, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { pruneGameVerifyArtifacts } from '../../src/game/frame-store.js';
 import { playtestGame } from '../../src/game/playtest.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from '../../src/routes/game-verify.js';
@@ -599,8 +599,10 @@ it('puts the --compare target beside the screenshot at one height, and keeps it 
   const result = await verifyGame({ profile: p, projectDir, artifactDir, resolveTool: gameToolResolver(), captureWeb,
     request: { steps: ['run'], screenshot: true, compare: 'concept\\screen-bag.png' } });
   expect(result.status).toBe('passed');
-  expect(result.comparison).toEqual({ target: 'concept/screen-bag.png',
-    image: { ref: expect.any(String), width: expect.any(Number), height: expect.any(Number), path: expect.stringContaining(artifactDir) } });
+  const stored = { ref: expect.any(String), width: expect.any(Number), height: expect.any(Number), path: expect.stringContaining(artifactDir) };
+  expect(result.comparison).toEqual({ target: 'concept/screen-bag.png', image: stored, closeups: stored });
+  // The game is shown in the shape of its picture.
+  expect(captureWeb).toHaveBeenCalledWith(expect.objectContaining({ viewport: { width: 720, height: 1280 } }));
   const meta = await sharp(result.comparison!.image.path!).metadata();
   expect(meta.format).toBe('jpeg');
   // Target (90x160 scaled to 160 high) and the 1x1 capture (160x160) side by side, captions above.
@@ -612,6 +614,41 @@ it('puts the --compare target beside the screenshot at one height, and keeps it 
     .rejects.toThrow(/comparison/);
   await expect(registerGameVerifyResult(artifactDir, { ...result, comparison: { ...result.comparison, target: '../x.png' } }))
     .rejects.toThrow(/--compare/);
+});
+
+// 弹弓小巫师 run, 2026-12-26: a 260 px frame was pulled to 840 px on five screens. The layout matched, every comparison passed, and the user saw at once that it did not look like their pictures.
+it('fails a screen that is drawn from pieces pulled large beside its picture, and remembers how each screen stands', async () => {
+  const sharp = (await import('sharp')).default;
+  await mkdir(path.join(projectDir, 'concept'));
+  for (const name of ['map.png', 'shop.png']) await sharp({ create: { width: 160, height: 90, channels: 3, background: '#a05020' } }).png().toFile(path.join(projectDir, 'concept', name));
+  const p = profile({ run: command('server') }, 'web-generic');
+  const drawn = (scale: [number, number]) => JSON.stringify({ width: 1920, height: 1080, items: [{ kind: 'picture', name: 'panel-gold', box: [0.6, 0.1, 0.3, 0.8], scale, source: [260, 181] }] });
+  const verify = async (scale: [number, number] | null, compare?: string, errorText?: string) => registerGameVerifyResult(artifactDir, await verifyGame({ profile: p, projectDir, artifactDir, resolveTool: gameToolResolver(),
+    request: { steps: ['run'], screenshot: true, ...(compare ? { compare } : {}) },
+    captureWeb: async () => ({ status: 'passed', pngBase64: png, width: 1, height: 1, ...(scale ? { drawing: drawn(scale) } : {}), ...(errorText ? { errorText } : {}) }) }));
+  const states = async () => Object.fromEntries(await gameScreenStates(artifactDir, projectDir, ['concept/map.png', 'concept/shop.png', 'concept/none.png']));
+
+  expect(await states()).toEqual({ 'concept/map.png': { check: 'none', faults: 0 }, 'concept/shop.png': { check: 'none', faults: 0 }, 'concept/none.png': { check: 'no-picture', faults: 0 } });
+  const pulled = await verify([2.2, 4.6], 'concept/map.png');
+  expect(pulled).toMatchObject({ status: 'failed', drawing: [{ kind: 'enlarged', name: 'panel-gold' }], steps: [{ status: 'failed', message: expect.stringContaining('panel-gold (260×181 px) is enlarged') }] });
+  // The pictures to look at are there for a screen that failed, too.
+  expect(pulled.comparison).toMatchObject({ target: 'concept/map.png', closeups: { ref: expect.any(String) } });
+  // Another screen's comparison leaves the first one's result alone.
+  expect(await verify([1, 1], 'concept/shop.png')).toMatchObject({ status: 'passed', drawing: [] });
+  expect(await states()).toMatchObject({ 'concept/map.png': { check: 'faults', faults: 1 }, 'concept/shop.png': { check: 'compared', faults: 0 } });
+  expect(await verify([1, 1], 'concept/map.png')).toMatchObject({ status: 'passed' });
+  expect((await states())['concept/map.png']).toEqual({ check: 'compared', faults: 0 });
+  // An error in the game is worth a look as well.
+  await verify([1, 1], 'concept/map.png', 'The game reported errors:\nboom');
+  expect((await states())['concept/map.png']).toEqual({ check: 'faults', faults: 1 });
+
+  // Without a picture to match, the same thing is only reported. A page that cannot be measured says so by leaving it out.
+  expect(await verify([2.2, 4.6])).toMatchObject({ status: 'passed', drawing: [{ kind: 'enlarged' }] });
+  expect(await verify(null, 'concept/shop.png')).not.toHaveProperty('drawing');
+  // An agent's own process sends the result: it cannot call a screen with faults passed, or make some up.
+  await expect(registerGameVerifyResult(artifactDir, { ...pulled, status: 'passed', steps: pulled.steps.map(step => ({ ...step, status: 'passed' as const })) })).rejects.toThrow(/drawing/);
+  await expect(registerGameVerifyResult(artifactDir, { ...pulled, drawing: [{ kind: 'other', name: 'x' }] as never })).rejects.toThrow(/drawing/);
+  await expect(registerGameVerifyResult(artifactDir, { ...pulled, comparison: { ...pulled.comparison!, closeups: pulled.comparison!.image } })).rejects.toThrow(/close-up/);
 });
 
 it('refuses a --compare target outside the project, missing, unreadable or without --screenshot before the game starts', async () => {

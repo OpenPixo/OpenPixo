@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@openpixo/components';
-import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_VIEWPORT_DEFAULT, gameCaptureConditionText, type GameCaptureSettings, type GameVerifyRequest, type GameVerifyResult,
+import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_VIEWPORT_DEFAULT, gameCaptureConditionText, type GameCaptureSettings, type GameDrawingFault, type GameVerifyRequest, type GameVerifyResult,
   type GameVerifyStep, type GameViewport } from '@openpixo/contracts';
 
 import { useT } from '../../i18n';
@@ -201,6 +201,10 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
       {result.capture ? <p className={styles.muted} data-testid="game-verify-capture">{t('gameVerify.captureSettings', { settings: captureSettingsText(t, result.capture) })}</p> : null}
       {result.visual?.issues.length ? <ul>{result.visual.issues.map((issue, index) =>
         <li key={index}>{issue}</li>)}</ul> : null}
+      {result.drawing?.length ? <div data-testid="game-verify-drawing">
+        <p>{t('gameVerify.drawing')}</p>
+        <ul>{result.drawing.map((fault, index) => <li key={index}>{drawingFaultText(t, fault)}</li>)}</ul>
+      </div> : null}
       {result.steps.map(step => <StepLog key={step.logRef} step={step} url={`${base}/${step.logRef}`} headers={headers} />)}
       {result.screenshots.length ? <div className={styles.screenshots}>{result.screenshots.map((shot, index) =>
         <Screenshot key={shot.ref} index={index} url={`${base}/${shot.ref}`} headers={headers} />)}</div> : null}
@@ -208,6 +212,11 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
         <p>{t('gameVerify.comparison', { target: result.comparison.target })}</p>
         <Screenshot index={0} url={`${base}/${result.comparison.image.ref}`} headers={headers}
           alt={t('gameVerify.comparisonImage', { target: result.comparison.target })} />
+        {result.comparison.closeups ? <>
+          <p>{t('gameVerify.closeups')}</p>
+          <Screenshot index={0} url={`${base}/${result.comparison.closeups.ref}`} headers={headers}
+            alt={t('gameVerify.closeupsImage', { target: result.comparison.target })} />
+        </> : null}
       </div> : null}
       {result.comparisonSkipped ? <p className={styles.muted} data-testid="game-verify-comparison-skipped">
         {t('gameVerify.comparisonSkipped', { target: result.comparisonSkipped.target })}</p> : null}
@@ -217,6 +226,18 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
       </div>
     </div>
   </GameSummaryRow>;
+}
+
+/** One thing measured on the screenshot, in the user's language. */
+function drawingFaultText(t: ReturnType<typeof useT>, fault: GameDrawingFault): string {
+  const { name } = fault;
+  switch (fault.kind) {
+    case 'enlarged': return t('gameVerify.drawing.enlarged', { name, times: Math.max(...fault.scale).toFixed(1) });
+    case 'stretched': return t('gameVerify.drawing.stretched', { name });
+    case 'small-text': return t('gameVerify.drawing.smallText', { name, size: fault.size, least: fault.least });
+    case 'font': return t('gameVerify.drawing.font', { name, font: fault.font });
+    case 'missing-picture': return t('gameVerify.drawing.missingPicture');
+  }
 }
 
 /** How a screenshot was taken, as a short list: the state it waited for, the delay, the URL parameters. */

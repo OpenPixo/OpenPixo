@@ -1,0 +1,96 @@
+import { runInNewContext } from 'node:vm';
+import { describe, expect, it } from 'vitest';
+import {
+  checkedGameDrawingFaults, GAME_CLOSEUP_COUNT, GAME_CLOSEUP_SIZE, GAME_DRAWING_HOOK, GAME_DRAWING_MAX_CHARS, GAME_DRAWING_PROBE, gameCloseups, gameDrawingFaults, gameDrawingFaultText,
+  parseGameDrawing, type GameDrawing, type GameDrawnItem,
+} from '../src/index.js';
+
+const picture = (name: string, box: GameDrawnItem['box'], scale: [number, number], over: Partial<GameDrawnItem> = {}): GameDrawnItem => ({ kind: 'picture', name, box, scale, source: [260, 181], ...over });
+const text = (name: string, size: number, over: Partial<GameDrawnItem> = {}): GameDrawnItem => ({ kind: 'text', name, size, box: [0.4, 0.4, 0.1, 0.05], scale: [1, 1], font: 'Round', fontLoaded: true, ...over });
+const drawing = (...items: GameDrawnItem[]): GameDrawing => ({ width: 1920, height: 1080, items });
+const kinds = (...items: GameDrawnItem[]) => gameDrawingFaults(drawing(...items)).map(fault => `${fault.kind} ${fault.name}`);
+
+// 弹弓小巫师 run, 2026-12-26: every screen had the layout of its picture, drawn from small pieces pulled large.
+describe('what a player would see as wrong', () => {
+  it('names a small frame that was pulled large, with both sizes', () => {
+    const [fault] = gameDrawingFaults(drawing(picture('panel-purple-gold', [0.65, 0.12, 0.29, 0.78], [2.18, 4.64])));
+    expect(fault).toEqual({ kind: 'enlarged', name: 'panel-purple-gold', source: [260, 181], shown: [567, 840], scale: [2.18, 4.64] });
+    expect(gameDrawingFaultText(fault!)).toMatch(/^panel-purple-gold \(260×181 px\) is enlarged to 567×840: 2\.2× wide, 4\.6× tall/);
+  });
+
+  it('names a picture squeezed out of proportion, and leaves breathing animations alone', () => {
+    expect(kinds(picture('preview', [0.7, 0.2, 0.25, 0.15], [0.31, 0.19]), picture('hero', [0.1, 0.5, 0.1, 0.2], [1.05, 0.95]))).toEqual(['stretched preview']);
+  });
+
+  it('allows a painted backdrop a little more, and glows, pixel art and tiny parts any size', () => {
+    expect(kinds(
+      picture('backdrop', [0, 0, 1, 1], [1.5, 1.5]),
+      picture('glow', [0.2, 0.2, 0.4, 0.4], [6, 6], { soft: true }),
+      picture('pixel-hero', [0.2, 0.2, 0.2, 0.3], [4, 4], { pixelated: true }),
+      picture('plank', [0.5, 0.5, 0.05, 0.02], [1.6, 0.4]),
+    )).toEqual([]);
+    expect(kinds(picture('backdrop', [0, 0, 1, 1], [1.8, 1.8]))).toEqual(['enlarged backdrop']);
+  });
+
+  it('measures text for a phone, larger for Chinese, whatever size the game draws at', () => {
+    expect(gameDrawingFaults(drawing(text('需 18 星', 21), text('Best 1200', 25), text('最高分', 27)))).toEqual([{ kind: 'small-text', name: '需 18 星', size: 14, least: 18 }]);
+    // The same letters on an upright game of 720 px.
+    expect(gameDrawingFaults({ ...drawing(text('最高分', 18)), width: 720, height: 1280 })).toEqual([]);
+  });
+
+  it('names a font the game never loaded and a missing picture, each once and the worst first', () => {
+    expect(kinds(text('Start', 40, { font: 'Marker', fontLoaded: false }), text('Stop', 40, { font: 'Marker', fontLoaded: false }),
+      picture('__MISSING', [0.1, 0.1, 0.1, 0.1], [1, 1], { missing: true }))).toEqual(['missing-picture __MISSING', 'font Start']);
+    expect(kinds(text('Go', 40, { font: 'sans-serif', fontLoaded: false }), text('Up', 40, { font: 'Arial', fontLoaded: false }))).toEqual([]);
+  });
+});
+
+describe('what comes from a page or an agent process', () => {
+  it('reads the probe and drops what it could not have written', () => {
+    const good = drawing(picture('panel', [0, 0, 0.5, 0.5], [1, 1]), text('Go', 40));
+    expect(parseGameDrawing(JSON.stringify(good))).toEqual(good);
+    expect(parseGameDrawing(JSON.stringify({ ...good, items: [{ kind: 'picture', name: 'x' }, { kind: 'script' }, null] }))?.items).toEqual([]);
+    for (const bad of [undefined, null, 5, '', '{', '[]', '{"width":0,"height":1,"items":[]}', ' '.repeat(GAME_DRAWING_MAX_CHARS + 1)]) expect(parseGameDrawing(bad)).toBeNull();
+  });
+
+  it('accepts only faults of a known shape', () => {
+    const faults = gameDrawingFaults(drawing(picture('panel', [0, 0, 0.5, 0.5], [3, 3]), text('小', 10), text('Go', 40, { fontLoaded: false })));
+    expect(checkedGameDrawingFaults(JSON.parse(JSON.stringify(faults)))).toEqual(faults);
+    for (const bad of [null, {}, [{ kind: 'enlarged', name: 'x' }], [{ kind: 'other', name: 'x' }], Array(21).fill(faults[0])]) expect(checkedGameDrawingFaults(bad)).toBeNull();
+  });
+
+  it('sees every game a page starts and leaves its objects as they were', () => {
+    const page = runInNewContext(`${GAME_DRAWING_HOOK.replaceAll('window', 'globalThis')};
+      class Game { constructor() { this.isBooted = false; } } const game = new Game(); game.isBooted = true;
+      ({ seen: globalThis.__pixoPhaserGames.length, same: globalThis.__pixoPhaserGames[0] === game, own: Object.keys(game).join(), booted: game.isBooted, plain: Object.keys({}).length })`) as unknown;
+    expect(page).toEqual({ seen: 1, same: true, own: 'isBooted', booted: true, plain: 0 });
+  });
+
+  it('answers null on a page without a Phaser game', () => {
+    expect(runInNewContext(GAME_DRAWING_PROBE, { window: {} })).toBeNull();
+    expect(runInNewContext(GAME_DRAWING_PROBE, {})).toBeNull();
+  });
+});
+
+describe('the spots looked at up close', () => {
+  const page = { width: 1600, height: 900 };
+  const [w, h] = [GAME_CLOSEUP_SIZE.width / page.width, GAME_CLOSEUP_SIZE.height / page.height];
+
+  it('takes the corner of the panel, the main button, the texts and what was measured as wrong', () => {
+    const spots = gameCloseups(drawing(
+      picture('backdrop', [0, 0, 1, 1], [1, 1]), picture('panel', [0.62, 0.12, 0.3, 0.78], [2.2, 4.6]), picture('start', [0.66, 0.75, 0.22, 0.12], [1, 1], { pressable: true }),
+      text('骷髅城堡', 80, { box: [0.3, 0.05, 0.3, 0.1] }), text('需 18 星', 21, { box: [0.02, 0.5, 0.05, 0.03] }), picture('sign', [0.3, 0.6, 0.15, 0.15], [1, 0.6]),
+    ), page);
+    expect(spots.map(({ kind, name }) => `${kind} ${name}`)).toEqual(['panel panel', 'button start', 'large-text 骷髅城堡', 'small-text 需 18 星', 'picture panel', 'picture sign']);
+    // Every cut-out lies inside the page.
+    for (const { at } of spots) {
+      expect(at[0] - w / 2).toBeGreaterThanOrEqual(-1e-9); expect(at[0] + w / 2).toBeLessThanOrEqual(1 + 1e-9);
+      expect(at[1] - h / 2).toBeGreaterThanOrEqual(-1e-9); expect(at[1] + h / 2).toBeLessThanOrEqual(1 + 1e-9);
+    }
+  });
+
+  it('covers the screen evenly when nothing was measured', () => {
+    expect(gameCloseups(null, page)).toHaveLength(GAME_CLOSEUP_COUNT);
+    expect(new Set(gameCloseups(null, page).map(spot => spot.kind))).toEqual(new Set(['place']));
+  });
+});

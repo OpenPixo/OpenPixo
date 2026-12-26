@@ -67,8 +67,9 @@ export interface GamePageWatch { console: GamePlaytestConsole[]; pageErrors: str
  * Listens to the page through CDP from before the game's first script, so an error while it loads
  * counts too. The window needs a renderer first: load `about:blank` before this and the game after.
  * The session is private to this capture window; no debugger/preload surface is exposed to the page.
+ * `scripts`: fixed expressions of the host's own that run before the game's.
  */
-export async function watchGamePage(contents: WebContents, atMs: () => number = () => 0): Promise<GamePageWatch> {
+export async function watchGamePage(contents: WebContents, atMs: () => number = () => 0, scripts: readonly string[] = []): Promise<GamePageWatch> {
   const consoleMessages: GamePlaytestConsole[] = [], pageErrors: string[] = [];
   const debuggerApi = contents.debugger;
   const message = (_event: Electron.Event, method: string, params: Record<string, unknown>) => {
@@ -102,7 +103,7 @@ export async function watchGamePage(contents: WebContents, atMs: () => number = 
     await debuggerApi.sendCommand('Runtime.enable');
     await debuggerApi.sendCommand('Log.enable');
     await debuggerApi.sendCommand('Page.enable');
-    await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: GAME_POINTER_LOCK });
+    for (const source of [GAME_POINTER_LOCK, ...scripts]) await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source });
   } catch (error) { stop(); throw error; }
   return { console: consoleMessages, pageErrors, stop };
 }

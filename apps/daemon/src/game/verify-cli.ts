@@ -1,4 +1,4 @@
-import { PRODUCT_CLI_NAME, gameCaptureConditionText, parseGameCaptureConditionText, parseGameCaptureDelayText, parseGameCompareTarget, parseGameUrlQuery,
+import { PRODUCT_CLI_NAME, gameCaptureConditionText, gameDrawingFaultText, parseGameCaptureConditionText, parseGameCaptureDelayText, parseGameCompareTarget, parseGameUrlQuery,
   parseGameViewportText, type GameFirstScreenReview } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
 import type { GameVerifyContext, GameVerifyRegisterRequest, GameVerifyResult, GameVerifyStepName, GameWebCaptureResult } from '@openpixo/contracts';
@@ -102,6 +102,8 @@ export async function runGameCli(args: string[]): Promise<void> {
       }
       for (const shot of registered.screenshots) console.log(`Screenshot: ${shot.path}`);
       if (registered.comparison) console.log(`Comparison with ${registered.comparison.target}: ${registered.comparison.image.path}`);
+      if (registered.comparison?.closeups) console.log(`Close-ups, target on the left of each pair: ${registered.comparison.closeups.path}`);
+      if (registered.drawing?.length && !registered.comparison) console.log(['Measured on the screenshot:', ...registered.drawing.map(gameDrawingFaultText)].join('\n- '));
       if (saved) console.log(`Report: ${saved}`);
     }
     // The same codes as `game playtest`: a check that could not run is not a pass.

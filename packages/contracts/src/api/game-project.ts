@@ -190,6 +190,11 @@ export interface GameVerifyResult {
   /** How the screenshot was taken, when it was not the default one second after the canvas appeared. */
   capture?: import('./game-capture.js').GameCaptureSettings;
   visual?: import('./game-visual.js').GameVisualReport;
+  /**
+   * What was measured as wrong on the screenshot, the worst first. Empty: measured, and nothing found.
+   * Absent: this engine cannot be measured. Beside a target picture these fail the check.
+   */
+  drawing?: import('./game-drawing.js').GameDrawingFault[];
   status: 'passed' | 'failed' | 'unavailable';
   steps: GameVerifyStep[];
   screenshots: GameVerifyScreenshot[];
@@ -213,6 +218,8 @@ export interface GameVerifyComparison {
   /** The project-relative target path the request named. */
   target: string;
   image: GameVerifyScreenshot;
+  /** The same spots of both at their own size, target on the left of each pair. Absent in older results. */
+  closeups?: GameVerifyScreenshot;
 }
 
 export interface GameVerifyComparisonSkipped {
@@ -255,8 +262,8 @@ export interface GameWebCaptureRequest {
 }
 
 export type GameWebCaptureResult =
-  /** `errorText` is `gamePageErrorText` of the page: a picture was taken, but the game is not working. */
-  | { status: 'passed'; pngBase64: string; width: number; height: number; playtest?: undefined; visualProbe?: string; errorText?: string }
+  /** `errorText` is `gamePageErrorText` of the page: a picture was taken, but the game is not working. `drawing` is `GAME_DRAWING_PROBE`'s answer. */
+  | { status: 'passed'; pngBase64: string; width: number; height: number; playtest?: undefined; visualProbe?: string; drawing?: string; errorText?: string }
   | { status: 'passed'; playtest: GameWebPlaytestCapture; visualProbe?: string }
   | { status: 'failed' | 'unavailable'; message: string; reasonCode?: 'SCREENSHOT_HOST_UNAVAILABLE' };
 

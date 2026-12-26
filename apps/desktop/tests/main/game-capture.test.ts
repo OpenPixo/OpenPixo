@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock('electron', () => ({ BrowserWindow: mocks.create }));
+import { GAME_DRAWING_HOOK, GAME_DRAWING_PROBE } from '@openpixo/contracts';
 import { captureGamePage } from '../../src/main/game-capture.js';
 
 afterEach(() => { vi.restoreAllMocks(); mocks.create.mockReset(); });
@@ -22,6 +23,7 @@ it('uses a hidden sandboxed window, waits for canvas, captures, and destroys it'
       closeAllConnections: vi.fn(async () => { events.push('disconnect'); }), clearStorageData: vi.fn(async () => { events.push('forget'); }), clearCache: vi.fn(async () => { events.push('empty'); }) },
     executeJavaScript: vi.fn(async (script: string) => {
       if (script.includes('window.openpixoVisuals')) { events.push('probe'); return '{"screen":"combat"}'; }
+      if (script === GAME_DRAWING_PROBE) { events.push('measure'); return '{"width":1280}'; }
       events.push('canvas');
     }),
     capturePage: vi.fn(async () => { events.push('capture'); return { getSize: () => ({ width: 1280, height: 720 }), toPNG: () => Buffer.from('png') }; }),
@@ -30,13 +32,15 @@ it('uses a hidden sandboxed window, waits for canvas, captures, and destroys it'
     webContents: contents, loadURL: async (url: string) => { events.push(url); }, isDestroyed: () => false, destroy: () => { events.push('destroy'); },
   }; });
   expect(await captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 1000, waitMs: 10 }))
-    .toEqual({ status: 'passed', width: 1280, height: 720, visualProbe: '{"screen":"combat"}', pngBase64: Buffer.from('png').toString('base64') });
+    .toEqual({ status: 'passed', width: 1280, height: 720, visualProbe: '{"screen":"combat"}', drawing: '{"width":1280}', pngBase64: Buffer.from('png').toString('base64') });
+  // It has to be in the page before the game's own scripts, or a bundled game cannot be measured.
+  expect(contents.debugger.sendCommand).toHaveBeenCalledWith('Page.addScriptToEvaluateOnNewDocument', { source: GAME_DRAWING_HOOK });
   expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ show: false, webPreferences: expect.objectContaining({ offscreen: true, sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false }) }));
   expect(contents.setFrameRate).toHaveBeenCalledExactlyOnceWith(60);
   expect(contents.executeJavaScript.mock.calls[0]?.[0]).toContain("document.querySelector('canvas')");
   // Electron keeps a session until the app quits. A check that leaves its connections and cache behind
   // cost a long build thousands of sockets and a gigabyte, until the main window died.
-  await vi.waitFor(() => expect(events).toEqual(['about:blank', 'http://localhost:5199/', 'canvas', 'capture', 'probe', 'destroy', 'disconnect', 'forget', 'empty']));
+  await vi.waitFor(() => expect(events).toEqual(['about:blank', 'http://localhost:5199/', 'canvas', 'capture', 'probe', 'measure', 'destroy', 'disconnect', 'forget', 'empty']));
 });
 
 // 2026-12-25: a Three.js game that made its canvas and then threw was a black picture and `passed`.
@@ -83,6 +87,7 @@ it('waits for the game state the request names before the delay and the screensh
     executeJavaScript: vi.fn(async (script: string) => {
       if (script.includes('window.openpixoState')) { events.push('state'); return states.shift() ?? '{"phaseName":"prepare"}'; }
       if (script.includes('window.openpixoVisuals')) { events.push('probe'); return null; }
+      if (script === GAME_DRAWING_PROBE) return null;
       events.push(script.includes('setTimeout(resolve, 0)') ? 'canvas-now' : 'canvas-delayed');
     }),
     capturePage: vi.fn(async () => { events.push('capture'); return { getSize: () => ({ width: 1280, height: 720 }), toPNG: () => Buffer.from('png') }; }),

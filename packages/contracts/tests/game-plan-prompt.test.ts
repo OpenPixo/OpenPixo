@@ -768,6 +768,16 @@ describe('after approval, and for games that already exist', () => {
     expect(block).not.toMatch(/place in the game's world/);
   });
 
+  // 弹弓小巫师 run, 2026-12-26: twelve screens were given as pictures and four were ever compared.
+  it('matches each picture to a screen in the plan, and has every one of them compared close up', () => {
+    const planning = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'planning' } }), GAME_PLAN_BLOCK_HEADING);
+    expect(planning).toMatch(/"Screen target: <screen> = <path>" or "界面目标：<界面> = <路径>"/);
+    expect(planning).toMatch(/a picture without a line is not checked/);
+    const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
+    expect(block).toMatch(/Compare every screen of the stage that has a "Screen target" line this way, not only the first/);
+    expect(block).toMatch(/open the close-ups image it names and compare the material pair by pair/);
+  });
+
   it('lists the art it will make and waits for the user before generating it', () => {
     const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
     expect(block).toMatch(/Before generating any art, list what you will make \(what, how many, the animation states of each character that moves, and about how many credits when it is paid from the art budget\) and wait for the user's OK/);

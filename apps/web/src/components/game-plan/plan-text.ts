@@ -10,6 +10,7 @@ import {
   type GamePlanPictures,
   type GamePlanRefusal,
   type GamePlanView,
+  type GameScreenView,
   type GameStageMissing,
   type GameStageState,
 } from '@openpixo/contracts';
@@ -27,6 +28,15 @@ export const STAGE_STATE_KEYS: Record<GameStageState, keyof Dict> = {
 export const STAGE_MISSING_KEYS: Record<GameStageMissing, keyof Dict> = {
   'built-note': 'gamePlan.missing.builtNote', playtest: 'gamePlan.missing.playtest', comparison: 'gamePlan.missing.comparison',
 };
+/** How a screen stood beside its picture when the AI last compared them. */
+export function planScreenText(t: T, { check, faults }: GameScreenView): string {
+  switch (check) {
+    case 'none': return t('gamePlan.screen.none');
+    case 'no-picture': return t('gamePlan.screen.noPicture');
+    case 'compared': return t('gamePlan.screen.compared');
+    case 'faults': return faults === 1 ? t('gamePlan.screen.fault') : t('gamePlan.screen.faults', { n: faults });
+  }
+}
 export const CHANGE_STATE_KEYS: Record<GamePlanChangeState, keyof Dict> = {
   waiting: 'gamePlan.change.waiting', applied: 'gamePlan.change.applied', built: 'gamePlan.change.built',
   'taken-back': 'gamePlan.change.takenBack', undone: 'gamePlan.change.undone',

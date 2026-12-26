@@ -67,6 +67,17 @@ describe('approving a plan', () => {
   });
 });
 
+describe('the screens of a stage', () => {
+  it('lists the ones that have a picture, and whether that picture is there', async () => {
+    await open();
+    await game.turn('Use my pictures', { plan: inStage('s2', 'Screen target: Storm = concept/storm.png\nScreen target: Bag = concept/bag.png'), wrote: ['concept/storm.png'], reply: 'Both screens are in the plan.' });
+    const view = await game.view();
+    expect(view.stages.map(stage => stage.screens)).toEqual([[], [
+      { name: 'Storm', target: 'concept/storm.png', check: 'none', faults: 0 }, { name: 'Bag', target: 'concept/bag.png', check: 'no-picture', faults: 0 },
+    ], []]);
+  });
+});
+
 describe('a turn that changes the plan', () => {
   it('marks an added stage as waiting for the user\'s yes, with the message that asked for it', async () => {
     await open();

@@ -1,5 +1,5 @@
-import { gamePlanDocument, gameStagePictures, type GamePlanDocument } from '../src/api/game-plan-file.js';
-import { gamePlanInForce, type GamePlanChange, type GamePlanChangeView, type GamePlanView, type GameStageMissing, type GameStageState } from '../src/api/game-plan-record.js';
+import { gamePlanDocument, gameStagePictures, gameStageScreens, type GamePlanDocument } from '../src/api/game-plan-file.js';
+import { gamePlanInForce, type GamePlanChange, type GamePlanChangeView, type GamePlanView, type GameScreenView, type GameStageMissing, type GameStageState } from '../src/api/game-plan-record.js';
 
 /** Two made-up games, taken apart the way an approval does it. */
 export const orchard = () => gamePlanDocument(`Step 4 of 5: Plan
@@ -56,12 +56,14 @@ export interface PlanViewFacts extends Partial<Omit<GamePlanView, 'changes' | 's
   missing?: Record<string, GameStageMissing[]>;
   /** Stages a turn that was stopped changed after they were called complete. */
   stopped?: string[];
+  /** How a screen's picture stands beside the game, by its path. */
+  screens?: Record<string, Pick<GameScreenView, 'check' | 'faults'>>;
   /** Newest first, as the daemon sends them. One agreed for a begun stage is still to be built, unless `work` says otherwise. */
   changes?: Array<GamePlanChange & Pick<GamePlanChangeView, 'work'>>;
 }
 
 /** The daemon's view of a plan, so a test names only what matters to it. */
-export function planView(document: GamePlanDocument, { states = {}, missing = {}, stopped = [], changes = [], ...facts }: PlanViewFacts = {}): GamePlanView {
+export function planView(document: GamePlanDocument, { states = {}, missing = {}, stopped = [], screens = {}, changes = [], ...facts }: PlanViewFacts = {}): GamePlanView {
   const inForce = gamePlanInForce(document, changes).stages;
   const begun = inForce.filter(stage => states[stage.id] === 'doing' || states[stage.id] === 'ready');
   return {
@@ -73,7 +75,8 @@ export function planView(document: GamePlanDocument, { states = {}, missing = {}
       const shown = inForce[at] ?? stage;
       const waiting = changes.find(change => change.state === 'waiting' && change.stageId === stage.id);
       return {
-        id: stage.id, number: at < 0 ? null : at + 1, title: shown.title, text: shown.body, pictures: gameStagePictures(shown), built: stage.built ?? null,
+        id: stage.id, number: at < 0 ? null : at + 1, title: shown.title, text: shown.body, pictures: gameStagePictures(shown),
+        screens: gameStageScreens(shown).map(screen => ({ ...screen, ...(screens[screen.target] ?? { check: 'none' as const, faults: 0 }) })), built: stage.built ?? null,
         state: states[stage.id] ?? 'todo', missing: missing[stage.id] ?? [],
         ...(stopped.includes(stage.id) ? { stopped: true as const } : {}),
         waiting: waiting ? { changeId: waiting.id, kind: waiting.kind as 'add' | 'drop' | 'edit' } : null,

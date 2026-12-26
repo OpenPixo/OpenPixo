@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Browser, Page } from 'playwright-core';
-import { GAME_ASSERTION_LIMITS, GAME_FAST_CLOCK, GAME_PLAYTEST_LIMITS as limits, GAME_POINTER_LOCK, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
+import { GAME_ASSERTION_LIMITS, GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_FAST_CLOCK, GAME_PLAYTEST_LIMITS as limits, GAME_POINTER_LOCK, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
   GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameCaptureConditionDeadline, gameLoadFailure, gamePageErrorText, gamePlaytestFps, gamePlaytestKey, isGameSnapshot,
   parseGameCaptureCondition, parseGameCaptureWait, parseGamePlaytestRequest, waitForGameCaptureCondition,
   parseGameViewport, runGameFastPlaytest, sameGameViewport, type GamePlaytestConsole, type GameSnapshot, type GameWebPlaytestCapture,
@@ -97,6 +97,7 @@ const browserCapture: GameWebCapture = async input => {
         return { status: 'passed', playtest, ...(typeof visualProbe === 'string' ? { visualProbe } : {}) };
       }
       watch = await watchPage(page);
+      await page.addInitScript(GAME_DRAWING_HOOK);
       await page.goto(input.url);
       await page.locator('canvas').first().waitFor({ state: 'attached' });
       if (input.waitFor) {
@@ -104,9 +105,11 @@ const browserCapture: GameWebCapture = async input => {
       }
       await delay(input.waitMs);
       const visualProbe: unknown = await page.evaluate(GAME_VISUAL_PROBE);
+      const drawing: unknown = await page.evaluate(GAME_DRAWING_PROBE);
       const pngBase64 = (await page.screenshot({ timeout: Math.max(1, end - Date.now()) })).toString('base64');
       const errorText = gamePageErrorText(watch);
-      return { status: 'passed', pngBase64, ...viewport, ...(typeof visualProbe === 'string' ? { visualProbe } : {}), ...(errorText ? { errorText } : {}) };
+      return { status: 'passed', pngBase64, ...viewport, ...(typeof visualProbe === 'string' ? { visualProbe } : {}),
+        ...(typeof drawing === 'string' ? { drawing } : {}), ...(errorText ? { errorText } : {}) };
     };
     return await Promise.race([capture(), new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('Game capture timed out')), Math.max(1, end - Date.now()));

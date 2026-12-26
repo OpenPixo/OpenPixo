@@ -300,6 +300,45 @@ that opens on an intro captures that screen again with `--wait-for <state field>
 their existing workflow. The agent asks for visual acceptance before advancing in chat.
 The player decides whether the result matches the reference.
 
+## Matching every screen with its picture
+
+A stage can name the picture of each screen it builds, one line a screen:
+
+```md
+Screen target: World map = concept/screen-map.png
+界面目标：选关页 = references/design/03.jpg
+```
+
+This works in any project and engine, apart from the single `Gameplay target:` line above.
+`gameStageScreens` reads the lines. The Plan page, `pixo game plan` and the note of a building
+turn say how each screen stood at its last `pixo game verify --screenshot --compare <picture>`:
+not compared, compared, how many problems, or that the picture is missing. The daemon keeps the
+last comparison of every picture (`gameScreenStates`). A later change to the game does not reset
+it, and it holds no stage back. Only the first screen's own review above does, and its
+comparison fails on the faults below too.
+
+A comparison captures the screen at the size of a 16:9 picture and gives two images: both
+screens whole, and six spots close up at the screenshot's own size. In a Phaser game
+the capture also measures what is drawn
+([game-drawing.ts](../packages/contracts/src/api/game-drawing.ts)). It names:
+
+- pictures shown more than 1.3 times their size (a backdrop 1.6), or squeezed out of proportion;
+- text under 16 px on a 1280×720 screen, or 18 px in Chinese, Japanese and Korean;
+- fonts asked for by name that the game never loaded, and missing pictures.
+
+Beside a picture any of these fails the check. Without one they are only reported. Glows, pixel
+art and small parts of a level are left out. Other engines get the close-ups alone, so nothing
+is measured there. A passed comparison says that nothing was measured as wrong. Whether the
+screen looks like its picture is still for the user to say.
+
+An HTML or Markdown design attached to a new game often holds its screens as encoded text. The
+upload saves pictures of at least 200 px to `references/<document>/` with a `pictures.md` that
+says what each shows, and the message names them. A loose document does not stop a starter from
+being copied. An `index.html` or any code does.
+
+In the game this came from (2026-12-26), twelve finished screens were given and four were
+compared. All four passed while a 260 px frame was drawn 840 px high on five screens.
+
 ## Checking a planned loop
 
 During planning, agree on observable changes for the first minute of play.

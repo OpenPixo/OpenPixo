@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { GAME_POINTER_LOCK } from '@openpixo/contracts';
+import { GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_POINTER_LOCK } from '@openpixo/contracts';
 
 // No browser is started: the page below stands in for the one an installed Chrome or Edge would open.
 const mocks = vi.hoisted(() => ({ launch: vi.fn() }));
@@ -44,6 +44,13 @@ it('reports what the page got wrong with the picture, and with the reason when t
   load = () => {};
   canvas = async () => {};
   expect(await capture()).not.toHaveProperty('errorText');
+});
+
+it('measures the screen it photographs, and says nothing when the page has nothing to measure', async () => {
+  expect(await capture()).not.toHaveProperty('drawing');
+  expect(scripts).toContain(GAME_DRAWING_HOOK);
+  Object.assign(page, { evaluate: async (code: string) => code === GAME_DRAWING_PROBE ? '{"width":1280}' : null });
+  expect(await capture()).toMatchObject({ status: 'passed', drawing: '{"width":1280}' });
 });
 
 it('does not blame the game for a file it does not need, and names one it does', async () => {

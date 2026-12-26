@@ -29,6 +29,22 @@ describe('where the plan stands, as a turn is told', () => {
     expect(parseGameStageLabel(labels(chinese)[0])).toEqual({ stage: 1, total: 2, locale: 'zh-CN' });
   });
 
+  // 弹弓小巫师 run, 2026-12-26: eight of twelve screens were never put beside their picture, and nothing said so.
+  it('names the screens that were not compared with their picture, or came out different', () => {
+    const document = built('s1');
+    document.stages[1]!.body += '\n\nScreen target: Map = concept/map.png\nScreen target: Shop = concept/shop.png\nScreen target: Bag = concept/bag.png';
+    document.stages[2]!.body += '\n\nScreen target: Ending = concept/ending.png';
+    const facts: PlanViewFacts = { states: { s1: 'done', s2: 'doing' }, screens: { 'concept/shop.png': { check: 'faults', faults: 3 }, 'concept/bag.png': { check: 'compared', faults: 0 } } };
+    const text = note(facts, { document });
+    expect(text).toContain('Screens to match with their picture: "Map" of stage 2 (`concept/map.png`): not compared yet; "Shop" of stage 2 (`concept/shop.png`): 3 problems in the last comparison. Before');
+    expect(text).not.toMatch(/"Bag"|"Ending"/u);
+    // The turn that goes on builds the next stage.
+    expect(note({ ...facts, states: { s1: 'done', s2: 'ready' } }, { document })).toContain('"Ending" of stage 3 (`concept/ending.png`): not compared yet');
+    for (const quiet of [note(facts, { document, readOnly: 'none' }), note(facts, { document, anotherChatBuilds: true }), note({ ...facts, checkedByUser: true }, { document })]) {
+      expect(quiet).not.toContain('Screens to match');
+    }
+  });
+
   it('stays on a stage that is being built, also when the user says to go on', () => {
     const text = note({ states: { s1: 'done', s2: 'doing' } }, { document: built('s1') });
     expect(text).toContain('Stage 2 of 3, "The owls wake", is being built.');

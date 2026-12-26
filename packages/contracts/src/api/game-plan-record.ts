@@ -8,6 +8,7 @@ import type {
   GamePlanDocument,
   GamePlanFileProblem,
   GamePlanLocale,
+  GameScreenTarget,
 } from './game-plan-file.js';
 import type { GameEngineId } from './game-project.js';
 
@@ -58,6 +59,21 @@ export interface GamePlanChangeView extends GamePlanChange {
   work?: 'build' | 'remove';
 }
 
+/**
+ * How a screen stands beside its picture, from its last `game verify --screenshot --compare`.
+ * - `none`: not compared yet.
+ * - `no-picture`: the picture is not in the project yet, or not any more.
+ * - `compared`: nothing was measured as wrong. Whether it looks right is for the user to say.
+ * - `faults`: something was, such as an enlarged picture or text too small to read.
+ */
+export type GameScreenCheck = 'none' | 'no-picture' | 'compared' | 'faults';
+
+export interface GameScreenView extends GameScreenTarget {
+  check: GameScreenCheck;
+  /** How many things were measured as wrong. */
+  faults: number;
+}
+
 export interface GameStageView {
   id: string;
   /** Its place among the approved stages; null while the stage waits for a yes. */
@@ -66,6 +82,8 @@ export interface GameStageView {
   /** The approved text. A waiting change to it is only in `changes`. */
   text: string;
   pictures: number | null;
+  /** The screens it adds that have a picture to match. */
+  screens: GameScreenView[];
   built: string | null;
   state: GameStageState;
   missing: GameStageMissing[];
@@ -189,6 +207,11 @@ export function gameStageLabel(stage: Pick<GameStageView, 'number' | 'title'>, t
 export const approvedGameStages = (view: Pick<GamePlanView, 'stages'>) => view.stages.filter(stage => stage.number !== null);
 
 /** What the app writes into the file beside the plan's own text, in the plan's language. */
+export function gameScreenText({ check, faults }: Pick<GameScreenView, 'check' | 'faults'>, locale: GamePlanLocale): string {
+  if (locale === 'zh-CN') return { none: '还没对比', 'no-picture': '图片不在项目里', compared: '对比过，没量出问题', faults: `对比后有 ${faults} 处问题` }[check];
+  return { none: 'not compared yet', 'no-picture': 'its picture is not in the project', compared: 'compared, nothing measured as wrong', faults: `${faults} ${faults === 1 ? 'problem' : 'problems'} in the last comparison` }[check];
+}
+
 export function gamePlanFileNotes(view: Pick<GamePlanView, 'locale' | 'stages' | 'changes'>) {
   const zh = view.locale === 'zh-CN';
   const states: Record<GameStageState, string> = zh
