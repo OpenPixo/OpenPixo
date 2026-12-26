@@ -89,7 +89,7 @@ describe('the screens of a stage', () => {
     const picture = await sharp({ create: { width: 1280, height: 720, channels: 3, background: '#406080' } }).png().toBuffer();
     await mkdir(path.join(game.folder(), 'concept'), { recursive: true });
     await writeFile(path.join(game.folder(), 'concept', 'tide.png'), picture);
-    expect((await game.begin('Go on')).facts!.note).toContain('"Tide" of stage 1 (`concept/tide.png`): not compared yet');
+    expect((await game.turn('Go on', { reply: 'Not yet.' })).facts!.note).toContain('"Tide" of stage 1 (`concept/tide.png`): not compared yet');
     const dir = gameVerifyArtifactDir(game.artifactsRoot, 'game');
     await mkdir(dir, { recursive: true });
     const image = async () => saveGameFrame(dir, picture);
