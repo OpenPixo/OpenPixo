@@ -10,6 +10,8 @@ import { resolveGameCommandDirectory, resolveGameCommandTool, supportsGameScript
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
 import sharp from 'sharp';
 import { GAME_VISUAL_TIMEOUT_MS } from '@openpixo/contracts';
+import { missingPictureParts } from './picture/presence.js';
+import { findCutScreen } from './picture/screen.js';
 import { auditVisualScreen } from './visual-check.js';
 import { gamePictureDifferences } from './picture-match.js';
 import { gameCompareViewport, saveGameCloseups, saveGameComparison, saveGameFrame } from './frame-store.js';
@@ -21,6 +23,7 @@ import { godotInConfiguredFolder } from './godot-locate.js';
 import { findUnityEditor } from './unity-locate.js';
 import { nodeOfPackageManager } from './node-locate.js';
 import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-diagnostics.js';
+import { webProjectCwd } from '../publish/web-project.js';
 import { findOutsideProjectReferences, formatOutsideProjectReferences } from './project-boundary.js';
 export { gameLocalUrl, VERIFY_LOG_LIMIT } from './verify-process.js';
 export type GameWebCapture = (input: GameWebCaptureRequest) => Promise<GameWebCaptureResult>;
@@ -229,8 +232,13 @@ export async function verifyGame(options: {
           drawing = parseGameDrawing(outcome.value.drawing);
           if (drawing) {
             result.drawing = gameDrawingFaults(drawing);
+            const target = request.compare ?? result.visual?.target;
             const beside = compareFile ?? (result.visual?.target ? (await gameCompareFile(options.projectDir, result.visual.target, 'skip')).file : undefined);
-            if (beside) result.drawing = [...await gamePictureDifferences(beside, captured, drawing), ...result.drawing].slice(0, GAME_DRAWING_MAX_FAULTS);
+            if (beside && target) {
+              // A screen built from its cut picture is looked at part by part, any other piece by piece.
+              const cut = await findCutScreen(path.join(options.projectDir, ...webProjectCwd(profile).split('/')), target);
+              result.drawing = [...cut ? await missingPictureParts(cut, beside, captured) : await gamePictureDifferences(beside, captured, drawing), ...result.drawing].slice(0, GAME_DRAWING_MAX_FAULTS);
+            }
             // Without a picture to match they are for the agent to weigh. Beside one, the material is what is checked.
             if (result.drawing.length && (compareFile || result.visual?.target)) {
               step.status = 'failed';

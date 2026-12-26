@@ -5190,6 +5190,7 @@ export const zhCN: Dict = {
   'gameVerify.drawing.smaller': '{name} 比原图里小了约 {percent}%。',
   'gameVerify.drawing.larger': '{name} 比原图里大了约 {percent}%。',
   'gameVerify.drawing.colour': '{name} 的颜色和原图不一样（现在 {shown}，原图 {wanted}）。',
+  'gameVerify.drawing.missingPart': '原图里的 {name} 在画面上看不到，或者变了样。',
   'gameVerify.comparisonSkipped': '没有对照：项目里已找不到 {target}。之后运行并截图只截图，不再对照。',
   'gameVerify.firstScreenChanged.inventory': "它在 src/visuals.json 里的条目",
   'gameVerify.firstScreenChanged.target': "目标图",

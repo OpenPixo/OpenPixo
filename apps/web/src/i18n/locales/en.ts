@@ -5210,6 +5210,7 @@ export const en = {
   'gameVerify.drawing.smaller': '{name} is about {percent}% smaller than in the picture.',
   'gameVerify.drawing.larger': '{name} is about {percent}% larger than in the picture.',
   'gameVerify.drawing.colour': '{name} has another colour than in the picture ({shown}, there {wanted}).',
+  'gameVerify.drawing.missingPart': '{name} is in the picture, but missing or changed on the screen.',
   'gameVerify.comparisonSkipped': 'No comparison: {target} is no longer in the project. Run + screenshot takes plain screenshots now.',
   'gameVerify.firstScreenChanged.inventory': "its entry in src/visuals.json",
   'gameVerify.firstScreenChanged.target': "the target picture",

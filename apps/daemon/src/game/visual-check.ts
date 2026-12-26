@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { GAME_VISUAL_FILE, parseGameCompareTarget, type GameVisualReport } from '@openpixo/contracts';
+import { GAME_PICTURE_ASSET_DIR, GAME_VISUAL_FILE, PRODUCT_CLI_NAME, isGamePictureName, parseGameCompareTarget, type GamePictureScene, type GameVisualReport } from '@openpixo/contracts';
+import { cutScreenFiles } from './picture/screen.js';
 
 type Dict = Record<string, unknown>;
 const record = (v: unknown): v is Dict => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -78,9 +79,9 @@ export async function auditVisualScreen(projectDir: string, probe: string | unde
     const visible = new Set<string>(live.visible);
     rendered = [...visible].slice(0, 128);
     const matches = plan.screens.filter(s => record(s) && s.id === screen);
-    const current = matches[0];
-    if (matches.length !== 1 || !record(current) || !Array.isArray(current.components) ||
-      !current.components.length || current.components.length > 128) throw new Error('Missing or duplicate screen inventory for ' + screen);
+    const current = matches[0], cut = record(current) && typeof current.picture === 'string' && isGamePictureName(current.picture) ? current.picture : null;
+    const components = record(current) && !cut && Array.isArray(current.components) ? current.components : [];
+    if (matches.length !== 1 || !record(current) || (!cut && !components.length) || components.length > 128) throw new Error('Missing or duplicate screen inventory for ' + screen);
     target = parseGameCompareTarget(current.target);
     if (compare && target !== compare) issue('The captured screen does not match the requested target.');
     if (requiredTarget && (plan.screens[0]?.target !== requiredTarget ||
@@ -91,9 +92,17 @@ export async function auditVisualScreen(projectDir: string, probe: string | unde
       try { feed('target', await fileInside(root, target, 25 * 1024 * 1024)); }
       catch { issue('Missing or invalid visual target ' + target); }
     }
+    if (cut) {
+      // Built from its cut picture: the cut says what the screen holds, and the capture shows whether it is there.
+      const read = (name: string) => fileInside(root, name, 32 * 1024 * 1024);
+      try {
+        const scene = JSON.parse((await read(`${GAME_PICTURE_ASSET_DIR}/${cut}/scene.json`)).toString('utf8')) as GamePictureScene;
+        for (const name of cutScreenFiles(cut, scene)) feed('images', await read(name));
+      } catch { issue(`The cut picture ${cut} is incomplete. Run "${PRODUCT_CLI_NAME} game picture ${cut}" again.`); }
+    }
     const seen = new Set<string>();
     let bytes = 0, files = 0;
-    for (const item of current.components) {
+    for (const item of components) {
       if (!record(item) || !id(item.id) || seen.has(item.id) || !tuple(item.bounds) || !record(item.states)
         || !Object.hasOwn(item.states, 'normal') || Object.keys(item.states).length > 12
         || !['contain', 'cover', 'exact', 'nine'].includes(String(item.fit))) throw new Error('Invalid component in ' + screen);

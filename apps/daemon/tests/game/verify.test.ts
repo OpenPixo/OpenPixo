@@ -651,6 +651,22 @@ it('fails a screen that is drawn from pieces pulled large beside its picture, an
   await expect(registerGameVerifyResult(artifactDir, { ...pulled, comparison: { ...pulled.comparison!, closeups: pulled.comparison!.image } })).rejects.toThrow(/close-up/);
 });
 
+it('names the parts of a cut picture that a player does not see on its screen', async () => {
+  const { COINS, draw, HERO, list, saved, source } = await import('./picture/painted.js');
+  const { peel } = await import('../../src/game/picture/peel.js'), { saveScene } = await import('../../src/game/picture/save.js'), { writeRgb } = await import('../../src/game/picture/images.js');
+  await mkdir(path.join(projectDir, 'art', 'target'), { recursive: true });
+  await writeRgb(path.join(projectDir, list.picture), saved.plate0!);
+  await saveScene(path.join(projectDir, 'public/assets/picture/level'), await peel(list, source));
+  await writeRgb(path.join(root, 'shot.png'), draw([HERO, COINS[0]!]));
+  const pngBase64 = await readFile(path.join(root, 'shot.png'), 'base64'), p = profile({ run: command('server') }, 'web-generic');
+  const result = await verifyGame({ profile: p, projectDir, artifactDir, resolveTool: gameToolResolver(), request: { steps: ['run'], screenshot: true, compare: list.picture },
+    captureWeb: async () => ({ status: 'passed', pngBase64, width: 480, height: 320, drawing: JSON.stringify({ width: 480, height: 320, items: [] }) }) });
+  expect(result).toMatchObject({ status: 'failed', drawing: [{ kind: 'missing-part' }, { kind: 'missing-part' }] });
+  expect(result.drawing!.map(fault => fault.name).sort()).toEqual(['coin1', 'fire']);
+  expect(result.steps[0]!.message).toContain('fire is in the picture, but missing or changed on the screen');
+  expect((await registerGameVerifyResult(artifactDir, result)).drawing).toEqual(result.drawing);
+});
+
 it('refuses a --compare target outside the project, missing, unreadable or without --screenshot before the game starts', async () => {
   const p = profile({ run: command('server') }, 'phaser');
   const captureWeb = vi.fn(async () => ({ status: 'passed' as const, pngBase64: png, width: 1, height: 1 }));

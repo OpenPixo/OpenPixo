@@ -242,6 +242,7 @@ function drawingFaultText(t: ReturnType<typeof useT>, fault: GameDrawingFault): 
     case 'size': return t(fault.shown[0] < fault.wanted[0] ? 'gameVerify.drawing.smaller' : 'gameVerify.drawing.larger',
       { name, percent: Math.round(Math.abs(fault.shown[0] / Math.max(1, fault.wanted[0]) - 1) * 100) });
     case 'colour': return t('gameVerify.drawing.colour', { name, shown: fault.shown, wanted: fault.wanted });
+    case 'missing-part': return t('gameVerify.drawing.missingPart', { name });
   }
 }
 

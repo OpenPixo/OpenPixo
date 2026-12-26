@@ -45,7 +45,9 @@ export type GameDrawingFault =
   | { kind: 'too-sharp' | 'too-soft'; name: string; share: number }
   /** Beside its picture: sizes in canvas pixels. */
   | { kind: 'size'; name: string; shown: [number, number]; wanted: [number, number] }
-  | { kind: 'colour'; name: string; shown: string; wanted: string };
+  | { kind: 'colour'; name: string; shown: string; wanted: string }
+  /** Beside the picture the screen was cut from: the share of the part's pixels that a player does not see there. */
+  | { kind: 'missing-part'; name: string; share: number };
 
 export const GAME_DRAWING_MAX_ITEMS = 160;
 export const GAME_DRAWING_MAX_FAULTS = 20;
@@ -245,6 +247,7 @@ export function gameDrawingFaultText(fault: GameDrawingFault): string {
     case 'too-soft': return `${fault.name} is blurred where the picture is crisp (${Math.round(fault.share * 100)}% of the open background).`;
     case 'size': return `${fault.name} is shown at ${fault.shown.join('×')}, but about ${fault.wanted.join('×')} in the picture. Show it at the picture's size.`;
     case 'colour': return `${fault.name} is mostly ${fault.shown}, but ${fault.wanted} in the picture. Take the colour from the picture, and check that the screen shows the same state (same level, same locks).`;
+    case 'missing-part': return `${fault.name} is in the picture, but missing or changed on the screen (${Math.round(fault.share * 100)}% of it differs). Show it where it was painted, or drop it only when the user agreed.`;
   }
 }
 
@@ -270,6 +273,9 @@ export function checkedGameDrawingFaults(value: unknown): GameDrawingFault[] | n
     } else if (item.kind === 'size') {
       if (!pair(item.shown, 65_536) || !pair(item.wanted, 65_536)) return null;
       faults.push({ kind: 'size', name: item.name, shown: item.shown, wanted: item.wanted });
+    } else if (item.kind === 'missing-part') {
+      if (!number(item.share, 1)) return null;
+      faults.push({ kind: 'missing-part', name: item.name, share: item.share });
     } else if (item.kind === 'colour') {
       if (!colour(item.shown) || !colour(item.wanted)) return null;
       faults.push({ kind: 'colour', name: item.name, shown: item.shown, wanted: item.wanted });
