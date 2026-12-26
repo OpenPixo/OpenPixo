@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import type { GamePlaytestFrame, GameVerifyScreenshot } from '@openpixo/contracts';
+import { GAME_CLOSEUP_SIZE, gameCloseups, type GameCloseup, type GameDrawing, type GamePlaytestFrame, type GameVerifyScreenshot,
+  type GameViewport } from '@openpixo/contracts';
 import { GAME_IMAGE_BYTES, GAME_IMAGE_SIDE, gamePngSize } from './verify-process.js';
 
 /**
@@ -117,6 +118,54 @@ export async function saveGameComparison(artifactDir: string, targetFile: string
   return { ref, width, height: total, path: file };
 }
 
+/**
+ * The window a screen is captured in beside this picture: its size, up to full HD. Undefined for a
+ * picture that is not 16:9 either way. A concept is often painted 3:2, and the game is not played so.
+ */
+export async function gameCompareViewport(targetFile: string): Promise<GameViewport | undefined> {
+  const { width = 0, height = 0 } = await sharp(targetFile, { limitInputPixels: 64_000_000 }).metadata();
+  const longest = Math.max(width, height), scale = Math.min(1920, Math.max(1280, longest)) / longest;
+  if (!(Math.abs(longest / Math.min(width, height) / (16 / 9) - 1) < 0.03)) return undefined;
+  return { width: Math.round(width * scale), height: Math.round(height * scale) };
+}
+
+const CLOSEUP_TITLE: Record<GameCloseup['kind'], string> = {
+  panel: 'panel corner', button: 'button', 'large-text': 'largest text', 'small-text': 'smallest text', picture: 'picture', place: 'spot',
+};
+
+/**
+ * The same spots of the target (left) and the capture (right), two pairs across, each at the
+ * capture's own size. A stretched frame, a thin font or a missing backdrop shows here and not in
+ * two whole screens side by side. Null when there is nothing to cut out.
+ */
+export async function saveGameCloseups(artifactDir: string, targetFile: string, capture: Buffer, drawing: GameDrawing | null): Promise<GameVerifyScreenshot | null> {
+  const page = await sharp(capture).metadata(), picture = await sharp(targetFile, { limitInputPixels: 64_000_000 }).metadata();
+  if (!page.width || !page.height || !picture.width || !picture.height) return null;
+  const spots = gameCloseups(drawing, { width: page.width, height: page.height });
+  if (!spots.length) return null;
+  const { width: cutWidth, height: cutHeight } = GAME_CLOSEUP_SIZE;
+  const cut = (image: string | Buffer, size: { width: number; height: number }, spot: GameCloseup) => {
+    const w = Math.min(size.width, Math.round(cutWidth / page.width! * size.width)), h = Math.min(size.height, Math.round(cutHeight / page.height! * size.height));
+    const left = Math.max(0, Math.min(size.width - w, Math.round(spot.at[0] * size.width - w / 2))), top = Math.max(0, Math.min(size.height - h, Math.round(spot.at[1] * size.height - h / 2)));
+    return sharp(image, { limitInputPixels: 64_000_000 }).flatten({ background: '#000' }).extract({ left, top, width: Math.max(1, w), height: Math.max(1, h) })
+      .resize(cutWidth, cutHeight, { fit: 'fill' }).png().toBuffer();
+  };
+  const pairWidth = 2 * cutWidth + OVERVIEW_GAP, rowHeight = OVERVIEW_CAPTION + cutHeight + 2 * OVERVIEW_GAP, columns = Math.min(2, spots.length);
+  const width = columns * (pairWidth + 3 * OVERVIEW_GAP), height = Math.ceil(spots.length / columns) * rowHeight + OVERVIEW_GAP;
+  const layers = await Promise.all(spots.map(async (spot, index) => {
+    const left = OVERVIEW_GAP + (index % columns) * (pairWidth + 3 * OVERVIEW_GAP), top = OVERVIEW_GAP + Math.floor(index / columns) * rowHeight;
+    const title = `${CLOSEUP_TITLE[spot.kind]}${spot.name ? ` · ${spot.name}` : ''} · target | game`;
+    const text = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${pairWidth}" height="${OVERVIEW_CAPTION}">`
+      + `<text x="4" y="16" font-family="Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="14" fill="#ffffff">${escapeXml(title)}</text></svg>`);
+    return [{ input: text, left, top }, { input: await cut(targetFile, { width: picture.width!, height: picture.height! }, spot), left, top: top + OVERVIEW_CAPTION },
+      { input: await cut(capture, { width: page.width!, height: page.height! }, spot), left: left + cutWidth + OVERVIEW_GAP, top: top + OVERVIEW_CAPTION }];
+  }));
+  const ref = randomUUID(), file = path.resolve(artifactDir, `${ref}.jpg`);
+  const data = await sharp({ create: { width, height, channels: 3, background: '#1b1b22' } }).composite(layers.flat()).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
+  await writeFile(file, data);
+  return { ref, width, height, path: file };
+}
+
 /** Width and height of a stored frame, or null when the bytes are not a PNG or a JPEG. */
 export async function gameFrameSize(bytes: Buffer): Promise<{ width: number; height: number } | null> {
   const png = bytes.length >= 24 && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
@@ -129,18 +178,20 @@ export async function gameFrameSize(bytes: Buffer): Promise<{ width: number; hei
 }
 
 const POINTERS = ['latest.json', 'latest-playtest.json', 'latest-replay.json', 'first-visual.json', 'first-input.json'];
+/** The last comparison of each screen with its picture. */
+const SCREEN_POINTER = /^screen-[0-9a-f]{32}\.json$/u;
 
 function refsOf(result: unknown): string[] {
   const value = result as { steps?: Array<{ logRef?: unknown }>; screenshots?: Array<{ ref?: unknown }>;
-    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown } }; comparison?: { image?: { ref?: unknown } } } | null;
+    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown } }; comparison?: { image?: { ref?: unknown }; closeups?: { ref?: unknown } } } | null;
   const refs = [...(value?.steps ?? []).map(step => step?.logRef), ...(value?.screenshots ?? []).map(shot => shot?.ref),
-    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, value?.comparison?.image?.ref];
+    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, value?.comparison?.image?.ref, value?.comparison?.closeups?.ref];
   return refs.filter((ref): ref is string => typeof ref === 'string');
 }
 
 /**
  * Keep the newest `keep` registered results and whatever `latest.json`, `latest-playtest.json`,
- * `latest-replay.json` and the first-screen comparison name; delete older records and every frame, log or
+ * `latest-replay.json`, the first-screen comparison and each screen's last one name; delete older records and every frame, log or
  * leftover movie folder nothing kept names. Files younger than `graceMs` stay,
  * because a playtest writes its frames before its result is registered. When a
  * record that would be kept cannot be read, nothing is deleted. Returns the count.
@@ -152,7 +203,7 @@ export async function pruneGameVerifyArtifacts(dir: string,
   const dated = await Promise.all(entries.map(async entry => ({ entry, mtimeMs: (await stat(path.join(dir, entry.name))).mtimeMs })));
   const records = dated.filter(({ entry }) => entry.isFile() && entry.name.endsWith('.json') && REF.test(entry.name.slice(0, -5)))
     .sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const kept = [...records.slice(0, keep).map(({ entry }) => entry.name), ...POINTERS.filter(name => entries.some(entry => entry.name === name))];
+  const kept = [...records.slice(0, keep).map(({ entry }) => entry.name), ...entries.map(entry => entry.name).filter(name => POINTERS.includes(name) || SCREEN_POINTER.test(name))];
   const referenced = new Set<string>();
   for (const name of kept) {
     try { for (const ref of refsOf(JSON.parse(await readFile(path.join(dir, name), 'utf8')))) referenced.add(ref); }

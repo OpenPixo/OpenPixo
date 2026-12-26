@@ -1,5 +1,7 @@
 # Screen breakdown (拆图)
 
+For engines without `pixo game picture`. A 2D Phaser game cuts its picture instead: [picture-parts.md](picture-parts.md).
+
 A target is one flattened picture of a screen: a layout image, the key image, or a finished screen the user supplied. Before the screen's code, break the target into layers. The breakdown decides how each visible element gets into the game; the inventory (`src/visuals.json` or the engine's equivalent) and the art list are built from it.
 
 ## 1. Write the breakdown
@@ -29,16 +31,16 @@ The breakdown is done when every visible element of the target has a row, and ev
 
 ## 2. Make the layers from the target
 
-Edit the target itself; describe only what changes.
+Edit the target itself; describe only what changes. Words about the look ("bold outlines", "crisp shading", "glossy") repaint it as something else, so leave them out.
 
-- **Backdrop:** pass the target as the image: "Image 1 with every sprite, frame, ornament and piece of text removed. Keep everything else as it is, at the same composition and size; repaint what they covered." Size and resize it as the media section says for full-screen backgrounds.
-- **Pieces:** pass the target as the image: "Only the <element> from image 1, alone and centred on a transparent background, the same shape, colours and outline, no text." Several pieces from one target go on one sheet in reading order.
+- **Backdrop:** pass the target as the image: "Image 1 with every sprite, frame, ornament and piece of text removed. Keep everything else as it is, at the same composition and size, and leave what is out of focus out of focus; repaint what they covered." Size and resize it as the media section says for full-screen backgrounds.
+- **Pieces:** pass the target as the image: "Only the <element> from image 1, alone and centred on a transparent background, the same shape, colours and outline, no text." Several pieces from one target go on one sheet in reading order. A piece that varies where it repeats (cracks, leaves, chips) gets two to four versions. A locked, pressed or selected look is a piece of its own, not a tint.
 - **Direct cuts:** an element of a user-supplied target with nothing on top of it and no text in it is cut at full resolution with `pixo asset edit --crop X,Y,W,H`.
 
-Put each layer back over its region of the target at play size before using it; it matches when the two read the same.
+Put each layer back over its region of the target at play size before using it; it matches when the two read the same. That holds for a layer from an earlier stage too: compare it before the breakdown calls it reused.
 
 ## 3. Review against the breakdown
 
-Run the screen and compare its screenshot with the target row by row. Mark each row matching, different (say what differs) or dropped. A different row stays open until it matches or the user accepts it. Put the table in the stage report.
+Open the screen in the state the target shows: the same level, progress, stars and locks. When a new save cannot show it, give the game an address option that can. Run it with `pixo game verify --screenshot --compare <target>` and compare its screenshot with the target row by row. In a web game the command fails on pictures shown larger than they are, stretched frames, small text and fonts that did not load, and on a backdrop in focus where the target is not, or a piece of another size or colour: put those right from the target. Mark each row matching, different (say what differs) or dropped. A different row stays open until it matches or the user accepts it. Put the table in the stage report.
 
-Then compare up close. Whole screens side by side hide small faults, so crop the three to five objects that matter most (each piece rank, the main button, the biggest number, the reward) from the screenshot at native size and set each beside its target. For each effect and lettering row, capture a burst of frames of the event and check that it is centred on its source, stays long enough to read, and covers nothing the player still needs.
+Then compare up close. Whole screens side by side hide small faults. The command's close-ups image shows six spots of both at native size. Look at every pair for border thickness, corner ornaments, lettering and depth, then crop the three to five objects that matter most (each piece rank, the main button, the biggest number, the reward) from the screenshot at native size and set each beside its target. For each effect and lettering row, capture a burst of frames of the event and check that it is centred on its source, stays long enough to read, and covers nothing the player still needs.

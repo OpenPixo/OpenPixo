@@ -44,7 +44,8 @@ Asked for "a game", an image model draws a poster: one big hero, dramatic light,
 | [references/screen-layouts.md](references/screen-layouts.md) | At step 3: how an engine would build the world, and each genre's screen; at step 6: the other screens' usual layouts |
 | [references/prompt-templates.md](references/prompt-templates.md) | Before every prompt: the Style DNA, the templates, text on images |
 | [references/ui-kit.md](references/ui-kit.md) | At step 6, when the stage adds styled menus or HUD frames |
-| [references/screen-breakdown.md](references/screen-breakdown.md) | At step 6, before each screen's code: break its target into layers (拆图), make them from the target, review row by row |
+| [references/picture-parts.md](references/picture-parts.md) | At step 6 in a 2D Phaser game, before each screen's code: cut its picture into the parts the game is built from (拆图), and picture the win, lose, pause and shop moments |
+| [references/screen-breakdown.md](references/screen-breakdown.md) | At step 6 in other engines, before each screen's code: break its target into layers (拆图), make them from the target, review row by row |
 
 **When each part runs.** Planning is read-only: steps 1–5, through the structured planning actions alone, with no shell commands and no `art/` files. After approval, each stage does the part of step 6 it needs. A new area repeats steps 3–5 from the master, as `concept/key-<area>.png`.
 
@@ -77,7 +78,8 @@ Asked for "a game", an image model draws a poster: one big hero, dramatic light,
 6. **Grow the set from the master**, as each stage needs it:
    - Write `art/style-bible.md` first, with the picked DNA word for word.
    - **Every other screen gets a layout image before its code.** For a screen the master does not show (character, inventory, shop, upgrade, map, results, a menu hub, a second mode), settle what brought the player here, what they decide and where each action leads. Then make one real screenshot of that state from the master, with template 3, [screen-layouts.md](references/screen-layouts.md#other-screens) and step 5's `--size` and `--background scene`, saved as `concept/screen-<name>.png`. List these with the stage's art. The one the user accepts is that screen's target: name it in the game's notes (`AGENTS.md`: screen → image path) and build the screen to match.
-   - **Before a screen's code, break its target into layers** ([screen-breakdown.md](references/screen-breakdown.md)): the master, each layout image and any finished screen the user supplied. The art the screen needs comes from those rows, and each missing layer is made from the target before the code uses it.
+   - **Before a screen's code, take its picture apart**: the master, each layout image and any finished screen the user supplied. In a 2D Phaser game list what is in it and run `pixo game picture <screen>` ([picture-parts.md](references/picture-parts.md)): the game is built from the picture's own pixels. In other engines break it into layers ([screen-breakdown.md](references/screen-breakdown.md)) and make each missing one from the target before the code uses it.
+   - **A later moment of a screen** (won, lost, paused, a shop or reward over it) is an edit of that screen's own picture, made before the moment is built and cut the same way.
    - **Styled menus, panels or HUD frames:** use a Workshop UI pack in `assets/packs/` when one fits, otherwise make only the pieces this stage shows ([ui-kit.md](references/ui-kit.md)). The `ui-nine-slice` recipe takes the DNA as `--input "style=<style line>"`.
    - All of it goes through the art list and art card; this skill adds no approval of its own.
 

@@ -5,7 +5,7 @@ type Change = GamePlanView['changes'][number];
 
 export function planStage(id: string, over: Partial<GameStageView> = {}): GameStageView {
   return {
-    id, number: Number(id.slice(1)), title: `Stage title ${id}`, text: `What ${id} builds.`, pictures: null, built: null,
+    id, number: Number(id.slice(1)), title: `Stage title ${id}`, text: `What ${id} builds.`, pictures: null, screens: [], built: null,
     state: 'todo', missing: [], waiting: null, ...over,
   };
 }

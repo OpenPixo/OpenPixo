@@ -6,6 +6,7 @@
 // to a change, which stages are finished) is the daemon's record and never read from it.
 //
 // Everything here is pure: the format, reading it back, and comparing two plans.
+import { parseGameCompareTarget } from './game-compare.js';
 import { GAME_PLAN_APPROVE_LABELS } from './game-plan.js';
 import { FENCE, fencedLines, HEADING, isStep4Label, plain, planInReply, PROPOSED_STAGE, STAGE_ID } from './game-plan-reply.js';
 import { GAME_STAGE_MAX } from './game-stage.js';
@@ -80,6 +81,7 @@ const BUILT_WORD = /(?:as\s+)?built|(?=做出来)/iu;
  */
 const NOTE_LINE = /^\s*(?:>\s*)?(?:[-*]\s+|\d{1,2}[.)、]\s*|#{1,6}\s+)?[*_`]{0,3}(?:as\s+built|built|(?:实际)?做出来(?:的样子|了)?)[*_`]{0,3}\s*(?:[(（][^)）]*[)）][*_`]{0,3}\s*)?(?:[:：.。]|[-–—]+(?=\s)|——|$)[*_`]{0,3}\s*/iu;
 const PICTURES_LINE = labelled('pictures|图片');
+const SCREEN_LINE = labelled('screen\\s+target|界面目标');
 /** One plain number, with a unit and what it is made of: `10 张（雨 4，风 6）`. */
 const PLAIN_AMOUNT = /^(\d{1,3})\s*(?:[张幅](?:图片?)?|pictures?|images?)?\s*(?:\([^()]*\))?\s*[.。]?$/iu;
 const NO_PICTURES = /^(?:none|no|无|没有|不需要)[.。]?$/iu;
@@ -225,6 +227,31 @@ export function gameStagePictures(stage: Pick<GamePlanStage, 'body'>): number | 
   const amounts = picturesSaid(stage.body).map(said => NO_PICTURES.test(said) ? 0 : Number(PLAIN_AMOUNT.exec(said.normalize('NFKC'))?.[1] ?? NaN));
   const sum = amounts.reduce((all, amount) => all + amount, 0);
   return amounts.length && !Number.isNaN(sum) ? sum : null;
+}
+
+/** A screen a stage adds and the picture it is built to match. */
+export interface GameScreenTarget { name: string; target: string }
+
+export const GAME_STAGE_MAX_SCREENS = 24;
+
+/** A picture's path as a plan can write it: bare, in backticks, or as a link. */
+function screenPicture(text: string): string | null {
+  const link = /\[([^\]]*)\]\(([^)]*)\)/u.exec(text);
+  for (const said of [/`([^`]+)`/u.exec(text)?.[1], link?.[1], link?.[2], text.replace(/[。.;；]\s*$/u, '')]) {
+    try { if (said) return parseGameCompareTarget(said); } catch { /* not a path in the project */ }
+  }
+  return null;
+}
+
+/** The screens a stage names, from its `Screen target: World map = concept/screen-map.png` or `界面目标：大地图 = …` lines. */
+export function gameStageScreens(stage: Pick<GamePlanStage, 'body'>): GameScreenTarget[] {
+  const screens = stage.body.split('\n').flatMap(line => {
+    if (!SCREEN_LINE.test(line)) return [];
+    const [, name, picture] = /^(.+?)\s*(?:=>?|→|->|[:：])\s*(.+)$/u.exec(line.replace(SCREEN_LINE, '').trim()) ?? [];
+    const target = picture ? screenPicture(picture) : null, title = (name ?? '').replace(/[*_`]/gu, '').trim().slice(0, 80);
+    return title && target ? [{ name: title, target }] : [];
+  });
+  return screens.filter((screen, i) => !screens.slice(0, i).some(({ name, target }) => name === screen.name && target === screen.target)).slice(0, GAME_STAGE_MAX_SCREENS);
 }
 
 /** What the app writes beside the plan's own text. All of it is ignored when the file is read back. */

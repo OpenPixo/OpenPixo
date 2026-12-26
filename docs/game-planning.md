@@ -76,7 +76,7 @@ steps in the project's own playtest.
 
 - Every new game, any size, walks 玩法 → 画风 → 引擎与技术 → 计划 → 制作 in chat, one step at a time, each confirmed by the user and labelled in the user's language ("第 2 步 / 共 5 步：画风").
 - Setup answers are starting points to confirm, not settled facts.
-- Gameplay ends with a "one minute of play" the user confirms. Art shows 2–3 samples of the game, or on a runtime without the planning tool settles the look in words and makes the samples first in stage 1. The pick guides later art. Only the user can [enable automatic reuse](hosted-media-and-art-budget.md#reuse-a-style-image-for-game-art) or replace an automatic reference. Only a palette the user set is a requirement.
+- Gameplay ends with a "one minute of play" the user confirms. Art shows 2–3 samples of the game, or on a runtime without the planning tool settles the look in words and makes the samples first in stage 1. A picture the user gave and wants the game to look like is the look itself, so no samples are made. The pick guides later art. Only the user can [enable automatic reuse](hosted-media-and-art-budget.md#reuse-a-style-image-for-game-art) or replace an automatic reference. Only a palette the user set is a requirement.
 - The plan gives the engine a line of its own ("Engine: …" or "引擎：…") and lists 3–6 stages, or the number the user asks for (1–12, `GAME_STAGE_MAX`), each with the screens it adds. A stage opens with a short name on a line of its own, because the name is its title in the app and is repeated at the top of every build reply. Every screen the style reference does not show gets its own layout image before it is built, and is checked beside it with `pixo game verify --screenshot --compare <image>` (2026-12-06: screens built from element lists came out as webpages). After approval the plan becomes [a file in the game's folder](#the-plan-file), and the agent builds one stage per turn ("阶段 1 / 共 4：…"), says how to try it, ends with a `<question-form>` and waits. It lists art before generating it. Each stage's frames are read beside the confirmed minute of play: a rebuilt stealth game (2026-12-23) called its gecko hidden while it sat turquoise in front of a blue painting, where the plan said it turns blue.
 - The gameplay step also settles how long the game lasts and where those minutes come from, what the game's own idea asks of the player, with what goes wrong for someone who ignores it, and why to play again. With an agreed length, each stage of the plan says how much of it that stage adds. For a round longer than about three minutes it says what new thing arrives when, and what money or points still buy after the first win. In a game of levels or rooms it says what each asks of the player that the one before did not. A story told once needs no reason to replay.
 - The plan names the parts every finished game has: a title screen, the controls shown on screen, a pause with music and effects volume, every ending with a way back to a new game, and what is saved. Each gets a stage, usually the last, and its art is counted. The last stage also rewrites `README.md` for the game, which until then is the starter's manual. A part the game has no use for is named as left out. For a 3D game the plan says how characters and props are made, says that shapes built in code look simpler than the sample, and counts only pictures the player will see.
@@ -283,6 +283,8 @@ itself. In any other project it is a file like the rest.
 Identify the chosen gameplay image with one plain line in the plan, `Gameplay target: concept/hero.png` or `画面目标：concept/hero.png`. Any PNG, JPEG or WebP inside the project counts, including the user's own reference such as `references/ui/combat-hud.png` (2026-12-22; only `concept/` and `art/` counted before, and such a plan could never be approved). Other images in the proposal are never selected implicitly. When no image was selected, omit that line. The Phaser starter seeds an editable `src/visuals.json` when the plan is approved
 or the starter is copied, whichever happens last. The agent checks placement, states and
 scaling against the picture before coding. See the [Phaser visual kit](../game-templates/phaser3-vite/files/VISUALS.md).
+A screen [cut from its picture](picture-parts.md) has `picture` in place of drafted components, and its cut
+files are the evidence.
 
 First preview the setting and actors, then the HUD with one illustrated action, then that
 action in play. Keep rewards, maps and other screens for later stages. The game panel shows
@@ -299,6 +301,56 @@ the agent's per-turn note (`renderFirstScreenProofTurnNote`) name the screen and
 that opens on an intro captures that screen again with `--wait-for <state field>=<value>` or `--delay`. Projects without a selected image keep
 their existing workflow. The agent asks for visual acceptance before advancing in chat.
 The player decides whether the result matches the reference.
+
+## Matching every screen with its picture
+
+A stage can name the picture of each screen it builds, one line a screen:
+
+```md
+Screen target: World map = concept/screen-map.png
+界面目标：选关页 = references/design/03.jpg
+```
+
+This works in any project and engine, apart from the single `Gameplay target:` line above.
+`gameStageScreens` reads the lines. The Plan page, `pixo game plan` and the note of a building
+turn say how each screen stood at its last `pixo game verify --screenshot --compare <picture>`:
+not compared, compared, how many problems, or that the picture is missing. The daemon keeps the
+last comparison of every picture (`gameScreenStates`). While no stage has such a line, that note
+lists the screen-sized pictures in `references/` and `concept/` (`screenSizedPictures`) and asks
+for the lines, so a plan older than them is compared too. A later change to the game does not reset
+it, and it holds no stage back. Only the first screen's own review above does, and its
+comparison fails on the faults below too.
+
+A comparison captures the screen at the size of a 16:9 picture and gives two images: both
+screens whole, and six spots close up at the screenshot's own size. In a Phaser game
+the capture also measures what is drawn
+([game-drawing.ts](../packages/contracts/src/api/game-drawing.ts)). It names:
+
+- pictures shown more than 1.3 times their size (a backdrop 1.6), or squeezed out of proportion;
+- text under 16 px on a 1280×720 screen, or 18 px in Chinese, Japanese and Korean;
+- fonts asked for by name that the game never loaded, and missing pictures;
+- beside a picture ([picture-match.ts](../apps/daemon/src/game/picture-match.ts)), a backdrop in
+  focus on more than a fifth of its open area where the picture is not, or the reverse, and
+  pieces shown 8% larger or smaller than in the picture, or in a clearly different colour.
+
+A piece is found in the picture by its rim. One that is not found there, because it has another
+shape or place, is not judged: the close-ups are for that. The screen has to be in the state the
+picture shows (same level, progress and locks), which only the agent or the user can tell.
+
+Beside a picture any of these fails the check. Without one they are only reported. Glows, pixel
+art and small parts of a level are left out. Other engines get the close-ups alone, so nothing
+is measured there. A passed comparison says that nothing was measured as wrong. Whether the
+screen looks like its picture is still for the user to say.
+
+An HTML or Markdown design attached to a new game often holds its screens as encoded text. The
+upload saves pictures of at least 200 px to `references/<document>/` with a `pictures.md` that
+says what each shows, and the message names them. A loose document does not stop a starter from
+being copied. An `index.html` or any code does.
+
+In the game this came from (2026-12-26), twelve finished screens were given and four were
+compared. All four passed while a 260 px frame was drawn 840 px high on five screens. A level
+select then passed with every piece repainted a little smaller, before a castle that had lost its
+depth of field.
 
 ## Checking a planned loop
 

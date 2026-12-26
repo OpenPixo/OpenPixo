@@ -1,5 +1,5 @@
 import { compareGamePlans, GAME_PLAN_FILE, type GamePlanChangeText, type GamePlanDifference, type GamePlanDocument, type GamePlanFileProblem, type GamePlanPictures } from '../api/game-plan-file.js';
-import { approvedGameStages, gamePlanInForce, gameStageLabel, type GamePlanChange, type GamePlanChangeView, type GamePlanView, type GameStageMissing, type GameStageView } from '../api/game-plan-record.js';
+import { approvedGameStages, gamePlanInForce, gameScreenText, gameStageLabel, type GamePlanChange, type GamePlanChangeView, type GamePlanView, type GameStageMissing, type GameStageView } from '../api/game-plan-record.js';
 import { GAME_STAGE_MAX } from '../api/game-stage.js';
 
 /** What holds for every edit of the plan. A Plan mode turn (`builds` false) gets only these: it cannot build what it writes. */
@@ -20,6 +20,7 @@ export function renderGamePlanFileRules(): string[] {
     'Keeping the plan true:',
     `- When the user asks for something that makes the plan wrong, edit \`${GAME_PLAN_FILE}\` first, then build it unless it has to wait for their yes (below). Change only what they asked for and leave the rest word for word. Tell the user in a line what you changed in the plan. A question is not a request for a change: answer it and leave the plan alone.`,
     ...renderGamePlanEditRules(true),
+    '- A screen that has a picture to match (a layout image, or one the user gave) has a line in the stage that builds it: `Screen target: World map = concept/screen-map.png` (`界面目标：大地图 = …`). Add the line when you make or get such a picture. When you change a screen that has one, compare it again before you call it done. The app then shows the user which screens were compared with their picture and what was found.',
     `- When a stage is built, add how it came out at the end of its section in the file, before the completion line in your reply: a line starting \`Built:\` (\`做出来：\` in a Chinese plan), then what differs from the plan and why, and the names or numbers the next stage has to match. When nothing differs, say that in one line. The app does not count a stage as built without it.`,
   ];
 }
@@ -30,6 +31,8 @@ export interface GamePlanProgressInput {
   document: GamePlanDocument;
   /** The copy this conversation's instructions carry. Null when they carry the plan as it reads now. */
   snapshot: GamePlanDocument | null;
+  /** Screen-sized pictures in the project, when no stage names the picture of a screen. */
+  loosePictures?: readonly string[];
   /** The last building turn did not end normally. */
   interrupted?: boolean;
   /** Another chat of this project is building right now. */
@@ -177,6 +180,15 @@ export function renderGamePlanProgressNote(input: GamePlanProgressInput): string
   const approved = approvedGameStages(view);
   const current = approved.find(stage => stage.id === view.currentStageId);
   const lines = [currentStage(input, current, builds)];
+  // A turn that hears "go on" builds the next stage. An engine without a playtest has no screenshot to compare either.
+  const worked = !builds || view.checkedByUser ? [] : [current, ...(current?.state === 'ready' ? [approved.find(stage => stage.state === 'todo')] : [])];
+  const open = worked.flatMap(stage => (stage?.screens ?? []).filter(screen => screen.check !== 'compared').map(screen => `"${screen.name}" of stage ${stage!.number} (\`${screen.target}\`): ${gameScreenText(screen, 'en')}`));
+  if (open.length) {
+    lines.push(`Screens to match with their picture: ${listed(open, 8)}. Before you finish the stage a screen belongs to, run \`game verify --screenshot --compare <picture>\` on it, look at the close-ups and put right what it reports.`);
+  }
+  if (builds && !view.checkedByUser && input.loosePictures?.length) {
+    lines.push(`No stage names the picture of a screen, so no screen is compared with one. The project has ${input.loosePictures.length === 1 ? 'a picture' : 'pictures'} that may show one: ${listed(input.loosePictures.map(file => `\`${file}\``), 16)}. Look at them. For each that shows a screen of this game, put its \`Screen target:\` line into the stage that builds the screen; a style sample or a cast sheet gets none. This is no change the user has to approve. Then run \`game verify --screenshot --compare <picture>\` on every screen you work on, and put right what it reports before you call it done.`);
+  }
   const unfinished = approved.filter(stage => stage.state !== 'todo' && stage.state !== 'done' && stage.id !== current?.id);
   if (unfinished.length) {
     lines.push(`Begun earlier and not finished: ${unfinished.map(stage => `stage ${stage.number}, "${stage.title}"${stage.missing.length ? ` (${stage.missing.map(item => MISSING[item]).join('; ')})` : ''}`).join('; ')}. Tell the user when it matters.`);

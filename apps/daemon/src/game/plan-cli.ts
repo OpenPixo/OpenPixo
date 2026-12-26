@@ -5,6 +5,7 @@ import {
   GAME_PLAN_FILE,
   PRODUCT_CLI_NAME,
   gamePlanFileNotes,
+  gameScreenText,
   parseArtApprovalCredits,
   parseArtBudgetCredits,
   parseArtSpendingMode,
@@ -122,7 +123,8 @@ function fileLines({ status, problem, changes }: GamePlanFileState): string {
 function viewLines(view: GamePlanView): string[] {
   const notes = gamePlanFileNotes(view);
   return [
-    ...view.stages.map(stage => reviewText(`${stage.number ?? '-'}. ${stage.title} [${stage.id}] ${notes.stages[stage.id]?.join('. ') ?? ''}`)),
+    ...view.stages.flatMap(stage => [`${stage.number ?? '-'}. ${stage.title} [${stage.id}] ${notes.stages[stage.id]?.join('. ') ?? ''}`,
+      ...stage.screens.map(screen => `   Screen: ${screen.name} = ${screen.target} (${gameScreenText(screen, 'en')})`)].map(reviewText)),
     ...(view.changes.length ? ['Changes, newest first:', ...view.changes.map((change, i) => reviewText(`- [${change.id}] ${notes.changes[i]}`))] : []),
     ...(view.file.status === 'same' ? [] : [fileLines(view.file)]),
   ];

@@ -274,7 +274,7 @@ it('refuses an existing directory without overwriting it', async () => {
 
 it('keeps the notes and ignore list a folder already has, and copies the rest of the starter around them', async () => {
   const dir = await parent();
-  const own = { 'AGENTS.md': 'my notes', 'readme.md': 'my game', '.gitignore': 'secret/' };
+  const own = { 'AGENTS.md': 'my notes', 'readme.md': 'my game', '.gitignore': 'secret/', '弹弓小巫师.html': '<h1>My design</h1>' };
   for (const [name, text] of Object.entries(own)) await writeFile(path.join(dir, name), text);
   const template = (await listGameTemplates(templatesRoot)).find(item => item.id === 'phaser3-vite')!;
   const { entries: files } = await copyGameTemplateInto(templatesRoot, template, dir);

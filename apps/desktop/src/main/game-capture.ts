@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BrowserWindow, type Session } from 'electron';
-import { GAME_STATE_PROBE, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, gameCaptureConditionDeadline, gamePageErrorText, parseGameCaptureCondition, parseGameCaptureWait,
+import { GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_STATE_PROBE, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, gameCaptureConditionDeadline, gamePageErrorText, parseGameCaptureCondition, parseGameCaptureWait,
   waitForGameCaptureCondition, type GameCaptureCondition } from '@openpixo/contracts';
 import { parseGamePlaytestRequest, parseGameViewport, sameGameViewport, type GameViewport, type GameWebCaptureRequest,
   type GameWebCaptureResult } from '@openpixo/contracts';
@@ -67,7 +67,7 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
         const visualProbe: unknown = await contents.executeJavaScript(GAME_VISUAL_INPUT_PROBE);
         return typeof visualProbe === 'string' ? { ...result, visualProbe } : result;
       }
-      page = await watchGamePage(contents);
+      page = await watchGamePage(contents, undefined, [GAME_DRAWING_HOOK]);
       await window.loadURL(url.href);
       // With a condition the delay comes after it holds, so the canvas wait itself does not delay.
       await contents.executeJavaScript("new Promise((resolve, reject) => { let observer; const finish = () => { if (!document.querySelector('canvas')) return; observer?.disconnect(); clearTimeout(timeout); setTimeout(resolve, " + (waitFor ? 0 : input.waitMs) + "); }; const timeout = setTimeout(() => { observer?.disconnect(); reject(new Error('No canvas appeared')); }, " + input.timeoutMs + "); observer = new MutationObserver(finish); observer.observe(document.documentElement, { childList: true, subtree: true }); finish(); })");
@@ -77,9 +77,10 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
       }
       const image = await contents.capturePage(undefined, { stayHidden: true, stayAwake: true });
       const visualProbe: unknown = await contents.executeJavaScript(GAME_VISUAL_PROBE);
+      const drawing: unknown = await contents.executeJavaScript(GAME_DRAWING_PROBE);
       const errorText = gamePageErrorText(page);
       return { status: 'passed', pngBase64: image.toPNG().toString('base64'), ...image.getSize(),
-        ...(typeof visualProbe === 'string' ? { visualProbe } : {}), ...(errorText ? { errorText } : {}) };
+        ...(typeof visualProbe === 'string' ? { visualProbe } : {}), ...(typeof drawing === 'string' ? { drawing } : {}), ...(errorText ? { errorText } : {}) };
     };
     return await Promise.race([capture(), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Game capture timed out')), input.timeoutMs); })]);
   } catch (error) {

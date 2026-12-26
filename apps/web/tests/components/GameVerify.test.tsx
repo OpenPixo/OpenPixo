@@ -313,6 +313,34 @@ it('shows a stored comparison with its target and keeps comparing on Run + scree
   expect(JSON.parse(String(init.body))).toEqual({ steps: ['check', 'build', 'run'], screenshot: true, compare: 'concept/screen-bag.png' });
 });
 
+// 弹弓小巫师 run, 2026-12-26: whole screens side by side looked close, and the blurred frames did not show.
+it.each([
+  ['en', ['panel-gold is shown 4.6 times its size, so it looks blurred.', 'preview is squeezed out of proportion.', '“需 18 星” is too small to read on a phone (14 px, at least 18).', '“Start” uses the font Marker, which the game does not load.', 'A picture is missing.',
+    'castle is sharp where the picture is blurred, so the screen loses its depth.', 'tile is about 9% smaller than in the picture.', 'button has another colour than in the picture (#63249c, there #48b406).'], 'The same spots close up'],
+  ['zh-CN', ['panel-gold 被放大到原来的 4.6 倍，看起来会糊。', 'preview 被拉变形了。', '“需 18 星”在手机上太小，看不清（14 像素，至少要 18）。', '“Start”用的字体 Marker 没有随游戏加载。', '有一张图片缺失。',
+    '原图里虚化的地方，castle 是清晰的，画面没有了景深。', 'tile 比原图里小了约 9%。', 'button 的颜色和原图不一样（现在 #63249c，原图 #48b406）。'], '同一位置的放大图'],
+] as const)('shows what was measured on the screenshot, and the close-ups beside the target (%s)', async (locale, lines, closeups) => {
+  const size = { source: [260, 181] as [number, number], shown: [567, 840] as [number, number] };
+  const latest: GameVerifyResult = { ...passed, status: 'failed', screenshots: [{ ref: 'shot-6', width: 540, height: 960 }],
+    drawing: [{ kind: 'enlarged', name: 'panel-gold', ...size, scale: [2.18, 4.64] }, { kind: 'stretched', name: 'preview', ...size, scale: [0.3, 0.2] }, { kind: 'small-text', name: '需 18 星', size: 14, least: 18 },
+      { kind: 'font', name: 'Start', font: 'Marker' }, { kind: 'missing-picture', name: '__MISSING' },
+      { kind: 'too-sharp', name: 'castle', share: 0.7 }, { kind: 'size', name: 'tile', shown: [200, 200], wanted: [220, 220] }, { kind: 'colour', name: 'button', shown: '#63249c', wanted: '#48b406' }],
+    comparison: { target: 'concept/map.png', image: { ref: 'cmp-6', width: 1092, height: 990 }, closeups: { ref: 'close-6', width: 1552, height: 814 } } };
+  const fetchMock = routeFetch((path) => {
+    if (path.endsWith('/game/verify/latest')) return Response.json(latest);
+    if (/\/game\/verify\/(cmp|close|shot)-6$/.test(path)) return new Response(new Blob(['x'], { type: 'image/jpeg' }));
+    return undefined;
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  renderGameView({}, locale);
+  const summary = await screen.findByTestId('game-verify-summary');
+  fireEvent.click(within(summary).getAllByRole('button', { expanded: false })[0]!);
+  expect(within(await within(summary).findByTestId('game-verify-drawing')).getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
+  expect(within(summary).getByTestId('game-verify-comparison').textContent).toContain(closeups);
+  await flush();
+  expect(callsTo(fetchMock, '/game/verify/close-6', 'GET')).toHaveLength(1);
+});
+
 // 合兵守堤 run, 2026-12-21: the agent's proof waited for the first screen after a 2 s intro. The
 // user sees how it was taken and why it went stale, and Run + screenshot takes it the same way.
 it.each([

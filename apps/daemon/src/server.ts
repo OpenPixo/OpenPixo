@@ -83,6 +83,7 @@ import { applyBakedPreviews, PLUGIN_PREVIEWS_ROUTE } from './plugins/plugin-prev
 import { userFacingAgentLabel } from './user-facing-agent-label.js';
 import { resolveTurnCutShort } from './runtimes/turn-cut-short.js';
 import { stageAntigravityStandingRules } from './runtimes/antigravity-standing-rules.js';
+import { documentPictures } from './projects/document-pictures.js';
 import { UPLOAD_DIR, composeChatAgentTextPayload, composeLiveInstructionPrompt, formatDesignFilesWorkspaceHint, formatProjectAttachmentHint, resolveChatExtraAllowedDirs, chatToolOutputDirs, describeStablePromptCache, resolveResearchCommandContract, resolveSafeProjectAttachments, resolveSafePromptImagePaths } from './runtimes/chat-prompt-inputs.js';
 import {
   recordPromptDeliveredAtSpawn,
@@ -448,6 +449,7 @@ import { registerAttributionRoutes } from './routes/attribution.js';
 import { registerDaemonRoutes } from './routes/daemon.js';
 import { registerDoctorRoutes } from './routes/doctor.js';
 import { registerHostToolsRoutes } from './routes/host-tools.js';
+import { registerGamePictureRoutes } from './routes/game-picture.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from './routes/game-verify.js';
 import { captureWithBrowserFallback } from './game/browser-capture.js';
 import { registerGamePlaytestRoutes } from './game/playtest-routes.js';
@@ -2882,6 +2884,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     installPackages: stopGameRuns.control.installPackages };
   registerGameVerifyRoutes(app, gameVerifyRouteDeps);
   registerGamePlaytestRoutes(app, gameVerifyRouteDeps);
+  registerGamePictureRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
   registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
   registerGameContentRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
   const publishService = registerPublishRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, account: openPixoAccount,
@@ -3739,7 +3742,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           linkedDirs.map((d) => `- \`${d}\``).join('\n')
         }`
       : '';
-    const attachmentHint = formatProjectAttachmentHint(safeAttachments);
+    const attachmentPictures = new Map(await Promise.all(safeAttachments.map(async (file) => [file, cwd ? await documentPictures(cwd, file) : []] as const)));
+    const attachmentHint = formatProjectAttachmentHint(safeAttachments, attachmentPictures);
     const inactivityTimeoutMs = resolveChatRunInactivityTimeoutMs();
     const toolTokenTtlMs = resolveChatToolTokenTtlMs(inactivityTimeoutMs);
     const toolTokenGrant = cwd && typeof projectId === 'string' && projectId

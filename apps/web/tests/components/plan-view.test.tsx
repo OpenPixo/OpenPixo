@@ -38,6 +38,27 @@ const stage = (title: string) => {
 const row = (title: string) => within(stage(title)).getAllByRole('button').find((button) => button.hasAttribute('aria-expanded'))!;
 const text = (id: string) => screen.getByTestId(id).textContent;
 
+describe('the screens of a stage', () => {
+  const screens = [
+    { name: 'World map', target: 'concept/map.png', check: 'faults' as const, faults: 3 }, { name: 'Shop', target: 'concept/shop.png', check: 'none' as const, faults: 0 },
+    { name: 'Bag', target: 'concept/bag.png', check: 'compared' as const, faults: 0 }, { name: 'Ending', target: 'concept/ending.png', check: 'no-picture' as const, faults: 0 },
+  ];
+  it.each([
+    ['en', ['World map 3 problems in the last comparison', 'Shop Not compared yet', 'Bag Compared, no problem measured', 'Ending Its picture is not in the project']],
+    ['zh-CN', ['World map 上次对比有 3 处问题', 'Shop 还没对比', 'Bag 对比过，没量出问题', 'Ending 项目里没有它的图片']],
+  ] as const)('says how each stands beside its picture in %s', (locale, lines) => {
+    const view = planView();
+    show({ ...view, stages: view.stages.map((item) => (item.id === 's3' ? { ...item, screens } : item)) }, { locale });
+    expect(within(screen.getByTestId('game-plan-screens')).getAllByRole('listitem').map((item) => item.textContent)).toEqual(lines);
+  });
+
+  it('says nothing about a stage that was not begun, or has no such screens', () => {
+    const view = planView();
+    show({ ...view, stages: view.stages.map((item) => (item.id === 's4' ? { ...item, screens } : item)) });
+    expect(screen.queryByTestId('game-plan-screens')).toBeNull();
+  });
+});
+
 describe('where the game is', () => {
   it.each([
     ['en', '2 of 4 stages finished', 'Stage 3, “The storm”, is not finished yet.', 'Say in the chat what should change, or “go on” and the AI continues.'],

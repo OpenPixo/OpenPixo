@@ -8,7 +8,7 @@
 import { realpath } from 'node:fs/promises';
 import type Database from 'better-sqlite3';
 import {
-  GAME_PLAN_FILE, GAME_STAGE_MAX, gameEngineHasPlaytest, gamePlanFileNotes, gamePlanInForce, readGamePlanFile, renderGamePlanFile, renderGamePlanProgressNote, renderGamePlanText, sameGamePlanText,
+  GAME_PLAN_FILE, GAME_STAGE_MAX, gameEngineHasPlaytest, gamePlanFileNotes, gamePlanInForce, gameStageScreens, readGamePlanFile, renderGamePlanFile, renderGamePlanProgressNote, renderGamePlanText, sameGamePlanText,
   type EditGamePlanRequest, type GameEngineId, type GamePlanChange, type GamePlanChangedSsePayload, type GamePlanChangeRequest, type GamePlanDocument, type GamePlanFileProblem,
   type GamePlanFileState, type GamePlanView, type GameStageMissing, type Project, type ProjectMetadata,
 } from '@openpixo/contracts';
@@ -23,7 +23,8 @@ import {
   readyWithNote, settlePlanRun, takeBackPlanChange, toldChanges, withNotes, withoutUnreadable, type GamePlanRecord, type OpenPlanRun,
 } from './plan-record.js';
 import { GamePlanStore, planFileHash, readPlanFile, writePlanFile, type PlanFile } from './plan-store.js';
-import { firstScreenReview, gameVerifyArtifactDir, stageReplayPassed } from './verify-store.js';
+import { screenSizedPictures } from './screen-pictures.js';
+import { firstScreenReview, gameScreenStates, gameVerifyArtifactDir, stageReplayPassed } from './verify-store.js';
 
 const REQUEST_MAX_CHARS = 400;
 /** The newest changes the file lists for the agent. The page has them all. */
@@ -255,8 +256,15 @@ export class GamePlanKeeper {
   }
 
   private async viewOf(project: Project, folder: string, record: GamePlanRecord): Promise<GamePlanView> {
-    const file = await readPlanFile(folder);
-    return planView(this.withHandNotes(record, file), { file: this.stateOf(record, file), checkedByUser: await this.checkedByUser(project.metadata, folder) });
+    const file = await readPlanFile(folder), current = this.withHandNotes(record, file);
+    return planView(current, { file: this.stateOf(record, file), checkedByUser: await this.checkedByUser(project.metadata, folder),
+      screens: await this.screensOf(project.id, folder, current) });
+  }
+
+  /** How each picture the plan names stood beside the game the last time. */
+  private screensOf(projectId: string, folder: string, record: GamePlanRecord): Promise<Awaited<ReturnType<typeof gameScreenStates>>> {
+    const targets = record.document.stages.flatMap(stage => gameStageScreens(stage)).map(screen => screen.target);
+    return gameScreenStates(gameVerifyArtifactDir(this.deps.artifactsRoot, projectId), folder, targets);
   }
 
   /** What the page and the CLI show. Null for a game without an approved plan, or whose plan has no numbered stages. */
@@ -343,12 +351,14 @@ export class GamePlanKeeper {
       const resumes = conversationId !== null && getAgentSessionRecord(this.deps.db, conversationId, input.agentId) !== null;
       const snapshot = resumes ? this.store.snapshot(conversationId, input.agentId) : null;
       if (conversationId !== null && !snapshot && active) this.store.saveSnapshot(conversationId, input.agentId, inForce);
+      const screens = await this.screensOf(projectId, folder, record);
       return {
         approvedPlan: renderGamePlanText(snapshot ?? inForce),
         planNow: renderGamePlanText(inForce),
         builds: open?.holds === true,
         note: renderGamePlanProgressNote({
-          view: planView(record, { file: this.stateOf(record, null), checkedByUser: await this.checkedByUser(project.metadata, folder) }),
+          view: planView(record, { file: this.stateOf(record, null), checkedByUser: await this.checkedByUser(project.metadata, folder), screens }),
+          loosePictures: screens.size ? [] : await screenSizedPictures(folder),
           document: record.document, snapshot, editedOutside,
           interrupted: record.interrupted === true,
           anotherChatBuilds: !input.readOnly && !input.passive && open?.holds === false,

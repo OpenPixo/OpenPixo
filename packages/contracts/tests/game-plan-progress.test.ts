@@ -29,6 +29,33 @@ describe('where the plan stands, as a turn is told', () => {
     expect(parseGameStageLabel(labels(chinese)[0])).toEqual({ stage: 1, total: 2, locale: 'zh-CN' });
   });
 
+  // 弹弓小巫师 run, 2026-12-26: eight of twelve screens were never put beside their picture, and nothing said so.
+  it('names the screens that were not compared with their picture, or came out different', () => {
+    const document = built('s1');
+    document.stages[1]!.body += '\n\nScreen target: Map = concept/map.png\nScreen target: Shop = concept/shop.png\nScreen target: Bag = concept/bag.png';
+    document.stages[2]!.body += '\n\nScreen target: Ending = concept/ending.png';
+    const facts: PlanViewFacts = { states: { s1: 'done', s2: 'doing' }, screens: { 'concept/shop.png': { check: 'faults', faults: 3 }, 'concept/bag.png': { check: 'compared', faults: 0 } } };
+    const text = note(facts, { document });
+    expect(text).toContain('Screens to match with their picture: "Map" of stage 2 (`concept/map.png`): not compared yet; "Shop" of stage 2 (`concept/shop.png`): 3 problems in the last comparison. Before');
+    expect(text).not.toMatch(/"Bag"|"Ending"/u);
+    // The turn that goes on builds the next stage.
+    expect(note({ ...facts, states: { s1: 'done', s2: 'ready' } }, { document })).toContain('"Ending" of stage 3 (`concept/ending.png`): not compared yet');
+    for (const quiet of [note(facts, { document, readOnly: 'none' }), note(facts, { document, anotherChatBuilds: true }), note({ ...facts, checkedByUser: true }, { document })]) {
+      expect(quiet).not.toContain('Screens to match');
+    }
+  });
+
+  // The redo of that game's level select, 2026-12-27: its plan was older than the lines, so nothing was compared.
+  it('names pictures that may show a screen while no stage names one', () => {
+    const facts: PlanViewFacts = { states: { s1: 'done', s2: 'doing' } }, loosePictures = ['concept/refs/ref-03.jpg', 'concept/refs/ref-06.jpg'];
+    expect(note(facts, { document: built('s1'), loosePictures })).toMatch(/No stage names the picture of a screen.*`concept\/refs\/ref-03\.jpg`; `concept\/refs\/ref-06\.jpg`.*`Screen target:` line.*--compare <picture>/u);
+    // A fix after the last stage gets it too.
+    expect(note({ states: { s1: 'done', s2: 'done', s3: 'done' } }, { document: built('s1', 's2', 's3'), loosePictures })).toContain('No stage names the picture');
+    for (const quiet of [note(facts, { document: built('s1') }), note(facts, { document: built('s1'), loosePictures, readOnly: 'none' }), note({ ...facts, checkedByUser: true }, { document: built('s1'), loosePictures })]) {
+      expect(quiet).not.toContain('No stage names the picture');
+    }
+  });
+
   it('stays on a stage that is being built, also when the user says to go on', () => {
     const text = note({ states: { s1: 'done', s2: 'doing' } }, { document: built('s1') });
     expect(text).toContain('Stage 2 of 3, "The owls wake", is being built.');

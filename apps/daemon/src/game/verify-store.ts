@@ -2,13 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
-import { parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GameVerifyResult,
+import { checkedGameDrawingFaults, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GameVerifyResult,
   type GameVerifyScreenshot } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
 import { auditVisualScreen, checkedVisualReport } from './visual-check.js';
 import { missingGameToolGuidance } from './verify-tools.js';
 import { normalizeGamePlaytestReport } from './playtest-store.js';
 import { gameFrameSize, pruneGameVerifyArtifacts } from './frame-store.js';
+import type { GameScreenState } from './plan-record.js';
 
 const REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -61,6 +62,11 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     result.visual = checkedVisualReport(value.visual);
     if (!result.screenshots.length || (result.status === 'passed' && result.visual.issues.length)) throw new Error('Invalid visual evidence');
   }
+  if (value.drawing !== undefined) {
+    const faults = checkedGameDrawingFaults(value.drawing);
+    if (!faults || !result.screenshots.length || (result.status === 'passed' && faults.length && value.comparison !== undefined)) throw new Error('Invalid drawing evidence');
+    result.drawing = faults;
+  }
   if (value.playtest) {
     const overviewRef = value.playtest.overview?.ref;
     if (overviewRef !== undefined && (typeof overviewRef !== 'string' || value.screenshots.some(shot => shot.ref === overviewRef))) throw new Error('Invalid playtest overview');
@@ -72,7 +78,10 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
   if (value.comparison !== undefined) {
     const ref = value.comparison?.image?.ref;
     if (typeof ref !== 'string' || value.screenshots.some(shot => shot.ref === ref) || !result.screenshots.length) throw new Error('Invalid comparison image');
-    result.comparison = { target: parseGameCompareTarget(value.comparison.target), image: await gameVerifyImage(dir, ref) };
+    const closeups = value.comparison.closeups?.ref;
+    if (closeups !== undefined && (typeof closeups !== 'string' || closeups === ref || value.screenshots.some(shot => shot.ref === closeups))) throw new Error('Invalid close-up image');
+    result.comparison = { target: parseGameCompareTarget(value.comparison.target), image: await gameVerifyImage(dir, ref),
+      ...(closeups === undefined ? {} : { closeups: await gameVerifyImage(dir, closeups) }) };
   }
   if (value.comparisonSkipped !== undefined) {
     if (value.comparison !== undefined || value.comparisonSkipped?.reason !== 'missing') throw new Error('Invalid skipped comparison');
@@ -88,6 +97,7 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
   if (firstTarget && result.visual?.target === firstTarget) {
     await writePrivateFileAtomic(path.join(dir, result.playtest ? 'first-input.json' : 'first-visual.json'), data);
   }
+  if (result.comparison) await writePrivateFileAtomic(path.join(dir, screenProofFile(result.comparison.target)), data);
   await writePrivateFileAtomic(path.join(dir, value.playtest ? 'latest-playtest.json' : 'latest.json'), data);
   // Only another input replay of an agent run replaces the one a stage counts: watching the game
   // afterwards, or the user's own Playtest, takes nothing back from it.
@@ -97,6 +107,24 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
   // Housekeeping must never cost the user a registered result.
   await pruneGameVerifyArtifacts(dir).catch(() => 0);
   return result;
+}
+
+/** The last comparison with one picture. A later one of another screen leaves it alone. */
+const screenProofFile = (target: string) => `screen-${createHash('sha256').update(target).digest('hex').slice(0, 32)}.json`;
+
+/** How each picture of the plan stands beside the game. A comparison that cannot be read counts as none. */
+export async function gameScreenStates(dir: string, projectDir: string, targets: readonly string[]): Promise<Map<string, GameScreenState>> {
+  const state = async (target: string): Promise<GameScreenState> => {
+    if (!(await lstat(path.join(projectDir, target)).catch(() => null))?.isFile()) return { check: 'no-picture', faults: 0 };
+    try {
+      const proof = JSON.parse(await readFile(path.join(dir, screenProofFile(target)), 'utf8')) as GameVerifyResult;
+      if (proof.comparison?.target !== target) return { check: 'none', faults: 0 };
+      // A run that failed for another reason, such as an error in the game, is one thing to put right too.
+      const faults = proof.drawing?.length || (proof.status === 'passed' ? 0 : 1);
+      return { check: faults ? 'faults' : 'compared', faults };
+    } catch { return { check: 'none', faults: 0 }; }
+  };
+  return new Map(await Promise.all([...new Set(targets)].map(async target => [target, await state(target)] as const)));
 }
 
 /** A screenshot, an empty script, or an older turn cannot prove an interaction. */

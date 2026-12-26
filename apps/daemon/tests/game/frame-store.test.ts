@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { GAME_FRAME_MAX_WIDTH, pruneGameVerifyArtifacts, saveGameFrame, saveGamePlaytestOverview } from '../../src/game/frame-store.js';
+import { GAME_CLOSEUP_SIZE } from '@openpixo/contracts';
+import { GAME_FRAME_MAX_WIDTH, gameCompareViewport, pruneGameVerifyArtifacts, saveGameCloseups, saveGameFrame, saveGamePlaytestOverview } from '../../src/game/frame-store.js';
 
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'pixo-frames-')); });
@@ -75,6 +76,43 @@ it('makes a lone frame fill the overview instead of shrinking it to a tile', asy
   expect(await saveGamePlaytestOverview(dir, [])).toBeNull();
 });
 
+/** One flat colour with a mark of another where both pictures should show it. */
+const marked = (width: number, height: number, colour: string, mark: string) => sharp({ create: { width, height, channels: 3, background: colour } })
+  .composite([{ input: { create: { width: Math.round(width / 10), height: Math.round(height / 10), channels: 3, background: mark } }, left: Math.round(width * 0.7), top: Math.round(height * 0.7) }]).png().toBuffer();
+
+it('cuts the same spots out of the target and the screenshot at the screenshot\'s own size', async () => {
+  const target = path.join(dir, 'target.png');
+  await writeFile(target, await marked(800, 450, '#204060', '#ff0000'));
+  const drawing = { width: 1600, height: 900, items: [{ kind: 'text' as const, name: 'Go <now>', box: [0.7, 0.7, 0.1, 0.1] as [number, number, number, number], scale: [1, 1] as [number, number], size: 40 }] };
+  const shot = await saveGameCloseups(dir, target, await marked(1600, 900, '#206040', '#00ff00'), drawing);
+  const image = sharp(shot!.path!), { data, info } = await image.raw().toBuffer({ resolveWithObject: true });
+  expect([info.width, info.height]).toEqual([shot!.width, shot!.height]);
+  expect(info.width).toBeGreaterThan(2 * GAME_CLOSEUP_SIZE.width);
+  expect(info.width).toBeLessThan(2 * GAME_CLOSEUP_SIZE.width + 40);
+  // The middle of each half is the mark: red in the target, green in the game.
+  const at = (x: number) => { const i = (Math.round(info.height / 2 + 9) * info.width + Math.round(x)) * info.channels; return [data[i]!, data[i + 1]!, data[i + 2]!].map(value => value > 128); };
+  expect(at(GAME_CLOSEUP_SIZE.width / 2)).toEqual([true, false, false]);
+  expect(at(GAME_CLOSEUP_SIZE.width * 1.5 + 8)).toEqual([false, true, false]);
+});
+
+it('covers a screen it could not measure in six places, and a tiny one without failing', async () => {
+  const target = path.join(dir, 'target.png');
+  await writeFile(target, await marked(1600, 900, '#204060', '#ff0000'));
+  const large = await saveGameCloseups(dir, target, await marked(1280, 720, '#206040', '#00ff00'), null);
+  expect(large!.width).toBeLessThanOrEqual(1600);
+  expect(large!.height).toBeGreaterThan(3 * GAME_CLOSEUP_SIZE.height);
+  expect(await saveGameCloseups(dir, target, await marked(20, 20, '#206040', '#00ff00'), null)).toMatchObject({ ref: expect.any(String) });
+});
+
+it('captures a screen at the size of the picture it is compared with, when a game is played in that shape', async () => {
+  const size = async (width: number, height: number) => { const file = path.join(dir, `${width}x${height}.png`); await writeFile(file, await marked(width, height, '#204060', '#ff0000')); return gameCompareViewport(file); };
+  expect(await size(1600, 900)).toEqual({ width: 1600, height: 900 });
+  expect(await size(3840, 2160)).toEqual({ width: 1920, height: 1080 });
+  expect(await size(90, 160)).toEqual({ width: 720, height: 1280 });
+  expect(await size(1536, 1024)).toBeUndefined();
+  expect(await size(2000, 200)).toBeUndefined();
+});
+
 async function record(name: string, refs: { logRef: string; shots: string[]; overview?: string }, ageMs: number, now: number) {
   const result = { status: 'passed', steps: [{ name: 'run', logRef: refs.logRef }], screenshots: refs.shots.map(ref => ({ ref })),
     ...(refs.overview ? { playtest: { frames: refs.shots.map(ref => ({ ref })), overview: { ref: refs.overview } } } : {}) };
@@ -96,6 +134,7 @@ it('keeps the newest playtests and deletes older frames, logs and records from d
   for (let i = 0; i < 14; i++) await record(`${uuid(100 + i)}.json`, { logRef: uuid(200 + i), shots: [uuid(300 + i)], overview: uuid(400 + i) }, (14 - i) * day, now);
   // The UI reads these pointers, so whatever they name survives however old it is.
   const pinned = await record('latest.json', { logRef: uuid(500), shots: [uuid(501)] }, 30 * day, now);
+  const screen = await record(`screen-${'ab'.repeat(16)}.json`, { logRef: uuid(510), shots: [uuid(511)] }, 30 * day, now);
   await writeFile(path.join(dir, `${uuid(600)}.png`), 'old orphan');
   await utimes(path.join(dir, `${uuid(600)}.png`), (now - day) / 1000, (now - day) / 1000);
   await writeFile(path.join(dir, `${uuid(601)}.jpg`), 'frame of a playtest still running');
@@ -106,6 +145,8 @@ it('keeps the newest playtests and deletes older frames, logs and records from d
   for (let i = 0; i < 4; i++) for (const name of [`${uuid(100 + i)}.json`, `${uuid(200 + i)}.log`, `${uuid(300 + i)}.jpg`, `${uuid(400 + i)}.jpg`]) expect(left.has(name)).toBe(false);
   for (let i = 4; i < 14; i++) for (const name of [`${uuid(100 + i)}.json`, `${uuid(200 + i)}.log`, `${uuid(300 + i)}.jpg`, `${uuid(400 + i)}.jpg`]) expect(left.has(name)).toBe(true);
   expect(left.has('latest.json') && left.has(`${pinned.steps[0]!.logRef}.log`) && left.has(`${uuid(501)}.jpg`)).toBe(true);
+  // So does the last comparison of each screen with its picture.
+  expect(left.has(`screen-${'ab'.repeat(16)}.json`) && left.has(`${screen.steps[0]!.logRef}.log`) && left.has(`${uuid(511)}.jpg`)).toBe(true);
   expect(left.has(`${uuid(600)}.png`)).toBe(false);
   expect(left.has(`${uuid(601)}.jpg`)).toBe(true);
   expect(removed).toBe(17);

@@ -1,6 +1,8 @@
 import type http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import sharp from 'sharp';
+
 import { startServer } from '../src/server.js';
 
 const directoryOrder = vi.hoisted(() => ({
@@ -41,12 +43,12 @@ describe('project upload filenames', () => {
 
   afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
-  async function createProject(): Promise<string> {
+  async function createProject(metadata?: Record<string, unknown>): Promise<string> {
     const id = `upload-names-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const response = await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, name: id }),
+      body: JSON.stringify({ id, name: id, ...(metadata ? { metadata } : {}) }),
     });
     expect(response.status).toBe(200);
     const body = (await response.json()) as { project: { id: string } };
@@ -67,6 +69,19 @@ describe('project upload filenames', () => {
       files: Array<{ name: string; path: string; originalName: string }>;
     };
   }
+
+  it('saves the screens inside a design page as files of a new game, and leaves other projects alone', async () => {
+    const screen = await sharp({ create: { width: 320, height: 200, channels: 3, background: '#a05020' } }).jpeg().toBuffer();
+    const body = `<img alt="World map" src="data:image/jpeg;base64,${screen.toString('base64')}">`;
+    const saved = (projectId: string) => fetch(`${baseUrl}/api/projects/${projectId}/raw/references/design/01.jpg`);
+    const game = await createProject({ kind: 'other' });
+    // What the user attached stays one file.
+    expect((await upload(game, [{ name: 'design.html', body }])).files.map((file) => file.name)).toEqual(['design.html']);
+    expect(Buffer.from(await (await saved(game)).arrayBuffer())).toEqual(screen);
+    const other = await createProject();
+    await upload(other, [{ name: 'design.html', body }]);
+    expect((await saved(other)).status).toBe(404);
+  });
 
   it.each(['normal', 'reversed'] as const)('preserves source filenames and contents with %s directory completion', async (order) => {
     const projectId = await createProject();
