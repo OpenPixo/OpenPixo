@@ -7,6 +7,12 @@ const VISUAL_REVIEW = 'Start directly on the playable screen during its review. 
 /** For the plan: the edits a cut takes are art like any other, and the user should see them coming. */
 export const GAME_PICTURE_PLAN_ART = 'In a 2D Phaser game every screen with a picture is then cut into the parts the game is built from, which takes 5 to 14 picture edits, and each later moment of it that matters (won, lost, paused, a shop over it) takes one edit for its picture and 4 to 8 to cut it: count those too, in the stage that builds them.';
 
+/** For planning's art step: a picture the user wants the game to look like leaves no look to choose. */
+export const GAME_PICTURE_IS_THE_LOOK = '   This comes before every rule on style samples: when the user gave a picture of a screen of this game and wants the game to look like it, that picture is the look. Make no samples, plan none for stage 1, offer no other looks and do not ask for one. Say in a sentence that the game takes its look from the picture, name its path as the style reference and the gameplay target, and use this step for what the picture leaves open, such as how things move or the screens it does not show.';
+
+/** For a building turn whose plan was approved without samples. */
+export const GAME_PICTURE_STYLE_REFERENCE = 'When the look is a picture the user gave, make no samples: record that picture as the reference and go on with the stage.';
+
 /** For a building turn. `flat` is false for a 3D game, which has no use for cut parts. */
 export function renderGamePictureBuildRules(cli: string, flat: boolean): string[] {
   const layers = 'break the target into layers first (拆图, the `game-key-image` screen breakdown), list its pieces, their places, sizes and states, and lay out real pieces before writing more scenes. Each look in the target gets its own piece.';

@@ -33,7 +33,7 @@ import type {
 } from '../api/game-setup.js';
 import { GAME_PLAN_FILE } from '../api/game-plan-file.js';
 import { gameEngineHasPlaytest } from '../api/game-plan-record.js';
-import { GAME_PICTURE_PLAN_ART, renderGamePictureBuildRules } from './game-picture.js';
+import { GAME_PICTURE_IS_THE_LOOK, GAME_PICTURE_PLAN_ART, GAME_PICTURE_STYLE_REFERENCE, renderGamePictureBuildRules } from './game-picture.js';
 import { renderGamePlanEditRules, renderGamePlanFileRules } from './game-plan-progress.js';
 import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_RECORD_MAX_CHARS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
 import { GAME_STAGE_MAX } from '../api/game-stage.js';
@@ -1045,6 +1045,8 @@ export function renderGamePlanBlock(
         ...(styles.length ? ['   Installed styles the user can choose from:', ...styles] : []),
       ];
 
+  art.splice(1, 0, GAME_PICTURE_IS_THE_LOOK);
+
   const beginner = experience === 'first' ? ' Say it in a sentence a beginner understands, with no engine jargon.' : '';
   const canUsePhaser = options.some(option => option.engine === 'phaser' && option.available);
   const godot = options.find(option => option.engine === 'godot');
@@ -1135,7 +1137,7 @@ function renderApprovedPlanBlock(
       ? 'The "Game plan" note of the turn gives the stage and its label: use that label word for word, in the language it is written in. When the note gives no label, write none. The `Built:` lines in the plan say what the earlier stages really hold: start from those, the project notes and the files.'
       : 'Take the current stage from your last stage label in this conversation. A conversation the user opened for the next stage starts with their message naming it: build that stage, treat the earlier ones as built and confirmed, and read the project notes and files for what they hold. Otherwise the first build turn is stage 1.'} If the plan has no stages, open the first build turn by listing ${quick ? '3' : '3 to 6'} in a few lines (stage 1 is the smallest playable version of the core loop), then build stage 1.`,
     '- When the project has a README.md at its root, read it before your first change. Reuse the systems that fit the approved plan. The confirmed camera and gameplay take priority over kit defaults.',
-    ...(canRunTools ? [`- If the plan defers the style samples to stage 1 (its planning run could not make images) and \`${HOST_CLI} style get "$PIXO_PROJECT_ID" --json\` shows no style reference, open stage 1 with them, before any code: make them in the look the user picked as the \`game-key-image\` skill says, under \`${STYLE_SAMPLE_FOLDER}/style-<n>.png\`, show each by its path, and end the turn with a <question-form> asking the user to pick one or describe changes. The rule on listing art first applies to them. Once the user picks, record it with \`${HOST_CLI} style reference "$PIXO_PROJECT_ID" <path>\` and build the rest of stage 1 to match it.`] : []),
+    ...(canRunTools ? [`- If the plan defers the style samples to stage 1 (its planning run could not make images) and \`${HOST_CLI} style get "$PIXO_PROJECT_ID" --json\` shows no style reference, open stage 1 with them, before any code: make them in the look the user picked as the \`game-key-image\` skill says, under \`${STYLE_SAMPLE_FOLDER}/style-<n>.png\`, show each by its path, and end the turn with a <question-form> asking the user to pick one or describe changes. The rule on listing art first applies to them. Once the user picks, record it with \`${HOST_CLI} style reference "$PIXO_PROJECT_ID" <path>\` and build the rest of stage 1 to match it. ${GAME_PICTURE_STYLE_REFERENCE}`] : []),
     '- Start with one playable screen even if a large first stage lists later screens. Treat those as the next checkpoints, preserving the approved scope. Break the first screen into three small tasks and preview each result separately. First place the setting, player and one opponent when applicable. Next finish the illustrated HUD and one action, such as a single card. Then make the interaction playable. Expose the playable preview immediately. Defer menus, rewards, map and the remaining systems until the user has seen this screen and given visual sign-off.',
     ...(canRunTools ? [
       ...renderGamePictureBuildRules(HOST_CLI, flat),
