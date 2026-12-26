@@ -324,7 +324,14 @@ the capture also measures what is drawn
 
 - pictures shown more than 1.3 times their size (a backdrop 1.6), or squeezed out of proportion;
 - text under 16 px on a 1280×720 screen, or 18 px in Chinese, Japanese and Korean;
-- fonts asked for by name that the game never loaded, and missing pictures.
+- fonts asked for by name that the game never loaded, and missing pictures;
+- beside a picture ([picture-match.ts](../apps/daemon/src/game/picture-match.ts)), a backdrop in
+  focus on more than a fifth of its open area where the picture is not, or the reverse, and
+  pieces shown 8% larger or smaller than in the picture, or in a clearly different colour.
+
+A piece is found in the picture by its rim. One that is not found there, because it has another
+shape or place, is not judged: the close-ups are for that. The screen has to be in the state the
+picture shows (same level, progress and locks), which only the agent or the user can tell.
 
 Beside a picture any of these fails the check. Without one they are only reported. Glows, pixel
 art and small parts of a level are left out. Other engines get the close-ups alone, so nothing
@@ -337,7 +344,9 @@ says what each shows, and the message names them. A loose document does not stop
 being copied. An `index.html` or any code does.
 
 In the game this came from (2026-12-26), twelve finished screens were given and four were
-compared. All four passed while a 260 px frame was drawn 840 px high on five screens.
+compared. All four passed while a 260 px frame was drawn 840 px high on five screens. A level
+select then passed with every piece repainted a little smaller, before a castle that had lost its
+depth of field.
 
 ## Checking a planned loop
 

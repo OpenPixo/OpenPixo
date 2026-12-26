@@ -30,22 +30,34 @@ export interface GameDrawnItem {
   fontLoaded?: boolean;
 }
 
-export interface GameDrawing { width: number; height: number; items: GameDrawnItem[] }
+/**
+ * `covered` says for each cell of a 32×18 grid (18×32 upright), row by row, whether something stands
+ * in front of the backdrop there. The items leave out repeats, so they cannot say it.
+ */
+export interface GameDrawing { width: number; height: number; items: GameDrawnItem[]; covered?: string }
 
 export type GameDrawingFault =
   | { kind: 'enlarged' | 'stretched'; name: string; source: [number, number]; shown: [number, number]; scale: [number, number] }
   | { kind: 'small-text'; name: string; size: number; least: number }
   | { kind: 'font'; name: string; font: string }
-  | { kind: 'missing-picture'; name: string };
+  | { kind: 'missing-picture'; name: string }
+  /** Beside its picture: the part of the open backdrop that is in focus where the picture's is not, or the reverse. */
+  | { kind: 'too-sharp' | 'too-soft'; name: string; share: number }
+  /** Beside its picture: sizes in canvas pixels. */
+  | { kind: 'size'; name: string; shown: [number, number]; wanted: [number, number] }
+  | { kind: 'colour'; name: string; shown: string; wanted: string };
 
 export const GAME_DRAWING_MAX_ITEMS = 160;
 export const GAME_DRAWING_MAX_FAULTS = 20;
+export const GAME_DRAWING_COVER = { long: 32, short: 18 } as const;
 export const GAME_DRAWING_MAX_CHARS = 96 * 1024;
 
 /** A picture may be shown a little larger than it is. A 1536-wide backdrop on a 1920 screen is 1.25. */
 export const GAME_DRAWING_MAX_SCALE = 1.3;
 /** A backdrop is seen as a whole and has no edges to blur. */
 export const GAME_DRAWING_MAX_BACKDROP_SCALE = 1.6;
+/** The part of the screen from which a picture is its backdrop. */
+const BACKDROP = 0.6;
 /** Breathing and squash animations stay below this. */
 export const GAME_DRAWING_MAX_STRETCH = 1.2;
 /** Letter sizes on a 1280×720 screen, about 9 px and 10 px high on a phone held sideways. */
@@ -134,26 +146,36 @@ export const GAME_DRAWING_PROBE = `(() => { try {
     const scale = [round(across * (tile ? Math.abs(item.tileScaleX) : 1) / density), round(down * (tile ? Math.abs(item.tileScaleY) : 1) / density)];
     items.push({ kind: 'picture', name, box, scale, source: [Math.round(frame.realWidth || frame.width), Math.round(frame.realHeight || frame.height)],
       ...(missing ? { missing } : isSoft(frame, key) ? { soft: true } : {}),
-      ...(frame.source?.scaleMode === 1 || game.config?.pixelArt ? { pixelated: true } : {}), ...(pressable ? { pressable } : {}) });
+      ...(frame.source?.scaleMode === 1 || game.config?.pixelArt ? { pixelated: true } : {}), ...(pressable ? { pressable } : {}),
+      ...(item.isTinted ? { tint: item.tintTopLeft } : {}) });
   } };
   for (const scene of game.scene.getScenes(true)) {
     if (!scene.sys.settings.visible) continue;
     walk(scene.children.list, scene.cameras.main, 1);
   }
   const area = item => item.box[2] * item.box[3];
+  const columns = width >= height ? ${GAME_DRAWING_COVER.long} : ${GAME_DRAWING_COVER.short}, rows = width >= height ? ${GAME_DRAWING_COVER.short} : ${GAME_DRAWING_COVER.long};
+  const cover = new Array(columns * rows).fill('0');
+  for (const item of items) {
+    if (item.kind === 'picture' && area(item) >= ${BACKDROP}) continue;
+    const [left, top, across, down] = item.box, margin = 0.15;
+    for (let y = Math.max(0, Math.floor(top * rows - margin)); y < Math.min(rows, (top + down) * rows + margin); y++)
+      for (let x = Math.max(0, Math.floor(left * columns - margin)); x < Math.min(columns, (left + across) * columns + margin); x++) cover[y * columns + x] = '1';
+  }
   const kept = [], names = new Map();
   for (const item of items.sort((a, b) => area(b) - area(a))) {
-    const key = item.kind + '/' + item.name + '/' + item.scale.join('x'), many = names.get(key) || 0;
+    const key = item.kind + '/' + item.name + '/' + item.scale.join('x') + '/' + (item.tint || ''), many = names.get(key) || 0;
     if (many >= 2 || kept.length >= ${GAME_DRAWING_MAX_ITEMS}) continue;
-    names.set(key, many + 1); kept.push(item);
+    names.set(key, many + 1); delete item.tint; kept.push(item);
   }
-  const value = JSON.stringify({ width: Math.round(width), height: Math.round(height), items: kept });
+  const value = JSON.stringify({ width: Math.round(width), height: Math.round(height), items: kept, covered: cover.join('') });
   return value.length <= ${GAME_DRAWING_MAX_CHARS} ? value : null;
 } catch { return null; } })()`;
 
 
 const number = (value: unknown, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max;
 const pair = (value: unknown, max: number): value is [number, number] => Array.isArray(value) && value.length === 2 && value.every(item => number(item, max));
+const colour = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/u.test(value);
 const name = (value: unknown): value is string => typeof value === 'string' && value.length <= 80;
 
 /** The probe's answer, or null when the page gave none or not this. A game can put anything into its page. */
@@ -166,7 +188,8 @@ export function parseGameDrawing(text: unknown): GameDrawing | null {
   const items = value.items.filter(item => item && ['picture', 'text'].includes(item.kind) && name(item.name)
     && Array.isArray(item.box) && item.box.length === 4 && item.box.every(part => number(Math.abs(part), 4)) && pair(item.scale, 10_000)
     && (item.kind === 'text' ? number(item.size, 10_000) : pair(item.source, 65_536)) && (item.font === undefined || name(item.font)));
-  return { width: value.width, height: value.height, items };
+  const covered = typeof value.covered === 'string' && value.covered.length === GAME_DRAWING_COVER.long * GAME_DRAWING_COVER.short && /^[01]+$/u.test(value.covered) ? { covered: value.covered } : {};
+  return { width: value.width, height: value.height, items, ...covered };
 }
 
 const area = (item: GameDrawnItem) => item.box[2] * item.box[3];
@@ -174,7 +197,9 @@ const area = (item: GameDrawnItem) => item.box[2] * item.box[3];
 const DEVICE_FONT = /^(?:|serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|arial|helvetica|verdana|tahoma|georgia|impact|times new roman|trebuchet ms|courier new)$/iu;
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/u;
 /** The least part of the screen a picture covers before it is judged: planks and stones of a level are cut to length on purpose. */
-const LEAST_ENLARGED = 0.003, LEAST_STRETCHED = 0.006, BACKDROP = 0.6;
+const LEAST_ENLARGED = 0.003, LEAST_STRETCHED = 0.006;
+/** A picture that fills the screen, or nearly. */
+export const isGameBackdrop = (item: GameDrawnItem): boolean => item.kind === 'picture' && area(item) >= BACKDROP;
 
 /** What a player would see as wrong, the worst first and each thing once. */
 export function gameDrawingFaults(drawing: GameDrawing): GameDrawingFault[] {
@@ -216,6 +241,10 @@ export function gameDrawingFaultText(fault: GameDrawingFault): string {
     case 'small-text': return `"${fault.name}" is ${fault.size} px high on a 1280×720 screen. ${fault.least} px is the least that reads on a phone.`;
     case 'font': return `"${fault.name}" asks for the font ${fault.font}, which the game does not load, so other devices show another one.`;
     case 'missing-picture': return 'A picture is missing: the game shows the engine\'s placeholder instead.';
+    case 'too-sharp': return `${fault.name} is in focus where the picture is not (${Math.round(fault.share * 100)}% of the open background), so the screen loses its depth. Soften what is far away as the picture has it and keep only what is near crisp.`;
+    case 'too-soft': return `${fault.name} is blurred where the picture is crisp (${Math.round(fault.share * 100)}% of the open background).`;
+    case 'size': return `${fault.name} is shown at ${fault.shown.join('×')}, but about ${fault.wanted.join('×')} in the picture. Show it at the picture's size.`;
+    case 'colour': return `${fault.name} is mostly ${fault.shown}, but ${fault.wanted} in the picture. Take the colour from the picture, and check that the screen shows the same state (same level, same locks).`;
   }
 }
 
@@ -235,6 +264,16 @@ export function checkedGameDrawingFaults(value: unknown): GameDrawingFault[] | n
       if (!name(item.font)) return null;
       faults.push({ kind: 'font', name: item.name, font: item.font });
     } else if (item.kind === 'missing-picture') faults.push({ kind: 'missing-picture', name: item.name });
+    else if (item.kind === 'too-sharp' || item.kind === 'too-soft') {
+      if (!number(item.share, 1)) return null;
+      faults.push({ kind: item.kind, name: item.name, share: item.share });
+    } else if (item.kind === 'size') {
+      if (!pair(item.shown, 65_536) || !pair(item.wanted, 65_536)) return null;
+      faults.push({ kind: 'size', name: item.name, shown: item.shown, wanted: item.wanted });
+    } else if (item.kind === 'colour') {
+      if (!colour(item.shown) || !colour(item.wanted)) return null;
+      faults.push({ kind: 'colour', name: item.name, shown: item.shown, wanted: item.wanted });
+    }
     else return null;
   }
   return faults;

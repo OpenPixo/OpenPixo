@@ -237,6 +237,11 @@ function drawingFaultText(t: ReturnType<typeof useT>, fault: GameDrawingFault): 
     case 'small-text': return t('gameVerify.drawing.smallText', { name, size: fault.size, least: fault.least });
     case 'font': return t('gameVerify.drawing.font', { name, font: fault.font });
     case 'missing-picture': return t('gameVerify.drawing.missingPicture');
+    case 'too-sharp': return t('gameVerify.drawing.tooSharp', { name });
+    case 'too-soft': return t('gameVerify.drawing.tooSoft', { name });
+    case 'size': return t(fault.shown[0] < fault.wanted[0] ? 'gameVerify.drawing.smaller' : 'gameVerify.drawing.larger',
+      { name, percent: Math.round(Math.abs(fault.shown[0] / Math.max(1, fault.wanted[0]) - 1) * 100) });
+    case 'colour': return t('gameVerify.drawing.colour', { name, shown: fault.shown, wanted: fault.wanted });
   }
 }
 

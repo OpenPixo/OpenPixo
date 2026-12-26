@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_SCREENSHOT_HOST_UNAVAILABLE, gameDrawingFaults, gameDrawingFaultText, gameUrlWithQuery, parseGameCompareTarget, parseGameDrawing,
+import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_DRAWING_MAX_FAULTS, GAME_SCREENSHOT_HOST_UNAVAILABLE, gameDrawingFaults, gameDrawingFaultText, gameUrlWithQuery, parseGameCompareTarget, parseGameDrawing,
   type EngineProfile, type GameCaptureSettings, type GameDrawing,
   type GameVerifyRequest, type GameVerifyResult, type GameVerifyStep, type GameVerifyStepName, type GameWebCaptureRequest, type GameWebCaptureResult } from '@openpixo/contracts';
 import { missingGameToolGuidance } from './verify-tools.js';
@@ -11,6 +11,7 @@ import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './veri
 import sharp from 'sharp';
 import { GAME_VISUAL_TIMEOUT_MS } from '@openpixo/contracts';
 import { auditVisualScreen } from './visual-check.js';
+import { gamePictureDifferences } from './picture-match.js';
 import { gameCompareViewport, saveGameCloseups, saveGameComparison, saveGameFrame } from './frame-store.js';
 import { godotMovieArgs } from './playtest-godot.js';
 import { godotHomeEnv } from './godot-home.js';
@@ -228,6 +229,8 @@ export async function verifyGame(options: {
           drawing = parseGameDrawing(outcome.value.drawing);
           if (drawing) {
             result.drawing = gameDrawingFaults(drawing);
+            const beside = compareFile ?? (result.visual?.target ? (await gameCompareFile(options.projectDir, result.visual.target, 'skip')).file : undefined);
+            if (beside) result.drawing = [...await gamePictureDifferences(beside, captured, drawing), ...result.drawing].slice(0, GAME_DRAWING_MAX_FAULTS);
             // Without a picture to match they are for the agent to weigh. Beside one, the material is what is checked.
             if (result.drawing.length && (compareFile || result.visual?.target)) {
               step.status = 'failed';

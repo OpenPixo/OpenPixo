@@ -2,7 +2,7 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
   checkedGameDrawingFaults, GAME_CLOSEUP_COUNT, GAME_CLOSEUP_SIZE, GAME_DRAWING_HOOK, GAME_DRAWING_MAX_CHARS, GAME_DRAWING_PROBE, gameCloseups, gameDrawingFaults, gameDrawingFaultText,
-  parseGameDrawing, type GameDrawing, type GameDrawnItem,
+  parseGameDrawing, type GameDrawing, type GameDrawingFault, type GameDrawnItem,
 } from '../src/index.js';
 
 const picture = (name: string, box: GameDrawnItem['box'], scale: [number, number], over: Partial<GameDrawnItem> = {}): GameDrawnItem => ({ kind: 'picture', name, box, scale, source: [260, 181], ...over });
@@ -92,5 +92,20 @@ describe('the spots looked at up close', () => {
   it('covers the screen evenly when nothing was measured', () => {
     expect(gameCloseups(null, page)).toHaveLength(GAME_CLOSEUP_COUNT);
     expect(new Set(gameCloseups(null, page).map(spot => spot.kind))).toEqual(new Set(['place']));
+  });
+
+  it('keeps the grid of covered cells, and drops one of another size', () => {
+    const page = { width: 1920, height: 1080, items: [] };
+    expect(parseGameDrawing(JSON.stringify({ ...page, covered: '01'.repeat(288) }))?.covered).toHaveLength(576);
+    for (const covered of ['01', 'x'.repeat(576), 5]) expect(parseGameDrawing(JSON.stringify({ ...page, covered }))).toEqual(page);
+  });
+
+  it('says how a screen differs from its picture, and accepts only what the comparison can produce', () => {
+    const faults: GameDrawingFault[] = [{ kind: 'too-sharp', name: 'castle', share: 0.7 }, { kind: 'too-soft', name: 'castle', share: 0.4 },
+      { kind: 'size', name: 'tile', shown: [213, 214], wanted: [241, 242] }, { kind: 'colour', name: 'button', shown: '#63249c', wanted: '#653388' }];
+    expect(checkedGameDrawingFaults(faults)).toEqual(faults);
+    expect(faults.map(gameDrawingFaultText)).toEqual([expect.stringMatching(/^castle is in focus where the picture is not \(70% /u), expect.stringMatching(/^castle is blurred where the picture is crisp \(40% /u),
+      "tile is shown at 213×214, but about 241×242 in the picture. Show it at the picture's size.", expect.stringMatching(/^button is mostly #63249c, but #653388 in the picture\./u)]);
+    for (const wrong of [{ ...faults[0], share: 2 }, { ...faults[2], wanted: [1] }, { ...faults[3], shown: 'red;' }]) expect(checkedGameDrawingFaults([wrong])).toBeNull();
   });
 });
