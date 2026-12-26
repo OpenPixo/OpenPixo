@@ -1,13 +1,17 @@
 # Build the first playable screen
 
-Use the approved gameplay image as the target. A new Phaser project may have an editable draft in `src/visuals.json`. Check it against the picture before writing scene code. Replace the suggested positions, sizes and filenames with the real ones. A draft does not order any art.
+Use the approved gameplay image as the target. Start directly on this screen for review.
 
-First break the target into layers, as the `game-key-image` skill's screen breakdown (拆图) says, and build the inventory from its rows: one component per backdrop, sprite, frame, ornament, effect and lettering image.
+## A screen with a picture
 
-1. Place the illustrated background, player and one opponent at the scale and anchors in the picture. Preview this layer.
-2. Add the complete HUD and one illustrated action. In a deckbuilder, assemble a card from its illustrated frame, artwork, cost orb and live labels. Include health bars, intent and resource indicators, and button states. Preview the result.
-3. Make one action playable with real input, show its effect and let the player take another turn. Start directly on this screen for review.
-4. Show the actual comparison and playable preview. Wait for the user to accept the look before starting another screen. Then add the reward screen, the branching map and finally the other systems. Give each screen its own target and breakdown when it is ready.
+The picture is the first frame of the game. Cut it into parts and build from those. Never repaint what it already shows.
+
+1. List what is in it in `art/picture/<screen>.json`, as the `game-key-image` skill's `references/picture-parts.md` says. `pixo game picture <screen> --list` prints how many picture edits that takes.
+2. Run `pixo game picture <screen>` until it is done, and look at the images it names. It writes `public/assets/picture/<screen>/`, installs the player in `src/openpixo/picture/` and enters the screen in `src/visuals.json` in place of the draft.
+3. Read `src/openpixo/picture/README.md` and write the scene with `Picture`, so that the game opens as the picture. Then make one action playable with real input, show its effect and let the player take another turn.
+4. Show the comparison and the playable preview, and wait for the user to accept the look before starting another screen. The screens and moments that follow (won, lost, paused, a shop) each get their own picture first, cut the same way.
+
+The next two sections are for a screen without a picture.
 
 ## Inventory
 
@@ -57,4 +61,4 @@ For a health bar, provide a `normal` track and a `fill` skin at the same size. U
 
 ## Review
 
-Run `pixo game verify --steps run --screenshot --json`. The live screen selects its target. Inspect the one side-by-side comparison at playing size and go through the breakdown row by row: matching, different or dropped. Check readable labels and action states too. Exercise the interaction with a short input replay. Aim for 60–90 seconds total. Report any unchecked part if time runs out. A clean automatic check alone cannot establish visual fidelity.
+Run `pixo game verify --steps run --screenshot --json`. The live screen selects its target. For a cut picture it names every part that is missing or changed: put those back. Inspect the side-by-side comparison at playing size. Check readable labels and action states too. Exercise the interaction with a short input replay. Aim for 60–90 seconds total. Report any unchecked part if time runs out. A clean automatic check alone cannot establish visual fidelity.

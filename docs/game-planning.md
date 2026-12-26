@@ -283,6 +283,8 @@ itself. In any other project it is a file like the rest.
 Identify the chosen gameplay image with one plain line in the plan, `Gameplay target: concept/hero.png` or `画面目标：concept/hero.png`. Any PNG, JPEG or WebP inside the project counts, including the user's own reference such as `references/ui/combat-hud.png` (2026-12-22; only `concept/` and `art/` counted before, and such a plan could never be approved). Other images in the proposal are never selected implicitly. When no image was selected, omit that line. The Phaser starter seeds an editable `src/visuals.json` when the plan is approved
 or the starter is copied, whichever happens last. The agent checks placement, states and
 scaling against the picture before coding. See the [Phaser visual kit](../game-templates/phaser3-vite/files/VISUALS.md).
+A screen [cut from its picture](picture-parts.md) has `picture` in place of drafted components, and its cut
+files are the evidence.
 
 First preview the setting and actors, then the HUD with one illustrated action, then that
 action in play. Keep rewards, maps and other screens for later stages. The game panel shows

@@ -4,7 +4,7 @@ Phaser 3 + TypeScript + Vite 2D browser game starter.
 
 ## First screen
 
-Before scene code, fill `src/visuals.json` from the approved concept and follow `VISUALS.md`. Use `preloadVisuals` and `mountVisuals` in the actual scene. First render the setting and actors, then one complete illustrated control with live text, then one playable interaction. Show this comparison for review before adding another screen. A starter rules check cannot verify your rendered game.
+Build a screen that has a picture from the picture itself: list what is in it in `art/picture/<screen>.json`, run `pixo game picture <screen>` and read `src/openpixo/picture/README.md`, which it installs. `VISUALS.md` has the steps, and the way for a screen without a picture. First the screen opens as its picture, then one interaction is playable, then the rest. Show this comparison for review before adding another screen. A starter rules check cannot verify your rendered game.
 
 ## Where things are
 

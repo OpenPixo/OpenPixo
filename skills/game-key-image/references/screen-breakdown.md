@@ -1,5 +1,7 @@
 # Screen breakdown (拆图)
 
+For engines without `pixo game picture`. A 2D Phaser game cuts its picture instead: [picture-parts.md](picture-parts.md).
+
 A target is one flattened picture of a screen: a layout image, the key image, or a finished screen the user supplied. Before the screen's code, break the target into layers. The breakdown decides how each visible element gets into the game; the inventory (`src/visuals.json` or the engine's equivalent) and the art list are built from it.
 
 ## 1. Write the breakdown
@@ -39,6 +41,6 @@ Put each layer back over its region of the target at play size before using it; 
 
 ## 3. Review against the breakdown
 
-Open the screen in the state the target shows: the same level, progress, stars and locks. When a new save cannot show it, give the game an address option that can. Run it with `pixo game verify --screenshot --compare <target>` and compare its screenshot with the target row by row. In a Phaser game the command fails on pictures shown larger than they are, stretched frames, small text and fonts that did not load, and on a backdrop in focus where the target is not, or a piece of another size or colour: put those right from the target. Mark each row matching, different (say what differs) or dropped. A different row stays open until it matches or the user accepts it. Put the table in the stage report.
+Open the screen in the state the target shows: the same level, progress, stars and locks. When a new save cannot show it, give the game an address option that can. Run it with `pixo game verify --screenshot --compare <target>` and compare its screenshot with the target row by row. In a web game the command fails on pictures shown larger than they are, stretched frames, small text and fonts that did not load, and on a backdrop in focus where the target is not, or a piece of another size or colour: put those right from the target. Mark each row matching, different (say what differs) or dropped. A different row stays open until it matches or the user accepts it. Put the table in the stage report.
 
 Then compare up close. Whole screens side by side hide small faults. The command's close-ups image shows six spots of both at native size. Look at every pair for border thickness, corner ornaments, lettering and depth, then crop the three to five objects that matter most (each piece rank, the main button, the biggest number, the reward) from the screenshot at native size and set each beside its target. For each effect and lettering row, capture a burst of frames of the event and check that it is centred on its source, stays long enough to read, and covers nothing the player still needs.

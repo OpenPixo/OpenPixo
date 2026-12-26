@@ -33,7 +33,7 @@ Apply the relevant section; a local fix does not require new scenes, an input se
 
 ## Quick path
 
-1. Locate the owning Scene, its actual entry and transitions, and existing loader, input and tuning keys. For the first playable review, start on the approved gameplay screen. In a starter with `VISUALS.md`, use its visual kit and preserve the screen probe. Add other scenes only in scope.
+1. Locate the owning Scene, its actual entry and transitions, and existing loader, input and tuning keys. For the first playable review, start on the approved gameplay screen. A screen with a picture is built from the picture's own parts: `pixo game picture`, then `src/openpixo/picture/README.md`. In a starter with `VISUALS.md`, follow it and preserve the screen probe. Add other scenes only in scope.
 2. Before calling `this.physics.add.*`, check that Arcade is enabled in `Phaser.Types.Core.GameConfig`. Match gravity to the movement rules. A platformer might use `physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 900 } } }`.
 3. Patch that owner using installed Phaser types, portable asset URLs, and **unscaled texture pixels** for `setSize`/`setOffset`.
 4. Use `"$PIXO_NODE_BIN" "$PIXO_BIN" game verify --steps check,build --json` for build checks (PowerShell prefix `& $env:PIXO_NODE_BIN $env:PIXO_BIN`). For visible changes, include `run` in the steps and add `--screenshot` with `--compare <path>` when the screen has a target. When the game opens on an intro, add `--wait-for <openpixoState field>=<value>` so the screenshot shows the screen you compare; pass test layouts with `--query name=value` instead of a switch in the game.

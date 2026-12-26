@@ -15,9 +15,10 @@ class Room extends Phaser.Scene {
     const hero = p.image('traveller');
     const keys = this.input.keyboard!.createCursorKeys();
     const coin = p.ids('weapon')[0];
-    const purse = p.write([18, 58], '35', { color: '#ffe1a8' });
-    p.write([173, 58], '1/3', { color: '#ffe1a8' });
-    p.write([770, 721], 'Tap the slots to collect a weapon', { color: '#231608' });
+    const font = { fontFamily: 'Georgia, serif' };
+    const purse = p.write([18, 58], '35', font);
+    p.write([173, 58], '1/3', font);
+    p.write([770, 721], 'Tap the slots to collect a weapon', font);
     p.sortByFeet('traveller', 'censer', 'lamp');
     p.button('slots', () => {
       if (p.image(coin).visible) { p.hide(coin); purse.setText('36'); }
