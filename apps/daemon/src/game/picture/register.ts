@@ -1,4 +1,4 @@
-import { blur, clamp, components, edges, expand, maskOf, nearest, quantile, resample, spread, type Gray, type Ids, type Mask, type Rgb, type Size } from './raster.js';
+import { blur, clamp, components, edges, expand, maskOf, nearest, quantile, resample, spread, type Box, type Gray, type Ids, type Mask, type Rgb, type Size } from './raster.js';
 
 /**
  * An edit may quietly stretch or move the whole scene, about one in eight does. Everything here finds
@@ -141,22 +141,58 @@ export function drift(before: Rgb, after: Rgb): Drift | null {
   const corner = ([m, c]: [number, number], length: number) => Math.max(Math.abs(c), Math.abs(m * length / SHORT + c));
   return { far: Math.max(corner(x, size.w), corner(y, size.h)), x, y };
 }
-/** Takes that much drift out again. */
-export function straighten(moved: Rgb, { x: [mx, cx], y: [my, cy] }: Drift): Rgb {
-  const { w, h, data } = moved, short = Math.min(w, h), out = new Float32Array(data.length);
-  const mirror = (v: number, n: number) => { const p = Math.abs(v) % (2 * n - 2); return p < n ? p : 2 * n - 2 - p; };
+/** A pixel of the one picture lies at `scale * pixel + offset` in the other. */
+export interface Place { x: [scale: number, offset: number]; y: [scale: number, offset: number] }
+/** A window of the one picture, read from the other. Outside of that it goes on mirrored. */
+export function sampled({ w, h, data }: Rgb, { x: [mx, cx], y: [my, cy] }: Place, box: Box): Rgb {
+  const out = new Float32Array(box.w * box.h * 3), mirror = (v: number, n: number) => { const p = Math.abs(v) % (2 * n - 2); return p < n ? p : 2 * n - 2 - p; };
   // Catmull-Rom, as sharp as the original.
   const weights = (t: number) => [((2 - t) * t - 1) * t / 2, ((3 * t - 5) * t * t + 2) / 2, ((4 - 3 * t) * t + 1) * t / 2, (t - 1) * t * t / 2];
-  const cols = Array.from({ length: w }, (_, i) => { const at = (i + 0.5) * (1 + mx) + cx * short - 0.5, f = Math.floor(at); return { w: weights(at - f), i: [-1, 0, 1, 2].map(o => mirror(f + o, w)) }; });
-  for (let y = 0; y < h; y++) {
-    const at = (y + 0.5) * (1 + my) + cy * short - 0.5, f = Math.floor(at), wy = weights(at - f), rows = [-1, 0, 1, 2].map(o => mirror(f + o, h) * w);
-    for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) {
+  const cols = Array.from({ length: box.w }, (_, i) => { const at = (box.x + i + 0.5) * mx + cx - 0.5, f = Math.floor(at); return { w: weights(at - f), i: [-1, 0, 1, 2].map(o => mirror(f + o, w)) }; });
+  for (let y = 0; y < box.h; y++) {
+    const at = (box.y + y + 0.5) * my + cy - 0.5, f = Math.floor(at), wy = weights(at - f), rows = [-1, 0, 1, 2].map(o => mirror(f + o, h) * w);
+    for (let x = 0; x < box.w; x++) for (let c = 0; c < 3; c++) {
       let sum = 0;
       for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) sum += data[(rows[j]! + cols[x]!.i[i]!) * 3 + c]! * wy[j]! * cols[x]!.w[i]!;
-      out[(y * w + x) * 3 + c] = clamp(sum, 0, 255);
+      out[(y * box.w + x) * 3 + c] = clamp(sum, 0, 255);
     }
   }
-  return { w, h, data: out };
+  return { w: box.w, h: box.h, data: out };
+}
+/** Takes that much drift out again. */
+export function straighten(moved: Rgb, { x: [mx, cx], y: [my, cy] }: Drift): Rgb {
+  const { w, h } = moved, short = Math.min(w, h);
+  return sampled(moved, { x: [1 + mx, cx * short], y: [1 + my, cy * short] }, { x: 0, y: 0, w, h });
+}
+
+/**
+ * Where a scene lies in a wider picture of it. The wider one often comes back in another size and shape than
+ * asked for. `guess` is about how many of its pixels one pixel of the scene takes. Null when it is not in there.
+ */
+export function locate(scene: Rgb, wide: Rgb, guess: number): Place | null {
+  const k = 64 / Math.min(scene.w, scene.h), size = { w: pixelsOf(scene.w * k), h: pixelsOf(scene.h * k) }, box = { x: 0, y: 0, w: scene.w, h: scene.h }, short = Math.min(scene.w, scene.h);
+  const lines = (from: Rgb, to: Size) => { const found = edges(resample(from, to, 'box')), mean = found.data.reduce((sum, v) => sum + v, 0) / found.data.length; return { ...found, data: found.data.map(v => v - mean) }; };
+  const power = (from: Gray) => from.data.reduce((sum, v) => sum + v * v, 0) / from.data.length, own = lines(scene, size);
+  let best: Place | null = null, most = 0;
+  // Roughly first, in every likely size.
+  for (let scale = guess * 0.7; scale < guess * 1.43; scale *= 1.025) {
+    const to = { w: pixelsOf(wide.w / scale * k), h: pixelsOf(wide.h / scale * k) };
+    if (to.w < 0.9 * size.w || to.h < 0.9 * size.h) continue;
+    const all = lines(wide, to), n = powerOfTwo(Math.max(size.w + to.w, size.h + to.h)), fit = correlate(own, all, n), at = bestAt(fit), wrap = (v: number) => v > n / 2 ? v - n : v;
+    const like = fit[at]! / (n * n) / (size.w * size.h) / Math.sqrt(Math.max(1e-6, power(own) * power(all)));
+    if (like > most) { most = like; best = { x: [size.w / scene.w * wide.w / to.w, -wrap(at % n) * wide.w / to.w], y: [size.h / scene.h * wide.h / to.h, -wrap(Math.floor(at / n)) * wide.h / to.h] }; }
+  }
+  // Then exactly, each way by itself.
+  let found = false;
+  for (let round = 0; best && round < 4; round++) {
+    const off = drift(scene, sampled(wide, best, box));
+    if (!off) break;
+    found = true;
+    const { x: [sx, ox], y: [sy, oy] } = best;
+    best = { x: [sx * (1 + off.x[0]), ox + sx * off.x[1] * short], y: [sy * (1 + off.y[0]), oy + sy * off.y[1] * short] };
+    if (off.far < 0.0004) break;
+  }
+  return found ? best : null;
 }
 
 type Edges = [top: number, bottom: number, left: number, right: number];

@@ -9,7 +9,7 @@ The picture is the first frame of the game. `pixo game picture` cuts it into its
 Open the picture and look closely, region by region. Write `art/picture/<screen>.json`:
 
 ```json
-{"picture": "concept/hero.png", "beyond": true, "layers": [
+{"picture": "concept/hero.png", "layers": [
   {"name": "writing", "remove": "the white score 120 in the top left panel and the word PLAY on the green button"},
   {"name": "controls", "parts": [
     {"id": "score-panel", "what": "the dark wooden panel with the gold rim at the top left", "does": "panel", "solid": true},
@@ -25,9 +25,9 @@ Open the picture and look closely, region by region. Write `art/picture/<screen>
 - `what` tells an image model where the thing is and what belongs to it, with its rim and attachments. `solid: true` for anything filled to its rim, never for an arch.
 - `remove`, in a layer without parts, holds the words and numbers that change in play. Fixed lettering stays on its panel or sign.
 - `does`: player, actor, solid, scenery, pickup, button, panel, plant, cloth, light, glitter (sparkles only), effect (a mark of this moment, gone once the player acts). It decides how the part comes alive.
-- `walks`: "two legs" or "four legs" for who walks about, one edit each. `light`: where its glow falls. `breaks`: wood or stone. `with`: the part it moves with. `beyond`: more scenery for wider windows, one edit.
+- `walks`: "two legs" or "four legs" for who walks about, one edit each. `light`: where its glow falls. `breaks`: wood or stone, for whatever is smashed in play: the command cuts its broken pieces along the painted joints or the grain. `with`: the part it moves with.
 
-`pixo game picture <screen> --list` prints the edits it needs, usually 5 to 14. Count them in the art list like any other image.
+`pixo game picture <screen> --list` prints the edits it needs, usually 6 to 15. Count them in the art list like any other image. The last one, `beyond`, paints the scenery past the picture's edges, because the game fills phones, tablets and PCs alike.
 
 ## 2. Cut it
 
@@ -52,8 +52,8 @@ Winning, losing, pausing, a shop, a reward: players remember these, and the firs
 The same game screen a moment later: the player has just won. A victory panel has appeared in the middle, painted by the same artist in the same materials as the panels and buttons of this screen. On it the title "<words>", below it three gold stars in a row, at the bottom one button "<words>" in the same material as <the main button>. Everything around the panel stays exactly where it is, same size, same framing, same colours, not dimmed. No other text.
 ```
 
-Save it as `concept/screen-<moment>.png`, list only what is new in it (the button and the stars in one layer, the panel in the next, 4 to 8 edits), cut it under its own name and bring it in with `moment`. A state the picture does not show is new art as well: a lit star, a full bar, a chosen or used-up button. Put it in one of these edits and list it as a part of its own. Drawn in code over a painted part, it is the first thing that looks cheap. One panel can serve pause and losing when its title and buttons are parts of their own. A screen that is another place, such as a map or a menu, gets a layout image and a cut of its own.
+Save it as `concept/screen-<moment>.png`, list only what is new in it (the button and the stars in one layer, the panel in the next, 4 to 8 edits) with `"beyond": false` beside `"picture"`, because its backdrop is never shown, cut it under its own name and bring it in with `moment`. A state the picture does not show is new art as well: a lit star, a full bar, a chosen or used-up button. Put it in one of these edits and list it as a part of its own. Drawn in code over a painted part, it is the first thing that looks cheap. One panel can serve pause and losing when its title and buttons are parts of their own. A screen that is another place, such as a map or a menu, gets a layout image and a cut of its own.
 
 ## 5. Check it
 
-`pixo game verify --steps run --screenshot --compare <picture>` looks for every part on the screen and names each one that is missing or changed. Put those back, then compare the two pictures yourself. Play it with real input: what was behind a thing that moved must look finished, and nothing may tear off with it. Check a wide and a narrow window too.
+`pixo game verify --steps run --screenshot --compare <picture>` looks for every part on the screen and names each one that is missing or changed. Put those back, then compare the two pictures yourself. Play it with real input: what was behind a thing that moved must look finished, and nothing may tear off with it. Open it as a tablet (1024x768) and as a long phone (844x390) too: the scenery must go on to every edge of the window.

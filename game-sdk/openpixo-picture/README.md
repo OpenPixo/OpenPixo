@@ -2,7 +2,7 @@
 
 `Picture` plays a painted screen that was cut into parts, in the coordinates of the painting. It needs Phaser 3, a full-window canvas and a zero-margin page.
 The files in `phaser/` go into the game as `src/openpixo/picture/`, and each cut folder as `public/assets/picture/<name>`, loaded as `'assets/picture/<name>'`.
-Keep the coordinates of its `scene.json`. This is a complete game scene.
+Keep the coordinates of its `scene.json`. A part the picture's edge cut off, such as a pillar up to the ceiling, goes on outside and has a negative `x` or `y`. This is a complete game scene.
 
 ```ts
 import Phaser from 'phaser';

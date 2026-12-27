@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { GAME_PICTURE_ASSET_DIR, GAME_PICTURE_LIST_DIR, GAME_PICTURE_PLAYER_DIR, PRODUCT_CLI_NAME, isGamePictureName, parseGamePictureList, type AgentImageModelsResponse,
+import { GAME_PICTURE_ASSET_DIR, GAME_PICTURE_LIST_DIR, GAME_PICTURE_PLAYER_DIR, PRODUCT_CLI_NAME, goesBeyond, isGamePictureName, parseGamePictureList, type AgentImageModelsResponse,
   type GamePictureList, type GamePicturePlayerResponse, type GamePictureResult, type GameVerifyContext } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../../daemon-url.js';
 import { webProjectCwd } from '../../publish/web-project.js';
@@ -95,7 +95,7 @@ async function agentImageModel(get: <T>(url: string) => Promise<T>): Promise<str
 const describe = (list: GamePictureList): string[] => [
   ...pictureEdits(list).map(edit => `- ${edit.key}, from ${edit.from}: ${edit.prompt}`),
   ...cutLayers(list).flatMap(layer => layer.parts!).flatMap(part => part.walks ? [`- walk-${part.id}: ${walkPrompt(part.walks)}`] : []),
-  ...(list.beyond ? [`- beyond: ${EXTEND}`] : []),
+  ...(goesBeyond(list) ? [`- beyond: ${EXTEND}`] : []),
 ];
 const print = (result: GamePictureResult) => process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 function ready({ folder, parts, writing, improve, look, player }: GamePictureResult, plays: boolean): string {

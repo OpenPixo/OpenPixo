@@ -5,8 +5,22 @@ import type { Picture } from './picture.js';
 import { clamp } from './geometry.js';
 import { frameOf, type Image, type Part } from './types.js';
 
-const { sin, abs, min, max, ceil } = Math;
+const { sin, abs, min, max, ceil, round, log } = Math;
 type Context = CanvasRenderingContext2D;
+
+function blank(width: number, height: number): Context {
+  const canvas = document.createElement('canvas');
+  canvas.width = width; canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingQuality = 'high';
+  return ctx;
+}
+function ramp(ctx: Context, from: number, to: number, first: string, last: string): CanvasGradient {
+  const gradient = ctx.createLinearGradient(0, from, 0, to);
+  gradient.addColorStop(0, first);
+  gradient.addColorStop(1, last);
+  return gradient;
+}
 
 export class Stage {
   readonly backdrop: Image;
@@ -22,7 +36,7 @@ export class Stage {
 
   /** Fit the whole picture into the window. One padded backing avoids cracks at fractional zoom. */
   resize(): void {
-    const { scene, key, data } = this.picture, { width: w, height: h, beyond } = data;
+    const { scene, key, data } = this.picture, { width: w, height: h } = data;
     const { width, height } = scene.scale.gameSize, tex = scene.textures;
     if (!width || !height) return;
     const zoom = min(width / w, height / h);
@@ -36,11 +50,11 @@ export class Stage {
     ctx.save();
     ctx.scale(canvasW / fullW, canvasH / fullH);
     ctx.translate(padX, padY);
-    this.margins(ctx, padX, padY);
-    // The wide picture already holds the stage, blended into what lies around it.
-    if (beyond) ctx.drawImage(this.source(':beyond'), beyond.x, beyond.y, beyond.w, beyond.h);
-    else ctx.drawImage(this.source(':back'), 0, 0, w, h);
+    const [top, bottom] = this.row(ctx, padX);
     ctx.restore();
+    const line = (y: number) => clamp(round((y + padY) * canvasH / fullH), 0, canvasH), from = line(top), to = line(bottom);
+    if (from > 0) this.soften(ctx, from, to, -1);
+    if (to < canvasH) this.soften(ctx, from, to, 1);
     canvas.refresh();
     this.backdrop.setTexture(name).setPosition(-padX, -padY).setDisplaySize(fullW, fullH);
     // A dock across the whole picture is a dock across the whole window.
@@ -53,46 +67,75 @@ export class Stage {
     return this.picture.scene.textures.get(this.picture.key + name).getSourceImage() as CanvasImageSource;
   }
 
-  // The picture mirrored all around itself. Only clipped scenery joins in: HUD, characters and light never get duplicated.
-  private margins(ctx: Context, padX: number, padY: number): void {
-    const { width: w, height: h, parts } = this.picture.data, columns = ceil(padX / w);
-    const clipped = parts.filter(p => ['scenery', 'light'].includes(p.does ?? '') &&
-      (p.x <= 1 || p.y <= 1 || p.x + p.w >= w - 1 || p.y + p.h >= h - 1)).sort((a, b) => a.z - b.z);
-    for (const row of [-1, 0, 1]) {
-      for (let col = -columns; col <= columns; col++) {
-        if (!row && !col) continue;
-        ctx.save();
-        ctx.translate((col + abs(col % 2)) * w, row > 0 ? h + padY : 0);
-        ctx.scale(col % 2 ? -1 : 1, row ? -1 : 1);
-        if (row) this.band(ctx, row, padY);
-        else {
-          ctx.drawImage(this.source(':back'), 0, 0, w, h);
-          if (abs(col) === 1) for (const p of clipped) this.fade(ctx, p, col);
-        }
-        ctx.restore();
-      }
+  // The stage with whatever is painted around it, mirrored to both sides. Returns where it ends above and below.
+  private row(ctx: Context, padX: number): [top: number, bottom: number] {
+    const { width: w, height: h, parts, beyond } = this.picture.data;
+    // The wide picture already holds the stage, blended into what lies around it.
+    const image = this.source(beyond ? ':beyond' : ':back'), own = beyond ?? { x: 0, y: 0, w, h };
+    for (let col = -ceil(max(0, padX + own.x) / own.w); col <= ceil(max(0, padX + w - own.x - own.w) / own.w); col++) {
+      ctx.save();
+      ctx.translate(own.x + (col + abs(col % 2)) * own.w, own.y);
+      ctx.scale(col % 2 ? -1 : 1, 1);
+      ctx.drawImage(image, 0, 0, own.w, own.h);
+      ctx.restore();
     }
+    // A part the cutter has drawn on past the edge needs nothing more. Of the others only clipped scenery goes on: HUD, characters and light never get duplicated.
+    const clipped = parts.filter(p => ['scenery', 'light'].includes(p.does ?? '') && (abs(p.x) <= 1 || abs(p.x + p.w - w) <= 1)).sort((a, b) => a.z - b.z);
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.translate(side < 0 ? 0 : 2 * w, 0);
+      ctx.scale(-1, 1);
+      for (const p of clipped) this.fade(ctx, p, side);
+      ctx.restore();
+    }
+    return [own.y, own.y + own.h];
   }
 
-  // Sample a shallow band above and below the stage. Reflecting a full
-  // screen here turns arches into rings and cliffs into upside-down islands.
-  private band(ctx: Context, row: number, padY: number): void {
-    const { width: w, height: h } = this.picture.data, lip = min(padY, ceil(h * 0.038));
-    ctx.drawImage(this.source(':back'), 0, row < 0 ? 0 : h - lip, w, lip, 0, 0, w, padY);
-    const shade = ctx.createLinearGradient(0, 0, 0, padY);
-    shade.addColorStop(row < 0 ? 0 : 1, 'rgba(0,8,20,0)');
-    shade.addColorStop(row < 0 ? 1 : 0, 'rgba(0,8,20,0.28)');
-    ctx.fillStyle = shade;
-    ctx.fillRect(0, 0, w, padY);
+  /**
+   * Above or below the rows that are there: what lies at the edge goes on, ever slower and ever softer. A plain
+   * reflection turns arches into rings and cliffs into upside-down islands, a stretched edge into streaks.
+   */
+  private soften(ctx: Context, from: number, to: number, way: number): void {
+    const { canvas } = ctx, { width } = canvas, held = to - from, room = way < 0 ? from : canvas.height - to, sheet = blank(width, room);
+    // Row 0 lies at the edge. Further out the rows turn back into the picture, but never far.
+    const slow = 0.05 * held, inward = (y: number) => min(held, slow * log(1 + y / slow)), step = max(1, slow / 12);
+    for (let y = 0; y < room; y += step) {
+      const a = inward(y), deep = max(0.01, inward(y + step) - a);
+      sheet.save();
+      sheet.translate(0, way < 0 ? y : y + step);
+      sheet.scale(1, way < 0 ? 1 : -1);
+      sheet.drawImage(canvas, 0, way < 0 ? from + a : to - a - deep, width, deep, 0, 0, width, step);
+      sheet.restore();
+    }
+    const whole = held / 900, soft = blank(width, room), layers = [6, 20, 45, 85, 150, 260, 420, 640].map(at => at * whole);
+    let less = sheet;
+    for (let k = 0; k < layers.length - 1 && layers[k]! < room; k++) {
+      const half = blank(max(1, ceil(less.canvas.width / 2)), max(1, ceil(less.canvas.height / 2)));
+      half.drawImage(less.canvas, 0, 0, half.canvas.width, half.canvas.height);
+      less = half;
+      soft.globalCompositeOperation = 'copy';
+      soft.drawImage(less.canvas, 0, 0, width, room);
+      soft.globalCompositeOperation = 'destination-in';
+      soft.fillStyle = ramp(soft, layers[k]!, layers[k + 1]!, 'rgba(0,0,0,0)', '#000');
+      soft.fillRect(0, 0, width, room);
+      sheet.drawImage(soft.canvas, 0, 0);
+    }
+    sheet.fillStyle = ramp(sheet, 0, room, 'rgba(0,8,20,0)', 'rgba(0,8,20,0.28)');
+    sheet.fillRect(0, 0, width, room);
+    ctx.save();
+    ctx.translate(0, way < 0 ? from : to);
+    ctx.scale(1, way < 0 ? -1 : 1);
+    ctx.drawImage(sheet.canvas, 0, 0);
+    ctx.restore();
   }
 
   // Ease just the cut edge into the plate, never duplicate the prop.
-  private fade(ctx: Context, p: Part, col: number): void {
+  private fade(ctx: Context, p: Part, side: number): void {
     const { scene, key, data, unit } = this.picture;
-    if (col < 0 ? p.x > 1 : p.x + p.w < data.width - 1) return;
+    if (abs(side < 0 ? p.x : p.x + p.w - data.width) > 1) return;
     const frame = scene.textures.getFrame(key + ':parts', frameOf(p)), strips = min(frame.width, ceil(34 * unit));
     for (let j = 0; j < strips; j++) {
-      const u = col < 0 ? j : frame.width - j - 1;
+      const u = side < 0 ? j : frame.width - j - 1;
       ctx.globalAlpha = 1 - j / strips;
       ctx.drawImage(frame.source.image as CanvasImageSource, frame.cutX + u, frame.cutY, 1, frame.height, p.x + u, p.y, 1, p.h);
     }

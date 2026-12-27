@@ -1,4 +1,4 @@
-import type { GamePictureList, GamePicturePart } from '@openpixo/contracts';
+import { goesBeyond, type GamePictureList, type GamePicturePart } from '@openpixo/contracts';
 
 /**
  * What the image model is asked for. Every edit starts from one saved picture and keeps its framing:
@@ -62,4 +62,4 @@ export function pictureEdits(list: GamePictureList): PictureEdit[] {
 }
 /** How many pictures a list asks for in all, for the art list and the budget. */
 export const pictureEditCount = (list: GamePictureList): number =>
-  pictureEdits(list).length + cutLayers(list).flatMap(layer => layer.parts!).reduce((sum, part) => sum + (part.walks ? part.count ?? 1 : 0), 0) + (list.beyond ? 1 : 0);
+  pictureEdits(list).length + cutLayers(list).flatMap(layer => layer.parts!).reduce((sum, part) => sum + (part.walks ? part.count ?? 1 : 0), 0) + (goesBeyond(list) ? 1 : 0);
