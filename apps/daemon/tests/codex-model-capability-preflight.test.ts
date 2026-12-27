@@ -162,6 +162,52 @@ describe('Codex configured-model capability preflight', () => {
     expect(spawnArgs).toContain('--json');
   });
 
+  const FAST_CONFIG = [
+    'model = "gpt-5.5"',
+    'service_tier = "priority" # Fast, chosen in the Codex app',
+    '',
+    '[features.multi_agent_v2]',
+    'enabled = true',
+    '',
+  ].join('\r\n');
+
+  it.each([
+    ['the first version that accepts any service tier', 'codex-cli 0.131.0', FAST_CONFIG],
+    ['a current version', 'codex-cli 0.177.4', FAST_CONFIG],
+    ['a version that cannot be read', 'codex-cli unknown', FAST_CONFIG],
+    // 0.130.0 stops at the service tier but accepts the features table.
+    [
+      'the last version that refuses other service tiers',
+      'codex-cli 0.130.0',
+      FAST_CONFIG.replace(/service_tier.*\r\n/, ''),
+    ],
+  ])('leaves in the user\'s Codex settings what %s accepts', async (_label, version, expected) => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'pixo-codex-settings-kept-'));
+    const codexHome = path.join(tempDir, 'codex-home');
+    const spawnMarker = path.join(tempDir, 'codex-exec-spawned');
+    const configPath = path.join(codexHome, 'config.toml');
+    const fakeCodex = await writeFakeCodex(tempDir, spawnMarker, { version, spawnSucceeds: true });
+    await mkdir(codexHome, { recursive: true });
+    await writeFile(configPath, FAST_CONFIG, 'utf8');
+
+    isolateExternalProcessEnv();
+    process.env.PIXO_CODEX_TRANSPORT = 'exec-json';
+    started = (await startServer({ port: 0, returnServer: true })) as StartedServer;
+    await putConfig(started.url, {
+      agentId: 'codex',
+      agentCliEnv: { codex: codexTestEnv(fakeCodex, codexHome) },
+      telemetry: { metrics: false, },
+      privacyDecisionAt: Date.now(),
+    });
+
+    const { projectId, conversationId } = await createConversation(started.url);
+    const finished = await sendRunAndWait(started.url, projectId, conversationId);
+
+    expect(finished.status).toBe('succeeded');
+    await expect(pathExists(spawnMarker)).resolves.toBe(true);
+    await expect(readFile(configPath, 'utf8')).resolves.toBe(expected);
+  });
+
   it('does not overwrite cancellation while the version probe is in flight', async () => {
     tempDir = await mkdtemp(path.join(os.tmpdir(), 'pixo-codex-model-cancel-'));
     const codexHome = path.join(tempDir, 'codex-home');

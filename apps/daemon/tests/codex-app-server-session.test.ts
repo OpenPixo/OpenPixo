@@ -352,7 +352,20 @@ describe('codex app-server session', () => {
       const params = child.sent('turn/start')?.params;
       expect('model' in params).toBe(false);
       expect('effort' in params).toBe(false);
-      expect('serviceTier' in params).toBe(false);
+    });
+
+    it('asks for the picked speed', () => {
+      const { child } = harness({ serviceTier: 'priority' });
+      completeHandshake(child);
+      expect(child.sent('turn/start')?.params?.serviceTier).toBe('priority');
+    });
+
+    // Omitting the field would run the turn at the speed in the user's own Codex
+    // settings while OpenPixo shows Regular. Codex clears the speed on null.
+    it.each([null, undefined, '', 'default'])('asks for regular speed when the pick is %j', (serviceTier) => {
+      const { child } = harness({ serviceTier });
+      completeHandshake(child);
+      expect(child.sent('turn/start')?.params).toHaveProperty('serviceTier', null);
     });
   });
 

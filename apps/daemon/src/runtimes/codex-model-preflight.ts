@@ -213,6 +213,14 @@ async function probeVersion(
   return pending;
 }
 
+/** The version text of this Codex CLI, or null when it cannot be read. Cached per executable. */
+export async function readCodexCliVersion(
+  launchPath: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
+  return (await probeVersion(launchPath, env))?.cliVersion ?? null;
+}
+
 async function pathState(filePath: string): Promise<'present' | 'missing' | 'uncertain'> {
   try {
     await stat(filePath);

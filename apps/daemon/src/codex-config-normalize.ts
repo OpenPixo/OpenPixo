@@ -1,37 +1,24 @@
-// Normalize ~/.codex/config.toml before launching the Codex CLI.
+// Repair ~/.codex/config.toml before launching a Codex CLI that refuses it.
 //
-// The Codex CLI only accepts `service_tier = "fast"` or `"flex"`. Any other
-// value makes it exit before processing the prompt:
+// The file belongs to the user and is shared by every Codex on the machine, so
+// it is edited only for a CLI version known to exit on what it contains:
 //
-//   Error loading config.toml: unknown variant '<value>', expected 'fast'
-//   or 'flex' in `service_tier`
+// - Before 0.131.0, `service_tier` had to be "fast" or "flex". Anything else,
+//   such as the "priority" the Codex app writes for Fast, stopped the CLI with
+//   "unknown variant". Since 0.131.0 any value is accepted, and removing the
+//   line would silently switch the user's Fast mode off.
+// - Before 0.119.0, `[features]` held booleans only, and a `[features.*]` table
+//   stopped the CLI with "invalid type: map, expected a boolean". Later versions
+//   accept tables for a growing set of features.
 //
-// The Codex app has written several invalid values over time ("priority",
-// "default", and others observed in production). An earlier version of this
-// module kept a hardcoded map of the known-stale values → "fast"; every new
-// invalid value the app emitted then slipped through and crashed the CLI until
-// someone added it to the map — whack-a-mole.
+// Both boundaries come from the config types in the tagged Codex sources. For a
+// newer or unreadable version the file stays as it is, and Codex reports
+// anything it cannot use itself.
 //
-// Instead, this module takes the wildcard view: the valid set is small and
-// known ({fast, flex}), so ANY service_tier value outside it is treated as
-// invalid and its line is REMOVED, letting the Codex CLI fall back to its
-// built-in default tier. Removing — rather than forcing "fast" — is the
-// smallest assumption: it never imposes an opinionated tier on the user, and
-// "default"/unknown values semantically mean "let the system choose" anyway.
-//
-// The CLI parses config.toml before processing any -c flag overrides, so the
-// only way to prevent the exit is to fix the file on disk. The edit is
-// intentionally scoped: only standalone `service_tier` key lines are touched;
-// everything else in config.toml is preserved verbatim.
-//
-// The normalizer also removes nested `[features.*]` tables. Current Codex CLI
-// configs model `[features]` as a map of boolean flags; a nested table makes a
-// flag value a TOML map and the CLI exits with:
-//
-//   invalid type: map, expected a boolean in `features`
-//
-// The normalization is idempotent: if the file is absent, or if no invalid
-// service_tier value or nested features table is present, it is left unchanged.
+// An old CLI parses config.toml before any -c override, so fixing the file on
+// disk is the only way to keep it from exiting. The offending line or table is
+// removed rather than replaced, which leaves the choice to Codex's default.
+// Everything else is preserved verbatim.
 
 import { randomBytes } from 'node:crypto';
 import { rename, readFile, unlink, writeFile } from 'node:fs/promises';
@@ -156,11 +143,21 @@ export async function readCodexProviderEnvKey(
   }
 }
 
+/** The only `service_tier` values a Codex CLI before 0.131.0 accepts. */
+const OLD_SERVICE_TIERS = new Set(['fast', 'flex']);
+
+/** First 0.x minor versions that accept what an older Codex CLI exits on. */
+const ANY_SERVICE_TIER_SINCE_MINOR = 131;
+const FEATURE_TABLES_SINCE_MINOR = 119;
+
 /**
- * The only `service_tier` values the Codex CLI accepts. Anything else makes
- * the CLI exit on config load, so the normalizer removes it.
+ * The minor version of a 0.x Codex CLI, or null for any other version text.
+ * A prerelease counts as its release, so an uncertain one is left alone.
  */
-const VALID_SERVICE_TIERS = new Set(['fast', 'flex']);
+function codexMinorVersion(cliVersion: string | null): number | null {
+  const match = /(?:^|[^\d.])0\.(\d+)\.\d+/.exec(cliVersion ?? '');
+  return match ? Number(match[1]) : null;
+}
 
 function splitLinesPreservingEndings(content: string): string[] {
   const lines = content.match(/[^\r\n]*(?:\r\n|\n|\r|$)/g) ?? [];
@@ -180,46 +177,38 @@ function tableHeaderName(line: string): string | null {
   return null;
 }
 
-function removeNestedFeaturesTables(content: string): string | null {
-  const lines = splitLinesPreservingEndings(content);
-  let changed = false;
+function removeNestedFeaturesTables(content: string): string {
   let droppingNestedFeaturesTable = false;
-  const kept: string[] = [];
-
-  for (const line of lines) {
-    const headerName = tableHeaderName(line);
-    if (headerName) {
-      droppingNestedFeaturesTable = headerName.startsWith('features.');
-      if (droppingNestedFeaturesTable) {
-        changed = true;
-        continue;
-      }
-    }
-
-    if (droppingNestedFeaturesTable) {
-      changed = true;
-      continue;
-    }
-
-    kept.push(line);
-  }
-
-  return changed ? kept.join('') : null;
+  return splitLinesPreservingEndings(content)
+    .filter((line) => {
+      const headerName = tableHeaderName(line);
+      if (headerName) droppingNestedFeaturesTable = headerName.startsWith('features.');
+      return !droppingNestedFeaturesTable;
+    })
+    .join('');
 }
 
 /**
- * Normalize the `service_tier` field in a config.toml string.
+ * Remove from a config.toml string what the given Codex CLI version exits on:
+ * a standalone `service_tier` line outside {@link OLD_SERVICE_TIERS}, and any
+ * nested `[features.*]` table.
  *
- * Any standalone `service_tier` key line whose value is not in
- * {@link VALID_SERVICE_TIERS} has its entire line removed (so the Codex CLI
- * uses its built-in default tier). Valid values are left verbatim.
- *
- * Any nested `[features.*]` table is also removed because current Codex CLI
- * configs expect `[features]` entries to be booleans, not maps.
- *
- * Returns `null` when nothing needed to change, otherwise the patched content.
+ * Returns `null` when this version accepts the file, or when the version is
+ * unknown. Otherwise returns the patched content.
  */
-export function normalizeCodexConfigContent(content: string): string | null {
+export function normalizeCodexConfigContent(
+  content: string,
+  cliVersion: string | null,
+): string | null {
+  const minor = codexMinorVersion(cliVersion);
+  if (minor === null) return null;
+  let patched = content;
+  if (minor < ANY_SERVICE_TIER_SINCE_MINOR) patched = removeRefusedServiceTiers(patched);
+  if (minor < FEATURE_TABLES_SINCE_MINOR) patched = removeNestedFeaturesTables(patched);
+  return patched === content ? null : patched;
+}
+
+function removeRefusedServiceTiers(content: string): string {
   // Match ONLY a standalone service_tier key line *and its line terminator*,
   // anchored to the start of the line (multiline `m` flag) so an invalid line
   // can be removed cleanly (line + newline) instead of leaving a blank line,
@@ -242,26 +231,11 @@ export function normalizeCodexConfigContent(content: string): string | null {
   const pattern =
     /^([^\S\r\n]*)service_tier([^\S\r\n]*=[^\S\r\n]*)(["'])([^"'\r\n]*)\3([^\S\r\n]*(?:#[^\r\n]*)?)(\r?\n|$)/gm;
 
-  let changed = false;
-  const serviceTierPatched = content.replace(
+  return content.replace(
     pattern,
-    (match: string, _indent, _eq, _quote, value: string) => {
-      if (VALID_SERVICE_TIERS.has(value)) {
-        // Already valid — leave the line (and its terminator) verbatim.
-        return match;
-      }
-      changed = true;
-      // Drop the whole line so the Codex CLI falls back to its default tier.
-      return '';
-    },
+    (match: string, _indent, _eq, _quote, value: string) =>
+      OLD_SERVICE_TIERS.has(value) ? match : '',
   );
-
-  const featuresPatched = removeNestedFeaturesTables(serviceTierPatched);
-  if (featuresPatched !== null) {
-    changed = true;
-  }
-
-  return changed ? (featuresPatched ?? serviceTierPatched) : null;
 }
 
 /**
@@ -279,8 +253,8 @@ export interface CodexConfigIO {
 const defaultIO: CodexConfigIO = { readFile, writeFile, rename, unlink };
 
 /**
- * Read `~/<codex-home>/config.toml`, normalize any stale `service_tier`
- * value, and write the result back only when a change was made.
+ * Read `~/<codex-home>/config.toml` and remove what the Codex CLI about to run
+ * would exit on. The file is written back only when a change was made.
  *
  * The write is performed atomically: the patched content is written to a
  * sibling temp file in the same directory (same filesystem, so the rename is
@@ -292,23 +266,29 @@ const defaultIO: CodexConfigIO = { readFile, writeFile, rename, unlink };
  * `console.warn` so they appear in daemon logs without blocking the launch.
  *
  * @param env - Process environment, injectable for testing.
+ * @param readCliVersion - The version text of the Codex CLI about to run, or
+ *   null. Called only when some version would refuse the file.
  * @param io  - I/O layer, injectable for testing (defaults to node:fs/promises).
  */
 export async function normalizeCodexConfigFile(
-  env: NodeJS.ProcessEnv = process.env,
+  env: NodeJS.ProcessEnv,
+  readCliVersion: () => Promise<string | null>,
   io: CodexConfigIO = defaultIO,
 ): Promise<void> {
   const configPath = resolveCodexConfigPath(env);
-  let content: string;
+  let patched: string | null;
   try {
-    content = await io.readFile(configPath, 'utf8');
+    const before = await io.readFile(configPath, 'utf8');
+    if (normalizeCodexConfigContent(before, 'codex-cli 0.0.0') === null) return;
+    const cliVersion = await readCliVersion();
+    // Reading the version starts a process. Read the file again so a change the
+    // user made meanwhile is not overwritten.
+    patched = normalizeCodexConfigContent(await io.readFile(configPath, 'utf8'), cliVersion);
   } catch {
     // File absent or unreadable — nothing to normalize.
     return;
   }
-
-  const patched = normalizeCodexConfigContent(content);
-  if (patched === null) return; // no stale value found — file untouched
+  if (patched === null) return;
 
   // Write to a sibling temp file, then atomically rename over the target.
   // Same directory → same filesystem → rename is atomic on POSIX and

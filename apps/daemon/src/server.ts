@@ -164,7 +164,7 @@ import {
 } from './agents.js';
 import { resolveModelForAgent, resolveModelForServiceTier } from './runtimes/models.js';
 import { loadMmdRouteLaunchEnv } from './runtimes/mmd-routes.js';
-import { preflightCodexDefaultModel } from './runtimes/codex-model-preflight.js';
+import { preflightCodexDefaultModel, readCodexCliVersion } from './runtimes/codex-model-preflight.js';
 import { stampToolTiming } from './runtimes/tool-timing.js';
 import {
   buildOpenCodeByokProviderConfig,
@@ -5652,14 +5652,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
 
     // agentLaunch / resolvedBin are resolved above the resume guard (hoisted).
 
-    // Codex CLI parses config.toml before processing any -c overrides. An
-    // invalid `service_tier` value (the Codex app has written "priority",
-    // "default", and other values the CLI rejects) causes an immediate parse
-    // error and exit-1 before any work starts. Normalize it in-place — any
-    // value outside {fast,flex} has its line removed so the CLI uses its
-    // built-in default — so the launch succeeds. Errors are silently swallowed
-    // — a missing or read-only config.toml is fine, and the Codex CLI still
-    // surfaces the original error if the write fails. See issue #4276 / #3408.
+    // An old Codex CLI exits on some config.toml values that newer versions
+    // accept, before it reads any -c override. Repair the user's file only for
+    // a CLI known to refuse it. Errors are swallowed: a missing or read-only
+    // file is fine, and Codex reports what it cannot use. See issue #4276 / #3408.
     if (def.id === 'codex' && !nativeCodexProvider) {
       const { normalizeCodexConfigFile } = await import('./codex-config-normalize.js');
       // Route through spawnEnvForAgent so resolveCodexConfigPath sees the same
@@ -5677,7 +5673,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         undefined,
         { resolvedBin: agentLaunch.selectedPath },
       );
-      await normalizeCodexConfigFile(codexConfigEnv);
 
       // When OpenPixo leaves model selection at `default`, Codex resolves
       // the concrete model from config.toml. A known-old CLI can accept the
@@ -5692,9 +5687,12 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           attempt.dispose();
           return;
         }
+        const launchPath = agentLaunch.launchPath;
+        const codexLaunchEnv = await applyAgentLaunchEnvAsync(codexConfigEnv, agentLaunch);
+        await normalizeCodexConfigFile(codexConfigEnv, () => readCodexCliVersion(launchPath, codexLaunchEnv));
         const preflight = await preflightCodexDefaultModel({
-          launchPath: agentLaunch.launchPath,
-          env: await applyAgentLaunchEnvAsync(codexConfigEnv, agentLaunch),
+          launchPath,
+          env: codexLaunchEnv,
           requestedModel: safeModel,
           projectRoot: effectiveCwd,
         });
