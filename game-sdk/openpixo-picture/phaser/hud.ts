@@ -7,7 +7,7 @@ import type { Stage } from './stage.js';
 import { tiled } from './build.js';
 import type { Box, Image, Part, Pt, XY } from './types.js';
 
-const { hypot, abs, max, round, floor } = Math;
+const { hypot, abs, min, max, round, floor } = Math;
 const PRESS_SECONDS = 0.24, PRESS_DOWN = 0.09;
 
 export class Hud {
@@ -71,8 +71,11 @@ export class Hud {
       cx > q.x && cx < q.x + q.w && cy > q.y && cy < q.y + q.h);
   }
 
-  // A name plate or a health bar hangs over somebody. It stays with him, not with the window.
+  // A name plate or a health bar hangs over somebody. It stays with him, not with the window. A panel in the
+  // corner of the picture is the window's, whoever stands below it.
   private overHead(p: Part): boolean {
+    const { width, height } = this.picture.data, close = min(width, height) * 0.06;
+    if (min(p.x, width - p.x - p.w) < close && min(p.y, height - p.y - p.h) < close) return false;
     return p.does === 'panel' && this.picture.data.parts.some(a => (a.does === 'actor' || a.does === 'player') &&
       p.w < a.w * 1.4 && abs(p.x + p.w / 2 - a.x - a.w / 2) < a.w * 0.35 &&
       p.y + p.h > a.y - a.h * 0.8 && p.y + p.h < a.y + a.h * 0.25);
