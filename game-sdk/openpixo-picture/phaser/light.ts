@@ -24,7 +24,8 @@ export class Light {
   painted(): void {
     const { scene, key, unit, data, images } = this.picture;
     if (!data.lights?.length) return;
-    const rest = scene.add.image(0, 0, key + ':light-rest').setOrigin(0).setBlendMode(blend(data.restBlend));
+    // It reaches the same distance past the picture on every side.
+    const rest = scene.add.image(data.width / 2, data.height / 2, key + ':light-rest').setBlendMode(blend(data.restBlend));
     const used = new Set<string>();
     const owners = data.lights.flatMap(l => {
       if (!images.has(l.id) || used.has(l.id)) return [];

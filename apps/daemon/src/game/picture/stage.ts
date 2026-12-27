@@ -1,11 +1,15 @@
-import { blur, clamp, delta, density, expand, fade, maskOf, mix, pixels, type Mask, type Rgb } from './raster.js';
+import { blur, carry, clamp, delta, density, expand, fade, maskOf, mix, pixels, type Mask, type Rgb } from './raster.js';
 
 /** An edit drifts slowly in tone. Measured where both show the same scenery, and taken out everywhere. */
 export function retone(source: Rgb, plate: Rgb, good: Mask, u: number): Rgb {
-  const weight = density(good, 52 * u);
-  const off = blur({ ...source, data: source.data.map((value, i) => good.data[Math.floor(i / 3)] ? value - plate.data[i]! : 0) }, 52 * u);
+  const weight = density(good, 52 * u), apart: Rgb = { ...source, data: source.data.map((value, i) => good.data[Math.floor(i / 3)] ? value - plate.data[i]! : 0) };
+  // In the middle of a large gap nothing near is known. The tone goes on there from around it.
+  const off = blur(apart, 52 * u), far = carry(apart, good, u);
   // More than this is no drift of tone but light or shade that belongs to something.
-  const correction = blur({ ...off, data: off.data.map((value, i) => clamp(value / Math.max(0.24, weight.data[Math.floor(i / 3)]!), -22, 22)) }, 10 * u);
+  const correction = blur({ ...off, data: off.data.map((value, i) => {
+    const held = weight.data[Math.floor(i / 3)]!, near = fade(held / 0.24);
+    return clamp((held ? value / held * near : 0) + far.data[i]! * (1 - near), -22, 22);
+  }) }, 10 * u);
   return { ...plate, data: plate.data.map((value, i) => clamp(value + correction.data[i]!, 0, 255)) };
 }
 

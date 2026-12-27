@@ -229,7 +229,8 @@ export function resample<G extends Gray | Rgb>(grid: G, to: Size, kernel: keyof 
         const [read, write] = line(n);
         let sum = 0;
         for (let i = 0; i < weights.length; i++) sum += from[read + (first + i) * step]! * weights[i]!;
-        out[write + t * step] = clamp(sum / total, 0, 255);
+        // Only this one overshoots. The others also carry differences, which may be below zero.
+        out[write + t * step] = kernel === 'lanczos' ? clamp(sum / total, 0, 255) : sum / total;
       }
     }
     return out;
@@ -271,3 +272,24 @@ export function middleColour(a: Rgb, where: Mask): [number, number, number] {
 }
 export const farFrom = (a: Rgb, i: number, [r, g, b]: readonly [number, number, number]): number =>
   Math.max(Math.abs(a.data[i * 3]! - r), Math.abs(a.data[i * 3 + 1]! - g), Math.abs(a.data[i * 3 + 2]! - b));
+
+/**
+ * Values known in some places, carried on softly into the others: from near by where something is known
+ * there, from further away where not.
+ */
+export function carry(values: Rgb, known: Mask, u: number): Rgb {
+  // Soft values need no full size.
+  const { w, h } = values, small = { w: Math.ceil(w / 4), h: Math.ceil(h / 4) }, k = small.h / h, n = small.w * small.h;
+  const weight = resample(grayOf(known, i => known.data[i]!), small, 'box'), sum = resample({ w, h, data: values.data.map((v, i) => known.data[Math.floor(i / 3)] ? v : 0) }, small, 'box');
+  const data = new Float32Array(n * 3), open = new Float32Array(n).fill(1), radii = [5, 10, 20, 40, 80, 160, 320];
+  for (const radius of radii) {
+    const held = blur(weight, radius * u * k), soft = blur(sum, radius * u * k), last = radius === radii[radii.length - 1];
+    for (let i = 0; i < n; i++) {
+      if (held.data[i]! < 1e-4) continue;
+      const part = open[i]! * (last ? 1 : fade((held.data[i]! - 0.04) / 0.3));
+      for (let c = 0; c < 3; c++) data[i * 3 + c]! += part * soft.data[i * 3 + c]! / held.data[i]!;
+      open[i]! -= part;
+    }
+  }
+  return resample({ ...small, data }, values, 'linear');
+}

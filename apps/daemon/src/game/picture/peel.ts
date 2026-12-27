@@ -1,10 +1,11 @@
 import { goesBeyond, type GamePictureCut, type GamePictureList, type GamePictureScene, type GamePictureScenePart } from '@openpixo/contracts';
+import { ambient, restLight } from './ambient.js';
 import { attach } from './attach.js';
 import { settle, wideBox, wideCanvas } from './beyond.js';
-import { compose, restLight } from './compose.js';
+import { compose } from './compose.js';
 import { cutOut } from './cut.js';
 import { overlay, sprite } from './images.js';
-import { thrownLights, type Lamp, type ThrownLight } from './light.js';
+import { restPastEdge, thrownLights, type Lamp, type ThrownLight } from './light.js';
 import { hull, pieces } from './outline.js';
 import { overhang } from './overhang.js';
 import { add, blur, boxOf, boxesOf, count, crop, delta, density, expand, fade, grayOf, grown, maskOf, mix, nearest, pixels, resample, type Box, type Ids, type Mask, type Rgb, type Size, type Sprite } from './raster.js';
@@ -16,6 +17,9 @@ import { shards } from './shards.js';
 import { emptyStage, retone } from './stage.js';
 import { walkFrames, walkSheet } from './walk.js';
 import { takeWriting } from './writing.js';
+
+/** What the game moves or breaks takes its light with it. */
+const CARRIED = new Set(['player', 'actor', 'pickup']);
 
 /** Saved pictures by name: plate0 is the picture itself. Null for an edit that is not there yet. */
 export interface PictureSource {
@@ -81,7 +85,7 @@ export async function peel(list: GamePictureList, source: PictureSource): Promis
       const cut = cutOut({ thing, id: k + 1, art: crop(art, window), behind: crop(below, window), ids: crop(ids, window), deeper: crop(deeper, window), deeperSizes, u, report });
       const shade = maskOf(window, at => cut.shadow.data[at]! > 0.04);
       stamp(removed, shade, window); stamp(spill, shade, window);
-      if (thing.light) lamps.push({ id: thing.name, layer: i, box });
+      if (thing.light) lamps.push({ id: thing.name, layer: i, box, carried: Boolean(thing.breaks) || CARRIED.has(thing.does ?? '') });
       const part = await dress(thing, cut, window, u, source, picture, around);
       for (const [key, image] of part.sprites) {
         if (sprites.has(key)) throw new Error(`${key}: give each item a unique id`);
@@ -104,21 +108,23 @@ export async function peel(list: GamePictureList, source: PictureSource): Promis
     const change = delta(blur(plates[layers.length]!, 9 * u), blur(last, 9 * u));
     glowing = expand(maskOf(picture, at => change.data[at]! > 8 || spill.data[at]), Math.round(40 * u));
   }
-  const stage = emptyStage(clean, last, removed, u, glowing);
   attach(parts, list, sprites, u);
+  const lights = lamps.length ? thrownLights(lamps, found.map(one => one.ids), plates, last, u) : [], empty = emptyStage(clean, last, removed, u, glowing);
+  const stage = lit ? ambient({ stage: empty, parts, sprites, lights }, clean, removed, lamps, u) : empty;
   const scene: GamePictureScene = { name: source.name, source: list.picture, width: w, height: h, shaded: true, parts, writing, lights: [] };
   let beyond: Rgb | undefined;
   if (goesBeyond(list)) {
     const wide = wideCanvas(stage), answer = await source.late('beyond', wide.canvas, EXTEND);
-    if (answer) { beyond = settle(stage, answer, wide.box, u); scene.beyond = wide.box; }
+    const settled = answer && settle(stage, answer, u);
+    if (settled) { beyond = settled.image; scene.beyond = settled.box; }
+    else if (answer) report.warn(50, 'beyond', 'the scenery that came back does not go on from the picture. Delete beyond.png beside the edits to have it painted again');
   }
-  const lights = lamps.length ? thrownLights(lamps, found.map(one => one.ids), plates, last, u) : [];
   scene.lights = lights.map(({ id, box, behind, blend }) => ({ id, ...box, behind, blend }));
   const all = { stage, parts, sprites, lights }, rest = lights.length ? restLight(all, clean, found.map(one => one.ids), u) : undefined;
   if (rest) scene.restBlend = 'normal';
   const again = compose({ ...all, rest });
   compare(again, clean, found, u, report);
-  return { scene, sprites, stage, ...(beyond ? { beyond } : {}), lights, ...(rest ? { rest } : {}), again, report: report.lines() };
+  return { scene, sprites, stage, ...(beyond ? { beyond } : {}), lights, ...(rest ? { rest: restPastEdge(rest, u) } : {}), again, report: report.lines() };
 }
 
 function sizesOf(ids: Ids): Map<number, number> {
