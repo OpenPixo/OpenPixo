@@ -3,12 +3,13 @@
 // and from *_BIN settings and provider keys left in the shell.
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
 import { AGENT_PROGRAMS, reachesAgentOrProvider } from '../../../packages/metatool/src/agent-isolation.js';
+import { resolveCodexConfigPath } from '../src/codex-config-normalize.js';
 import { agentBinEnvKey } from '../src/runtimes/executables.js';
 import { AGENT_DEFS } from '../src/runtimes/registry.js';
 
@@ -92,6 +93,12 @@ it('keeps runs, their automatic retry and connection tests away from the agents 
   expect(started()).toEqual([]);
   expect(code, output).toBe(0);
 }, 120_000);
+
+// A run can repair the settings file of the Codex it starts, so a stand-in must not lead to the real one.
+it('keeps the Codex settings of this machine out of reach', () => {
+  const real = path.join(homedir(), '.codex');
+  expect(path.relative(real, resolveCodexConfigPath())).toMatch(/^\.\.|^[A-Za-z]:/u);
+});
 
 it('covers every program and *_BIN setting in the runtime registry', () => {
   const programs = AGENT_DEFS.flatMap(def => [def.bin, ...(def.fallbackBins ?? [])]);

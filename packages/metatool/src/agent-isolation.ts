@@ -31,8 +31,9 @@ const isAgentProgram = (file: string): boolean =>
   AGENT_PROGRAMS.has(file.toLowerCase().replace(/\.(?:bat|cmd|com|exe|ps1)$/u, ""));
 
 /**
- * Closes every way from `env` to an agent program or a provider key. The other tools on
- * PATH stay. `scratch` is a folder of the caller's own, which it also deletes.
+ * Closes every way from `env` to an agent program, a provider key or the user's own Codex
+ * settings. The other tools on PATH stay. `scratch` is a folder of the caller's own, which
+ * it also deletes.
  *
  * A test that needs an agent puts the folder of its stand-in in front of PATH, or names
  * the stand-in in a `*_BIN` setting, after this ran.
@@ -48,7 +49,9 @@ export function isolateFromAgents(env: NodeJS.ProcessEnv, scratch: string): void
     .flatMap((folder, index) => withoutAgentPrograms(folder, path.join(scratch, `tools-${index}`)))
     .join(path.delimiter);
   env.PIXO_AGENT_HOME = path.join(scratch, "agent-home");
-  mkdirSync(env.PIXO_AGENT_HOME, { recursive: true });
+  // A daemon can repair the settings file of the Codex it starts, stand-in or not.
+  env.CODEX_HOME = path.join(scratch, "codex-home");
+  for (const folder of [env.PIXO_AGENT_HOME, env.CODEX_HOME]) mkdirSync(folder, { recursive: true });
 }
 
 /**

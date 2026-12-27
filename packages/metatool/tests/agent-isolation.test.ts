@@ -65,12 +65,19 @@ test("points the home folder search at an empty folder", () => {
   assert.deepEqual(readdirSync(env.PIXO_AGENT_HOME), []);
 });
 
+test("points Codex at an empty settings folder instead of the user's own", () => {
+  const own = folder("own-codex", ["codex"]);
+  const env = isolated({ PATH: "", CODEX_HOME: own });
+  assert.ok(env.CODEX_HOME && env.CODEX_HOME !== own);
+  assert.deepEqual(readdirSync(env.CODEX_HOME), []);
+});
+
 test("removes agent settings and provider keys, and nothing else", () => {
   const kept = { PIXO_DATA_DIR: "data", PIXO_NODE_BIN: "node", GH_TOKEN: "token", KEYBOARD: "us" };
   const env = isolated({
     ...kept, CODEX_BIN: "x", CLAUDE_BIN: "x", OPENCODE_BIN: "x", AGY_BIN: "x", PIXO_RESOURCE_ROOT: "x",
     FAL_KEY: "x", PIXO_FAL_KEY: "x", OPENAI_API_KEY: "x", ANTHROPIC_AUTH_TOKEN: "x", ANTHROPIC_BASE_URL: "x", CLAUDE_CODE_OAUTH_TOKEN: "x",
   });
-  assert.deepEqual(Object.keys(env).sort(), [...Object.keys(kept), "PATH", "PIXO_AGENT_HOME"].sort());
+  assert.deepEqual(Object.keys(env).sort(), [...Object.keys(kept), "CODEX_HOME", "PATH", "PIXO_AGENT_HOME"].sort());
   assert.ok(reachesAgentOrProvider("fal_key"));
 });
