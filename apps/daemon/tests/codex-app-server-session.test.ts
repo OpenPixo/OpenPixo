@@ -789,6 +789,25 @@ describe('OpenPixo-owned Codex threads', () => {
     expect(h.session.getDurableSessionId()).toBe('owned-1');
   });
 
+  // 2026-12-27: the Codex app had opened the same chat, and Codex lets one program hold it.
+  it.each([true, false])('copies a chat that is open elsewhere under the same limits (copy works: %s)', (works) => {
+    const h = ready({ resumeSessionId: 'owned-1', resumeSessionOwned: true, sandboxMode: 'read-only' });
+    h.child.say({ id: h.open.id, error: { code: -32600, message: 'thread owned-1 already has an active writer' } });
+    const copy = h.child.sent('thread/fork')!;
+    expect(copy.params).toEqual({ ...h.open.params, excludeTurns: true });
+    expect(copy.params).toMatchObject({ threadId: 'owned-1', sandbox: 'read-only' });
+    expect(h.child.sent('turn/start')).toBeUndefined();
+    h.child.say(works
+      ? { id: copy.id, result: { thread: { id: 'copy-1' } } }
+      : { id: copy.id, error: { code: -32601, message: 'Method not found' } });
+    expect(h.child.sent('turn/start')?.params.threadId).toBe(works ? 'copy-1' : undefined);
+    expect(h.session.chatInUse()).toBe(!works);
+    if (!works) return;
+    h.child.say({ method: 'turn/completed', params: { threadId: 'copy-1', turn: { status: 'completed' } } });
+    expect(h.session.completedSuccessfully()).toBe(true);
+    expect(h.session.getDurableSessionId()).toBe('copy-1');
+  });
+
   it('can restore an archived owned thread on an older CLI', () => {
     const h = ready({ resumeSessionId: 'owned-1', resumeSessionOwned: true }, '0.146.0');
     const restore = archivedResume(h);

@@ -5298,6 +5298,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       return 'unknown';
     };
     let protocolSession: CodexAppServerSession | null = null;
+    // A resumed chat can have moved to a copy; the next turn must go on there.
+    const resumedSessionId = () => protocolSession?.getDurableSessionId() ?? agentResumeCtx.resumeSessionId;
     const finishWithRetryDecision = (
       status,
       code = null,
@@ -5357,7 +5359,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         cancelRequested: !!run.cancelRequested,
       };
       const liveSessionId = agentResumeCtx.isResuming
-        ? agentResumeCtx.resumeSessionId
+        ? resumedSessionId()
         : agentCapturesSessionId
           ? capturedSessionId
           : agentResumeCtx.newSessionId;
@@ -5926,7 +5928,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           upsertAgentSession(db, {
             conversationId: run.conversationId,
             agentId: def.id,
-            sessionId: agentResumeCtx.resumeSessionId,
+            sessionId: resumedSessionId(),
             stablePromptHash: currentStableHash,
             stablePromptSections: currentStableSectionsJson,
             model: nativeCodexProvider?.sessionIdentity ?? safeModel ?? null,
@@ -6852,6 +6854,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         // a run failure races the cancel route and can make it return failed.
         if (run.cancelRequested || stoppedByGuard) return;
         if (agentStreamError) return;
+        // The close handler starts this turn again in a new chat.
+        if (protocolSession?.chatInUse() && !forceInternalResume && !run.resumeAutoReseeded) return;
         flushVisibleAgentStderr();
         const failureText = [
           String(ev.message || 'Agent stream error'),
@@ -7201,6 +7205,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           stdout: agentStdoutTail,
           isResuming: agentResumePromptPolicy.skipTranscript,
           resumeSessionId: agentResumePromptPolicy.resumeSessionId,
+          chatInUse: protocolSession?.chatInUse(),
         }).autoReseedFullTranscript
       ) {
         // The resumed upstream session is gone (expired / pruned). Clear the dead

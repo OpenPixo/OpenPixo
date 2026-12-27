@@ -63,7 +63,10 @@ artifact, not a native tool-result answer path.
 
 The default transport launches the installed CLI's built-in `codex app-server`
 over stdio JSON-RPC. New sessions use `thread/start`; later turns resume the
-thread and send `turn/start`. Codex approvals and project MCP configuration use
+thread and send `turn/start`. Codex lets one program at a time write to a thread.
+When the Codex app holds it, the turn goes on in a `thread/fork` copy, which is
+stored for later turns. If Codex cannot copy it, the turn starts a new thread
+with the full transcript. Codex approvals and project MCP configuration use
 the existing native RPC integration. `POST /api/runs/:id/steer` (「引导对话」)
 sends `turn/steer` with the running turn's id, so a queued message joins that
 turn without stopping it; a server without `turn/steer` is refused as
