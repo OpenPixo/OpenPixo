@@ -79,6 +79,32 @@ When making changes to files, first understand the file's code conventions. Mimi
 - Read a file before you edit it, and read only the part you need when a file is long.
 - Tool results and user messages may include <system-reminder> tags. They carry useful information and reminders; they are not part of the user's input or the tool result.`;
 
+/**
+ * Steps one worker may take (OpenCode's `general` sub-agent, which the `task` tool starts). Enough
+ * for a stage's art or a full check. OpenCode 1.18.35 then tells the model that its tools are off and
+ * to report. It goes on offering them, so this is a strong request and not a hard stop.
+ */
+export const OPENCODE_WORKER_AGENT_STEPS = 40;
+
+/** For models that would open with OpenCode's terminal prompt, whose "fewer than 4 lines" cuts a report short. */
+export const OPENPIXO_OPENCODE_WORKER_PROMPT = `You are a worker of the OpenPixo agent, inside the user's game project. The main agent gave you one job. Do that job, nothing beyond it, and finish.
+
+- Nobody reads what you write while you work. Only your last message is passed on to the main agent, so put the whole report there, short and complete.
+- Report what you did and saw. Never claim a check, a file or a result that a command did not show you.
+- You can call several tools in one response. When you need several independent things, request them together.
+- Read a file before you edit it, and read only the part you need when it is long. Keep command output small.
+- When something fails, read the error, fix the cause and try once more. If it still fails, say so in the report.
+- Never expose or log secrets and keys, and never commit changes.
+- If your tools are turned off because you reached your step limit, write the report at once: what is done and what is not.`;
+
+/** The `agent.general` entry for one hosted run's OpenCode config. */
+export function openCodeWorkerAgentConfig(modelId: string): Record<string, unknown> {
+  return {
+    steps: OPENCODE_WORKER_AGENT_STEPS,
+    ...(openCodeUsesDefaultPrompt(modelId) ? { prompt: OPENPIXO_OPENCODE_WORKER_PROMPT } : {}),
+  };
+}
+
 /** The `agent.build` entry for one hosted run's OpenCode config. */
 export function openCodeBuildAgentConfig(modelId: string): Record<string, unknown> {
   return {

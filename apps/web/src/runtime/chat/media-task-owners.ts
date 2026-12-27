@@ -21,11 +21,15 @@
  *     输出看不见的脚本(只在结束时才有输出的运行时,或输出被截在前 2000 字之后)靠这一条。
  *     两次以上的调用同时在跑就不猜:那条任务进兜底行,不拿一次调用的名义说另一次的图。
  *
+ * 在 ③ 之前先问**画素材的子代理**:它自己的命令不进这条事件流,而主 agent 同时在写代码、
+ * 跑构建。不先问它,它画的图就会按 ③ 挂到那条构建命令名下。在途时还不知道是哪种活的
+ * 子代理(OpenCode)只有一个时归它,几个同时在跑就不猜。
+ *
  * 剩下没有主人的任务由调用方画进兜底行,状态照实画。
  */
 import type { MediaSurface, PersistedAgentEvent, ProjectMediaTask } from '@openpixo/contracts';
 import { IN_FLIGHT_TOOL_OUTPUT_KEY } from '../tool-events';
-import { isHostPlumbing, isMediaGenerateCommand, mediaWaitCall } from './host-calls';
+import { isHostPlumbing, isMediaGenerateCommand, mediaWaitCall, workerCallOf } from './host-calls';
 import { commandOf, isCommandTool } from './tool-kind';
 
 type ToolUse = Extract<PersistedAgentEvent, { kind: 'tool_use' }>;
@@ -130,6 +134,7 @@ export function assignMediaTaskOwners(
   if (tasks.length === 0) return { byCall, unowned: [] };
 
   const calls = commandCalls(events, results, retried);
+  const workers = workerCalls(events, results);
 
   // ① 输出里点了名。一条任务只认第一次点名它、又在它创建时活着的那次调用。
   for (const call of calls) {
@@ -154,6 +159,14 @@ export function assignMediaTaskOwners(
    */
   for (const task of tasks) {
     if (owner.has(task.taskId)) continue;
+    const busy = workers.filter((worker) => aliveAt(worker, task.startedAt));
+    const artists = busy.filter((worker) => worker.role === 'art');
+    const unnamed = busy.filter((worker) => worker.role === null);
+    const by = artists.length > 0 ? artists : unnamed;
+    if (by.length > 0) {
+      if (by.length === 1) give(task, by[0]!.id);
+      continue;
+    }
     let running = calls.filter((call) => call.byRunning && call.startedAt != null && aliveAt(call, task.startedAt));
     if (running.length > 1) {
       running = running.filter((call) => call.generateCount === 0 || (byCall.get(call.id)?.length ?? 0) < call.generateCount);
@@ -164,6 +177,17 @@ export function assignMediaTaskOwners(
   for (const owned of byCall.values()) owned.sort(byCreation);
   const unowned = tasks.filter((task) => !owner.has(task.taskId)).sort(byCreation);
   return { byCall, unowned };
+}
+
+interface CallSpan { startedAt: number | null; endedAt: number | null }
+
+function workerCalls(events: readonly PersistedAgentEvent[], results: ReadonlyMap<string, ToolResult>): (CallSpan & { id: string; role: string | null })[] {
+  return events.flatMap((event) => {
+    const worker = event.kind === 'tool_use' ? workerCallOf(event.name, event.input) : null;
+    if (event.kind !== 'tool_use' || !worker || typeof event.startedAt !== 'number') return [];
+    const endedAt = results.get(event.id)?.completedAt;
+    return [{ id: event.id, role: worker.role, startedAt: event.startedAt, endedAt: typeof endedAt === 'number' ? endedAt : null }];
+  });
 }
 
 function commandCalls(
@@ -202,7 +226,7 @@ function commandCalls(
  * 游标(`open` 为真)只看起点:一条早于这次调用开始的任务不可能是它发的;终点不拦,
  * 因为没有输出的生成调用(结果被打码)本来就靠游标认领它的任务。
  */
-function aliveAt(call: CommandCall, at: number, open = false): boolean {
+function aliveAt(call: CallSpan, at: number, open = false): boolean {
   if (call.startedAt != null && at < call.startedAt) return false;
   if (!open && call.endedAt != null && at > call.endedAt) return false;
   return true;

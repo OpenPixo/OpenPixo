@@ -52,6 +52,14 @@ _Avoid_: Runtime vendor, conversation history
 An Agent Task delegated by another agent, with a relationship to its parent task.
 _Avoid_: Another model provider, unrelated conversation
 
+**Worker (子代理)**:
+A Sub-agent Task with one of two jobs in a build stage: the art worker makes the approved pictures and sounds, the checker plays a Frozen Copy and reports.
+_Avoid_: Second author of the code, background scheduler
+
+**Frozen Copy (游戏副本)**:
+A run's copy of the game as it was at one moment, so it can be played while the game itself changes. Its results prove nothing about the current game.
+_Avoid_: Backup, version, saved game
+
 ## Workbench terms
 
 - **Project**: a workspace containing conversations, metadata and files. Imported games use the selected external folder.

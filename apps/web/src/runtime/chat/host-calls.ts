@@ -1,4 +1,4 @@
-import type { PersistedAgentEvent } from '@openpixo/contracts';
+import { GAME_WORKER_ROLES, type GameWorkerRole, type PersistedAgentEvent } from '@openpixo/contracts';
 import { classifyCommand, commandOf, isCommandTool, isSnapshotTool, toolKind, unwrapShell } from './tool-kind';
 
 /**
@@ -27,7 +27,9 @@ export type HostAction =
    */
   | { kind: 'skill'; names: string[] }
   /** `godot … --script <文件>`:agent 写的无头测试脚本 */
-  | { kind: 'test'; script: string };
+  | { kind: 'test'; script: string }
+  /** agent 派出去的子代理;`role` 是 OpenPixo 自己定的两种活,别的只有 agent 起的名字 */
+  | { kind: 'worker'; role: GameWorkerRole | null; label: string };
 
 const VERIFY_STEPS = new Set<GameVerifyStep>(['check', 'build', 'run']);
 
@@ -88,6 +90,22 @@ export function hostActionOf(command: string): HostAction | null {
     if (names.length) return { kind: 'skill', names };
   }
   return null;
+}
+
+/** `Agent` / `Task`(Claude Code、Codex、Antigravity)、`task`(OpenCode)。待办的 `TaskCreate` 一类不算。 */
+const WORKER_TOOL = /^(?:agent|task)$/i;
+/** 交代给子代理的第一句话就是跑这条命令(`renderGameWorkersBlock`) */
+const WORKER_BRIEF = new RegExp(`\\bgame\\s+worker\\s+(${GAME_WORKER_ROLES.join('|')})\\b`);
+
+/**
+ * 派子代理的那次调用。OpenCode 在途时不带入参,那时只知道是个子代理,跑完才知道是哪一种。
+ */
+export function workerCallOf(toolName: string, input: unknown): Extract<HostAction, { kind: 'worker' }> | null {
+  if (!WORKER_TOOL.test(String(toolName ?? ''))) return null;
+  const { prompt, description } = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const label = typeof description === 'string' ? description.trim() : '';
+  const named = (typeof prompt === 'string' ? prompt.match(WORKER_BRIEF)?.[1] : undefined) ?? label;
+  return { kind: 'worker', role: GAME_WORKER_ROLES.find((role) => role === named) ?? null, label };
 }
 
 /**
@@ -173,16 +191,23 @@ function mediaGenerateOutput(command: string): string | null {
 const PIXO_MEDIA_WAIT = /(?:^|[\s&;|('"])(?:[^\s'"]*[\\/])?(?:pixo(?:\.cmd|\.exe)?|cli\.[cm]?js|\$\{?PIXO_BIN\}?|\$env:PIXO_BIN)["']?\s+media\s+wait\b([^\n;|]*)/i;
 
 /**
- * `pixo media wait <taskId>`。`taskId` 是 `null` 表示命令里写的是变量。
+ * `pixo media wait <taskId> [<taskId> …]`:一条命令可以同时等几张图。`taskIds` 为空表示命令里写的是变量。
  * 和 `media generate` 写在同一条命令里的不算:那一条整条就是一行生图行。
  */
-export function mediaWaitCall(command: string): { taskId: string | null } | null {
+export function mediaWaitCall(command: string): { taskIds: string[] } | null {
   if (isMediaGenerateCommand(command)) return null;
   const match = unwrapShell(command).match(PIXO_MEDIA_WAIT);
   if (!match) return null;
   const args = match[1] ?? '';
   if (/(?:^|\s)(?:--help|-h)\b/.test(args)) return null;
-  return { taskId: args.match(/^\s+["']?([\w-]+)/)?.[1] ?? null };
+  const taskIds: string[] = [];
+  // 位置参数到第一个选项或读不懂的词为止;`--wait 60 t1` 这种把选项写在前面的也认。
+  for (const word of args.replace(/\s--(?:wait|since|daemon-url)(?:=|\s+)\S+/g, ' ').trim().split(/\s+/)) {
+    const id = word.match(/^["']?([\w][\w-]*)["']?$/)?.[1];
+    if (!id) break;
+    if (!taskIds.includes(id)) taskIds.push(id);
+  }
+  return { taskIds };
 }
 
 export type MediaJobOutcome =
@@ -240,16 +265,25 @@ export function mediaHandoffTaskId(content: string | undefined): string | null {
 
 /** 这一轮每个任务等到了什么:后一次覆盖前一次,读不出状态的那次不算数 */
 export function mediaWaitOutcomes(events: readonly PersistedAgentEvent[]): Map<string, MediaJobOutcome> {
-  const taskByUse = new Map<string, string>();
+  const tasksByUse = new Map<string, string[]>();
   const out = new Map<string, MediaJobOutcome>();
   for (const event of events) {
     if (event.kind === 'tool_use' && isCommandTool(event.name)) {
-      const task = mediaWaitCall(commandOf(event.input))?.taskId;
-      if (task) taskByUse.set(event.id, task);
+      const tasks = mediaWaitCall(commandOf(event.input))?.taskIds;
+      if (tasks?.length) tasksByUse.set(event.id, tasks);
     } else if (event.kind === 'tool_result') {
-      const task = taskByUse.get(event.toolUseId);
-      const outcome = task ? readMediaJobOutcome(event.content) : null;
-      if (task && outcome) out.set(task, outcome);
+      const tasks = tasksByUse.get(event.toolUseId) ?? [];
+      if (tasks.length === 1) {
+        const outcome = readMediaJobOutcome(event.content);
+        if (outcome) out.set(tasks[0]!, outcome);
+        continue;
+      }
+      // 一条命令等几张图:CLI 给每张图各打一行,行里写着是哪张(`waitForMediaTasks`)。
+      for (const line of (event.content ?? '').split('\n')) {
+        const task = jsonLine(line)?.taskId;
+        const outcome = typeof task === 'string' && tasks.includes(task) ? readMediaJobOutcome(line) : null;
+        if (outcome) out.set(task as string, outcome);
+      }
     }
   }
   return out;

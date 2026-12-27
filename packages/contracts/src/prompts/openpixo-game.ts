@@ -35,6 +35,7 @@ import { GAME_PLAN_FILE } from '../api/game-plan-file.js';
 import { gameEngineHasPlaytest } from '../api/game-plan-record.js';
 import { GAME_PICTURE_IS_THE_LOOK, GAME_PICTURE_PLAN_ART, GAME_PICTURE_STYLE_REFERENCE, renderGamePictureBuildRules } from './game-picture.js';
 import { renderGamePlanEditRules, renderGamePlanFileRules } from './game-plan-progress.js';
+import { GAME_WORKERS_BLOCK_HEADING, renderGameWaitingBlock, renderGameWorkersBlock, type GameWorkersPromptInput } from './game-workers.js';
 import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_RECORD_MAX_CHARS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
 import { GAME_STAGE_MAX } from '../api/game-stage.js';
 import { motionEngineWords } from '../api/pixo-motion-players.js';
@@ -106,6 +107,10 @@ export interface GameProjectPromptInput {
   /** Moving characters (Pixo Motion): present only in a build with the character service; `installed` are those in this game. */
   motion?: GameMotionPromptInput | null | undefined;
   planToolNote?: string | null | undefined;
+  /** How this runtime waits for a slow command without asking again and again. */
+  waitNote?: string | null | undefined;
+  /** The workers a building run may start; absent on a runtime without them. */
+  workers?: GameWorkersPromptInput | null | undefined;
   /**
    * Whether a read-only planning turn has the host's `pixo_plan` tool. False on a runtime
    * that cannot load it (Antigravity, docs/agent-adapters.md): step 2 then settles the look
@@ -771,7 +776,7 @@ const HOST_CLI = '"$PIXO_NODE_BIN" "$PIXO_BIN"';
  * 毒茶 run, D7). The agent then ran a bare `pixo`, searched the disk for the CLI,
  * kept the checkout path it found and built the game with OpenPixo's own Electron.
  */
-const GAME_HOST_CLI_RULE = `OpenPixo's CLI: run it as \`${HOST_CLI} <command>\` (PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN <command>\`), also where a skill, a note or these instructions write \`${PRODUCT_CLI_NAME} <command>\`. \`${PRODUCT_CLI_NAME}\` is not on PATH. Never search the disk for the CLI or type out the paths these variables hold. Read a skill at the path Project skills gives (a staged copy in the project's \`.pixo-skills/\` folder); do not browse OpenPixo's own folders for skills or tools.`;
+export const GAME_HOST_CLI_RULE = `OpenPixo's CLI: run it as \`${HOST_CLI} <command>\` (PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN <command>\`), also where a skill, a note or these instructions write \`${PRODUCT_CLI_NAME} <command>\`. \`${PRODUCT_CLI_NAME}\` is not on PATH. Never search the disk for the CLI or type out the paths these variables hold. Read a skill at the path Project skills gives (a staged copy in the project's \`.pixo-skills/\` folder); do not browse OpenPixo's own folders for skills or tools.`;
 const GAME_PROJECT_BOUNDARY_RULE = 'Keep the game self-contained. Everything it needs to check, build, run or package lives in the project folder and is declared there: a tool such as a bundler or a desktop wrapper (for example `electron`) goes in the game\'s own dependencies at an exact version and is loaded from the project. Game code, scripts and configs use paths inside the project folder. Never point them outside the project folder, whether at OpenPixo\'s own files, its `node_modules`, the folder `$PIXO_BIN` is in or anywhere else on this computer: such a build works only here, and `game verify` fails it.';
 
 function engineIsKnown(profile: EngineProfile | null | undefined): profile is EngineProfile {
@@ -1355,7 +1360,10 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
   if (charactersBlock) parts.push(charactersBlock);
   const motionBlock = canBuild ? renderGameMotionBlock(input.motion) : '';
   if (motionBlock) parts.push(motionBlock);
-  if (canBuild) parts.push(renderGameVerificationBlock());
+  if (canBuild) {
+    parts.push(renderGameVerificationBlock());
+    parts.push(...[renderGameWaitingBlock(input.waitNote), renderGameWorkersBlock(input.workers)].filter(Boolean));
+  }
   const blocks: Array<[string, string | null | undefined]> = [
     ['Runtime planning tool', canRunTools ? input.planToolNote : null],
     ['User instructions', input.userInstructions],
@@ -1440,6 +1448,8 @@ export function composeOpenPixoStandingRules(input: OpenPixoStandingRulesInput):
         '',
         `${GAME_VERIFY_EVIDENCE_RULE} A build stage ends with a playtest that drives its core loop with real input; a passing screenshot alone does not make it playable.`,
       ].join('\n'),
+      renderGameWaitingBlock(input.waitNote),
+      input.workers ? `How to hand art and checking to a worker is under "${GAME_WORKERS_BLOCK_HEADING}" in the complete instructions.` : '',
     );
   }
   const rules = parts.filter(Boolean).join('\n\n');

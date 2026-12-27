@@ -168,6 +168,42 @@ describe('各家运行时写命令的样子', () => {
   });
 });
 
+describe('一条 `media wait` 同时等几张图', () => {
+  const generate = (name: string) => GENERATE.replace('hero.png', `${name}.png`);
+  const handoff = (id: string) => `{"taskId":"${id}","status":"running","nextSince":0,"elapsed":0}`;
+  const WAIT_ALL = '& $env:PIXO_NODE_BIN $env:PIXO_BIN media wait t1 t2 --wait 110';
+  const ordered = [use('g1', generate('hero')), result('g1', handoff('t1')), use('g2', generate('slime')), result('g2', handoff('t2'))];
+
+  it('还在等:不落行,几张图都说进行中', () => {
+    const { images, tools } = rows([...ordered, use('w', WAIT_ALL)]);
+    expect(tools).toEqual([]);
+    expect(images[0]).toMatchObject({ total: 2, done: 0, failed: 0, pending: true });
+  });
+
+  it('每张图各认自己那一行:一张出来、一张失败', () => {
+    const { images, tools } = rows([
+      ...ordered, use('w', WAIT_ALL),
+      result('w', '{"taskId":"t2","status":"failed","error":{"message":"refused"}}\n{"taskId":"t1","status":"done","file":{"name":"assets/hero.png"}}', true),
+    ], { runStatus: 'succeeded' });
+    expect(tools).toEqual([]);
+    expect(images[0]).toMatchObject({ total: 2, done: 1, failed: 1, pending: false, thumbs: ['assets/hero.png'] });
+  });
+
+  it('一张出来、一张还在画:退出 2 不是失败', () => {
+    const { images, tools } = rows([
+      ...ordered, use('w', WAIT_ALL),
+      result('w', '{"taskId":"t1","status":"done","file":{"name":"assets/hero.png"}}\n{"taskId":"t2","status":"running"}', true),
+    ]);
+    expect(tools).toEqual([]);
+    expect(images[0]).toMatchObject({ total: 2, done: 1, failed: 0 });
+  });
+
+  it('等的里面有这一轮之外的图:行留着', () => {
+    const { tools } = rows([...ordered, use('w', '"$PIXO_BIN" media wait t1 old-task')]);
+    expect(tools).toHaveLength(1);
+  });
+});
+
 describe('别的命令不沾光', () => {
   it('只是提到 media wait 的命令,失败照旧', () => {
     const { tools } = rows([use('s', 'grep "media wait" notes.md'), result('s', 'grep: notes.md: not found', true)]);

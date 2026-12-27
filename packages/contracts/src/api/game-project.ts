@@ -203,6 +203,8 @@ export interface GameVerifyResult {
   missingToolGuidance?: GameVerifyToolGuidance[];
   /** Originating execution record, retained when the CLI registers its result. */
   runId?: string;
+  /** The frozen copy (`game freeze`) this ran in. It proves nothing about the game as it is now. */
+  frozen?: string;
   /** playtests share verification artifacts and the CLI confinement boundary. */
   playtest?: GamePlaytestReport;
   /** The `compare` target and the first screenshot side by side, target on the left. */
@@ -240,6 +242,19 @@ export interface GameVerifyContext {
   webCaptureAvailable: boolean;
   visualTarget?: string;
   runId?: string;
+}
+
+/** The jobs a build stage hands to a second agent of the same runtime. */
+export const GAME_WORKER_ROLES = ['art', 'checker'] as const;
+export type GameWorkerRole = (typeof GAME_WORKER_ROLES)[number];
+
+/**
+ * GET /api/projects/:id/game/worker/:role, with the run's tool token: the instructions a worker
+ * reads first. Example: `{ "role": "checker", "guide": "# Checker\n…" }`.
+ */
+export interface GameWorkerGuideResponse {
+  role: GameWorkerRole;
+  guide: string;
 }
 
 /** POST /api/projects/:id/game/verify/register; never executes commands. */

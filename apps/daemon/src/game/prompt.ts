@@ -2,6 +2,8 @@ import { composeOpenPixoGamePrompt, gameIs3d, gamePlanArtFacts, renderGameMediaG
 import { gameMediaContractInput } from './media-contract.js';
 import { detectEngineProfile, withCurrentToolStatus, type EngineDetectOptions } from './engine-detect.js';
 import { planToolNoteForRuntime } from '../runtimes/plan-tool-note.js';
+import { waitNoteForRuntime } from '../runtimes/agent-work-note.js';
+import { gameWorkersForRun } from './worker-guides.js';
 
 /** The shared game composer plus daemon-owned model and runtime facts. */
 export function composeGameSystemPrompt(input: GameProjectPromptInput & {
@@ -16,6 +18,8 @@ export function composeGameSystemPrompt(input: GameProjectPromptInput & {
     ...input,
     planArt: gamePlanArtFacts(media),
     planToolNote: input.planToolNote ?? planToolNoteForRuntime(input.agentId, input.streamFormat),
+    waitNote: input.waitNote ?? waitNoteForRuntime(input.agentId, input.streamFormat),
+    workers: input.workers === undefined ? gameWorkersForRun(input) : input.workers,
     mediaContractBlock: renderGameMediaGenerationContract(media),
   });
 }

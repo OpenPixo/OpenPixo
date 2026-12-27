@@ -34,6 +34,8 @@ type ParserState = {
   codexReasoningEmittedAny: boolean;
   /** Antigravity tool steps already announced, keyed `<conversation>:<step index>`. */
   antigravityToolUses: Set<string>;
+  /** Workers this turn started, by row id. agy says when it starts one, never when one is done. */
+  antigravityWorkers: Map<string, { description: string }>;
   antigravityTextEmitted: boolean;
 };
 
@@ -1104,6 +1106,14 @@ function antigravityToolUse(name: string, parameters: unknown): { name: string; 
   return { name, input: parameters ?? null };
 }
 
+function settleAntigravityWorker(id: string, status: 'completed' | 'failed' | 'stopped', onEvent: StreamEventHandler, state: ParserState): void {
+  const input = state.antigravityWorkers.get(id);
+  if (!input) return;
+  state.antigravityWorkers.delete(id);
+  onEvent({ type: 'tool_use', id, name: 'Task', input });
+  onEvent({ type: 'tool_result', toolUseId: id, content: status, isError: status === 'failed' });
+}
+
 function handleAntigravityEvent(obj: unknown, onEvent: StreamEventHandler, state: ParserState): boolean {
   if (!isRecord(obj) || typeof obj.event !== 'string') return false;
 
@@ -1147,6 +1157,20 @@ function handleAntigravityEvent(obj: unknown, onEvent: StreamEventHandler, state
       }
       return true;
     }
+    if (step.step_type === 'subagent') {
+      const info = isRecord(step.subagent_info) ? step.subagent_info : {};
+      const workers = Array.isArray(info.subagents) ? info.subagents.filter(isRecord) : [];
+      for (const [index, worker] of workers.entries()) {
+        const id = `${String(step.conversation_id ?? '')}:${String(step.step_index ?? '')}:${index}`;
+        if (!state.antigravityWorkers.has(id)) {
+          const input = { description: [worker.role, worker.type_name].find((name) => typeof name === 'string' && name.trim()) as string ?? 'worker' };
+          state.antigravityWorkers.set(id, input);
+          onEvent({ type: 'tool_in_flight', id, name: 'Task', input, startedAt: Date.now() });
+        }
+        if (step.state === 'ERROR') settleAntigravityWorker(id, 'failed', onEvent, state);
+      }
+      return true;
+    }
     // user_input echoes the prompt; system_message, checkpoint and
     // error_message carry nothing to show (a failure's text is on `result`).
     return true;
@@ -1155,6 +1179,10 @@ function handleAntigravityEvent(obj: unknown, onEvent: StreamEventHandler, state
   if (obj.event === 'result') {
     const result = isRecord(obj.result) ? obj.result : null;
     if (!result) return false;
+    // agy ends a turn only after its workers are done (checked with agy 1.6.4), so this settles them.
+    for (const id of [...state.antigravityWorkers.keys()]) {
+      settleAntigravityWorker(id, result.status === 'SUCCESS' ? 'completed' : 'stopped', onEvent, state);
+    }
     if (result.status !== 'SUCCESS') {
       onEvent({
         type: 'error',
@@ -1199,6 +1227,7 @@ function createParserState(): ParserState {
     codexReasoningEmittedByItem: new Map<string, number>(),
     codexReasoningEmittedAny: false,
     antigravityToolUses: new Set<string>(),
+    antigravityWorkers: new Map(),
     antigravityTextEmitted: false,
   };
 }

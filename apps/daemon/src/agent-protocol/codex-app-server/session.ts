@@ -261,6 +261,8 @@ export function attachCodexAppServerSession(
   let nextId = 1;
   let buffer = '';
   let threadId: string | null = null;
+  /** Agents this turn's agent started. What they ask is the user's to answer, like its own requests. */
+  const workerThreads = new Set<string>();
   let turnId: string | null = null;
   let rolloutPath: string | null = null;
   let cliReadySeen = false;
@@ -330,11 +332,13 @@ export function attachCodexAppServerSession(
     if ([...approvals.values()].some((entry) => entry.rpcId === rpcId)) return;
     const requestThread = typeof params.threadId === 'string' ? params.threadId
       : typeof params.conversationId === 'string' ? params.conversationId : null;
-    if (requestThread && threadId && requestThread !== threadId) {
+    const worker = requestThread !== null && workerThreads.has(requestThread);
+    if (requestThread && threadId && requestThread !== threadId && !worker) {
       write({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'approval does not belong to this thread' } });
       return;
     }
-    if (typeof params.turnId === 'string' && turnId && params.turnId !== turnId) {
+    // A worker has turns of its own.
+    if (!worker && typeof params.turnId === 'string' && turnId && params.turnId !== turnId) {
       write({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: 'approval does not belong to this turn' } });
       return;
     }
@@ -368,7 +372,7 @@ export function attachCodexAppServerSession(
           value === 'accept' || value === 'decline' || value === 'cancel'),
       } : {}),
     };
-    turnId ??= request.turnId;
+    if (!worker) turnId ??= request.turnId;
     const permissions = profile ? Object.fromEntries(Object.entries(profile).filter(([key, value]) =>
       (key === 'network' || key === 'fileSystem') && value !== null)) : null;
     approvals.set(request.requestId, { rpcId, request, ...(permissions ? { permissions } : {}) });
@@ -646,7 +650,10 @@ export function attachCodexAppServerSession(
     }
     const params = isRecord(frame.params) ? frame.params : {};
     const rootThread = typeof params.threadId !== 'string' || params.threadId === threadId;
-    if (frame.method === 'item/started' && rootThread && isRecord(params.item)
+    const knownThread = rootThread || workerThreads.has(params.threadId as string);
+    if (knownThread && isRecord(params.item) && params.item.type === 'subAgentActivity' && params.item.kind === 'started'
+      && typeof params.item.agentThreadId === 'string') workerThreads.add(params.item.agentThreadId);
+    if (frame.method === 'item/started' && knownThread && isRecord(params.item)
       && params.item.type === 'fileChange' && typeof params.item.id === 'string' && Array.isArray(params.item.changes)) {
       filePathsByItem.set(params.item.id, params.item.changes.flatMap((change) =>
         isRecord(change) && typeof change.path === 'string' ? [change.path] : []));

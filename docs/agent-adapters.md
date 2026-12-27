@@ -240,6 +240,36 @@ transport never accepts shell input. The local and bundled OpenCode variants
 probe the executable selected for the actual launch. The guard and preview
 plugins use that version, and loading the guard leaves the shell disabled.
 
+## Waiting and workers
+
+OpenPixo has no scheduler for sub-agents. The main agent starts them with its runtime's own tool, and
+[the prompt](prompt-composition.md#workers-and-waiting) names only two jobs for them.
+[`agent-work-note.ts`](../apps/daemon/src/runtimes/agent-work-note.ts) holds what each runtime needs to hear: how to wait for a
+slow command once, and how to start a worker. A runtime without an entry gets neither block.
+
+| Runtime | A slow command | A worker | When it is done |
+| --- | --- | --- | --- |
+| Codex 0.177.4 | `exec_command` hands it back after about 30 s; `write_stdin` waits up to 110 s, and one `exec` script can loop | `spawn_agent` | `wait_agent` returns. A worker still running when the turn ends is lost |
+| Claude Code 2.1.312 | Up to the Bash `timeout`, or in the background with a message at the end | `Agent` with `run_in_background` | The CLI goes on after its first `result` until the worker is done, wakes the agent and writes a second one |
+| OpenCode 1.18.35 | Up to the Bash `timeout`, 2 minutes unless asked | `task`; the calls of one reply run together | The call returns |
+| agy 1.6.4 | Handed back after at most 10 s, with a message at the end | `invoke_subagent` | A message wakes the agent. The turn ends only after its workers |
+
+Checked on 2026-12-27 and 28 with each real CLI against a scripted local model, so nothing here says how
+well a real model uses them. Check again before raising a version.
+
+- **Chat**: a worker is one row that runs until the worker is done. What it writes and runs stays out of the
+  main reply (`claude-stream.ts`, the Codex normalizer, OpenCode's session filter). Pictures it orders appear under
+  its row (`media-task-owners.ts`), because the daemon knows the run they belong to and not the agent. OpenCode
+  names the job of a `task` call only once it is over. agy never reports a worker's end, so its row closes with the turn. Claude Code answers a call at once when it runs
+  in the background. The rows of workers and of OpenPixo's own checks and pictures wait for its later
+  `task_notification` instead; other commands, such as a dev server, keep the first answer.
+- **Approvals**: a Codex worker's request reaches the user like the main agent's own. A thread nobody in this run
+  started is refused.
+- **Usage**: hosted runs count every request, a worker's included. Claude's run total leaves out its workers, whose
+  requests are recorded one by one. Codex and agy report the main agent alone.
+- **Limits**: hosted OpenCode workers get their own instructions and step limit (`openCodeWorkerAgentConfig`) and
+  cannot start workers themselves. A hosted run may have four requests open at once, enough for the main agent and both workers.
+
 ## Shared prompt, files and run lifecycle
 
 Every runtime receives `composeOpenPixoGamePrompt`, the resolved project cwd,

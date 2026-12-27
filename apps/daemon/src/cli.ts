@@ -5,6 +5,7 @@ import { basename } from 'node:path';
 import { CODEX_IMAGE_CLI_STRING_FLAGS, CODEX_IMAGE_CLI_HELP, codexImageCliModel, codexImageCliRequestOptions } from './media/codex-image-cli.js';
 import { IMAGE_SHEET_CLI_BOOLEAN_FLAGS, IMAGE_SHEET_CLI_HELP, IMAGE_SHEET_CLI_STRING_FLAGS, IMAGE_SIZE_CLI_BOOLEAN_FLAGS, IMAGE_SIZE_CLI_HELP, IMAGE_SIZE_CLI_STRING_FLAGS, imageSheetCliRequestOptions, imageSizeCliRequestOptions } from './media/image-size-cli.js';
 import { mediaStillRunningMessage } from './media/wait-hint.js';
+import { MEDIA_GENERATE_WAIT_SECONDS, MEDIA_WAIT_SECONDS, parseMediaWaitSeconds, waitForMediaTasks } from './media/wait-tasks.js';
 import { confirmOpenPixoHosted, describeQuote, isOpenPixoHostedModel, OPENPIXO_CLI_HELP, OPENPIXO_CLI_STRING_FLAGS, requestOpenPixoQuote } from './media/openpixo-hosted-cli.js';
 import { GAME_SETUP_CLI_FLAGS, runProjectGameSetupCli } from './game/setup-cli.js';
 import { splitResearchSubcommand } from './research/cli-args.js';
@@ -128,6 +129,7 @@ const MEDIA_GENERATE_STRING_FLAGS = new Set([
   'image',
   'daemon-url',
   'language',
+  'wait',
 ]);
 const MEDIA_GENERATE_BOOLEAN_FLAGS = new Set([
   'help',
@@ -1062,6 +1064,7 @@ async function runMediaGenerate(rawArgs) {
     return;
   }
   refuseSplitMediaPrompt(rawArgs);
+  const waitSeconds = mediaWaitSecondsFlag(flags, MEDIA_GENERATE_WAIT_SECONDS);
 
   const daemonUrl = await cliDaemonUrl(flags);
   const projectId = flags.project || process.env.PIXO_PROJECT_ID;
@@ -1180,6 +1183,7 @@ async function runMediaGenerate(rawArgs) {
   }
   console.error(`task ${taskId} queued (${accepted.status || 'queued'})`);
   await pollUntilDoneOrBudget(daemonUrl, taskId, 0, {
+    totalBudgetMs: waitSeconds * 1000,
     stillRunningExitCode: 0,
     requestHeaders: token
       ? { authorization: `Bearer ${token}` }
@@ -1230,11 +1234,21 @@ async function exitWithMediaHttpFailure(resp) {
   }, 4);
 }
 
+/** `--wait` of the media commands, or the default; a bad value ends the command before it orders anything. */
+function mediaWaitSecondsFlag(flags, fallback, min = 0) {
+  try {
+    return parseMediaWaitSeconds(flags.wait, fallback, min);
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
+  }
+}
+
 async function runMediaWait(rawArgs) {
   const stringFlags = new Set([
     'since',
     'daemon-url',
-
+    'wait',
   ]);
   let flags;
   try {
@@ -1247,24 +1261,28 @@ async function runMediaWait(rawArgs) {
     printMediaHelp();
     process.exit(2);
   }
-  const taskId = positionalArgs(rawArgs, stringFlags)[0];
+  const taskIds = [...new Set(positionalArgs(rawArgs, stringFlags))];
+  const taskId = taskIds[0];
   if (!taskId) {
     console.error(
-      `usage: ${PRODUCT_CLI_NAME} media wait <taskId> [--since <n>] [--daemon-url <url>]`,
+      `usage: ${PRODUCT_CLI_NAME} media wait <taskId> [<taskId> …] [--wait <seconds>] [--since <n>] [--daemon-url <url>]`,
     );
     process.exit(2);
   }
+  const waitMs = mediaWaitSecondsFlag(flags, MEDIA_WAIT_SECONDS, 1) * 1000;
   const daemonUrl = await cliDaemonUrl(flags);
   const since = Number.isFinite(Number(flags.since))
     ? Number(flags.since)
     : 0;
   const token = process.env.PIXO_TOOL_TOKEN;
-  await pollUntilDoneOrBudget(daemonUrl, taskId, since, {
-    totalBudgetMs: 120_000,
-    requestHeaders: token
-      ? { authorization: `Bearer ${token}` }
-      : {},
-  });
+  const requestHeaders = token ? { authorization: `Bearer ${token}` } : {};
+  if (taskIds.length > 1) {
+    await flushStreamsAndExit(await waitForMediaTasks({
+      daemonUrl, taskIds, waitMs, headers: requestHeaders,
+      stdout: (text) => process.stdout.write(text), stderr: (text) => process.stderr.write(text),
+    }));
+  }
+  await pollUntilDoneOrBudget(daemonUrl, taskId, since, { totalBudgetMs: waitMs, requestHeaders });
 }
 
 // Flush stdout and stderr before exiting. process.exit() terminates the
@@ -1383,7 +1401,8 @@ async function pollUntilDoneOrBudget(daemonUrl, taskId, sinceStart, options = {}
     elapsed: Math.round((Date.now() - startedAt) / 1000),
   };
   process.stdout.write(JSON.stringify(handoff) + '\n');
-  process.stderr.write(`${mediaStillRunningMessage({
+  // Whoever passed `--wait 0` asked for the task id alone.
+  if (totalBudgetMs > 0) process.stderr.write(`${mediaStillRunningMessage({
     taskId,
     since,
     elapsedSeconds: handoff.elapsed,
@@ -1582,6 +1601,10 @@ Output: a single line of JSON: {"file": { name, size, kind, mime, width, height,
   a successful queued handoff, not a failure. Poll with \`media wait\`:
   exit 0 = done ({"file": ...} on stdout), exit 2 = still running (re-run
   the wait command stderr prints, carrying forward nextSince), 5 = failed.
+  --wait <seconds> sets how long \`media generate\` (default ${MEDIA_GENERATE_WAIT_SECONDS}) and \`media wait\`
+  (default ${MEDIA_WAIT_SECONDS}) block. To order several files, start each with --wait 0 and wait
+  for all of them with one \`media wait <taskId> <taskId> …\`: it prints one JSON
+  line per task, {"taskId", "status", "file"} or {"taskId", "status", "error"}.
   Standalone wait calls accept the same Workspace pair. Tool-token calls retain
   their injected authorization proof automatically through every poll.
 
