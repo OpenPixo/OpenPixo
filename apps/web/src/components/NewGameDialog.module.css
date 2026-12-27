@@ -656,6 +656,60 @@
   margin-top: 4px;
 }
 
+/* Files held over the idea: the whole section takes the drop. */
+.ideaDrop .ideaTextarea {
+  border-color: var(--accent);
+}
+
+/* A document or a folder, shown by name: a file has no picture to show. */
+.refChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-fill-tertiary);
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.refChip svg {
+  flex: none;
+}
+
+.refChipName {
+  overflow: hidden;
+  color: var(--text-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.refChipMeta {
+  flex: none;
+}
+
+.refChipRemove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.refChipRemove:hover:not(:disabled) {
+  background: var(--bg-fill-secondary);
+  color: var(--text-strong);
+}
+
 .refThumb {
   position: relative;
   width: 56px;

@@ -161,7 +161,7 @@ export type GameSetupStepId = (typeof GAME_SETUP_STEPS)[number];
 export const GAME_SETUP_LIMITS = {
   title: 120, studio: 80, comparable: 60, comparables: 3,
   genre: 80, pitch: 400, direction: 600, notes: 2000,
-  palette: 16, references: 6, referencePath: 260, styleOptions: 3,
+  palette: 16, references: 40, documents: 10, referencePath: 260, styleOptions: 3,
   pixelSize: 256, minDimension: 16, maxDimension: 7680,
 } as const;
 
@@ -251,6 +251,8 @@ export const GameProjectSetupSchema = z.object({
   scope: z.enum(GAME_SCOPES).optional(),
   release: GameReleaseSetupSchema.optional(),
   platforms: z.array(z.enum(GAME_TARGET_PLATFORMS)).max(GAME_TARGET_PLATFORMS.length).optional(),
+  /** Designs the user wrote before starting, already in the project. Planning reads them to the end. */
+  documents: z.array(referencePath).max(GAME_SETUP_LIMITS.documents).optional(),
   art: GameArtDirectionSchema.optional(),
   display: GameDisplaySetupSchema.optional(),
   controls: z.array(z.enum(GAME_CONTROL_SCHEMES)).max(GAME_CONTROL_SCHEMES.length).optional(),

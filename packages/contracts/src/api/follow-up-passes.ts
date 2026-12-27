@@ -1,7 +1,7 @@
 // Follow-up passes: making a new game outside the desktop app asks once.
 //
 // Without a desktop signature the daemon opens a system dialog for every
-// protected request. A new game is followed by several: its reference images,
+// protected request. A new game is followed by several: its design files,
 // the setup saved with them, a Workshop pack, moving characters and the first
 // chat message. The create request declares them, the one dialog lists them,
 // and after a Yes the daemon returns one pass for each. A pass covers one
@@ -28,7 +28,9 @@ export const NEW_GAME_FOLLOW_UP_CHARACTERS = 8;
 export interface NewGameFollowUps {
   /** How many reference images are uploaded into the game, one request each. */
   references?: number;
-  /** The setup saved again once the reference images are in. */
+  /** How many design documents are uploaded into the game, one request each. */
+  documents?: number;
+  /** The setup saved again once those files are in. */
   setup?: boolean;
   /** A Workshop pack installed into the game. Installing never buys; a paid pack must be owned already. */
   pack?: { name: string };
@@ -75,16 +77,17 @@ export type NewGameFollowUpsParse = { ok: true; followUps: NewGameFollowUps } | 
 export function parseNewGameFollowUps(value: unknown): NewGameFollowUpsParse {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { ok: false, message: 'followUps must be an object' };
   const input = value as Record<string, unknown>;
-  const known = new Set(['references', 'setup', 'pack', 'characters', 'firstMessage']);
+  const known = new Set(['references', 'documents', 'setup', 'pack', 'characters', 'firstMessage']);
   const unknown = Object.keys(input).find(key => !known.has(key));
   if (unknown) return { ok: false, message: `followUps.${unknown} is not something a new game can declare` };
   const followUps: NewGameFollowUps = {};
-  if (input.references !== undefined) {
-    const count = input.references;
-    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > GAME_SETUP_LIMITS.references) {
-      return { ok: false, message: `followUps.references must be a whole number from 0 to ${GAME_SETUP_LIMITS.references}` };
+  for (const field of ['references', 'documents'] as const) {
+    const count = input[field];
+    if (count === undefined) continue;
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > GAME_SETUP_LIMITS[field]) {
+      return { ok: false, message: `followUps.${field} must be a whole number from 0 to ${GAME_SETUP_LIMITS[field]}` };
     }
-    if (count > 0) followUps.references = count;
+    if (count > 0) followUps[field] = count;
   }
   for (const flag of ['setup', 'firstMessage'] as const) {
     if (input[flag] === undefined) continue;
@@ -111,7 +114,7 @@ export function parseNewGameFollowUps(value: unknown): NewGameFollowUpsParse {
 /** The passes a declaration asks for, without their tokens. */
 export function followUpPassTargets(projectId: string, followUps: NewGameFollowUps): FollowUpPassTarget[] {
   return [
-    ...Array.from({ length: followUps.references ?? 0 }, () => ({ action: 'project-write' as const, projectId })),
+    ...Array.from({ length: (followUps.references ?? 0) + (followUps.documents ?? 0) }, () => ({ action: 'project-write' as const, projectId })),
     ...(followUps.setup ? [{ action: 'game-setup' as const, projectId }] : []),
     ...(followUps.pack ? [{ action: 'store-install' as const, projectId, item: followUps.pack.name.toLowerCase() }] : []),
     ...(followUps.characters ?? []).map(id => ({ action: 'motion-install' as const, projectId, item: id })),

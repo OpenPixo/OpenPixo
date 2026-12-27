@@ -1,4 +1,5 @@
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
+import { DESIGN_CLI_USAGE, describeNotAdded, designFollowUps, putDesignIntoGame, readDesign, type DesignOnDisk } from './design-cli.js';
 import { GAME_SETUP_CLI_USAGE, gameSetupFromCliFlags } from './setup-cli.js';
 import type {
   ApiErrorResponse,
@@ -14,6 +15,8 @@ interface Flags {
   template?: string;
   dir?: string;
   name?: string;
+  /** A design document, a picture or a folder with both, from anywhere on this computer. */
+  design?: string;
   json?: boolean;
   'create-parent'?: boolean;
 }
@@ -31,6 +34,7 @@ export async function runGameTemplateProjectCli(
   try {
     let input: CreateGameFromTemplateRequest | CheckGameTargetRequest | undefined;
     let endpoint = '/api/game-templates';
+    let design: DesignOnDisk | undefined;
     const headers: Record<string, string> = { ...deps.requestHeaders };
     if (command === 'game-templates') {
       // A setup file can include private project notes and paths. Only the
@@ -47,13 +51,17 @@ export async function runGameTemplateProjectCli(
       if (query.size) endpoint += `?${query}`;
     } else if (command === 'create-game') {
       if (!flags.template || !flags.dir || !flags.name) {
-        throw new Error(`Usage: ${PRODUCT_CLI_NAME} project create-game --template <id> --dir <absolute parent> --name <name> [--create-parent] [setup flags] [--json]
+        throw new Error(`Usage: ${PRODUCT_CLI_NAME} project create-game --template <id> --dir <absolute parent> --name <name> [--create-parent] [--design <file or folder>] [setup flags] [--json]
+
+${DESIGN_CLI_USAGE}
 
 ${GAME_SETUP_CLI_USAGE}`);
       }
       const setup = await gameSetupFromCliFlags(flags);
+      if (typeof flags.design === 'string') design = await readDesign(flags.design, setup);
       input = { templateId: flags.template, parentDir: flags.dir, name: flags.name,
-        ...(flags['create-parent'] === true ? { createParent: true } : {}), ...(setup ? { setup } : {}) };
+        ...(flags['create-parent'] === true ? { createParent: true } : {}), ...(setup ? { setup } : {}),
+        ...(design ? { followUps: designFollowUps(design) } : {}) };
       endpoint = '/api/projects/game-from-template';
     } else if (command === 'check-game') {
       if (!flags.dir || !flags.name) {
@@ -75,6 +83,14 @@ ${GAME_SETUP_CLI_USAGE}`);
       const details = error?.details;
       const reasonCode = details && typeof details === 'object' && !Array.isArray(details) ? details.reasonCode : undefined;
       throw Object.assign(new Error(error?.message ?? `Game template request failed (${response.status})`), { code: error?.code, reasonCode });
+    }
+    if (design) {
+      const made = body as CreateGameFromTemplateResponse;
+      const { setup, ...added } = await putDesignIntoGame(design, made, deps);
+      made.project.metadata = { ...made.project.metadata!, ...(setup ? { gameSetup: setup } : {}) };
+      Object.assign(made, { design: added });
+      if (added.notAdded.length) process.stderr.write(`${describeNotAdded(added.notAdded)}\n`);
+      if (added.notAdded.some(file => file.reason === 'failed')) process.exitCode = 1;
     }
     if (flags.json) {
       process.stdout.write(`${JSON.stringify(body, null, 2)}\n`);

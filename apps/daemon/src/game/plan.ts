@@ -50,10 +50,11 @@ const NOT_WORK = /^(\.git|\.gitignore|\.gitattributes|\.openpixo|\.pixo-skills|\
 // Art and sound alone are not a game yet: concept samples from planning, or the
 // references someone gathered before starting, must not block a starter.
 const MEDIA_FILE = /\.(png|jpe?g|webp|gif|svg|avif|bmp|wav|mp3|ogg|m4a|flac|mp4|webm|mov)$/i;
-// A design handed over as a document is not a game either. A page is a design only in the
-// project's root, and never as `index.html`, which a web game opens with.
-const DOCUMENT_FILE = /\.(md|txt|pdf|docx?|odt|rtf|xlsx?|csv)$/iu;
-const DESIGN_PAGE = /^(?!index\.)[^/]+\.html?$/iu;
+// A design handed over as a document is not a game either. A page is a design under `references/`,
+// where the new-game window puts them, or in the project's root, and there never as `index.html`,
+// which a web game opens with.
+const DOCUMENT_FILE = /\.(md|markdown|txt|pdf|docx?|odt|rtf|xlsx?|csv)$/iu;
+const DESIGN_PAGE = /^(?:references\/.+|(?!index\.)[^/]+)\.html?$/iu;
 const MAX_ENTRIES_CHECKED = 5000;
 
 // What installing, running or building a starter leaves beside it.

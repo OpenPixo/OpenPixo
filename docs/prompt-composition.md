@@ -193,7 +193,8 @@ optional world, combat and progression choices (`architecture`),
 pitch (the start of a long idea; the first message has all of it), similar games, player modes, the game's size (`scope`: quick, crafted or long),
 release answers, target platforms,
 art direction (who makes the art, installed style id or up to three looks to compare, written direction, palette, pixel grid,
-project-relative reference images, style-sample request), base resolution and
+project-relative reference images, style-sample request), the user's own design
+documents (`documents`, project-relative), base resolution and
 scaling, control schemes and free-text notes. The new-game popups, `pixo project
 create-game` setup flags and `GET/PUT /api/projects/:id/game-setup` (also `pixo
 project game-setup`) store it as `metadata.gameSetup`; the daemon passes it
@@ -237,7 +238,9 @@ contract. It tells the agent these are the user's requirements and to configure
 the engine to match before building features. A chosen style id is also written
 to `metadata.artStyleId`, so the existing art-style block carries the style's
 content; the setup block only names the id. Text-only runs keep the facts but not
-the "open the reference images" tool instruction.
+the "open the reference images" tool instruction. More than eight pictures of one
+folder are named by that folder. Documents are to be read to the end while planning,
+the main one when there are several; after approval the plan wins where they differ.
 
 The block ends with what those answers ask of the build from the first scene
 (`renderReleaseRequirements`), because retrofitting it costs far more than starting with it:
@@ -278,6 +281,9 @@ and two steps never share a form. A step is never skipped because Game setup ans
   can read files is told to read `game-design-doc`'s `references/design-lenses.md` before its first
   gameplay form and offer its optional twists there (2026-12-02: linked only from the skill, Flash
   never opened it in planning).
+- A design document the user brings is read to its end before the first planning reply, and the agent
+  says so when it could not (`prompts/game-design-document.ts`, 2026-12-27). The planning tool returns
+  [a long file in parts](game-planning.md#reading-a-design-document).
 - Gameplay also settles what the idea asks of the player and why to play again. The written plan
   gives the engine a line of its own and names the finishing parts, and the last build stage builds
   and checks them and rewrites `README.md` for this game. See

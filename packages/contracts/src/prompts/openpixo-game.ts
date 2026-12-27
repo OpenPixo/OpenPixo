@@ -33,6 +33,7 @@ import type {
 } from '../api/game-setup.js';
 import { GAME_PLAN_FILE } from '../api/game-plan-file.js';
 import { gameEngineHasPlaytest } from '../api/game-plan-record.js';
+import { renderDesignDocumentPlanningRule } from './game-design-document.js';
 import { GAME_PICTURE_IS_THE_LOOK, GAME_PICTURE_PLAN_ART, GAME_PICTURE_STYLE_REFERENCE, renderGamePictureBuildRules } from './game-picture.js';
 import { renderGamePlanEditRules, renderGamePlanFileRules } from './game-plan-progress.js';
 import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_RECORD_MAX_CHARS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
@@ -659,6 +660,17 @@ const SCALING_NOTES = {
  */
 const SUGGESTED_DEFAULTS_NOTE = "OpenPixo filled these in as defaults; the user never saw or changed them. Use them quietly where the build needs a value, never present them as the user's choice, and do not plan work for them (translations, gamepad support) unless the user asks:";
 
+/** Pictures by name, or by their folder where one holds so many that their names would fill every prompt. */
+function listPictures(paths: readonly string[], most = 8): string {
+  const folder = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
+  const held = new Map<string, number>();
+  for (const path of paths) held.set(folder(path), (held.get(folder(path)) ?? 0) + 1);
+  return [...new Set(paths.map(path => {
+    const count = held.get(folder(path))!;
+    return folder(path) && count > most ? `${folder(path)} (${count} pictures)` : path;
+  }))].join(', ');
+}
+
 export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined, canRunTools = true, planning = false, engine?: GameEngineId): string {
   if (!setup) return '';
   const lines: string[] = [];
@@ -688,6 +700,12 @@ export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined,
   if (release?.languages?.length) answer('languages', `- Languages at launch: ${release.languages.map(id => LANGUAGE_NAMES[id]).join(', ')}`);
   if (release?.steamLater && !release.stores?.includes('steam')) lines.push('- Steam: not now, but the user wants to release it on Steam one day');
   if (setup.platforms?.length) lines.push(`- Target platforms: ${setup.platforms.map(id => PLATFORM_NAMES[id]).join(', ')}`);
+  if (setup.documents?.length) {
+    const use = planning
+      ? `. Read ${setup.documents.length > 1 ? 'the main one' : 'it'} to the end before you plan.`
+      : '. The approved plan wins where they differ. Take details the plan leaves out from here.';
+    lines.push(`- Design documents the user wrote (project-relative): ${setup.documents.join(', ')}${canRunTools ? use : ''}`);
+  }
   const art = setup.art;
   if (art?.source) lines.push(`- Art that ships: ${ART_SOURCE_NAMES[art.source]}`);
   if (art?.styleId) lines.push(`- Art style: ${art.styleId} (see Project art style when present)`);
@@ -696,7 +714,7 @@ export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined,
   if (art?.palette?.length) lines.push(`- Palette: ${art.palette.join(', ')}`);
   if (art?.pixelSize) lines.push(`- Pixel grid: ${art.pixelSize}px tiles/sprite unit`);
   if (art?.references?.length) {
-    lines.push(`- Reference images (project-relative): ${art.references.join(', ')}${canRunTools ? '. Open them before creating art. A reference that shows a finished screen of this game is that screen\'s target: break it into layers before building the screen (`game-key-image`, screen breakdown).' : ''}`);
+    lines.push(`- Reference images (project-relative): ${listPictures(art.references)}${canRunTools ? '. Open them before creating art. A reference that shows a finished screen of this game is that screen\'s target: break it into layers before building the screen (`game-key-image`, screen breakdown).' : ''}`);
   }
   if (setup.display) {
     const { width, height, scaling } = setup.display;
@@ -1012,6 +1030,7 @@ export function renderGamePlanBlock(
     '- Do not put the steps or the build stages in your to-do or plan tool: they are the plan you are writing, not work this turn does, and the host would show them to the user as unfinished tasks.',
     '- Never skip a step because Game setup answers it. Setup answers (genre, title, pitch, style) are starting points to confirm, not settled facts. Do not re-ask what the user already said in this conversation. Summarize answers they already supplied for this step and offer quick confirmation.',
     '- The first message after Game setup is wording the app wrote for the user. When it calls the setup answers decided, confirm them briefly instead of asking them again; when it names a shorter route (one form, a plan of a few lines), still follow these steps.',
+    ...(canRunTools ? [renderDesignDocumentPlanningRule(planTool)] : []),
     ...(quick ? [`- This is a quick game (Size in Game setup): something playable, and shareable as a link, after 2 to 4 hours of work. Keep every step short, usually one turn and one small form each, with ${sampleCount} style samples and 3 stages, but still confirm each step with the user.`] : []),
     '',
     '1. **Gameplay** (玩法), as many turns as it takes. Cover what the player does second to second, the goal or signs of progress, any win or loss conditions, the controls, what makes it fun or different, and how big the first version is. Settle the view too (flat or 3D; from the side, above, behind the player or through their eyes): the user\'s own words about it, such as "a 3D racer seen from behind", win over the starter the project was made with. Ask with concrete examples to pick from (for a platformer: "stomp enemies to beat them" or "dodge enemies and collect stars"), not abstract questions. When the user leaves gameplay open, propose a small, recognizable interaction grounded in their idea. Use genre conventions to suggest options. Include only features that serve the agreed experience. When the genre is its scale (a football match, a city, a real-time battle) and the size the user chose cannot hold it, say in one line what the first version is instead (这一版是射门挑战，不是完整比赛) and offer the full-scale version as the other option. When it is clear, write a short "one minute of play" (玩一分钟是这样的): why the player acts, what they see and do, and what visibly changes in their first minute, in plain words. Ask the user to confirm it or correct it, and revise until they confirm. A number or size the user gave (ten rooms, eight islanders) is the finished game: plan for it, reach it through the stages, and never recommend less. When it is too much for one game, say so in one sentence and let them decide. When they gave none and pick a bigger first version than the one you recommended (more content, more systems), tell them plainly what that means: ' +

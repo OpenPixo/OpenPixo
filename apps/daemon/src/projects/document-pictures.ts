@@ -31,8 +31,11 @@ function embedded(text: string): Array<{ kind: string; data: string; shows: stri
 
 /** Opens the list, so a second document of that name is not given these pictures. */
 const heading = (document: string) => `Pictures from ${path.posix.basename(document.replaceAll('\\', '/'))}, in its order.`;
-/** Where a document's pictures go: `references/<its name>/`. */
-const folderOf = (document: string) => `references/${path.posix.basename(document.replaceAll('\\', '/')).replace(/\.[^.]+$/u, '')}`;
+/** Where a document's pictures go: `references/<its name>/`, or beside a document that is in there already. */
+const folderOf = (document: string) => {
+  const { dir, name } = path.posix.parse(document.replaceAll('\\', '/'));
+  return `${dir.startsWith('references/') ? dir : 'references'}/${name}`;
+};
 const isDocument = (document: string) => /\.(?:html?|md)$/iu.test(document);
 
 /** The pictures a document has as files, in its order. Empty when it has none or was attached before this existed. */

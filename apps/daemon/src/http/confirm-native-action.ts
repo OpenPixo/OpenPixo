@@ -64,6 +64,7 @@ export function confirmationMessage(scope: ConfirmationScope, method: string, in
   const followUps = declared?.ok ? declared.followUps : null;
   if (followUps && Object.keys(followUps).length) {
     lines.push('', `Then, for ${FOLLOW_UP_PASS_TTL_MS / 60_000} minutes, without asking again:`, `随后 ${FOLLOW_UP_PASS_TTL_MS / 60_000} 分钟内不再询问：`);
+    field('Design documents / 设计文档', followUps.documents);
     field('Reference images / 参考图', followUps.references);
     if (followUps.setup) lines.push('Save the game setup / 保存游戏设定');
     field('Install pack / 安装素材包', followUps.pack?.name);

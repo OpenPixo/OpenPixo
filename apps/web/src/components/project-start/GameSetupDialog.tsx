@@ -8,6 +8,7 @@ import { IdeaField } from '../new-game/IdeaField';
 import { LookPicker } from '../new-game/LookPicker';
 import { ScopePicker } from '../new-game/ScopePicker';
 import { AudienceFields, MoreSettings, NotesField, ScreenFields, ToggleRow } from '../new-game/SetupFields';
+import { referenceKind } from '../new-game/design-picks';
 import { saveGameSetup, uploadReferences } from '../new-game/game-setup-api';
 import { useReleaseReferenceUrls } from '../new-game/reference-urls';
 import { orderLooks } from '../new-game/style-order';
@@ -53,8 +54,9 @@ export function GameSetupDialog({ projectId, setup, projectName, onClose, onSave
   const [closing, setClosing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [openRequest, setOpenRequest] = useState(0);
-  /** References in the game's folder that this setup lists: the saved ones, then any written by an earlier try. */
-  const [stored, setStored] = useState<readonly string[]>(() => setup?.art?.references ?? []);
+  /** Files in the game's folder that this setup lists: the saved ones, then any written by an earlier try. */
+  const [stored, setStored] = useState<{ pictures: readonly string[]; documents: readonly string[] }>(
+    () => ({ pictures: setup?.art?.references ?? [], documents: setup?.documents ?? [] }));
   useReleaseReferenceUrls(references);
   const busy = saving || closing;
   const update = (patch: Partial<WizardDraft>) => setDraft(current => markEdited(current, patch));
@@ -76,23 +78,24 @@ export function GameSetupDialog({ projectId, setup, projectName, onClose, onSave
     setSaving(true);
     try {
       const pending = references;
-      if (stored.length + pending.length > GAME_SETUP_LIMITS.references) {
+      const pictures = pending.filter(reference => referenceKind(reference) === 'picture');
+      if (stored.pictures.length + pictures.length > GAME_SETUP_LIMITS.references) {
         setProblem(t('game.setup.referencesFull', { count: String(GAME_SETUP_LIMITS.references) }));
         return;
       }
-      const planned = pending.map((reference, index) => referencePath(reference.file, stored.length + index));
-      if (!parseGameProjectSetup(draftToSetup(draft, [...stored, ...planned])).ok) {
+      const planned = pictures.map((reference, index) => referencePath(reference.file, stored.pictures.length + index));
+      if (!parseGameProjectSetup(draftToSetup(draft, [...stored.pictures, ...planned], stored.documents)).ok) {
         setProblem(t('game.setup.saveFailed'));
         return;
       }
-      const uploaded = pending.length ? await uploadReferences(projectId, pending, stored) : { paths: [], failed: [] };
-      const written = [...stored, ...uploaded.paths];
+      const uploaded = pending.length ? await uploadReferences(projectId, pending, stored.pictures) : { paths: [], documents: [], failed: [] };
+      const written = { pictures: [...stored.pictures, ...uploaded.paths], documents: [...stored.documents, ...uploaded.documents] };
       // Written files stay listed for the next try even if this save fails.
       setStored(written);
       const failedIds = new Set(uploaded.failed.map(reference => reference.id));
       setReferences(uploaded.failed);
-      for (const reference of pending) if (!failedIds.has(reference.id)) URL.revokeObjectURL(reference.url);
-      const result = await saveGameSetup(projectId, draftToSetup(draft, written));
+      for (const reference of pending) if (reference.url && !failedIds.has(reference.id)) URL.revokeObjectURL(reference.url);
+      const result = await saveGameSetup(projectId, draftToSetup(draft, written.pictures, written.documents));
       onSaved(result);
       if (uploaded.failed.length) {
         setProblem(t('game.setup.referencesFailed', { count: String(uploaded.failed.length) }));
@@ -134,7 +137,7 @@ export function GameSetupDialog({ projectId, setup, projectName, onClose, onSave
         <DialogBody className={styles.launcherBody}>
           {problem ? <p className={styles.alert} role="alert">{problem}</p> : null}
           <IdeaField inputRef={ideaRef} value={draft.pitch} onChange={pitch => update({ pitch })} disabled={busy} limit={GAME_SETUP_LIMITS.pitch}
-            references={references} onReferences={setReferences} existingReferences={stored.length} />
+            references={references} onReferences={setReferences} stored={{ picture: stored.pictures.length, document: stored.documents.length }} />
           <LookPicker looks={looks} loading={loading} failed={failed} onRetry={retry} disabled={busy}
             picked={draft.styleIds} onPick={styleIds => update({ styleIds })}
             direction={draft.direction} onDirection={direction => update({ direction })} />

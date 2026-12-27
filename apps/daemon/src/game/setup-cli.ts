@@ -36,7 +36,7 @@ export const GAME_SETUP_CLI_FLAGS = [
   'comparable', 'players', 'scope', 'steam-later',
   'store', 'os', 'steam-app-id', 'steam-features', 'milestone', 'playtime', 'price', 'language',
   'platform', 'style', 'art-direction', 'art-source', 'palette', 'pixel-size',
-  'reference', 'resolution', 'scaling', 'controls', 'notes', 'setup-file',
+  'reference', 'document', 'resolution', 'scaling', 'controls', 'notes', 'setup-file',
 ] as const;
 
 export const GAME_SETUP_CLI_USAGE = `Setup flags (the new-project wizard's answers; all optional):
@@ -71,6 +71,7 @@ Release flags from older setups (the new-game dialog no longer asks these):
   --palette <list>           Hex colours, e.g. "#182238,#F0D8A8".
   --pixel-size <n>           Tile/sprite grid unit in pixels.
   --reference <list>         Project-relative reference image paths.
+  --document <list>          Project-relative design documents (md, txt, html) that planning reads to the end.
   --resolution <WxH>         Base game resolution, e.g. 640x360.
   --scaling <mode>           ${GAME_SCALING_MODES.join('|')}
   --controls <list>          ${GAME_CONTROL_SCHEMES.join(',')}
@@ -146,6 +147,7 @@ export async function gameSetupFromCliFlags(flags: SetupFlags, base?: GameProjec
   if (str('platform') !== undefined) setup.platforms = list(str('platform')!);
   if (str('controls') !== undefined) setup.controls = list(str('controls')!);
   if (str('notes') !== undefined) setup.notes = str('notes');
+  if (str('document') !== undefined) setup.documents = list(str('document')!);
   if (str('style') !== undefined) {
     const looks = list(str('style')!);
     art.styleId = looks.length === 1 ? looks[0] : undefined;
@@ -210,6 +212,7 @@ export function formatGameSetup(result: GameProjectSetupResponse): string {
   row('palette', setup.art?.palette?.join(','));
   row('pixel-size', setup.art?.pixelSize?.toString());
   row('references', setup.art?.references?.join(','));
+  row('documents', setup.documents?.join(','));
   row('resolution', setup.display ? `${setup.display.width}x${setup.display.height}${setup.display.scaling ? ` ${setup.display.scaling}` : ''}` : undefined);
   row('controls', setup.controls?.join(','));
   row('notes', setup.notes);

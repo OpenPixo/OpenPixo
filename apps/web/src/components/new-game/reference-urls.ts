@@ -17,7 +17,7 @@ export function useReleaseReferenceUrls(references: readonly WizardReference[]):
       mounted.current = false;
       void Promise.resolve().then(() => {
         if (mounted.current) return;
-        for (const reference of latest.current) URL.revokeObjectURL(reference.url);
+        for (const reference of latest.current) if (reference.url) URL.revokeObjectURL(reference.url);
       });
     };
   }, []);

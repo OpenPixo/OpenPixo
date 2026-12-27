@@ -253,7 +253,7 @@ const PROJECT_STRING_FLAGS = new Set([
   'agent', 'model', 'reasoning', 'service-tier', 'snapshot-id', 'inputs', 'grant-caps', 'editor',
   'title', 'label', 'against', 'seed-from', 'fork-after', 'mode',
   'source', 'out', 'kind', 'query',
-  'template', ...GAME_SETUP_CLI_FLAGS,
+  'template', 'design', ...GAME_SETUP_CLI_FLAGS,
 ]);
 const PROJECT_RESOURCE_STRING_FLAGS = new Set([
   ...PROJECT_STRING_FLAGS,
@@ -5240,11 +5240,12 @@ async function runProject(args) {
                     [--combat <id>] [--progression <id>] [--modules <list>] [--setup-file <path|->] [--json]
                     List game starters or preview matches and conflicts before creating a project.
   ${PRODUCT_CLI_NAME} project create-game --template <id> --dir <absolute parent> --name <name> [--create-parent]
-                    [--perspective <id>] [--world <id>] [--combat <id>] [--progression <id>] [--modules <list>]
+                    [--design <file or folder>] [--perspective <id>] [--world <id>] [--combat <id>] [--progression <id>] [--modules <list>]
                     [--genre <text>] [--platform <list>] [--style <id>] [--art-direction <text>]
                     [--palette <hex,...>] [--pixel-size <n>] [--resolution <WxH>] [--scaling <mode>]
                     [--controls <list>] [--notes <text>] [--setup-file <path|->] [--json]
                     Create a game from a starter with the new-project setup answers.
+                    --design copies a design you already wrote (md, txt, html, pictures, or a folder) into it.
   ${PRODUCT_CLI_NAME} project game-setup <projectId> [setup flags] [--clear] [--json]
                     Show or finish the game's setup (genre, art direction, resolution, controls).
   ${PRODUCT_CLI_NAME} project check-game --dir <absolute parent> --name <name> [--create-parent] [--json]  Preflight a new game folder.

@@ -1,7 +1,7 @@
 // Every new game starts in the setup dialog. These rules decide how a given
 // start reaches it: before the project exists, or as soon as it opens.
-import { GAME_PLAN_PROJECT_KINDS, GAME_SETUP_LIMITS, type ProjectMetadata } from '@openpixo/contracts';
-import { canBecomeReference } from './wizard-state';
+import { GAME_PLAN_PROJECT_KINDS, type ProjectMetadata } from '@openpixo/contracts';
+import { fitsNewGame } from './design-picks';
 
 export interface HomeSetupInput {
   pluginId?: string | null;
@@ -30,8 +30,7 @@ export function homeSubmitOpensSetup(input: HomeSetupInput): boolean {
   if (input.pluginId || input.appliedPluginSnapshotId || input.skillId) return false;
   if (input.workingDir || input.linkedDirs?.length || input.initialRunContext) return false;
   if (input.contextPlugins?.length || input.contextMcpServers?.length) return false;
-  const files = input.attachments ?? [];
-  return files.length <= GAME_SETUP_LIMITS.references && files.every(canBecomeReference);
+  return fitsNewGame(input.attachments ?? []);
 }
 
 /**

@@ -732,9 +732,11 @@ describe('what counts as an empty folder', () => {
 
 // 弹弓小巫师 run, 2026-12-26: the design someone dropped on Home was a page with pictures, and no starter could be copied beside it.
 describe('a design someone gives a new game', () => {
-  it.each(['弹弓小巫师.html', 'design.htm', 'gdd.pdf', 'levels.docx', 'levels.xlsx', 'balance.csv', 'notes.rtf'])('is not a game yet: %s', async (name) => {
+  it.each(['弹弓小巫师.html', 'design.htm', 'gdd.pdf', 'levels.docx', 'levels.xlsx', 'balance.csv', 'notes.rtf',
+    'notes.markdown', 'references/design.html', 'references/mahjong/index.html'])('is not a game yet: %s', async (name) => {
     const dir = await mkdtemp(path.join(tmpdir(), 'openpixo-design-'));
     try {
+      await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
       await writeFile(path.join(dir, name), 'design');
       await expect(folderHoldsExistingWork(dir, { ownPlan: true, texts: true })).resolves.toBe(false);
       // Opening a folder still asks what is in it.
@@ -742,7 +744,7 @@ describe('a design someone gives a new game', () => {
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 
-  it.each(['index.html', 'web/Index.HTML', 'web/play.html', 'game.js', 'data/levels.json'])('leaves %s as the user\'s own work', async (name) => {
+  it.each(['index.html', 'web/Index.HTML', 'web/play.html', 'game.js', 'data/levels.json', 'web/references/index.html', 'references/game.js'])('leaves %s as the user\'s own work', async (name) => {
     const dir = await mkdtemp(path.join(tmpdir(), 'openpixo-design-'));
     try {
       await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
