@@ -7,7 +7,7 @@ import {
   clearedRunOutcome,
   runOutcomeFacts,
   todoSnapshotHasUnfinishedWork,
-  turnEndedByAskingUser,
+  turnAskedUserFor,
 } from '@openpixo/contracts';
 import {
   selectOwnedProcessTree,
@@ -32,6 +32,7 @@ import {
   RESTART_ERROR_CODE,
   RESTART_ERROR_MESSAGE,
 } from './run-restart-recovery.js';
+import { runApprovalWait } from './run-approvals.js';
 import { classifyRunSteering } from './run-steering.js';
 import { closeAgentProcessJob } from './windows-job.js';
 import {
@@ -1125,7 +1126,7 @@ export function createChatRunService({
       // The turn's visible assistant text, capped, accumulated by the `send`
       // sink in server.ts — the one point every text path reaches. finish()
       // scans it ONCE, at the terminal choke point, to ask the canonical
-      // `turnEndedByAskingUser` whether this turn handed the baton back to the
+      // `turnAskedUserFor` whether this turn handed the baton back to the
       // user; a `<question-form>` is only a form once its close tag lands, so
       // there is nothing to decide per delta. The missing-artifacts guard reads
       // the same buffer.
@@ -1532,6 +1533,11 @@ export function createChatRunService({
     return events ? { executionDiagnostics: buildExecutionDiagnostics(run, events) } : {};
   };
 
+  const approvalWaitBody = (run) => {
+    const approvalWait = runApprovalWait(run);
+    return approvalWait ? { approvalWait } : {};
+  };
+
   const statusBody = (run) => ({
     id: run.id,
     projectId: run.projectId,
@@ -1547,6 +1553,7 @@ export function createChatRunService({
     status: run.status,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
+    ...approvalWaitBody(run),
     ...runOutcomeFacts(run),
     cancelRequested: !!run.cancelRequested,
     cancelOrigin: run.cancelOrigin ?? null,
@@ -1634,8 +1641,8 @@ export function createChatRunService({
     // the pet task centre as `incomplete`. Gated on `succeeded` for the same
     // reason the marker above is: a turn the USER stopped is stopped, whatever
     // it asked on the way out. Truncation stays independent and still wins.
-    const endedByAskingUser =
-      status === 'succeeded' && turnEndedByAskingUser(run.askUserScanText);
+    run.askedUser = status === 'succeeded' ? turnAskedUserFor(run.askUserScanText) : null;
+    const endedByAskingUser = run.askedUser !== null;
     // Counter-evidence the host holds against its own turn. It is a term of its
     // own, deliberately OUTSIDE the marker/todo clause below, because that whole
     // clause is the agent's account of its own work: the completion marker and

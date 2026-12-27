@@ -5,6 +5,7 @@ import { nextForkedConversationTitle } from '../../conversation-fork-title.js';
 import type { RouteDeps } from '../../server-context.js';
 
 import type { AuthorizeProjectRequest } from '../../projects/project-access.js';
+import { runApprovalWait } from '../../runtimes/run-approvals.js';
 import { TERMINAL_RUN_STATUSES } from '../../runtimes/runs.js';
 import { cancelRunsOwnedBy } from './cancel-owned-runs.js';
 import {
@@ -43,12 +44,7 @@ export interface RegisterProjectConversationRoutesDeps extends RouteDeps<'db' | 
 function conversationsNeedingInput(db: any, runs: any, projectId: string): Set<string> {
   const waiting = listConversationsAwaitingInput(db, projectId);
   for (const run of runs.list({ projectId, status: 'active' }) as any[]) {
-    if (typeof run.conversationId !== 'string' || !run.conversationId) continue;
-    const requests = [
-      ...(run.approvalSession?.listApprovals?.() ?? []),
-      ...(run.codexApprovalSession?.listApprovals?.() ?? []),
-    ] as Array<{ status?: string }>;
-    if (requests.some((request) => (request.status ?? 'pending') === 'pending')) waiting.add(run.conversationId);
+    if (typeof run.conversationId === 'string' && run.conversationId && runApprovalWait(run)) waiting.add(run.conversationId);
   }
   return waiting;
 }

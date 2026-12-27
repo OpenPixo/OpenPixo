@@ -710,7 +710,8 @@ export function createGenericDaemonDisconnectError(): Error & { code: string } {
   return error;
 }
 
-function notifyRunsChanged() {
+/** Every place that shows runs reads them again now instead of at its next poll. */
+export function notifyRunsChanged() {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new Event(RUNS_CHANGED_EVENT));
 }

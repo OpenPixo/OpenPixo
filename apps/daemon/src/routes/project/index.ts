@@ -85,6 +85,7 @@ import { registerProjectConversationRoutes } from './conversations.js';
 import { createAuthorizeProjectRequest, type AuthorizeProjectRequest } from '../../projects/project-access.js';
 
 
+import { runApprovalWait } from '../../runtimes/run-approvals.js';
 import { cancelRunsOwnedBy } from './cancel-owned-runs.js';
 
 export function rewriteOutsideExecutableHtmlRanges(
@@ -1341,7 +1342,9 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
           }
         } else {
           const existing = activeRunStatuses.get(run.projectId);
-          if (!existing || run.updatedAt > (existing.updatedAt ?? 0)) {
+          // A run that waits for an approval sends nothing, so any other run is newer; the game still waits.
+          const waits = runStatus.value === 'awaiting_input';
+          if (!existing || waits || (existing.value !== 'awaiting_input' && run.updatedAt > (existing.updatedAt ?? 0))) {
             activeRunStatuses.set(run.projectId, runStatus);
           }
         }
@@ -1377,7 +1380,8 @@ export function registerProjectRoutes(app: Express, ctx: RegisterProjectRoutesDe
     // the ~30 min the run stays in memory before the DB-derived `incomplete`
     // takes over (#1247 / #1060). run.endedWithUnfinishedWork is set at finish().
     const value =
-      normalized === 'succeeded' && run.endedWithUnfinishedWork ? 'incomplete' : normalized;
+      runApprovalWait(run) ? 'awaiting_input'
+        : normalized === 'succeeded' && run.endedWithUnfinishedWork ? 'incomplete' : normalized;
     return {
       value,
       updatedAt: run.updatedAt,

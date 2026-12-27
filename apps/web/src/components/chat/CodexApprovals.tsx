@@ -6,15 +6,16 @@ import type {
   RunApprovalRequest,
 } from '@openpixo/contracts';
 import { useT } from '../../i18n';
+import { notifyRunsChanged } from '../../providers/daemon';
 import styles from './CodexApprovals.module.css';
 
-export function RunApprovals({ runId, streaming, onPendingChange }: {
+export function RunApprovals({ runId, streaming, onWaitingChange }: {
   runId: string | null | undefined;
   streaming?: boolean;
-  /** How many approvals are waiting on the user (0 once none / unmounted); feeds the run status line. */
-  onPendingChange?: (count: number) => void;
+  /** Since when the run waits for the user (null once nothing does / unmounted): the chat then says so instead of "working". */
+  onWaitingChange?: (since: number | null) => void;
 }) {
-  return runId ? <PendingRunApprovals key={runId} runId={runId} streaming={streaming} onPendingChange={onPendingChange} /> : null;
+  return runId ? <PendingRunApprovals key={runId} runId={runId} streaming={streaming} onWaitingChange={onWaitingChange} /> : null;
 }
 
 export const CodexApprovals = RunApprovals;
@@ -60,17 +61,31 @@ function ApprovalActions({ approval, submitting, onRespond }: {
   </>;
 }
 
-function PendingRunApprovals({ runId, streaming, onPendingChange }: {
+/** Nobody can answer these any more; the card only says what became of the request. */
+const isClosed = (approval: RunApprovalRequest) => approval.status === 'timed-out' || approval.status === 'stopped';
+
+function PendingRunApprovals({ runId, streaming, onWaitingChange }: {
   runId: string;
   streaming?: boolean;
-  onPendingChange?: (count: number) => void;
+  onWaitingChange?: (since: number | null) => void;
 }) {
   const t = useT();
   const [approvals, setApprovals] = useState<RunApprovalRequest[]>([]);
-  const pendingChange = useRef(onPendingChange);
-  pendingChange.current = onPendingChange;
-  useEffect(() => { pendingChange.current?.(approvals.length); }, [approvals.length]);
-  useEffect(() => () => pendingChange.current?.(0), []);
+  const open = approvals.filter((approval) => !isClosed(approval));
+  const waitingSince = open.length > 0 ? Math.min(...open.map((approval) => approval.createdAt)) : null;
+  const waitingChange = useRef(onWaitingChange);
+  waitingChange.current = onWaitingChange;
+  const reported = useRef<number | null>(null);
+  useEffect(() => {
+    if (Object.is(reported.current, waitingSince)) return;
+    reported.current = waitingSince;
+    waitingChange.current?.(waitingSince);
+    // The notice, the sidebar and the taskbar follow at once instead of at their next poll.
+    notifyRunsChanged();
+  }, [waitingSince]);
+  useEffect(() => () => {
+    if (reported.current !== null) waitingChange.current?.(null);
+  }, []);
   const [error, setError] = useState<'load' | 'response' | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -145,7 +160,13 @@ function PendingRunApprovals({ runId, streaming, onPendingChange }: {
   return (
     <section className={styles.root} role="region" aria-label={t('chat.approval.title')}>
       {approvals.map((approval) => (
-        <article className={styles.request} key={approval.id} aria-busy={submitting}>
+        <article
+          className={styles.request}
+          key={approval.id}
+          aria-busy={submitting}
+          // The chat's "show me" button brings the user here. The keyboard lands on the card, not on Allow.
+          {...(isClosed(approval) ? {} : { 'data-awaits-approval': 'run', tabIndex: -1 })}
+        >
           <strong>{t('chat.approval.titleRuntime', { runtime: approval.runtime === 'claude' ? 'Claude Code' : approval.runtime === 'codex' ? 'Codex' : approval.runtime })}</strong>
           {approval.fromSubAgent ? <small>{t('chat.approval.fromSubAgent')}</small> : null}
           {approval.reason ? <p>{approval.reason}</p> : null}
@@ -156,7 +177,7 @@ function PendingRunApprovals({ runId, streaming, onPendingChange }: {
           {approval.cwd ? <code className={styles.path}>{approval.cwd}</code> : null}
           {approval.paths?.map((path) => <code className={styles.path} key={path}>{path}</code>)}
           <small>{approval.method ?? approval.tool}</small>
-          {approval.status === 'timed-out' || approval.status === 'stopped' ? (
+          {isClosed(approval) ? (
             <p role="status">{t(approval.status === 'timed-out' ? 'chat.approval.timedOut' : 'chat.approval.stoppedDenied')}</p>
           ) : <ApprovalActions approval={approval} submitting={submitting} onRespond={(decision) => void respond(approval.id, decision)} />}
         </article>

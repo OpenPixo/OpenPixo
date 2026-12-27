@@ -267,6 +267,8 @@ interface Props {
   projectId: string | null;
   projectFiles: ProjectFile[];
   streaming: boolean;
+  /** The running turn stands still until the user answers an approval. */
+  turnWaits?: boolean;
   /**
    * The conversation is waiting on an unanswered `<question-form>` above.
    * The composer stays usable (a typed reply is a valid answer); only its
@@ -486,6 +488,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
       projectId,
       projectFiles,
       streaming,
+      turnWaits = false,
       questionPending = false,
       sessionMode = 'design',
       sendDisabled = false,
@@ -2980,7 +2983,8 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
               <RunStopControl
                 onStop={onStop}
                 stopLabel={t('chat.stop')}
-                runningLabel={t('chat.record.running')}
+                runningLabel={t(turnWaits ? 'chat.record.waitingForYou' : 'chat.record.running')}
+                waiting={turnWaits}
               />
             ) : null}
             {showSendButton ? (

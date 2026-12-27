@@ -44,6 +44,16 @@ describe('foldRunsToProjectStatuses', () => {
     expect(statuses.get('working')).toBe('running');
   });
 
+  it('says a game waits for the user while one of its runs waits for an approval', () => {
+    const waiting = run({ status: 'running', updatedAt: 1, approvalWait: { since: 1, latest: 1 } });
+    const summary = (runs: ChatRunStatusResponse[]) => foldRunsToProjectRunSummaries(runs).get('p1');
+    expect(summary([waiting])).toMatchObject({ status: 'awaiting_input', active: true });
+    // A run that waits sends nothing, so another chat's run is always the newer one.
+    expect(summary([waiting, run({ status: 'running', updatedAt: 9 })])).toMatchObject({ status: 'awaiting_input', active: true });
+    // A question at the end of a turn waits too, but nothing runs.
+    expect(foldRunsToProjectRunSummaries([run({ status: 'succeeded' })], ['p1']).get('p1')).toMatchObject({ status: 'awaiting_input', active: false });
+  });
+
   it('calls a succeeded run with unfinished declared work incomplete (#1247 / #1060)', () => {
     const statuses = foldRunsToProjectStatuses([
       run({ status: 'succeeded', endedWithUnfinishedWork: true }),
@@ -118,6 +128,7 @@ describe('foldRunsToProjectRunSummaries', () => {
 
     expect(summaries.get('p1')).toEqual({
       status: 'succeeded',
+      active: false,
       latestTerminalRunId: 'r2',
       latestTerminalUpdatedAt: 2,
     });
@@ -133,6 +144,7 @@ describe('foldRunsToProjectRunSummaries', () => {
 
     expect(summaries.get('p1')).toEqual({
       status: 'running',
+      active: true,
       latestTerminalRunId: 'r1',
       latestTerminalUpdatedAt: 1,
     });
@@ -141,6 +153,7 @@ describe('foldRunsToProjectRunSummaries', () => {
   it('carries no run identity for a project that never finished a run', () => {
     expect(foldRunsToProjectRunSummaries([run({ id: 'r1', status: 'queued' })]).get('p1')).toEqual({
       status: 'queued',
+      active: true,
     });
   });
 

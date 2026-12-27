@@ -223,6 +223,8 @@ interface Props {
   onNextStepSuggestion?: (text: string) => void;
   /** The plan waits above the message box (approve it, fix it, get it again): the only next step on offer. */
   planWaits?: boolean;
+  /** Since when this running turn stands still for the user's approval. */
+  waitingSince?: number | null;
   /** Opens the account page, for an art card the account cannot pay for. */
   onOpenAccount?: () => void;
   /**
@@ -276,6 +278,7 @@ const ASSISTANT_MESSAGE_COMPARED_PROPS: Array<keyof Props> = [
   'nextStepContinueAiExtractionBusy',
   'nextStepVariant',
   'planWaits',
+  'waitingSince',
   // `previousTodos` is deliberately ABSENT. It is derived from the messages
   // BEFORE this one, so ChatPane re-derives it (new array identity) on every
   // streamed frame while its content stays fixed — comparing it would re-render
@@ -333,7 +336,8 @@ interface StreamClock {
   lastEventAtMs?: number | undefined;
 }
 
-function useTickingNow(active: boolean, runId?: string): StreamClock {
+/** `stoppedAt`: the turn waits for the user since then, and the clock stands there until it goes on. */
+function useTickingNow(active: boolean, runId: string | undefined, stoppedAt: number | null): StreamClock {
   const [tick, setTick] = useState<StreamClock>({});
   useEffect(() => {
     if (!active) {
@@ -341,12 +345,13 @@ function useTickingNow(active: boolean, runId?: string): StreamClock {
       return;
     }
     const sample = (): void => {
-      setTick({ nowMs: Date.now(), lastEventAtMs: upstreamActivityAt(runId) ?? undefined });
+      setTick({ nowMs: stoppedAt ?? Date.now(), lastEventAtMs: upstreamActivityAt(runId) ?? undefined });
     };
     sample();
+    if (stoppedAt !== null) return;
     const id = setInterval(sample, 1000);
     return () => { clearInterval(id); };
-  }, [active, runId]);
+  }, [active, runId, stoppedAt]);
   return tick;
 }
 
@@ -382,6 +387,7 @@ function AssistantMessageImpl({
   nextStepContinueAiExtractionBusy,
   onNextStepSuggestion,
   planWaits = false,
+  waitingSince = null,
   onOpenAccount,
   onArtifactDownload,
   nextStepVariant = 'default',
@@ -486,7 +492,7 @@ function AssistantMessageImpl({
    * `buildTurnBlocks` 里,这里不做任何判断。
    */
   /** 壳头那颗秒表的「现在」+ S12 的静默起点,每秒同刻取一次(见 `useTickingNow`)。 */
-  const { nowMs, lastEventAtMs } = useTickingNow(streaming, message.runId);
+  const { nowMs, lastEventAtMs } = useTickingNow(streaming, message.runId, waitingSince);
   // A retried message keeps its creation date but carries the new run's start.
   const runStartedAt = message.startedAt ?? message.createdAt;
 
@@ -1300,6 +1306,7 @@ function AssistantMessageImpl({
               onRetryImage={onRetryImage}
               runTerminal={isTerminalRunStatus(turnRunStatus)}
               interrupted={interruptedDetailKey(message.cancelOrigin) !== null}
+              waiting={waitingSince !== null}
               cutShort={cutShort !== null
                 && entry.key === turnFlow.filter(item => item.kind === 'shell').at(-1)?.key}
               checkpointAction={!streaming && isTerminalRunStatus(turnRunStatus) && projectId && message.runId

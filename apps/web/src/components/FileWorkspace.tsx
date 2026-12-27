@@ -22,7 +22,7 @@ import {
 import { deriveUploadCohort } from '../analytics/upload-tracking';
 import { useI18n } from '../i18n';
 import { useStableHandler } from '../lib/use-stable-handler';
-import { useProjectRunStatuses } from '../hooks/useProjectRunStatuses';
+import { useProjectRunActive } from '../hooks/useProjectRunStatuses';
 import { isMacPlatform } from '../utils/platform';
 import { deleteProjectFile, fetchProjectFolders, renameProjectFile, type UploadProjectFilesResult, uploadProjectFiles, writeProjectTextFile } from '../providers/registry';
 import type { Dict } from '../i18n/types';
@@ -425,9 +425,8 @@ export function FileWorkspace({
     if (!planShown) updatePanelNav(withoutPlanView);
   }, [planShown, updatePanelNav]);
   // A turn in another conversation of this game holds the plan too.
-  const projectRuns = useProjectRunStatuses([projectId], { enabled: planView !== null });
-  const projectStatus = projectRuns.get(projectId);
-  const projectRunning = runInFlight || projectStatus === 'running' || projectStatus === 'queued';
+  const projectRunActive = useProjectRunActive(projectId, { enabled: planView !== null });
+  const projectRunning = runInFlight || projectRunActive;
   useEffect(() => {
     if (panelState.projectId === projectId) writeStoredPanelView(projectId, panelState.nav.view);
   }, [panelState.projectId, panelState.nav.view, projectId]);

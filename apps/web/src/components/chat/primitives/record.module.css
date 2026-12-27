@@ -911,6 +911,20 @@
 .orb[data-orb-box='24'] { margin-inline: -3px; }
 .orb[data-orb-box='20'],
 .orb:not([data-orb-box]) { margin-inline: -2px; }
+/* The turn stands still until the user answers: an amber dot takes the orb's place. */
+.waitDot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-inline: 5px;
+  border-radius: 50%;
+  background: var(--chat-amber);
+  box-shadow: 0 0 0 3px var(--chat-amber-bg);
+}
+/* What was running stands still with the turn (`ChatPane` sets the mark on the chat). */
+:global([data-turn-waits]) .spin,
+:global([data-turn-waits]) .mark.run::before,
+:global([data-turn-waits]) .mark.run > .sheen { animation-play-state: paused; }
 /* 工具行里的球再往回收 1px(稿子 `.tool .orb`) */
 .tool .orb { margin-inline-start: -1px; }
 

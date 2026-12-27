@@ -35,11 +35,13 @@ type ConversationDot = 'needs-input' | 'running' | 'queued-sends' | 'new-reply' 
  * One mark per conversation row, most urgent first: waiting on the user
  * (orange), still working (green), holding queued messages that only go out
  * once it is opened (orange), a reply finished while the user was elsewhere
- * (blue). The conversation on screen needs none of those that ask for attention.
+ * (blue). The conversation on screen needs none of those that ask for attention,
+ * but its turn is not called working while it waits for an approval.
  */
 function conversationDotStatus(conversation: Conversation, seen: Readonly<Record<string, number>>, queued: ReadonlySet<string>, onScreen: boolean): ConversationDot {
-  if (conversation.needsInput && !onScreen) return 'needs-input';
-  if (conversation.latestRun?.status === 'running' || conversation.latestRun?.status === 'queued') return 'running';
+  const running = conversation.latestRun?.status === 'running' || conversation.latestRun?.status === 'queued';
+  if (conversation.needsInput && (running || !onScreen)) return 'needs-input';
+  if (running) return 'running';
   if (!onScreen && queued.has(conversation.id)) return 'queued-sends';
   if (!onScreen && conversationHasNewReply(conversation, seen)) return 'new-reply';
   return null;

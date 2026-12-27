@@ -13,6 +13,19 @@
   background: var(--chat-confirm-surface);
 }
 
+/* Brief pulse when the "show me" button brings the card into view, like a waiting question. */
+.request[data-highlight='true'] {
+  animation: approval-flash 600ms var(--chat-ease-out);
+}
+
+@keyframes approval-flash {
+  40% { box-shadow: 0 0 0 6px var(--chat-amber-border); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .request[data-highlight='true'] { animation: none; }
+}
+
 .request + .request {
   margin-block-start: 8px;
 }

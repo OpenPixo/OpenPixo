@@ -166,6 +166,18 @@ describe('row status marks', () => {
     expect(await mark('waiting')).toBeUndefined();
   });
 
+  it('shows a turn that waits for an approval as waiting, also in the conversation on screen', async () => {
+    const latestRun = { status: 'running' as const, startedAt: 1_000 };
+    vi.mocked(listConversations).mockResolvedValue([
+      { ...conversation('open'), latestRun, needsInput: true }, { ...conversation('elsewhere'), latestRun, needsInput: true },
+    ]);
+    render(view({ activeProjectId: 'game', activeConversationId: 'open' }));
+    for (const id of ['open', 'elsewhere']) {
+      const row = (await screen.findByText(`Session ${id}`)).closest('button')!;
+      expect(row.querySelector('[role="img"]')?.getAttribute('data-testid')).toBe('conversation-needs-input');
+    }
+  });
+
   it('leaves the conversation on screen unmarked', async () => {
     localStorage.setItem('openpixo:conversation-seen', JSON.stringify({ open: 1_000 }));
     vi.mocked(listConversations).mockResolvedValue([ended('open', { needsInput: true })]);

@@ -31,12 +31,14 @@ vi.mock('../../src/utils/notifications', async (importOriginal) => ({
 }));
 
 let running = true;
+let asking = false;
 let activeReads = 0;
-const run = () => ({ id: 'run-1', projectId: 'game', conversationId: 'chat', assistantMessageId: 'reply', agentId: 'codex', status: running ? 'running' : 'succeeded', createdAt: 1, updatedAt: 1 });
+const run = () => ({ id: 'run-1', projectId: 'game', conversationId: 'chat', assistantMessageId: 'reply', agentId: 'codex', status: running ? 'running' : 'succeeded', createdAt: 1, updatedAt: 1, ...(asking ? { approvalWait: { since: 5, latest: 5 } } : {}) });
 
 beforeEach(() => {
   localStorage.clear();
   running = true;
+  asking = false;
   activeReads = 0;
   saveConfig({ ...DEFAULT_CONFIG, onboardingCompleted: true, agentId: 'codex' });
   vi.spyOn(document, 'hasFocus').mockReturnValue(false);
@@ -69,4 +71,15 @@ it('tells the user on Home that a game finished its turn', async () => {
   await waitFor(() => expect(showCompletionNotification).toHaveBeenCalledTimes(1));
   expect(playSound).toHaveBeenCalledTimes(1);
   expect(vi.mocked(showCompletionNotification).mock.calls[0]![0].body).toContain('Neon Garden');
+});
+
+it('tells the user on Home that a game waits for an approval', async () => {
+  render(<App />);
+  await screen.findByTestId('home');
+  await waitFor(() => expect(activeReads).toBeGreaterThan(0));
+  asking = true;
+  act(() => { window.dispatchEvent(new Event(RUNS_CHANGED_EVENT)); });
+  await waitFor(() => expect(showCompletionNotification).toHaveBeenCalled());
+  expect(vi.mocked(showCompletionNotification).mock.lastCall![0]).toMatchObject({ body: expect.stringContaining('Neon Garden') });
+  expect(vi.mocked(showCompletionNotification).mock.lastCall![0].title).not.toBe('Task completed');
 });

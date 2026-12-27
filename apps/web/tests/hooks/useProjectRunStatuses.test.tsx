@@ -14,12 +14,13 @@ import {
   holdProjectRunStatusReads,
   releaseProjectRunStatusReads,
   resetProjectRunStatusStore,
+  useProjectRunActive,
   useProjectRunStatuses,
   useProjectRunSummaries,
 } from '../../src/hooks/useProjectRunStatuses';
 import { RUNS_CHANGED_EVENT } from '../../src/providers/daemon';
 
-type RunFixture = { status: string; awaiting?: boolean; runId?: string; http?: number };
+type RunFixture = { status: string; awaiting?: boolean; runId?: string; http?: number; approvalWait?: { since: number; latest: number } };
 
 const DEFAULT_RUNS: Record<string, RunFixture> = {
   p1: { status: 'running' },
@@ -54,6 +55,7 @@ function stubFetch() {
           status: fixture.status,
           createdAt: 1,
           updatedAt: 2,
+          approvalWait: fixture.approvalWait,
         }]
       : [];
     return new Response(
@@ -236,9 +238,21 @@ describe('useProjectRunStatuses — one feed for every surface', () => {
     await flush();
     expect(result.current.get('p4')).toEqual({
       status: 'succeeded',
+      active: false,
       latestTerminalRunId: 'r1',
       latestTerminalUpdatedAt: 2,
     });
+  });
+
+  it('draws a turn that waits for an approval as waiting, and still holds the project', async () => {
+    RUNS = { p1: { status: 'running', approvalWait: { since: 1, latest: 1 } }, p2: { status: 'succeeded', awaiting: true } };
+    const { result } = renderHook(() => ({
+      drawn: useProjectRunStatuses(['p1', 'p2']), held: useProjectRunActive('p1'), asked: useProjectRunActive('p2'),
+    }));
+    await flush();
+    expect([...result.current.drawn.values()]).toEqual(['awaiting_input', 'awaiting_input']);
+    expect(result.current.held).toBe(true);
+    expect(result.current.asked).toBe(false);
   });
 
   it('reads nothing and asks nothing while disabled', async () => {

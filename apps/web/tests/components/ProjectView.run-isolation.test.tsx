@@ -816,6 +816,34 @@ describe('ProjectView conversation run isolation', () => {
     expect(playSound).not.toHaveBeenCalledWith('success-sound');
   });
 
+  // 2026-12-27: the notice quoted "I'll read the attached design document first" for a turn that ended with a question.
+  it.each([
+    ['a question', { content: 'I will read the design first. <question-form>{"questions":[{"id":"dir","label":"Direction?"}]}</question-form>' },
+      { title: 'notify.questionTitle', body: 'notify.questionBody' }],
+    ['a result', {
+      content: 'I will read the design first. **Done:** the map now scrolls.',
+      events: [
+        { kind: 'text', text: 'I will read the design first. ' },
+        { kind: 'tool_use', id: 't', name: 'Read', input: {} }, { kind: 'tool_result', toolUseId: 't', content: '', isError: false },
+        { kind: 'text', text: '**Done:** the map now scrolls.' },
+      ],
+    }, { title: 'notify.successTitle', body: 'Done: the map now scrolls.' }],
+  ] as const)('the end notice names %s, not the first words of the turn', async (_what, reply, notice) => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    renderProjectView({ ...config, notifications: { ...config.notifications!, desktopEnabled: true } });
+    await waitFor(() => expect(screen.getByTestId('streaming-state').textContent).toBe('streaming'));
+    fireEvent.click(screen.getByTestId('conversation-select-conv-b'));
+    await waitFor(() => expect(screen.getByTestId('active-conversation').textContent).toBe('conv-b'));
+    resolveConversationBMessages?.([]);
+    await waitFor(() => expect(screen.getByTestId('streaming-state').textContent).toBe('idle'));
+    conversationAMessages = [{ ...succeededAssistant, ...reply } as ChatMessage];
+    fireEvent.click(screen.getByTestId('conversation-select-conv-a'));
+    await waitFor(() => expect(showCompletionNotification).toHaveBeenCalled());
+    expect(vi.mocked(showCompletionNotification).mock.lastCall![0]).toMatchObject({ title: notice.title, body: expect.stringContaining(notice.body) });
+    expect(playSound).toHaveBeenCalledWith('success-sound');
+  });
+
   // An OpenPixo Cloud run is billed to the CALLER's own wallet. The gate must
   // therefore ask about the caller's identity, not about this project's
   // workspace scope — a project whose scope is unresolved says nothing about

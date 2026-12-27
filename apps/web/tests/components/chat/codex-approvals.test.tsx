@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CodexApprovalRequest, RunApprovalRequest } from '@openpixo/contracts';
 import { CodexApprovals } from '../../../src/components/chat/CodexApprovals';
 import { I18nProvider } from '../../../src/i18n';
+import { RUNS_CHANGED_EVENT } from '../../../src/providers/daemon';
 
 const approval: CodexApprovalRequest = {
   requestId: 'approval-1',
@@ -240,6 +241,29 @@ describe('Codex approval requests', () => {
     expect(screen.queryByRole('button')).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports since when the user is waited for, and tells the rest of the app when that changes', async () => {
+    const claude = (extra: Partial<RunApprovalRequest>) => ({ id: 'c1', runtime: 'claude', tool: 'Bash', summary: 'Run npm install', createdAt: 7_000, status: 'pending', ...extra }) as RunApprovalRequest;
+    let approvals = [claude({ id: 'c2', createdAt: 9_000 }), claude({})];
+    vi.stubGlobal('fetch', vi.fn(async () => response(approvals)));
+    const onWaitingChange = vi.fn();
+    const changed = vi.fn();
+    window.addEventListener(RUNS_CHANGED_EVENT, changed);
+    render(<CodexApprovals runId="run-1" onWaitingChange={onWaitingChange} />);
+    await settle();
+    expect(onWaitingChange).toHaveBeenLastCalledWith(7_000);
+    expect(changed).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    expect(changed).toHaveBeenCalledTimes(1);
+
+    // Nobody can answer a request that timed out: its card stays, the wait is over.
+    approvals = [claude({ status: 'timed-out' })];
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(screen.getByRole('region')).toBeTruthy();
+    expect(onWaitingChange).toHaveBeenLastCalledWith(null);
+    expect(changed).toHaveBeenCalledTimes(2);
+    window.removeEventListener(RUNS_CHANGED_EVENT, changed);
   });
 
   it('restarts polling when the same run resumes and ignores expired historical runs', async () => {
