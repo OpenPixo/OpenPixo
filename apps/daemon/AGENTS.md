@@ -235,8 +235,9 @@ for required checks. The full daemon suite and live provider calls each need an
 explicit request. Live calls require approval for that run.
 
 `tests/setup.ts` gives every test file its own data directory and removes agent
-programs, agent settings and provider keys from its environment. Other tools on
-`PATH` stay.
+programs, agent settings and provider keys from its environment. It points
+`CODEX_HOME` at an empty folder, because a run can edit the Codex settings file.
+Other tools on `PATH` stay.
 
 - A test that needs an agent puts its fake's folder in front of `PATH` or names
   the fake in a `*_BIN` setting. Never restore the original `PATH` or home folder.

@@ -555,22 +555,20 @@ describe('normalizeCodexConfigFile', () => {
     }
   });
 
-  it('FIX 1 regression (negative): without CODEX_HOME in env, default path is used (not the alt location)', async () => {
-    const altCodexHome = tmpDir;
-    const configPath = join(altCodexHome, 'config.toml');
-    writeFileSync(
-      configPath,
-      `[model]\nservice_tier = "priority"\nmodel = "gpt-5.5"\n`,
-      'utf8',
-    );
-
+  it('FIX 1 regression (negative): without CODEX_HOME in env, the default path is used', async () => {
     const envWithoutCodexHome: NodeJS.ProcessEnv = { ...process.env };
     delete envWithoutCodexHome.CODEX_HOME;
+    // That path holds the real settings of whoever runs this test. Never use the disk here.
+    const touched: string[] = [];
+    const io: CodexConfigIO = {
+      readFile: async (p) => { touched.push(p); return 'service_tier = "priority"\n'; },
+      writeFile: async () => {},
+      rename: async (_from, to) => { touched.push(to); },
+      unlink: async () => {},
+    };
 
-    await normalizeCodexConfigFile(envWithoutCodexHome, oldCodex);
+    await normalizeCodexConfigFile(envWithoutCodexHome, oldCodex, io);
 
-    // The alt-location config was NOT patched (normalizer looked elsewhere).
-    const after = readFileSync(configPath, 'utf8');
-    expect(after).toContain('service_tier = "priority"');
+    expect([...new Set(touched)]).toEqual([join(homedir(), '.codex', 'config.toml')]);
   });
 });
