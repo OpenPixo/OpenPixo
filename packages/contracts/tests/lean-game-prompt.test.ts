@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest';
+import type { EngineProfile } from '../src/api/game-project.js';
+import { gamePlanDocument } from '../src/api/game-plan-file.js';
+import { renderPriorRunContextWarning, withoutPriorRunContextWarning } from '../src/prompts/context-warning.js';
+import { LEAN_WHOLE_GAME_GOAL } from '../src/prompts/lean-game.js';
+import { renderGameMediaGenerationContract } from '../src/prompts/media-contract.js';
+import { composeOpenPixoGamePrompt, renderGameRecipesBlock, type GameProjectPromptInput } from '../src/prompts/openpixo-game.js';
+import { renderProjectSkillIndex } from '../src/prompts/skill-index.js';
+
+const PHASER: EngineProfile = {
+  detectorVersion: 1, engine: 'phaser', engineVersion: '3.90.0', confidence: 'certain', evidence: ['package.json'], languages: ['TypeScript'],
+  assetRoots: ['public/assets'], importMetadata: 'none', commands: { build: { argv: ['npm', 'run', 'build'], cwd: '.', timeoutMs: 1 } },
+  tools: [{ id: 'npm', resolved: true, source: 'path' }], detectedAt: 0,
+};
+const compose = (input: GameProjectPromptInput) => {
+  const planning = input.gamePlan?.status === 'planning';
+  return composeOpenPixoGamePrompt({ baseDir: 'C:/game', engineProfile: PHASER, templateId: 'phaser3-vite', ...input,
+    mediaContractBlock: renderGameMediaGenerationContract({ engineProfile: PHASER, planning, ...(input.lean ? { lean: true } : {}) }) });
+};
+const building: GameProjectPromptInput = { gamePlan: { status: 'approved', approvedPlan: 'Stage 1: The gate', planFile: true } };
+const planning: GameProjectPromptInput = { gamePlan: { status: 'planning', engineOptions: [], artStyles: [] } };
+
+/** What held the work back, by the words the normal rules use for it. */
+const LIMITS = {
+  building: ['smallest complete change', 'do not add features, effects', 'Keep visual evaluation within 60 to 90 seconds', 'Do not hunt for more to polish',
+    'Start with one playable screen even if', 'Make other art only for what no picture shows', 'A piece that is plainer than in the picture is not done', 'and all required comparisons'],
+  planning: ['Keep stage 1 to one playable screen', 'recommend starting with the small version', 'propose a small, recognizable interaction'],
+};
+
+describe('the lean experiment', () => {
+  it('stays out of the way unless it is switched on', () => {
+    for (const [input, limits] of [[building, LIMITS.building], [planning, LIMITS.planning]] as const) {
+      const normal = compose(input);
+      expect(compose({ ...input, lean: false })).toBe(normal);
+      for (const limit of limits) expect(normal).toContain(limit);
+      expect(normal).not.toContain(LEAN_WHOLE_GAME_GOAL);
+    }
+  });
+
+  it('drops what held the work back and gives the whole game as the goal', () => {
+    for (const [input, limits] of [[building, LIMITS.building], [planning, LIMITS.planning]] as const) {
+      const lean = compose({ ...input, lean: true });
+      for (const limit of limits) expect(lean).not.toContain(limit);
+      expect(lean).toContain(LEAN_WHOLE_GAME_GOAL);
+    }
+    const lean = compose({ ...building, lean: true });
+    expect(lean).toContain('make it as good as you can within the plan');
+    expect(lean).toMatch(/hold it against the plan, item by item[^\n]+still missing, smaller or simpler/u);
+    // The starter ships the old limits in the game's own folder.
+    expect(lean).toMatch(/`VISUALS\.md`\) may limit how long you look[^\n]+these instructions win/u);
+    expect(lean.length).toBeLessThan(compose(building).length * 0.6);
+  });
+
+  it('keeps every approval, the stop after a stage and the proof that it plays', () => {
+    const lean = compose({ ...building, lean: true });
+    for (const kept of [
+      'Before generating any art, list what you will make', 'wait for the user\'s OK', 'Never start the next stage until the user says so',
+      'waits for the user\'s yes in the app', 'Only after a passing input replay in this turn', 'write the exact line "Stage complete." or "阶段完成。"',
+      'Never say the game builds, runs, or is verified unless', 'only when a playtest in this run drove its core loop with real input', 'Never supply canned results',
+      '<question-form id="game-question"', 'a line starting `Built:`', 'Start every build reply with the stage label',
+      'Chinese, Japanese and Korean text 18 px or more', 'one full-viewport canvas', 'sound search', 'Use real sounds before beeps',
+      'Measure how long it lasts', 'One image flipped, slid or bobbed in code is not an animation', 'names of models and providers out of your reply',
+      'Decide by `error.nextStep` only', 'game picture <screen>', 'autoReference: true',
+    ]) expect(lean, kept).toContain(kept);
+    const plan = compose({ ...planning, lean: true });
+    for (const kept of ['only the user\'s approval does', 'End every step by asking the user to confirm it', 'Ready for approval.', 'Never invent a path for skipped samples']) expect(plan, kept).toContain(kept);
+  });
+
+  it('asks the plan for every place and story moment, in a list that is not read as stages', () => {
+    const plan = compose({ ...planning, lean: true });
+    expect(plan).toMatch(/"## The whole game" or "## 整个游戏"[^\n]+how big it is in screens[^\n]+One line for each story moment/u);
+    const document = gamePlanDocument(`Step 4 of 5: Plan
+A courier walks home through three valleys.
+
+## The whole game
+- Gate valley: 4 screens wide, 1 high, leads to the mill. The first jumps. Picture: concept/gate.png. Stage 1
+- Mill: 2 screens wide, back to the valley. A wheel to stop. Needs a picture. Stage 2
+- The letter: an old woman at the gate asks for help, in a talk. Stage 1
+
+Stage 1: The gate
+Walk the valley.
+Screen target: Gate = concept/gate.png
+Pictures: 4
+
+Stage 2: The mill
+Stop the wheel.
+Pictures: 3
+
+## Art
+Everything above.
+Ready for approval.`);
+    expect(document?.stages.map(stage => stage.title)).toEqual(['The gate', 'The mill']);
+    expect(document?.about).toContain('Mill: 2 screens wide');
+  });
+
+  it('leaves cutting to flat games and never points a 3D game at pose sheets', () => {
+    const threeD = composeOpenPixoGamePrompt({ ...building, lean: true, gameSetup: { perspective: 'third-person-3d' }, engineProfile: PHASER,
+      mediaContractBlock: renderGameMediaGenerationContract({ lean: true, threeDimensional: true }) });
+    expect(threeD).not.toContain('game picture <screen>');
+    expect(threeD).toContain('Draw no pose or walk sheets');
+  });
+
+  it('keeps the full rules for a text-only provider, which cannot look anything up', () => {
+    const input: GameProjectPromptInput = { ...building, streamFormat: 'plain' };
+    expect(compose({ ...input, lean: true })).toBe(compose(input));
+  });
+
+  it('gives no walk recipe where nothing can loop a clip', () => {
+    const catalog = { image: ['codex-image'], video: [], audioMusic: [], audioSpeech: [], audioSfx: [] };
+    expect(renderGameMediaGenerationContract({ lean: true, modelCatalog: { ...catalog, loopVideo: false } })).toContain('Nothing connected here can loop a video clip');
+    expect(renderGameMediaGenerationContract({ lean: true, modelCatalog: { ...catalog, loopVideo: true } })).toContain('sprite-walk-8dir --source-run');
+  });
+
+  it('names each skill in a line, without its triggers', () => {
+    const skills = [{ id: 'game-feel-juice', name: 'Game feel', description: 'Make hits land in Godot 4.3 and Phaser. Use when polishing.', triggers: ['打击感'], skillPath: '.pixo-skills\\juice\\SKILL.md' },
+      { id: 'long', name: 'Long', description: `${'word '.repeat(60)}end`, triggers: [], skillPath: 'b/SKILL.md' }];
+    const [first, second] = renderProjectSkillIndex(skills, { lean: true }).split('\n').slice(-2);
+    expect(first).toBe('- game-feel-juice: Make hits land in Godot 4.3 and Phaser. `.pixo-skills/juice/SKILL.md`');
+    expect(second).toMatch(/word… `b\/SKILL\.md`$/u);
+    expect(second!.length).toBeLessThan(210);
+  });
+
+  it('lists only the recipes that passed a check and says there are more', () => {
+    const recipes = [{ id: 'openpixo/ok', title: 'Fine', surface: 'image', verified: true }, { id: 'openpixo/new', title: 'New', surface: 'image', verified: false }];
+    const lean = renderGameRecipesBlock(recipes, undefined, true);
+    expect(lean).toContain('openpixo/ok');
+    expect(lean).not.toContain('openpixo/new');
+    expect(lean).toContain('+1 more');
+  });
+});
+
+describe('the note that asks a turn to stay compact', () => {
+  const warning = renderPriorRunContextWarning(['a previous run reported 924126 input tokens']);
+  it('goes from the start of the transcript and leaves the rest as it was', () => {
+    expect(warning).toContain('Keep this turn compact');
+    expect(withoutPriorRunContextWarning(`${warning}\n\n## user\nBuild stage 1`)).toBe('## user\nBuild stage 1');
+  });
+  it('is left alone when it is not the app\'s own opening note', () => {
+    for (const text of ['', '## user\nBuild it', `## user\n${warning}\n\nWhat is this?`, '## context warning\nMine\n\nrest', warning]) expect(withoutPriorRunContextWarning(text)).toBe(text);
+  });
+});

@@ -115,6 +115,7 @@ export * from './sse/chat.js';
 export * from './prompts/openpixo-game.js';
 export * from './prompts/game-plan-progress.js';
 export * from './prompts/skill-index.js';
+export * from './prompts/context-warning.js';
 export * from './prompts/ui-locale.js';
 export * from './prompts/chat-turn-host-protocol.js';
 export * from './prompts/canonical-xml.js';

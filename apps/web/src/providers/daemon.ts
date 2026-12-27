@@ -21,6 +21,7 @@ import { BackoffController } from '../lib/backoff';
 import { parseSseFrame } from './sse';
 import {
   persistedArtifactFilesOf,
+  renderPriorRunContextWarning,
   summarizeArtifactsForTranscript,
   summarizeHistoricalQuestionForms,
   type PersistedArtifactFileRef,
@@ -203,13 +204,7 @@ function buildPriorRunContextWarning(history: ChatMessage[]): string | null {
   if (sawAgentBrowserCoreDump) {
     notes.push('agent-browser documentation output was seen earlier; do not replay it into this turn');
   }
-  if (notes.length === 0) return null;
-
-  return [
-    '## context warning',
-    `${PRODUCT_NAME} detected ${notes.join(', ')}.`,
-    'Keep this turn compact: summarize prior tool output, read large references from temp files, and quote only task-relevant lines.',
-  ].join('\n');
+  return notes.length === 0 ? null : renderPriorRunContextWarning(notes);
 }
 
 /**

@@ -53,6 +53,7 @@ export interface TurnOptions {
   readOnly?: boolean;
   planTool?: boolean;
   passive?: boolean;
+  lean?: boolean;
   runId?: string;
 }
 
@@ -120,12 +121,12 @@ export async function openPlanGame({ plan = LIGHTHOUSE_PLAN, engine = 'phaser', 
   };
 
   /** The user sends a message and the run that answers it begins. */
-  async function begin(message: string, { conversation: conversationId = 'chat', agent = 'codex', readOnly = false, planTool = false, passive = false, runId = `run-${randomUUID()}` }: TurnOptions = {}): Promise<PlanTurn> {
+  async function begin(message: string, { conversation: conversationId = 'chat', agent = 'codex', readOnly = false, planTool = false, passive = false, lean = false, runId = `run-${randomUUID()}` }: TurnOptions = {}): Promise<PlanTurn> {
     const messageId = say(message, conversationId), assistantMessageId = randomUUID();
     upsertMessage(db, conversationId, { id: assistantMessageId, role: 'assistant', content: '', runId, runStatus: 'running', startedAt: clock, createdAt: tick() });
     const run = { id: runId, projectId: id, conversationId, assistantMessageId, status: 'running', terminalAt: null, sideEffectLedger: { writtenFilePaths: new Set<string>() } };
     active.add(runId);
-    return { run, messageId, facts: await keeper.startTurn({ projectId: id, run, agentId: agent, readOnly, planTool, passive }) };
+    return { run, messageId, facts: await keeper.startTurn({ projectId: id, run, agentId: agent, readOnly, planTool, passive, lean }) };
   }
 
   /** The agent's work: what its tools write is also what they report. */

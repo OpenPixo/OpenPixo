@@ -108,6 +108,49 @@ describe('the screens of a stage', () => {
   });
 });
 
+describe('a stage whose first screen was not compared with its picture', () => {
+  const withTarget = async () => {
+    await open();
+    game.patchMetadata({ templateId: 'phaser3-vite', gamePlan: { ...game.project().metadata!.gamePlan!, visualTarget: 'concept/tide.png' } });
+  };
+  const stage = async () => { const { state, missing } = (await game.view()).stages[0]!; return { state, missing }; };
+
+  it('stays open by the normal rules', async () => {
+    await withTarget();
+    await buildFirst();
+    expect(await stage()).toEqual({ state: 'doing', missing: ['comparison'] });
+    await expect(game.keeper.next('game')).rejects.toMatchObject({ missing: 'comparison' });
+  });
+
+  it('is ready to try by the lean rules, once it was played and its note is written', async () => {
+    await withTarget();
+    await game.turn('Start building', { wrote: ['src/main.ts'], reply: STAGE_1_DONE }, { lean: true });
+    expect(await stage()).toEqual({ state: 'doing', missing: ['built-note', 'playtest'] });
+    await game.turn('Go on', { plan: built('s1'), wrote: ['src/main.ts'], played: true, reply: STAGE_1_DONE }, { lean: true });
+    expect(await stage()).toEqual({ state: 'ready', missing: [] });
+    expect(await game.keeper.next('game')).toMatchObject({ stage: 2 });
+  });
+
+  it('is read by the same rules after a restart, when the run itself is gone', async () => {
+    await withTarget();
+    const turn = await game.begin('Start building', { lean: true });
+    await game.work(turn, { plan: built('s1'), wrote: ['src/main.ts'], played: true });
+    game.stop(turn, { reply: STAGE_1_DONE });
+    game.restart();
+    expect(await stage()).toEqual({ state: 'ready', missing: [] });
+  });
+
+  it('is told to the turn as a picture to look at, not one to copy', async () => {
+    await open();
+    await game.turn('Use my picture', { plan: inStage('s1', 'Screen target: Tide = concept/tide.png'), wrote: ['concept/tide.png'], reply: 'It is in the plan.' });
+    const note = async (lean: boolean) => { const turn = await game.begin('Go on', { lean }); await game.finish(turn, { reply: 'Not yet.' }); return turn.facts!.note; };
+    expect(await note(false)).toContain('put right what it reports');
+    const lean = await note(true);
+    expect(lean).toContain('The layout can differ where the game plays better for it.');
+    expect(lean).not.toContain('put right what it reports');
+  });
+});
+
 describe('a turn that changes the plan', () => {
   it('marks an added stage as waiting for the user\'s yes, with the message that asked for it', async () => {
     await open();

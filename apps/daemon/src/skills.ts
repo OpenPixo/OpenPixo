@@ -139,7 +139,7 @@ function truncateUtf8(value: string, budget: number): string {
  * which only the text-only fallback does.
  */
 export function composeProjectSkillContext({
-  skills, defaultSkills = [], stagedSkillDirs, selectedSkillDirs = [], selectedSkillIds = [], streamFormat, planTool = false,
+  skills, defaultSkills = [], stagedSkillDirs, selectedSkillDirs = [], selectedSkillIds = [], streamFormat, planTool = false, lean = false,
   plainByteBudget = PROJECT_SKILL_PLAIN_BYTES,
 }: {
   skills: readonly SkillInfo[];
@@ -150,6 +150,8 @@ export function composeProjectSkillContext({
   streamFormat: string;
   /** A read-only turn with the planning tool: `stagedSkillDirs` are paths that tool opens (`planSkillPaths`), not copies. */
   planTool?: boolean;
+  /** The lean experiment (`game/lean-prompt.ts`): one short line for each skill. */
+  lean?: boolean;
   plainByteBudget?: number;
 }): { stablePrompt: string; loadedSkillIds: string[] } {
   const selected = new Set(selectedSkillDirs);
@@ -179,7 +181,7 @@ export function composeProjectSkillContext({
     ...defaultSkills.filter(skill => stagedSkillDirs.has(skill.dir)
       && !selected.has(skill.dir) && !selectedIds.has(resolveSkillId(skill.id))),
   ];
-  const stablePrompt = renderProjectSkillIndex(indexed.map(skill => projectSkillIndexEntry(skill, stagedSkillDirs.get(skill.dir) ?? skill.dir)), { planTool });
+  const stablePrompt = renderProjectSkillIndex(indexed.map(skill => projectSkillIndexEntry(skill, stagedSkillDirs.get(skill.dir) ?? skill.dir)), { planTool, lean });
   return { stablePrompt, loadedSkillIds: [] };
 }
 

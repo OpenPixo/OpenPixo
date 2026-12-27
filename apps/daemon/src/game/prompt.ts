@@ -16,7 +16,7 @@ export function composeGameSystemPrompt(input: GameProjectPromptInput & {
     ...input,
     planArt: gamePlanArtFacts(media),
     planToolNote: input.planToolNote ?? planToolNoteForRuntime(input.agentId, input.streamFormat),
-    mediaContractBlock: renderGameMediaGenerationContract(media),
+    mediaContractBlock: renderGameMediaGenerationContract(input.lean ? { ...media, lean: true } : media),
   });
 }
 

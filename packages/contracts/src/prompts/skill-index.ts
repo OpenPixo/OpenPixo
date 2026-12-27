@@ -24,9 +24,32 @@ export function renderProjectSkillIndexEntry(skill: ProjectSkillIndexEntry): str
   return `- ${JSON.stringify(oneLine(skill.id))} | ${JSON.stringify(oneLine(skill.name))} | ${JSON.stringify(oneLine(skill.description))} | triggers: ${triggers.map(value => JSON.stringify(oneLine(value))).join(', ') || '(none)'} | SKILL.md: ${JSON.stringify(skill.skillPath.replaceAll('\\', '/'))}`;
 }
 
-/** `planTool`: a read-only turn has no copies, and opens the same paths through the host's planning tool. */
-export function renderProjectSkillIndex(skills: readonly ProjectSkillIndexEntry[], { planTool = false } = {}): string {
+const LEAN_DESCRIPTION_MAX_CHARS = 170;
+
+/** The first sentence of a description: enough to know when to open the skill, which says the rest itself. */
+function shortDescription(description: string): string {
+  const line = oneLine(description);
+  const sentence = /^.+?(?:[.!?](?=\s)|[。！？])/u.exec(line)?.[0] ?? line;
+  if (sentence.length <= LEAN_DESCRIPTION_MAX_CHARS) return sentence;
+  const cut = sentence.slice(0, LEAN_DESCRIPTION_MAX_CHARS);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > LEAN_DESCRIPTION_MAX_CHARS / 2 ? cut.lastIndexOf(' ') : undefined).replace(/[,;:，；：]$/u, '')}…`;
+}
+
+/**
+ * `planTool`: a read-only turn has no copies, and opens the same paths through the host's planning tool.
+ * `lean`: the lean experiment (`lean-game.ts`) names each skill in a line and leaves the choice to the model.
+ */
+export function renderProjectSkillIndex(skills: readonly ProjectSkillIndexEntry[], { planTool = false, lean = false } = {}): string {
   if (skills.length === 0) return '';
+  if (lean) {
+    return [
+      '## Project skills',
+      '',
+      `Read the SKILL.md of any skill that would help${planTool ? ', with the `pixo_plan` tool’s `read` action and the `path` given here' : ''}. Side files it names are in its folder.${planTool ? '' : ' These copies are read-only.'}`,
+      '',
+      ...skills.map(skill => `- ${oneLine(skill.id)}: ${shortDescription(skill.description)} \`${skill.skillPath.replaceAll('\\', '/')}\``),
+    ].join('\n');
+  }
   return [
     '## Project skills',
     '',

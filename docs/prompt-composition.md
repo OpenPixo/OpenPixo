@@ -3,7 +3,9 @@
 OpenPixo has one prompt composer: `composeOpenPixoGamePrompt` in
 `packages/contracts/src/prompts/openpixo-game.ts`. The legacy designer charter,
 metadata-driven design workflows and slim/classic switches have been removed. A
-new game is planned in chat first; see [New game plan](#new-game-plan).
+new game is planned in chat first; see [New game plan](#new-game-plan). One
+temporary switch exists for a comparison, off for everyone:
+[the lean experiment](#the-lean-experiment).
 
 ## Project coverage and working directory
 
@@ -741,6 +743,47 @@ Playtesting reuses verification artifacts. The desktop host only drives a loopba
 The Verification block defines a playable stage as one whose core loop responded to real input during this run. The agent takes the player actions and expected results from the confirmed first minute of play and the current stage. It checks win and loss when those exist, distinct branches in a story, or a complete cycle and its effect on resources in a simulation. Persistent progress also needs a save and reload check using test data. Each stage ends with a report of what the agent tried and observed. If input or its outcome could not be verified, the agent says the stage is still untested and gives a manual check. A successful capture alone cannot establish playability. Both the build-stage rule and `renderGamePlanTurnNote` point at this definition.
 
 The desktop sidecar hosts capture. A web-only `tools-dev run web` reports `SCREENSHOT_HOST_UNAVAILABLE`. The packaged app and a full `tools-dev` run include the capture host.
+
+## The lean experiment
+
+The question: do the rules that keep an agent small and careful also hold a strong
+model back? With `PIXO_LEAN_PROMPT=1` in the daemon's environment, Codex, Claude
+Code and Antigravity get a shorter set of instructions. Without it, and always for the
+hosted agent, OpenCode and text-only providers, the composed text is exactly the
+normal one. Nothing in the app, the CLI or a project sets it. It is read at the start
+of each run (`runUsesLeanPrompt` in `apps/daemon/src/game/lean-prompt.ts`).
+
+```powershell
+$env:PIXO_LEAN_PROMPT = '1'
+pnpm tools-dev run web --namespace lean --daemon-port <port> --web-port <port>
+```
+
+| Normal | Lean |
+| --- | --- |
+| The smallest complete change, no effects or features nobody asked for | That holds for a fix. A stage is made as good as it can be within the plan. |
+| 60 to 90 seconds of looking at the result | No limit. Play, improve the weakest part, play again. |
+| One playable screen first | The agent orders the work inside the stage. |
+| New art only for what no picture shows | Whatever the game needs, in the style of its pictures. |
+| Every piece of a picture matched before the stage can finish | Look and quality matched. The layout may change. |
+| A stage waits for its first screen's comparison | The comparison is advice. A `Built:` line and a passing playtest are still required. |
+| "Keep this turn compact" after a large run | Left out of a building turn. |
+| Skill list with full descriptions and triggers | One line a skill. Error codes, recipes and command details are shortened too. |
+
+Lean adds a goal for the whole game (`LEAN_WHOLE_GAME_GOAL`), a "The whole game" list in
+the plan (every place with its size in screens and its connections, every story moment,
+and which picture shows it) and a check of each stage against that list. The user's
+approvals, the art list before spending, the stop after a stage, real playtests, text sizes,
+real sounds and the length check are the same.
+
+The text lives in `packages/contracts/src/prompts/lean-game.ts` and `lean-media.ts`. The
+composer, the media contract, the skill index and the turn note each take `lean`. The keeper
+stores it on the open run, so a stage is read by the same rules after a restart. A game
+[approved before there was a plan file](game-planning.md#games-approved-before-there-was-a-file)
+whose stages cannot be read keeps the normal comparison check.
+
+This is no second product mode. Once the comparison is decided, either move what helped into
+the normal text or drop it, and delete the switch, both files and every `lean` input.
+Contracts `lean-game-prompt.test.ts` and daemon `game/lean-prompt.test.ts` cover it.
 
 ## Validation
 

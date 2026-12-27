@@ -90,6 +90,8 @@ export interface PlanTurnInput {
   planTool: boolean;
   /** A `/compact` summary or a provider without tools: it is told about the plan and changes nothing. */
   passive: boolean;
+  /** The turn works by the lean rules (`lean-prompt.ts`). */
+  lean?: boolean;
 }
 
 export interface PlanTurnFacts {
@@ -340,7 +342,7 @@ export class GamePlanKeeper {
         if (!input.passive) {
           open = { runId, conversationId: input.run.conversationId ?? null, assistantMessageId: input.run.assistantMessageId ?? null,
             holds: !input.readOnly && !others.some(run => run.holds && this.deps.isRunActive(run.runId)), editedOutside, told: toldChanges(record),
-            ...(input.readOnly ? { readOnly: true as const } : {}) };
+            ...(input.readOnly ? { readOnly: true as const } : {}), ...(input.lean ? { lean: true as const } : {}) };
           record = { ...record, runs: [...record.runs, open], ...(record.undoneEdit ? { undoneEdit: { runId, ...record.undoneEdit } } : {}) };
         }
       }
@@ -359,7 +361,7 @@ export class GamePlanKeeper {
         note: renderGamePlanProgressNote({
           view: planView(record, { file: this.stateOf(record, null), checkedByUser: await this.checkedByUser(project.metadata, folder), screens }),
           loosePictures: screens.size ? [] : await screenSizedPictures(folder),
-          document: record.document, snapshot, editedOutside,
+          document: record.document, snapshot, editedOutside, ...(input.lean ? { lean: true } : {}),
           interrupted: record.interrupted === true,
           anotherChatBuilds: !input.readOnly && !input.passive && open?.holds === false,
           // A folder or a link in its place has no stages either.
@@ -414,7 +416,7 @@ export class GamePlanKeeper {
       // A lost run may have built anything.
       wrote: !open.readOnly && (!changed || changed.some(name => !isPlanFilePath(name))),
       changedGame: !open.readOnly && (!changed || changed.some(name => !isPlanFilePath(name) && !isBesideGame(name))),
-      unchecked: succeeded ? await this.unchecked(project, folder, open.runId) : [],
+      unchecked: succeeded ? await this.unchecked(project, folder, open) : [],
     });
     // Another turn still works from the file, and an edit made outside waits for the user.
     if (!next.runs.length && !open.editedOutside && !next.unreadable) next = await this.tryWriteFile(project, folder, next, read && file);
@@ -444,12 +446,13 @@ export class GamePlanKeeper {
   }
 
   /** What the app's own checks of the run did not find. In an engine it cannot play, the user's try is the check. */
-  private async unchecked(project: Project, folder: string, runId: string): Promise<Array<'playtest' | 'comparison'>> {
+  private async unchecked(project: Project, folder: string, { runId, lean }: OpenPlanRun): Promise<Array<'playtest' | 'comparison'>> {
     const metadata = this.project(project.id)?.metadata ?? project.metadata;
     const artifacts = gameVerifyArtifactDir(this.deps.artifactsRoot, project.id);
     const target = metadata?.gamePlan?.visualTarget;
     const missing: Array<'playtest' | 'comparison'> = [];
-    if (target && metadata?.templateId === 'phaser3-vite' && (await firstScreenReview(artifacts, folder, target)).status !== 'reviewed') missing.push('comparison');
+    // The lean rules match a picture's look, not its layout, so the comparison is reported and holds nothing back.
+    if (!lean && target && metadata?.templateId === 'phaser3-vite' && (await firstScreenReview(artifacts, folder, target)).status !== 'reviewed') missing.push('comparison');
     if (gameEngineHasPlaytest(this.engine(metadata, folder)) && !await stageReplayPassed(artifacts, runId)) missing.push('playtest');
     return missing;
   }

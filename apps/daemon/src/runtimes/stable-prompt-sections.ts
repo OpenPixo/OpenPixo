@@ -50,6 +50,8 @@ const SECTION_INPUTS = {
   ],
   runtime: [
     'agentId',
+    // Follows the agent and the daemon's own environment: the lean experiment (`game/lean-prompt.ts`).
+    'lean',
     // Derived from `agentId` + `streamFormat`, so it can never move on its own
     // — but it IS a composer argument name, and this table is keyed on those.
     // Listing it keeps a future caller that passes a note without changing the

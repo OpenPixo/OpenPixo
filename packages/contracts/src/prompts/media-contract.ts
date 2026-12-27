@@ -5,6 +5,7 @@ import { OPENPIXO_MODEL3D_SERVICES } from '../api/openpixo-cloud-media.js';
 import { ART_BUDGET_ESTIMATE_CREDITS, type ArtBudgetApproval, type ArtSpendingMode } from '../api/art-budget.js';
 import { ART_REQUEST_EXAMPLE } from '../api/art-request.js';
 import { PRODUCT_NAME } from '../product.js';
+import { LEAN_MEDIA_FAILURE_RULES, LEAN_MEDIA_INVOCATION, leanArtRules, leanCharacterRules, leanSoundRules } from './lean-media.js';
 
 // Shared game media contract; the daemon adds its model catalogue.
 
@@ -46,6 +47,8 @@ export interface GameMediaModelCatalog {
 }
 
 export interface GameMediaContractInput {
+  /** The lean experiment (`lean-game.ts`). Planning and a run without media keep the normal, short text. */
+  lean?: boolean | undefined;
   planning?: boolean | undefined;
   /** The game is played in 3D (`gameIs3d`), so its characters are not drawn as sprites. */
   threeDimensional?: boolean | undefined;
@@ -644,6 +647,21 @@ export function renderGameMediaGenerationContract(input: GameMediaContractInput 
     ].join('\n\n');
   }
   const sidecar = gameImportSidecarLine(input.engineProfile);
+  if (input.lean) {
+    return [
+      GAME_MEDIA_CONTRACT_HEADING,
+      LEAN_MEDIA_INVOCATION,
+      `### Where the file goes
+
+${gameAssetRootsLine(input.engineProfile)}
+- Put it beside assets of the same kind, named the way they are. Never write into build output or caches, and do not overwrite an asset unless the user asked to replace it.${sidecar ? `\n${sidecar}` : ''}`,
+      leanArtRules(GAME_ART_DECISION_HEADING),
+      leanCharacterRules(GAME_ANIMATED_CHARACTER_HEADING, { threeDimensional: input.threeDimensional === true, canLoop: !input.modelCatalog || input.modelCatalog.loopVideo === true }),
+      leanSoundRules(GAME_SOUND_LIBRARY_HEADING),
+      gameModelSection(input),
+      LEAN_MEDIA_FAILURE_RULES,
+    ].join('\n\n');
+  }
   return `${GAME_MEDIA_CONTRACT_HEADING}
 
 Images, audio, and video for the game come only from the host dispatcher. Never
