@@ -429,6 +429,15 @@ describe('createToolLoopGuard — repeated-call trigger', () => {
     expect(guard.halted).toBe(false);
   });
 
+  // The planning tool reads a long design document in numbered parts (阎王牌 run, 2026-12-27).
+  it('lets a planning turn read every part of one design document', () => {
+    const guard = createToolLoopGuard({ mode: 'halt' });
+    for (let part = 1; part <= 8; part++) {
+      expect(ok(guard, `d${part}`, 'pixo_plan_plan', { action: 'read', path: 'design.html', part })).toBeNull();
+    }
+    expect(guard.halted).toBe(false);
+  });
+
   it('still halts six reads of the same window', () => {
     const guard = createToolLoopGuard({ mode: 'halt' });
     for (let index = 1; index <= 5; index++) {

@@ -291,12 +291,13 @@ export function isProgressSuccess(name: string, signature: string): boolean {
 }
 
 // Input keys that select which part of a file a read returns: a line window
-// (Claude Code `Read` and OpenCode `read` both take `offset`/`limit`) or a PDF
-// page range (Claude Code `pages`). These one-word keys are spelled the same in
+// (Claude Code `Read` and OpenCode `read` both take `offset`/`limit`), a PDF
+// page range (Claude Code `pages`) or the numbered `part` of a file (`read` of
+// the planning tool, `runtimes/plan-mcp-server.ts`). These one-word keys are spelled the same in
 // snake_case and camelCase, unlike the path (`file_path` / `filePath`). Codex
 // reads through shell commands, whose text already carries the window
 // (`sed -n 1,200p …`).
-const READ_WINDOW_KEYS = ['offset', 'limit', 'pages'] as const;
+const READ_WINDOW_KEYS = ['offset', 'limit', 'pages', 'part'] as const;
 
 /**
  * The window a read asks for, as `offset=401 limit=200`, or '' for a whole-file

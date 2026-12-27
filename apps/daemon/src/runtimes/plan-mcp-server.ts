@@ -4,6 +4,7 @@ import path from 'node:path';
 import { GAME_PLAN_FILE, GAME_PLAN_FILE_MAX_CHARS } from '@openpixo/contracts';
 import { SKILLS_CWD_ALIAS } from '../cwd-aliases.js';
 import { runStdioTools, type JsonRpcRequest } from './approvals-mcp-server.js';
+import { FILE_PART, filePart, type PartSize } from './plan-file-text.js';
 
 type PlanHost = {
   project: string;
@@ -16,7 +17,7 @@ type PlanHost = {
 };
 
 const FIELDS = {
-  list: ['path'], read: ['path'], concept: ['path', 'model', 'prompt', 'aspect', 'resolution', 'styleId', 'image'],
+  list: ['path'], read: ['path', 'part', 'source'], concept: ['path', 'model', 'prompt', 'aspect', 'resolution', 'styleId', 'image'],
   wait: ['id'], look: ['path', 'question'], styles: [], styleInfo: ['id'], styleGet: [],
   styleSet: ['id'], styleReference: ['path'], recipes: [], recipeInfo: ['id'], content: [],
   planEdit: ['find', 'replace'],
@@ -24,12 +25,14 @@ const FIELDS = {
 
 const PLAN_TOOL = {
   name: 'plan',
-  description: 'Inspect this game or make a style sample. list/read use relative paths and return text. read also opens the skill files listed in Project skills. For an image use look with path and question: it returns the picture, or an answer when this agent cannot see pictures. concept needs model, prompt and a new concept/name.png path. Use wait with the returned task id. styleReference records a sample for manual guidance only. Use id for styleSet, styleInfo or recipeInfo. planEdit changes the approved plan, only when the user asked for the change: find is a passage that occurs once in openpixo-plan.md, copied exactly, and replace is its new text.',
+  description: 'Inspect this game or make a style sample. list/read use relative paths and return text. A long file comes in parts: the answer says how many there are, and read with part 2 and so on returns the rest. A long web page comes as its text, and source true returns it as written. read also opens the skill files listed in Project skills. For an image use look with path and question: it returns the picture, or an answer when this agent cannot see pictures. concept needs model, prompt and a new concept/name.png path. Use wait with the returned task id. styleReference records a sample for manual guidance only. Use id for styleSet, styleInfo or recipeInfo. planEdit changes the approved plan, only when the user asked for the change: find is a passage that occurs once in openpixo-plan.md, copied exactly, and replace is its new text.',
   inputSchema: {
     type: 'object',
     properties: {
       action: { type: 'string', enum: Object.keys(FIELDS) },
       ...Object.fromEntries([...new Set(Object.values(FIELDS).flat())].map(name => [name, { type: 'string' }])),
+      part: { type: 'integer', minimum: 1 },
+      source: { type: 'boolean' },
     },
     required: ['action'],
     additionalProperties: false,
@@ -43,10 +46,16 @@ const refuse = (message: string) => new PlanRefusal(message);
 const outside = () => refuse('Planning can read only visible files inside this game folder. Use a path relative to it, such as README.md. '
   + 'If your standing instructions sent you to a file elsewhere, go on without it and still make the sample pictures: '
   + 'OpenPixo already set the image model and tools for this turn. '
-  + 'If the user asked for it or linked its folder, tell them planning cannot open it, and that they can paste it or copy it into the game folder.');
+  + 'If the user asked for it or linked its folder, tell them planning cannot open it, and that they can attach the file to a message or copy its folder into the game folder.');
 const unlistedSkill = () => refuse('That is not a skill file for this turn. Use read with a SKILL.md path from Project skills, or with a .md file that skill names beside it.');
 const UNEXPLAINED = 'Check the planning action and project path. If a generation timed out, check its status before retrying.';
 const IMAGE = /\.(png|webp|jpe?g)$/iu;
+/** More than any design document, and what one read may hold in memory. */
+const MAX_FILE_BYTES = 64 * 1024 * 1024;
+/** Skill files are ours and short enough to give whole. */
+const SKILL_PART: PartSize = { bytes: 48 * 1024, lines: Infinity };
+/** planEdit takes a passage copied exactly, so the plan is read whole. A Chinese character is three bytes. */
+const PLAN_FILE_PART: PartSize = { bytes: 3 * GAME_PLAN_FILE_MAX_CHARS, lines: Infinity };
 /** How long one `wait` holds on. Well inside every agent's own limit for a single tool call. */
 const WAIT_MS = 20_000;
 const visible = (part: string) => Boolean(part && !/^[.-]|[. ]$|[\\/:*?"<>|\x00-\x1f]|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/iu.test(part));
@@ -70,27 +79,33 @@ async function entry(root: string, relative: string) {
   return { file: resolved, stat };
 }
 
-async function inspect(project: string, relative: string, list: boolean, limit = 16 * 1024): Promise<string> {
+async function listFolder(project: string, relative: string): Promise<string> {
   const { file, stat } = await entry(project, relative);
-  if (list && stat.isDirectory()) {
-    const names: string[] = [];
-    for await (const item of await opendir(file)) {
-      if (visible(item.name) && (item.isDirectory() || item.isFile())) names.push(item.name + (item.isDirectory() ? '/' : ''));
-      if (names.length === 200) break;
-    }
-    return names.sort().join('\n');
+  if (!stat.isDirectory()) throw refuse('That is a file. Use read.');
+  const names: string[] = [];
+  for await (const item of await opendir(file)) {
+    if (visible(item.name) && (item.isDirectory() || item.isFile())) names.push(item.name + (item.isDirectory() ? '/' : ''));
+    if (names.length === 200) break;
   }
+  return names.sort().join('\n');
+}
+
+type Reading = { part: number; asWritten: boolean };
+
+async function readText(project: string, relative: string, { part, asWritten }: Reading, size: PartSize): Promise<string> {
+  const { file, stat } = await entry(project, relative);
   if (IMAGE.test(relative)) throw refuse('That is an image. Use look with path and question to check it.');
-  if (list || !stat.isFile()) throw refuse(list ? 'That is a file. Use read.' : 'That is a folder. Use list.');
+  if (!stat.isFile()) throw refuse('That is a folder. Use list.');
   const handle = await open(file, 'r');
   try {
     const opened = await handle.stat();
     if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== stat.dev || opened.ino !== stat.ino) throw outside();
-    const buffer = Buffer.alloc(limit);
-    const { bytesRead } = await handle.read(buffer);
-    if (buffer.subarray(0, bytesRead).includes(0)) throw refuse('That file is not text.');
-    const text = buffer.toString('utf8', 0, bytesRead);
-    return opened.size > bytesRead ? `${text}\n\n[Cut here: the file is longer than one read returns.]` : text;
+    if (opened.size > MAX_FILE_BYTES) throw refuse('That file is larger than 64 MB, too large to read while planning. Tell the user you could not read it.');
+    const bytes = await handle.readFile();
+    if (bytes.includes(0)) throw refuse('That file is not text.');
+    const found = filePart(relative, bytes.toString('utf8'), part, asWritten, size);
+    if ('parts' in found) throw refuse(`That file has ${found.parts} part${found.parts === 1 ? '' : 's'}.`);
+    return found.text;
   } finally {
     await handle.close();
   }
@@ -100,12 +115,12 @@ async function inspect(project: string, relative: string, list: boolean, limit =
  * A planning turn copies no skill into the game. The prompt lists each one under the path its copy
  * would have, and that path opens the installed file here.
  */
-async function readSkill(skills: PlanHost['skills'], relative: string): Promise<string> {
+async function readSkill(skills: PlanHost['skills'], relative: string, reading: Reading): Promise<string> {
   const [, folder = '', ...rest] = relative.split('/');
   const dir = skills.get(folder);
   const file = rest.join('/') || 'SKILL.md';
   if (!dir || !/\.md$/iu.test(file)) throw unlistedSkill();
-  return inspect(dir, file, false, 48 * 1024).catch((error: unknown) => { throw error instanceof PlanRefusal ? unlistedSkill() : error; });
+  return readText(dir, file, reading, SKILL_PART).catch((error: unknown) => { throw error instanceof PlanRefusal ? unlistedSkill() : error; });
 }
 
 type Picture = { data: string; mimeType: string };
@@ -130,6 +145,14 @@ async function plan(input: unknown, host: PlanHost): Promise<PlanAnswer> {
   for (const [key, value] of Object.entries(args)) {
     if (key === 'action') continue;
     if (!keys.includes(key)) throw refuse(takes);
+    if (key === 'part') {
+      if (!/^[1-9]\d{0,5}$/u.test(String(value))) throw refuse('part must be a whole number from 1.');
+      continue;
+    }
+    if (key === 'source') {
+      if (!/^(?:true|false)$/u.test(String(value))) throw refuse('source must be true or false.');
+      continue;
+    }
     // An empty replacement takes the passage out.
     if (key === 'replace' && value === '') continue;
     if (typeof value !== 'string' || !value.trim() || value.length > 16_000) throw refuse(`${key} must be text of 1 to 16,000 characters.`);
@@ -175,15 +198,19 @@ async function plan(input: unknown, host: PlanHost): Promise<PlanAnswer> {
     }
   }
   switch (action) {
-    case 'list':
+    case 'list': {
+      const folder = args.path === undefined ? '' : gamePath('path');
+      if (folder.split('/')[0] === SKILLS_CWD_ALIAS) throw unlistedSkill();
+      return { text: await listFolder(host.project, folder), isError: false };
+    }
     case 'read': {
-      const list = action === 'list';
-      const file = list && args.path === undefined ? '' : gamePath('path');
-      // planEdit takes a passage copied exactly, so the plan is read whole. A Chinese character is three bytes.
-      const limit = file === GAME_PLAN_FILE ? 3 * GAME_PLAN_FILE_MAX_CHARS : undefined;
-      if (file.split('/')[0] !== SKILLS_CWD_ALIAS) return { text: await inspect(host.project, file, list, limit), isError: false };
-      if (list) throw unlistedSkill();
-      return { text: await readSkill(host.skills, file), isError: false };
+      const file = gamePath('path');
+      const reading = { part: Number(args.part ?? 1), asWritten: String(args.source) === 'true' };
+      return {
+        text: file.split('/')[0] === SKILLS_CWD_ALIAS ? await readSkill(host.skills, file, reading)
+          : await readText(host.project, file, reading, file === GAME_PLAN_FILE ? PLAN_FILE_PART : FILE_PART),
+        isError: false,
+      };
     }
     case 'styles': return api('/api/styles');
     case 'styleInfo': return api('/api/styles/' + id());

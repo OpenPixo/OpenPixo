@@ -278,6 +278,9 @@ and two steps never share a form. A step is never skipped because Game setup ans
   can read files is told to read `game-design-doc`'s `references/design-lenses.md` before its first
   gameplay form and offer its optional twists there (2026-12-02: linked only from the skill, Flash
   never opened it in planning).
+- A design document the user brings is read to its end before the first planning reply, and the agent
+  says so when it could not (`prompts/game-design-document.ts`, 2026-12-27). The planning tool returns
+  [a long file in parts](game-planning.md#reading-a-design-document).
 - Gameplay also settles what the idea asks of the player and why to play again. The written plan
   gives the engine a line of its own and names the finishing parts, and the last build stage builds
   and checks them and rewrites `README.md` for this game. See
