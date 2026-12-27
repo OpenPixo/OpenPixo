@@ -977,7 +977,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
     const file = new File(['png'], 'mood.png', { type: 'image/png' });
     vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:mood'), revokeObjectURL: vi.fn() });
     vi.mocked(createGameFromTemplate).mockResolvedValue(created);
-    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/01-mood.png'], failed: [] });
+    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/01-mood.png'], documents: [], failed: [] });
     vi.mocked(saveGameSetup).mockResolvedValue({ setup: {}, missingSteps: [] });
 
     render(<NewGameDialog initialPrompt="A neon stealth tactics game" initialFiles={[file]} onClose={vi.fn()} onCreated={vi.fn()} />);
@@ -989,6 +989,25 @@ describe('NewGameDialog (1-screen launcher)', () => {
       art: expect.objectContaining({ references: ['art/references/01-mood.png'] }),
     }));
     expect(sessionStorage.getItem('pixo:auto-send-prompt:game-id')).toBe('A neon stealth tactics game');
+  });
+
+  it('puts a design into the game, lists it in the setup and sends it with the first message', async () => {
+    localeState.locale = 'en';
+    vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+    vi.mocked(uploadReferences).mockResolvedValue({ paths: [], documents: ['references/design.md'], failed: [] });
+    vi.mocked(saveGameSetup).mockResolvedValue({ setup: {}, missingSteps: [] });
+    render(<NewGameDialog initialFiles={[new File(['# Plan'], 'design.md')]} onClose={vi.fn()} onCreated={vi.fn()} />);
+    await engineRow();
+    fireEvent.click(screen.getByTestId('new-game-submit'));
+    await waitFor(() => expect(sessionStorage.getItem('pixo:auto-send-prompt:game-id')).toBeTruthy());
+    expect(vi.mocked(createGameFromTemplate).mock.calls[0]![0].followUps).toMatchObject({ documents: 1, setup: true });
+    expect(vi.mocked(createGameFromTemplate).mock.calls[0]![0].followUps).not.toHaveProperty('references');
+    expect(saveGameSetup).toHaveBeenCalledWith('game-id', expect.objectContaining({ documents: ['references/design.md'] }));
+    expect(JSON.parse(sessionStorage.getItem('pixo:auto-send-attachments:game-id')!)).toEqual([
+      { path: 'references/design.md', name: 'design.md', kind: 'file' },
+    ]);
+    // With no idea typed, the message asks for what the user attached, not for an open talk.
+    expect(sessionStorage.getItem('pixo:auto-send-prompt:game-id')).toBe(translate('game.launcher.kickoffDesign'));
   });
 
   describe('a long idea', () => {
@@ -1034,7 +1053,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
     const file = new File(['png'], 'mood.png', { type: 'image/png' });
     vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:mood'), revokeObjectURL: vi.fn() });
     vi.mocked(createGameFromTemplate).mockResolvedValue(created);
-    vi.mocked(uploadReferences).mockImplementation(async (_id, references) => ({ paths: [], failed: [...references] }));
+    vi.mocked(uploadReferences).mockImplementation(async (_id, references) => ({ paths: [], documents: [], failed: [...references] }));
     const onCreated = vi.fn();
 
     render(<NewGameDialog initialFiles={[file]} onClose={vi.fn()} onCreated={onCreated} />);
@@ -1058,21 +1077,20 @@ describe('NewGameDialog (1-screen launcher)', () => {
       vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn((file: File) => `blob:${file.name}`), revokeObjectURL: vi.fn() });
     });
 
-    it('shows the limit beside the button and names every picture that did not fit', async () => {
+    it('says what can be added, and names every picture that did not fit', async () => {
       localeState.locale = 'zh-CN';
       render(<NewGameDialog onClose={vi.fn()} onCreated={vi.fn()} />);
       await engineRow();
-      expect(screen.getByTestId('new-game-reference-limit').textContent).toBe(translate('game.launcher.referenceLimit', { max: '6' }));
+      expect(screen.getByTestId('new-game-files-hint').textContent).toBe(translate('game.launcher.filesHint'));
 
-      pick(pictures(10));
+      pick(pictures(44));
 
-      expect(screen.getAllByAltText(/^screen-\d+\.png$/u)).toHaveLength(6);
-      expect(screen.getByTestId('new-game-reference-limit').textContent).toBe(translate('game.launcher.referenceCount', { count: '6', max: '6' }));
+      expect(screen.getAllByAltText(/^screen-\d+\.png$/u)).toHaveLength(40);
       const notice = screen.getByTestId('new-game-references-skipped');
       expect(notice.getAttribute('role')).toBe('status');
-      expect(notice.textContent).toContain(translate('game.references.overLimit', { max: '6', names: '' }).replace(/[:：]\s*$/u, ''));
-      for (const name of ['screen-7.png', 'screen-8.png', 'screen-9.png', 'screen-10.png']) expect(notice.textContent).toContain(name);
-      expect(notice.textContent).not.toContain('screen-6.png');
+      expect(notice.textContent).toContain(translate('game.references.overLimit', { max: '40', names: '' }).replace(/[:：]\s*$/u, ''));
+      for (const name of ['screen-41.png', 'screen-42.png', 'screen-43.png', 'screen-44.png']) expect(notice.textContent).toContain(name);
+      expect(notice.textContent).not.toContain('screen-40.png');
     });
 
     it('names pictures that are too large, and clears the notice once dismissed', async () => {
@@ -1091,12 +1109,12 @@ describe('NewGameDialog (1-screen launcher)', () => {
     });
 
     it('says which pictures attached on Home were left out', async () => {
-      render(<NewGameDialog initialFiles={pictures(8)} onClose={vi.fn()} onCreated={vi.fn()} />);
+      render(<NewGameDialog initialFiles={pictures(42)} onClose={vi.fn()} onCreated={vi.fn()} />);
       await engineRow();
-      expect(screen.getAllByAltText(/^screen-\d+\.png$/u)).toHaveLength(6);
+      expect(screen.getAllByAltText(/^screen-\d+\.png$/u)).toHaveLength(40);
       const notice = screen.getByTestId('new-game-references-skipped');
-      expect(notice.textContent).toContain('screen-7.png');
-      expect(notice.textContent).toContain('screen-8.png');
+      expect(notice.textContent).toContain('screen-41.png');
+      expect(notice.textContent).toContain('screen-42.png');
     });
   });
 

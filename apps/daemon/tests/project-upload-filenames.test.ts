@@ -83,6 +83,22 @@ describe('project upload filenames', () => {
     expect((await saved(other)).status).toBe(404);
   });
 
+  it('does the same for a design the new-game window puts into the game', async () => {
+    const screen = await sharp({ create: { width: 320, height: 200, channels: 3, background: '#a05020' } }).jpeg().toBuffer();
+    const write = async (projectId: string) => {
+      const form = new FormData();
+      form.append('file', new Blob([`<img alt="Table" src="data:image/jpeg;base64,${screen.toString('base64')}">`]), 'game.html');
+      form.append('name', 'references/mahjong/game.html');
+      form.append('overwrite', 'false');
+      const response = await fetch(`${baseUrl}/api/projects/${projectId}/files`, { method: 'POST', body: form });
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as { file: { name: string } }).file.name).toBe('references/mahjong/game.html');
+      return fetch(`${baseUrl}/api/projects/${projectId}/raw/references/mahjong/game/01.jpg`);
+    };
+    expect(Buffer.from(await (await write(await createProject({ kind: 'other' }))).arrayBuffer())).toEqual(screen);
+    expect((await write(await createProject())).status).toBe(404);
+  });
+
   it.each(['normal', 'reversed'] as const)('preserves source filenames and contents with %s directory completion', async (order) => {
     const projectId = await createProject();
     directoryOrder.calls = 0;

@@ -64,8 +64,15 @@ export function dragCarriesFiles(dataTransfer: DataTransfer): boolean {
 }
 
 export async function filesFromDataTransfer(dataTransfer: DataTransfer): Promise<File[]> {
+  return (await droppedFiles(dataTransfer)).map(({ file }) => file);
+}
+
+/** A dropped file. In a dropped folder, `path` starts with the folder's name; else it is the file's name. */
+export interface DroppedFile { file: File; path: string }
+
+export async function droppedFiles(dataTransfer: DataTransfer): Promise<DroppedFile[]> {
   const items = Array.from(dataTransfer.items ?? []);
-  const fallbackFiles = Array.from(dataTransfer.files ?? []);
+  const fallbackFiles = Array.from(dataTransfer.files ?? []).map(alone);
   if (items.length === 0) return fallbackFiles;
 
   const results = await Promise.allSettled(items.map(filesFromDataTransferItem));
@@ -78,27 +85,32 @@ export async function filesFromDataTransfer(dataTransfer: DataTransfer): Promise
   return files.length > 0 ? files : fallbackFiles;
 }
 
-async function filesFromDataTransferItem(item: DataTransferItem): Promise<File[]> {
+const alone = (file: File): DroppedFile => ({ file, path: file.name });
+
+async function filesFromDataTransferItem(item: DataTransferItem): Promise<DroppedFile[]> {
   const entry = (item as DataTransferItemWithEntry).webkitGetAsEntry?.();
   if (!entry) {
     const file = item.kind === 'file' ? item.getAsFile() : null;
-    return file ? [file] : [];
+    return file ? [alone(file)] : [];
   }
-  return filesFromFileSystemEntry(entry);
+  return filesFromFileSystemEntry(entry, '');
 }
 
-async function filesFromFileSystemEntry(entry: FileSystemEntry): Promise<File[]> {
-  if (entry.isFile) return [await fileFromEntry(entry as FileSystemFileEntryWithFile)];
+async function filesFromFileSystemEntry(entry: FileSystemEntry, inside: string): Promise<DroppedFile[]> {
+  if (entry.isFile) {
+    const file = await fileFromEntry(entry as FileSystemFileEntryWithFile);
+    return [{ file, path: `${inside}${file.name}` }];
+  }
   if (!entry.isDirectory) return [];
 
   const reader = (entry as FileSystemEntryWithReader).createReader?.();
   if (!reader) return [];
 
-  const files: File[] = [];
+  const files: DroppedFile[] = [];
   for (;;) {
     const entries = await readEntryBatch(reader);
     if (entries.length === 0) break;
-    const nested = await Promise.all(entries.map(filesFromFileSystemEntry));
+    const nested = await Promise.all(entries.map(child => filesFromFileSystemEntry(child, `${inside}${entry.name}/`)));
     files.push(...nested.flat());
   }
   return files;

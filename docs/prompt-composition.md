@@ -193,7 +193,8 @@ optional world, combat and progression choices (`architecture`),
 pitch (the start of a long idea; the first message has all of it), similar games, player modes, the game's size (`scope`: quick, crafted or long),
 release answers, target platforms,
 art direction (who makes the art, installed style id or up to three looks to compare, written direction, palette, pixel grid,
-project-relative reference images, style-sample request), base resolution and
+project-relative reference images, style-sample request), the user's own design
+documents (`documents`, project-relative), base resolution and
 scaling, control schemes and free-text notes. The new-game popups, `pixo project
 create-game` setup flags and `GET/PUT /api/projects/:id/game-setup` (also `pixo
 project game-setup`) store it as `metadata.gameSetup`; the daemon passes it
@@ -237,7 +238,9 @@ contract. It tells the agent these are the user's requirements and to configure
 the engine to match before building features. A chosen style id is also written
 to `metadata.artStyleId`, so the existing art-style block carries the style's
 content; the setup block only names the id. Text-only runs keep the facts but not
-the "open the reference images" tool instruction.
+the "open the reference images" tool instruction. More than eight pictures of one
+folder are named by that folder. Documents are to be read to the end while planning,
+the main one when there are several; after approval the plan wins where they differ.
 
 The block ends with what those answers ask of the build from the first scene
 (`renderReleaseRequirements`), because retrofitting it costs far more than starting with it:

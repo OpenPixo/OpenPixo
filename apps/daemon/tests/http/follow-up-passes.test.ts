@@ -120,6 +120,8 @@ describe('a new game outside the desktop app', () => {
     const text = confirmationMessage({ action: 'project-create', projectId: null }, 'POST', { followUps: declared });
     expect(text).toContain('Then, for 3 minutes, without asking again:');
     expect(text).toContain('Reference images / 参考图   2');
+    expect(text).not.toContain('Design documents');
+    expect(confirmationMessage({ action: 'project-create', projectId: null }, 'POST', { followUps: { documents: 1 } })).toContain('Design documents / 设计文档   1');
     expect(text).toContain('Save the game setup / 保存游戏设定');
     expect(text).toContain('Install pack / 安装素材包   openpixo/otome-city-night-ui');
     expect(text).toContain('Install moving character / 安装动态角色   char_sora01');
@@ -139,7 +141,7 @@ describe('a new game outside the desktop app', () => {
     try {
       const plain = await d.send('POST', '/api/projects/game-from-template', { templateId: 'phaser3-vite', parentDir, name: 'plain' });
       expect((await plain.json() as CreateGameFromTemplateResponse).followUpPasses).toBeUndefined();
-      const malformed = await d.send('POST', '/api/projects/game-from-template', create('bad', { ...declared, references: 7 }));
+      const malformed = await d.send('POST', '/api/projects/game-from-template', create('bad', { ...declared, references: 41 }));
       expect(malformed.status).toBe(400);
       const spending = await d.send('POST', '/api/projects/game-from-template', create('spend', { artApprove: true }));
       expect(spending.status).toBe(400);
@@ -224,7 +226,7 @@ describe('a new game outside the desktop app', () => {
   it('lets a declaration name only the follow-ups, never spending, art or account actions', () => {
     expect(parseNewGameFollowUps(declared)).toEqual({ ok: true, followUps: declared });
     for (const bad of [
-      { artApprove: true }, { storePurchase: { name: 'x' } }, { references: 7 }, { references: 1.5 },
+      { artApprove: true }, { storePurchase: { name: 'x' } }, { references: 41 }, { documents: 11 }, { references: 1.5 },
       { pack: { name: 'has space' } }, { characters: ['short'] }, { characters: Array.from({ length: 9 }, (_, i) => `char_${i}abcdef`) },
       { setup: 'yes' }, [], null,
     ]) expect(parseNewGameFollowUps(bad).ok).toBe(false);

@@ -38,7 +38,7 @@ describe('homeSubmitOpensSetup', () => {
   it('keeps attachments the setup could not carry as references', () => {
     const notes = new File(['x'], 'notes.pdf', { type: 'application/pdf' });
     expect(homeSubmitOpensSetup({ projectKind: 'other', attachments: [notes] })).toBe(false);
-    expect(homeSubmitOpensSetup({ projectKind: 'other', attachments: Array.from({ length: 7 }, () => image) })).toBe(false);
+    expect(homeSubmitOpensSetup({ projectKind: 'other', attachments: Array.from({ length: 41 }, () => image) })).toBe(false);
   });
 });
 

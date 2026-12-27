@@ -660,6 +660,17 @@ const SCALING_NOTES = {
  */
 const SUGGESTED_DEFAULTS_NOTE = "OpenPixo filled these in as defaults; the user never saw or changed them. Use them quietly where the build needs a value, never present them as the user's choice, and do not plan work for them (translations, gamepad support) unless the user asks:";
 
+/** Pictures by name, or by their folder where one holds so many that their names would fill every prompt. */
+function listPictures(paths: readonly string[], most = 8): string {
+  const folder = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
+  const held = new Map<string, number>();
+  for (const path of paths) held.set(folder(path), (held.get(folder(path)) ?? 0) + 1);
+  return [...new Set(paths.map(path => {
+    const count = held.get(folder(path))!;
+    return folder(path) && count > most ? `${folder(path)} (${count} pictures)` : path;
+  }))].join(', ');
+}
+
 export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined, canRunTools = true, planning = false, engine?: GameEngineId): string {
   if (!setup) return '';
   const lines: string[] = [];
@@ -689,6 +700,12 @@ export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined,
   if (release?.languages?.length) answer('languages', `- Languages at launch: ${release.languages.map(id => LANGUAGE_NAMES[id]).join(', ')}`);
   if (release?.steamLater && !release.stores?.includes('steam')) lines.push('- Steam: not now, but the user wants to release it on Steam one day');
   if (setup.platforms?.length) lines.push(`- Target platforms: ${setup.platforms.map(id => PLATFORM_NAMES[id]).join(', ')}`);
+  if (setup.documents?.length) {
+    const use = planning
+      ? `. Read ${setup.documents.length > 1 ? 'the main one' : 'it'} to the end before you plan.`
+      : '. The approved plan wins where they differ. Take details the plan leaves out from here.';
+    lines.push(`- Design documents the user wrote (project-relative): ${setup.documents.join(', ')}${canRunTools ? use : ''}`);
+  }
   const art = setup.art;
   if (art?.source) lines.push(`- Art that ships: ${ART_SOURCE_NAMES[art.source]}`);
   if (art?.styleId) lines.push(`- Art style: ${art.styleId} (see Project art style when present)`);
@@ -697,7 +714,7 @@ export function renderGameSetupBlock(setup: GameProjectSetup | null | undefined,
   if (art?.palette?.length) lines.push(`- Palette: ${art.palette.join(', ')}`);
   if (art?.pixelSize) lines.push(`- Pixel grid: ${art.pixelSize}px tiles/sprite unit`);
   if (art?.references?.length) {
-    lines.push(`- Reference images (project-relative): ${art.references.join(', ')}${canRunTools ? '. Open them before creating art. A reference that shows a finished screen of this game is that screen\'s target: break it into layers before building the screen (`game-key-image`, screen breakdown).' : ''}`);
+    lines.push(`- Reference images (project-relative): ${listPictures(art.references)}${canRunTools ? '. Open them before creating art. A reference that shows a finished screen of this game is that screen\'s target: break it into layers before building the screen (`game-key-image`, screen breakdown).' : ''}`);
   }
   if (setup.display) {
     const { width, height, scaling } = setup.display;

@@ -6,7 +6,7 @@ covered by [prompt-composition.md](prompt-composition.md#new-game-plan).
 
 ## Setup dialog
 
-- Every new game starts in `NewGameDialog`, one screen where nothing is required. In order: the idea with optional reference images, the look, the scope (`gameSetup.scope`: quick / crafted [default] / long), one line naming the engine, optional starter assets (owned or free Workshop packs, ready Pixo Motion characters and Living CGs), and a "More settings" fold with title, genre (including one in the user's own words), perspective, gameplay systems, folder and auto-kickoff.
+- Every new game starts in `NewGameDialog`, one screen where nothing is required. In order: the idea with an optional [design document, pictures or folder](#handing-over-a-design), the look, the scope (`gameSetup.scope`: quick / crafted [default] / long), one line naming the engine, optional starter assets (owned or free Workshop packs, ready Pixo Motion characters and Living CGs), and a "More settings" fold with title, genre (including one in the user's own words), perspective, gameplay systems, folder and auto-kickoff.
 - The look is a starting point. Zero looks leaves it to chat, one is stored as `art.styleId`, and two or three as `art.styleOptions`, the looks to compare. The agent then makes one sample of the user's own game per compared look, while planning or, without the planning tool, first in stage 1, and none of them is the game's style until the user picks a sample. The window promises samples only if the agent can make pictures. Pointing at a look, or reaching it by keyboard, shows its picture larger (`new-game/LookPreview.tsx`). A written description (`art.direction`) works with or without a look. From the CLI, `--style a,b` on `pixo project game-setup` does the same.
 - No answer hides or locks another. Other answers only change the order of the looks (`new-game/style-order.ts`), and a picked look always stays in sight. A pixel look shapes the suggested screen size only when every picked look is pixel art, and is never saved as the user's own pixel size. Looks that fail to load never block creation.
 - The launcher suggests the external default in Project locations, then the last parent chosen for a successful creation, then the system Documents games folder. The folder name adds one child to that parent. When it is taken and the user did not type it, the launcher uses the next free number (`my-game-2`); only a typed name is reported as taken. Editing or cancelling never saves a location. The desktop host can renew a grant for a folder picked in this session. Other external folders still require Browse to confirm access.
@@ -103,6 +103,28 @@ A developer may bring a finished design. In one run (2026-12-27) planning saw on
 - The tool-loop guard counts each part as a call of its own (`READ_WINDOW_KEYS` in `tool-loop-guard.ts`).
 - To check by hand, put a long page into a new game's folder and ask for a plan of it. The chat shows
   one read per part, and the first reply covers rules from the end of the page.
+
+### Handing over a design
+
+- The idea field of both setup windows takes files, a whole folder, or either dropped onto it: documents
+  (`.md`, `.txt`, `.html`), up to 10 of 20 MB, and pictures, up to 40 of 8 MB. Home attachments follow the same
+  rules. `packages/contracts/src/api/design-files.ts` decides what is taken, for the windows and the CLI alike.
+- They are copied into the game. Single pictures go to `art/references/`, a document to `references/`, and a
+  folder to `references/<folder>/` with its structure, so the links in a page still lead to its pictures. The
+  setup lists them (`gameSetup.documents`, `art.references`), the first message carries the documents, and
+  pictures embedded in one are saved beside it as for a chat attachment.
+- A folder is often a working folder with drafts and older versions deeper down. Files at its top come first when
+  a limit is reached, hidden folders and `node_modules` are skipped, and the window counts what else was left
+  out. Word and PDF files are named with the advice to save them as `.html` or `.txt`.
+- An idea that names a path outside the game (`C:\…`, `~/…`, `file://…`) gets a notice under the field with the
+  button to add that file or folder. It goes away once a file or folder of that name was added.
+- `pixo project create-game … --design <file or folder>` does the same from the command line. A path that is
+  wrong or holds nothing usable makes no game. For a game that exists, copy the file with `pixo files upload`
+  and list it with `pixo project game-setup <id> --document <path in the game>`: each copy into an existing game
+  asks the user, and only a new game can ask once for all of them.
+- To check by hand, open New game, type `C:\Games\design.html` into the idea, and use the button that appears.
+  Add a folder with a page and more than six pictures, then create. `references/` holds the folder, the first
+  message shows the page, and planning reads it to its end.
 
 ### Reviewing player flow
 

@@ -40,6 +40,16 @@ it('reads Markdown too, and does nothing for a document without pictures or of a
   expect((await readdir(path.join(dir, 'references'))).sort()).toEqual(['gdd']);
 });
 
+it('keeps the pictures of a design that came in a folder beside it', async () => {
+  await mkdir(path.join(dir, 'references', 'mahjong'), { recursive: true });
+  await writeFile(path.join(dir, 'references', 'mahjong', 'mahjong.html'), `<img src="${data(await image('#205080'))}" alt="table">`);
+  const pictures = [{ path: 'references/mahjong/mahjong/01.jpg', shows: 'table' }];
+  expect(await saveDocumentPictures(dir, 'references/mahjong/mahjong.html')).toEqual(pictures);
+  expect(await documentPictures(dir, 'references/mahjong/mahjong.html')).toEqual(pictures);
+  await writeFile(path.join(dir, 'references', 'gdd.md'), `![shop](${data(await image('#205080'))})`);
+  expect(await saveDocumentPictures(dir, 'references/gdd.md')).toEqual([{ path: 'references/gdd/01.jpg', shows: 'shop' }]);
+});
+
 it('never writes into a folder that is there already', async () => {
   await mkdir(path.join(dir, 'references', 'gdd'), { recursive: true });
   await writeFile(path.join(dir, 'references', 'gdd', '01.jpg'), 'mine');

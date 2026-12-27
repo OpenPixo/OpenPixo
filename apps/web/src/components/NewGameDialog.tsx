@@ -17,7 +17,6 @@ import {
 } from '@openpixo/components';
 import {
   GAME_HELPER_IDS,
-  GAME_SETUP_LIMITS,
   gameFolderNameProblem,
   gameStarterKit,
   gameStarterModules,
@@ -26,6 +25,7 @@ import {
   motionPlaysIn,
   parseNewGameFollowUps,
   USER_APPROVAL_INVALID,
+  type ChatAttachment,
   type CheckGameTargetResponse,
   type GameEngineOption,
   type GameFolderNameProblem,
@@ -77,6 +77,7 @@ import { MoreSettings, ToggleRow } from './new-game/SetupFields';
 import { engineRefusal } from './motion/game-engines';
 import { orderLooks } from './new-game/style-order';
 import { saveGameSetup, uploadReferences } from './new-game/game-setup-api';
+import { addPicked, pickedFile, referenceKind } from './new-game/design-picks';
 import { useReleaseReferenceUrls } from './new-game/reference-urls';
 import { closeSetupGate } from './new-game/setup-routing';
 import { asksFor3d } from './new-game/idea-view';
@@ -86,7 +87,6 @@ import { useArtStyles } from './studio/useArtStyles';
 import { itemTitle } from './store/workshop-catalog';
 import {
   SAMPLE_TEMPLATE_ID,
-  admitReferences,
   buildKickoffMessage,
   draftToSetup,
   emptyDraft,
@@ -98,7 +98,6 @@ import {
   lookDimension,
   perspectiveDimension,
   recommendedStarter,
-  referencesFromFiles,
   rememberScope,
   rememberStudio,
   rememberedScope,
@@ -128,7 +127,7 @@ export interface NewGameDialogProps {
   initialError?: unknown;
   /** The idea typed on Home. The window shows all of it to edit, and what it then says is the first message. */
   initialPrompt?: string;
-  /** Images attached on Home, kept as the game's references. */
+  /** Pictures and design documents attached on Home, kept with the game. */
   initialFiles?: readonly File[];
   /** A Workshop asset pack chosen before opening ("Start a new game with this pack"). */
   initialPack?: StoreCatalogItem;
@@ -167,8 +166,10 @@ type CheckState =
   | { key: string; phase: 'done'; result: CheckGameTargetResponse };
 
 /** Session keys ProjectView reads to send the project's first message on open. */
-function queueKickoff(projectId: string, prompt: string) {
+function queueKickoff(projectId: string, prompt: string, documents: readonly string[]) {
+  const attachments: ChatAttachment[] = documents.map(path => ({ path, name: path.slice(path.lastIndexOf('/') + 1), kind: 'file' }));
   try {
+    if (attachments.length) window.sessionStorage.setItem(`pixo:auto-send-attachments:${projectId}`, JSON.stringify(attachments));
     window.sessionStorage.setItem(`pixo:auto-send-first:${projectId}`, '1');
     window.sessionStorage.setItem(`pixo:auto-send-prompt:${projectId}`, prompt);
   } catch { /* Without sessionStorage the project opens and the user starts the first turn. */ }
@@ -195,6 +196,8 @@ interface MadeGame {
   /** The first message is built from this when the game opens, so it names only what is really there. */
   draft: WizardDraft;
   missingReferences: number;
+  /** Design documents in the game, sent with the first message. */
+  documents: readonly string[];
   pack?: { title: string; folder?: string };
   motionNames: string[];
   missingPack: StoreCatalogItem | null;
@@ -232,10 +235,8 @@ export function NewGameDialog({
     [ownDraft, locale],
   );
   // Home attachments obey the same limit, and the ones left out are named like any other pick.
-  const [initialAdmission] = useState(() => admitReferences(initialFiles ?? [], GAME_SETUP_LIMITS.references));
-  const [references, setReferences] = useState<WizardReference[]>(() =>
-    initialAdmission.accepted.length ? referencesFromFiles(initialAdmission.accepted) : [],
-  );
+  const [initialAdmission] = useState(() => addPicked([], (initialFiles ?? []).map(pickedFile)));
+  const [references, setReferences] = useState<WizardReference[]>(initialAdmission.references);
   /** The Workshop gives packs to signed-in accounts only, so say so before the game is made without one. */
   const { status: account } = useOpenPixoAccount({ load: false });
   const [signInOpen, setSignInOpen] = useState(false);
@@ -643,8 +644,9 @@ export function NewGameDialog({
       const kickoff = buildKickoffMessage(t, game.draft, {
         ...(game.pack ? { pack: game.pack } : {}),
         ...(game.motionNames.length ? { motionNames: game.motionNames } : {}),
+        ...(game.documents.length ? { design: true } : {}),
       });
-      if (kickoff) queueKickoff(game.response.projectId, kickoff);
+      if (kickoff) queueKickoff(game.response.projectId, kickoff, game.documents);
     }
     setCreating(true);
     try {
@@ -689,8 +691,9 @@ export function NewGameDialog({
       const setup = draftToSetup(enrichedDraft);
       // Outside the desktop app the one system dialog for the game lists these, and the
       // daemon answers with a pass for each, so none of them asks again.
+      const documentCount = references.filter(item => referenceKind(item) === 'document').length;
       const declared = parseNewGameFollowUps({
-        ...(references.length ? { references: references.length, setup: true } : {}),
+        ...(references.length ? { references: references.length - documentCount, documents: documentCount, setup: true } : {}),
         ...(selectedPack ? { pack: { name: selectedPack.name } } : {}),
         ...(selectedMotions.length ? { characters: selectedMotions.map(character => character.id) } : {}),
         ...(startsPlanning ? { firstMessage: true } : {}),
@@ -708,20 +711,23 @@ export function NewGameDialog({
       if (userEditedParent.current) rememberGameParent(checked.target.parentDir);
       const projectId = created.project.id;
 
-      // Upload references if any; a picture that is not written or not listed is missing, and the user is told.
+      // Upload pictures and documents if any; one that is not written or not listed is missing, and the user is told.
       let missingReferences = 0;
+      let documents: readonly string[] = [];
       if (references.length) {
         const uploaded = await uploadReferences(projectId, references);
         missingReferences = uploaded.failed.length;
-        if (uploaded.paths.length) {
-          await saveGameSetup(projectId, draftToSetup(enrichedDraft, uploaded.paths))
-            .catch(() => { missingReferences += uploaded.paths.length; });
+        documents = uploaded.documents;
+        const added = uploaded.paths.length + documents.length;
+        if (added) {
+          await saveGameSetup(projectId, draftToSetup(enrichedDraft, uploaded.paths, documents))
+            .catch(() => { missingReferences += added; });
         }
       }
 
       const game = await addAssets({
         response: { ok: true, projectId, conversationId: created.conversationId, entryFile: created.entryFile },
-        draft: enrichedDraft, missingReferences, motionNames: [], missingPack: selectedPack, missingMotions: selectedMotions,
+        draft: enrichedDraft, missingReferences, documents, motionNames: [], missingPack: selectedPack, missingMotions: selectedMotions,
       });
 
       rememberStudio(draft.studio);

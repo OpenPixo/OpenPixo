@@ -4358,6 +4358,11 @@ export function registerProjectFileRoutes(app: Express, ctx: RegisterProjectFile
                 (versionLock) => writeAndCapture(versionLock),
               )
               : await writeAndCapture();
+            // A design handed over with a new game: its screens become files, as in the upload route below.
+            if (uploadProject.metadata?.gamePlan && meta.name.startsWith('references/')) {
+              await saveDocumentPictures(resolveProjectDir(PROJECTS_DIR, projectId, uploadProject.metadata), meta.name)
+                .catch((error) => console.warn('[files] could not save the pictures of a document', { projectId, error }));
+            }
             /** @type {import('@openpixo/contracts').ProjectFileResponse} */
             const body = {
               file: meta,

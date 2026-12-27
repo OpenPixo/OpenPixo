@@ -134,8 +134,11 @@ export interface WizardDraft {
   edited: GameSetupSuggestedField[];
 }
 
-/** In-memory reference images; the browser cannot persist File objects across reloads. */
-export interface WizardReference { id: string; file: File; url: string }
+/**
+ * A picture or design document held in memory; the browser cannot persist File objects across reloads.
+ * `url` is a picture's preview. `path` is set for a file that came in a folder: `mahjong/img/1.png`.
+ */
+export interface WizardReference { id: string; file: File; url: string; path?: string }
 
 export function emptyDraft(templateId = ''): WizardDraft {
   return {
@@ -413,8 +416,8 @@ export function parseComparables(value: string): string[] {
   return value.split(/[,，、;；\n]/).map(item => item.trim().slice(0, GAME_SETUP_LIMITS.comparable)).filter(Boolean).slice(0, GAME_SETUP_LIMITS.comparables);
 }
 
-/** The stored setup. References are added once their files are in the project. */
-export function draftToSetup(draft: WizardDraft, references: readonly string[] = []): GameProjectSetup {
+/** The stored setup. References and documents are added once their files are in the project. */
+export function draftToSetup(draft: WizardDraft, references: readonly string[] = [], documents: readonly string[] = []): GameProjectSetup {
   const display = draftResolution(draft);
   const art: NonNullable<GameProjectSetup['art']> = {
     ...(draft.artSource ? { source: draft.artSource } : {}),
@@ -455,6 +458,7 @@ export function draftToSetup(draft: WizardDraft, references: readonly string[] =
     ...(draft.scope ? { scope: draft.scope } : {}),
     ...(Object.keys(release).length ? { release } : {}),
     ...(platforms.length ? { platforms } : {}),
+    ...(documents.length ? { documents: [...documents] } : {}),
     ...(Object.keys(art).length ? { art } : {}),
     ...(display ? { display: { ...display, scaling: draft.scaling } } : {}),
     ...(draft.controls.length ? { controls: draft.controls } : {}),
@@ -631,64 +635,6 @@ export function referencePath(file: File, index: number): string {
   return `art/references/${String(index + 1).padStart(2, '0')}-${stem}.${ext}`;
 }
 
-export const REFERENCE_MAX_BYTES = 8 * 1024 * 1024;
-
-let referenceSeq = 0;
-
-/** Home composer files that can become references; anything else needs the normal project path. */
-export function referencesFromFiles(files: readonly File[]): WizardReference[] {
-  return files.slice(0, GAME_SETUP_LIMITS.references).map(file => ({
-    id: `${Date.now()}-${referenceSeq++}`, file, url: URL.createObjectURL(file),
-  }));
-}
-
-export function canBecomeReference(file: File): boolean {
-  return file.type.startsWith('image/') && file.size <= REFERENCE_MAX_BYTES;
-}
-
-/** A picked file that did not become a reference, and why. */
-export interface RefusedReference {
-  name: string;
-  reason: 'limit' | 'too-large' | 'not-image';
-}
-
-/**
- * Which picked files fit into `room` free reference places, in the order picked,
- * and every other one with its reason, so the user can be told by name.
- */
-export function admitReferences(files: readonly File[], room: number): { accepted: File[]; refused: RefusedReference[] } {
-  const accepted: File[] = [];
-  const refused: RefusedReference[] = [];
-  for (const file of files) {
-    if (!file.type.startsWith('image/')) refused.push({ name: file.name, reason: 'not-image' });
-    else if (file.size > REFERENCE_MAX_BYTES) refused.push({ name: file.name, reason: 'too-large' });
-    else if (accepted.length >= room) refused.push({ name: file.name, reason: 'limit' });
-    else accepted.push(file);
-  }
-  return { accepted, refused };
-}
-
-const REFUSED_NAMES_SHOWN = 5;
-
-/** One sentence per reason, naming the pictures that were not added; empty when none were refused. */
-export function describeRefusedReferences(t: Translate, locale: string, refused: readonly RefusedReference[]): string[] {
-  const separator = locale.toLowerCase().startsWith('zh') ? '、' : ', ';
-  const names = (items: readonly RefusedReference[]) => {
-    const shown = items.slice(0, REFUSED_NAMES_SHOWN).map(item => item.name).join(separator);
-    return items.length > REFUSED_NAMES_SHOWN
-      ? t('game.references.moreNames', { names: shown, count: String(items.length - REFUSED_NAMES_SHOWN) })
-      : shown;
-  };
-  const lines: string[] = [];
-  const limit = refused.filter(item => item.reason === 'limit');
-  const tooLarge = refused.filter(item => item.reason === 'too-large');
-  const notImage = refused.filter(item => item.reason === 'not-image');
-  if (limit.length) lines.push(t('game.references.overLimit', { max: String(GAME_SETUP_LIMITS.references), names: names(limit) }));
-  if (tooLarge.length) lines.push(t('game.references.tooLarge', { names: names(tooLarge) }));
-  if (notImage.length) lines.push(t('game.references.notImage', { names: names(notImage) }));
-  return lines;
-}
-
 // ---------- first agent turn ----------
 
 type Translate = (key: keyof Dict, vars?: Record<string, string>) => string;
@@ -716,6 +662,8 @@ export function kickoffPrompt(t: Translate, draft: WizardDraft): string {
 export interface KickoffExtras {
   pack?: { title: string; folder?: string };
   motionNames?: readonly string[];
+  /** A design the user wrote is attached to the message. */
+  design?: boolean;
 }
 
 /**
@@ -726,7 +674,7 @@ export function buildKickoffMessage(t: Translate, draft: WizardDraft, extras: Ki
   const parts: string[] = [];
   const lead = draft.pitch.trim();
   if (lead) parts.push(lead);
-  else parts.push(kickoffPrompt(t, draft));
+  else parts.push(extras.design ? t('game.launcher.kickoffDesign') : kickoffPrompt(t, draft));
   if (extras.pack) {
     parts.push(extras.pack.folder
       ? t('game.launcher.kickoffPackWithFolder', { title: extras.pack.title, folder: extras.pack.folder })

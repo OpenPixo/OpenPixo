@@ -123,10 +123,9 @@ describe('GameSetupDialog', () => {
 
 describe('GameSetupDialog references', () => {
   it('counts the pictures the game already has, and names the ones past the limit', async () => {
-    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/05-a.png', 'art/references/06-b.png'], failed: [] });
-    open(withReferences(4));
+    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/39-a.png', 'art/references/40-b.png'], documents: [], failed: [] });
+    open(withReferences(38));
     addPictures('a', 'b', 'c');
-    expect(screen.getByTestId('new-game-reference-limit').textContent).toBe(t('game.launcher.referenceCount', { count: '6', max: '6' }));
     expect(screen.getByTestId('new-game-references-skipped').textContent).toContain('c.png');
     save();
     await waitFor(() => expect(saveGameSetup).toHaveBeenCalled());
@@ -134,7 +133,7 @@ describe('GameSetupDialog references', () => {
   });
 
   it('names new pictures around the ones the game already has', async () => {
-    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/03-a.png'], failed: [] });
+    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/03-a.png'], documents: [], failed: [] });
     open(withReferences(2));
     addPictures('a');
     save();
@@ -143,8 +142,18 @@ describe('GameSetupDialog references', () => {
     expect(saved().art?.references).toEqual(['art/references/01-old.png', 'art/references/02-old.png', 'art/references/03-a.png']);
   });
 
+  it('adds a design, and keeps the ones the game has', async () => {
+    vi.mocked(uploadReferences).mockResolvedValue({ paths: [], documents: ['references/rules.md'], failed: [] });
+    open({ genre: 'puzzle', documents: ['references/design.md'] });
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(['# Rules'], 'rules.md')] } });
+    save();
+    await waitFor(() => expect(saveGameSetup).toHaveBeenCalled());
+    expect(saved().documents).toEqual(['references/design.md', 'references/rules.md']);
+    expect(saved()).not.toHaveProperty('art');
+  });
+
   it('says so when a picture could not be added, keeps the ones that were, and stays open with the failed one', async () => {
-    vi.mocked(uploadReferences).mockImplementation(async (_id, [a, b]) => (b ? { paths: ['art/references/02-a.png'], failed: [b] } : { paths: ['art/references/03-b.png'], failed: [] }));
+    vi.mocked(uploadReferences).mockImplementation(async (_id, [a, b]) => (b ? { paths: ['art/references/02-a.png'], documents: [], failed: [b] } : { paths: ['art/references/03-b.png'], documents: [], failed: [] }));
     const onSaved = vi.fn();
     const onClose = vi.fn();
     open(withReferences(1), { onSaved, onClose });
