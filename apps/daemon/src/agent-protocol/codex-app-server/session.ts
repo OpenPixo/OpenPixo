@@ -488,8 +488,9 @@ export function attachCodexAppServerSession(
     if (model) params.model = model;
     const effort = chosen(opts.reasoning);
     if (effort) params.effort = effort;
-    const serviceTier = chosen(opts.serviceTier);
-    if (serviceTier) params.serviceTier = serviceTier;
+    // Null asks for regular speed. Leaving the field out would run the turn at
+    // the speed in the user's own Codex settings while the picker shows Regular.
+    params.serviceTier = chosen(opts.serviceTier);
     // The prompt-send boundary for this transport. Marked here, not around a
     // stdin write that never happens, so the Langfuse `stdin-write` and
     // `agent-call` spans exist on app-server runs too.
