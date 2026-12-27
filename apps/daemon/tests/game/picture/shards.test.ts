@@ -97,6 +97,18 @@ describe('a thing broken into pieces', () => {
     expect(Math.max(...ends) - Math.min(...ends)).toBeGreaterThan(12);
   });
 
+  it('draws a dark line along a break only when the thing itself has a dark outline', () => {
+    const rimmed = draw(200, 170, (x, y) => x < 3 || y < 3 || x > 196 || y > 166 ? INK : [150 + x / 10, 150 + y / 10, 150]);
+    // The darkest pixel of every piece, away from the rim of the thing.
+    const darkest = (whole: Sprite) => shards(whole, 'stone', whole.w * whole.h, U).map(({ sprite, cut }) => {
+      let least = 255;
+      for (let i = 0; i < sprite.w * sprite.h; i++) { const x = cut.x + i % sprite.w, y = cut.y + Math.floor(i / sprite.w); if (sprite.data[i * 4 + 3] && x > 8 && y > 8 && x < 190 && y < 160) least = Math.min(least, sprite.data[i * 4]!); }
+      return least;
+    });
+    expect(Math.max(...darkest(rimmed))).toBeLessThan(75);
+    expect(Math.min(...darkest(slab))).toBeGreaterThan(130);
+  });
+
   it('draws the broken edge in the colours of the thing', () => {
     const pale = draw(160, 140, () => [240, 215, 225]);
     for (const { sprite } of shards(pale, 'stone', 160 * 140, U)) for (let i = 0; i < sprite.w * sprite.h; i++) if (sprite.data[i * 4 + 3]) expect(sprite.data[i * 4]).toBeGreaterThan(225);

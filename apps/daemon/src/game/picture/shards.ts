@@ -33,10 +33,11 @@ function depth({ w, h, data }: Ids, most: number): Gray {
 
 /**
  * The broken edge as the picture's painter would do it: a line in the thing's own darkest colour, of uneven
- * width, and behind it the fresh break, light where it faces up and dark where it faces down.
+ * width, as strong as the outline the thing itself has, and behind it the fresh break, light where it faces
+ * up and dark where it faces down.
  */
 function paintBreaks(image: Sprite, solid: Mask, { owner, lines, rough }: Fracture, material: Material, u: number): Sprite {
-  const { w, h } = image, far = depth(owner, 14 * u), data = image.data.slice(), ink = tone(image, solid, 0.03), lit = tone(image, solid, 0.93), wood = material === 'wood';
+  const { w, h } = image, far = depth(owner, 14 * u), data = image.data.slice(), ink = tone(image, solid, 0.03), lit = tone(image, solid, 0.93), drawn = 0.3 + 0.58 * outlined(image, u), wood = material === 'wood';
   // A piece that parts at a painted joint has its edge already.
   const joint = grayOf(image, i => far.data[i]! < 2 * u ? lines.data[i]! : 0);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -48,14 +49,28 @@ function paintBreaks(image: Sprite, solid: Mask, { owner, lines, rough }: Fractu
     const r = Math.round(3 * u);
     for (const [dx, dy] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]] as const) if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h) seam = Math.max(seam, joint.data[(y + dy) * w + x + dx]!);
     const line = u * (0.9 + 1.5 * rough.data[i]!), wide = line + u * (wood ? 1.5 + 5 * rough.data[i]! : 1 + 5.5 * rough.data[i]!) * (1 - 0.8 * seam);
-    const dark = 0.88 * fade((line + 0.7 - d) / 1.1), fresh = fade((wide + 0.5 - d) / 1.2);
+    const dark = drawn * fade((line + 0.7 - d) / 1.1), fresh = fade((wide + 0.5 - d) / 1.2);
+    // Lighter by at most 60, the same for every colour, or a dark board would turn green.
+    const most = Math.max(1, ...lit.map((v, c) => v - image.data[i * 4 + c]!)), gain = Math.min(0.6, 60 / most);
     for (let c = 0; c < 3; c++) {
-      const own = image.data[i * 4 + c]!, broken = wood || up > 0.1 ? own + clamp((lit[c]! - own) * 0.6, 0, 60) : own + (ink[c]! - own) * 0.32;
+      const own = image.data[i * 4 + c]!, broken = wood || up > 0.1 ? own + Math.max(0, lit[c]! - own) * gain : own + (ink[c]! - own) * 0.32;
       const value = own + (broken - own) * fresh;
       data[i * 4 + c] = Math.round(value + (ink[c]! - value) * dark);
     }
   }
   return { ...image, data };
+}
+/** Whether the thing is drawn with a dark outline, 0 to 1: its rim beside the colours further in. */
+function outlined({ w, h, data }: Sprite, u: number): number {
+  const full = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && data[(y * w + x) * 4 + 3]! > 200;
+  const inside = (x: number, y: number, r: number) => full(x, y) && full(x - r, y) && full(x + r, y) && full(x, y - r) && full(x, y + r);
+  const near = Math.max(1, Math.round(2 * u)), deep = Math.max(3, Math.round(6 * u)), sum = [0, 0], n = [0, 0];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (full(x, y)) {
+    const part = inside(x, y, deep) ? 1 : inside(x, y, near) ? -1 : 0, i = (y * w + x) * 4;
+    if (part >= 0) { sum[part]! += data[i]! + data[i + 1]! + data[i + 2]!; n[part]!++; }
+  }
+  // A plain painted thing keeps more than four fifths of its light up to the rim, a drawn one about half.
+  return n[0] && n[1] ? fade((0.9 - sum[0]! / n[0] / Math.max(1, sum[1]! / n[1])) / 0.3) : 0;
 }
 /** The colour at this place between the thing's darkest and lightest. */
 function tone(image: Sprite, solid: Mask, part: number): [number, number, number] {
