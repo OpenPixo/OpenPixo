@@ -604,6 +604,12 @@ export interface ChatRunStatusResponse extends RunOutcomeFacts {
   status: ChatRunStatus;
   createdAt: number;
   updatedAt: number;
+  /**
+   * The run is `running`, but stands still until the user allows or refuses a step. The times
+   * at which the oldest and the newest open request came in; a later `latest` is a new request.
+   * Absent when nothing waits.
+   */
+  approvalWait?: { since: number; latest: number };
   cancelRequested?: boolean;
   /**
    * Actor or lifecycle path that requested cancellation. Only `user_stop`

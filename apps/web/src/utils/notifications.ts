@@ -228,7 +228,8 @@ export function notifyCompletionFeedbackGesture(): void {
 }
 
 export interface CompletionNotificationOpts {
-  status: 'succeeded' | 'failed';
+  /** `waiting`: the task stands still until the user approves a step. */
+  status: 'succeeded' | 'failed' | 'waiting';
   title: string;
   body: string;
   /** The page the browser's service worker opens on a click; the page shown now when absent. */

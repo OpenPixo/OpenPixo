@@ -8,7 +8,7 @@ import { useRunNotices } from '../../src/hooks/useRunNotices';
 import { I18nProvider } from '../../src/i18n';
 import { fetchChatRunStatus, listRunningRuns, RUNS_CHANGED_EVENT } from '../../src/providers/daemon';
 import { navigate } from '../../src/router';
-import { claimRunNotice, showConversationOnScreen } from '../../src/runtime/run-notices';
+import { claimRunNotice, SHOW_WAITING_EVENT, showConversationOnScreen } from '../../src/runtime/run-notices';
 import { playSound, showCompletionNotification } from '../../src/utils/notifications';
 import type { NotificationsConfig, Project } from '../../src/types';
 
@@ -142,4 +142,78 @@ it('says nothing about runs that had ended before the app opened', async () => {
   await later(60_000);
   expect(fetchChatRunStatus).not.toHaveBeenCalled();
   expect(playSound).not.toHaveBeenCalled();
+});
+
+// 2026-12-27, a 27-hour build: it stopped twice for an approval, once for 1 h 36 min, and nothing told the user.
+const asking = (latest: number, extra: Partial<ChatRunStatusResponse> = {}) => run({ approvalWait: { since: 1_000, latest }, ...extra });
+
+it('tells once that a run waits for an approval, says for which game, and opens it from the notice', async () => {
+  await watch();
+  vi.mocked(listRunningRuns).mockResolvedValue([asking(1_000)]);
+  await later(5_000);
+  await later(60_000);
+
+  expect(playSound).toHaveBeenCalledTimes(1);
+  expect(playSound).toHaveBeenCalledWith('good');
+  expect(attention.request).toHaveBeenCalledTimes(1);
+  expect(showCompletionNotification).toHaveBeenCalledTimes(1);
+  const notice = vi.mocked(showCompletionNotification).mock.calls[0]![0];
+  expect(notice).toMatchObject({ title: 'OpenPixo is waiting for your OK', body: 'Neon Garden · It has paused until you allow or refuse a step.' });
+  expect(notice.url).toMatch(/\/projects\/game\/conversations\/chat$/);
+  notice.onClick!();
+  expect(navigate).toHaveBeenCalledWith({ kind: 'project', projectId: 'game', conversationId: 'chat', fileName: null });
+
+  // The next request of the same run is a new wait.
+  vi.mocked(listRunningRuns).mockResolvedValue([run()]);
+  await later(5_000);
+  vi.mocked(listRunningRuns).mockResolvedValue([asking(90_000)]);
+  await later(5_000);
+  expect(showCompletionNotification).toHaveBeenCalledTimes(2);
+
+  // Its end is still told.
+  vi.mocked(listRunningRuns).mockResolvedValue([]);
+  await later(5_000);
+  expect(vi.mocked(showCompletionNotification).mock.lastCall![0].title).toBe('Task completed');
+});
+
+it('shows no progress on the taskbar while every run waits for the user', async () => {
+  vi.mocked(listRunningRuns).mockResolvedValue([run(), asking(1_000, { id: 'run-2' })]);
+  await watch();
+  expect(attention.setRunning).toHaveBeenLastCalledWith(true);
+  vi.mocked(listRunningRuns).mockResolvedValue([asking(1_000, { id: 'run-2' })]);
+  await later(5_000);
+  expect(attention.setRunning).toHaveBeenLastCalledWith(false);
+});
+
+it('tells about the conversation on screen too, and a click there goes to the card instead of reloading the page', async () => {
+  showConversationOnScreen('chat');
+  const shown = vi.fn();
+  window.addEventListener(SHOW_WAITING_EVENT, shown);
+  await watch();
+  vi.mocked(listRunningRuns).mockResolvedValue([asking(1_000)]);
+  await later(5_000);
+  vi.mocked(showCompletionNotification).mock.calls[0]![0].onClick!();
+  window.removeEventListener(SHOW_WAITING_EVENT, shown);
+  expect(navigate).not.toHaveBeenCalled();
+  expect((shown.mock.calls[0]![0] as CustomEvent).detail).toEqual({ conversationId: 'chat' });
+});
+
+it('rings but shows no system notice when the window is in front', async () => {
+  vi.mocked(document.hasFocus).mockReturnValue(true);
+  vi.mocked(listRunningRuns).mockResolvedValue([asking(1_000)]);
+  await watch();
+  expect(playSound).toHaveBeenCalledTimes(1);
+  expect(showCompletionNotification).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['question', 'OpenPixo has a question for you', 'Neon Garden · It goes on once you answer.'],
+  ['art_approval', 'OpenPixo is waiting for your OK', 'Neon Garden · It wants to spend credits on art.'],
+] as const)('says at the end of a run that the user is asked: %s', async (askedUser, title, body) => {
+  await watch();
+  vi.mocked(listRunningRuns).mockResolvedValue([]);
+  vi.mocked(fetchChatRunStatus).mockResolvedValue(run({ status: 'succeeded', askedUser }));
+  await later(5_000);
+  expect(playSound).toHaveBeenLastCalledWith('good');
+  expect(vi.mocked(showCompletionNotification).mock.lastCall![0]).toMatchObject({ title, body });
 });

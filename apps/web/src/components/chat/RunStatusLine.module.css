@@ -76,9 +76,11 @@
 }
 .stillWorking { flex: none; }
 
-/* 「上面有问题等你回答 ↑」:等用户回答问题表单时,这一行本身变成一颗按钮。
-   高度钉在这一行里(20px),不把输入框顶上去。 */
+/* 「上面有问题等你回答 ↑」/「需要你确认」:等用户回答问题表单或批准操作时,这一行本身变成一颗按钮。
+   高度钉在这一行里(20px),不把输入框顶上去。
+   外面那层(`.chat-composer-fixed-layer`)不接鼠标,所以按钮要自己接。 */
 .line .jump {
+  pointer-events: auto;
   height: 20px;
   min-width: 0;
   padding: 0 8px;

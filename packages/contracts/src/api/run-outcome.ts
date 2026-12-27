@@ -11,7 +11,7 @@
 import type { DeliverableSyntaxRepairState, DeliverableSyntaxValidationEvidence } from './deliverable-syntax.js';
 import type { ChatRunStatus, RunFailureAction, RunFailureCategory, RunFailureDetail } from './chat.js';
 import type { RunMediaTaskFailure } from './media.js';
-import { isTurnCutShortReason, type TurnCutShortReason } from './run-completeness.js';
+import { isTurnCutShortReason, type TurnCutShortReason, type UserAsk } from './run-completeness.js';
 
 export type RunEndStatus = Extract<ChatRunStatus, 'succeeded' | 'failed' | 'canceled'>;
 
@@ -34,6 +34,8 @@ export interface RunOutcomeFacts {
    * then true too. Sending "continue" resumes the session.
    */
   cutShort?: TurnCutShortReason | null;
+  /** A `succeeded` run handed the turn back: it asked a question, or art spending waits for approval. */
+  askedUser?: UserAsk | null;
   /**
    * Media generations of this run that the daemon itself saw fail. Never read out of what
    * the agent wrote, so the chat can show the real failure under a cheerful reply.
@@ -91,6 +93,7 @@ const FACTS = {
   resumable: { read: boolean, unset: false },
   endedWithUnfinishedWork: { read: boolean, unset: false },
   cutShort: { read: (value) => (isTurnCutShortReason(value) ? value : undefined), unset: null },
+  askedUser: { read: (value) => (value === 'question' || value === 'art_approval' ? value : undefined), unset: null },
   mediaTaskFailures: { read: (value) => (Array.isArray(value) && value.length > 0 ? value as RunMediaTaskFailure[] : undefined) },
   failureCategory: { read: (value) => text(value) as RunFailureCategory | undefined, unset: null },
   failureDetail: { read: (value) => text(value) as RunFailureDetail | undefined, unset: null },

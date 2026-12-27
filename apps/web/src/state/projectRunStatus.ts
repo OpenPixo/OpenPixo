@@ -39,8 +39,8 @@ export function isTerminalRunStatus(status: string): boolean {
 
 /** The newest run per project, split by whether it has finished. */
 interface RunFold {
-  /** Newest non-terminal run — an in-flight run outranks any history. */
-  active?: { status: 'queued' | 'running'; updatedAt: number };
+  /** Newest non-terminal run — an in-flight run outranks any history. `waits` is true when any of them waits for an approval. */
+  active?: { status: 'queued' | 'running'; updatedAt: number; waits: boolean };
   /** Newest terminal run, already resolved to its display status. */
   terminal?: { status: ProjectDisplayStatus; updatedAt: number; runId: string };
 }
@@ -71,6 +71,8 @@ export function terminalRunDisplayStatus(
  */
 export interface ProjectRunSummary {
   status: ProjectDisplayStatus;
+  /** A turn is under way, also while it waits for the user and `status` says so. */
+  active: boolean;
   /** The newest terminal run, when the project has one. */
   latestTerminalRunId?: string;
   latestTerminalUpdatedAt?: number;
@@ -109,9 +111,13 @@ export function foldRunsToProjectRunSummaries(
       // still mean the same thing to anyone who only checks for `running`, and
       // nothing downstream may colour them apart.
     } else if (run.status === 'queued' || run.status === 'running') {
-      if (!fold.active || run.updatedAt > fold.active.updatedAt) {
-        fold.active = { status: run.status, updatedAt: run.updatedAt };
-      }
+      const newest = !fold.active || run.updatedAt > fold.active.updatedAt ? run : fold.active;
+      fold.active = {
+        status: newest.status as 'queued' | 'running',
+        updatedAt: newest.updatedAt,
+        // A run that waits sends nothing, so it is never the newest beside one that works.
+        waits: run.approvalWait !== undefined || fold.active?.waits === true,
+      };
     }
     folds.set(run.projectId, fold);
   }
@@ -121,7 +127,7 @@ export function foldRunsToProjectRunSummaries(
   for (const [projectId, fold] of folds) {
     // An in-flight run outranks history, matching the daemon's
     // `activeRunStatuses ?? latestRunStatuses` precedence.
-    const base = fold.active?.status ?? fold.terminal?.status ?? 'not_started';
+    const base = fold.active?.waits ? 'awaiting_input' : fold.active?.status ?? fold.terminal?.status ?? 'not_started';
     // Only `succeeded` is superseded by a pending question — a failed or
     // canceled run leaves nothing to answer. Same narrow rule as
     // `composeProjectDisplayStatus`.
@@ -130,6 +136,7 @@ export function foldRunsToProjectRunSummaries(
     // still the newest FINISHED run, which is what an acknowledgement names.
     summaries.set(projectId, {
       status,
+      active: fold.active !== undefined,
       ...(fold.terminal
         ? {
             latestTerminalRunId: fold.terminal.runId,

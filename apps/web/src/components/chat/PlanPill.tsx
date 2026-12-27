@@ -30,6 +30,8 @@ export interface PlanPillProps {
   todos: readonly PlanPillTodo[] | undefined;
   /** run 还在跑吗;跑完了这枚药丸就该走 */
   running: boolean;
+  /** The turn stands still until the user approves a step: the pill stays, its orb does not turn. */
+  waiting?: boolean;
 }
 
 // Must stay aligned with PlanPill.module.css: the popover sits 8px above the
@@ -88,7 +90,7 @@ function useAvailableStepsHeight(visible: boolean) {
   return { wrapRef, stepsRef, headRef };
 }
 
-export function PlanPill({ todos, running }: PlanPillProps): ReactElement | null {
+export function PlanPill({ todos, running, waiting = false }: PlanPillProps): ReactElement | null {
   const t = useT();
   const state = planPillState(todos, running);
   const { wrapRef, stepsRef, headRef } = useAvailableStepsHeight(state !== null);
@@ -139,7 +141,9 @@ export function PlanPill({ todos, running }: PlanPillProps): ReactElement | null
       {/* 稿子就是一颗 `<button type="button">` + `cursor: default`:它不是可点的动作,
           但保留按钮语义让键盘走得到 —— 走到时 `:focus-within` 把浮层浮出来 */}
       <button className={styles.pill} type="button">
-        <Orb state="solving" label={t('chat.record.running')} className={record.orb} />
+        {waiting
+          ? <span className={record.waitDot} role="img" aria-label={t('chat.record.waitingForYou')} />
+          : <Orb state="solving" label={t('chat.record.running')} className={record.orb} />}
         {t('chat.record.planStep', { current: state.current, total: state.total })}
         <ProgressBar value={done} max={state.total} label={t('chat.record.planProgressLabel')} className={styles.pillBar} decorative />
       </button>

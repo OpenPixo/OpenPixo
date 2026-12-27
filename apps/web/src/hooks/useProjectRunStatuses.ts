@@ -97,6 +97,7 @@ function getVersion(): number {
 function sameSummary(a: ProjectRunSummary | null | undefined, b: ProjectRunSummary | null): boolean {
   if (!a || !b) return (a ?? null) === b;
   return a.status === b.status
+    && a.active === b.active
     && a.latestTerminalRunId === b.latestTerminalRunId
     && a.latestTerminalUpdatedAt === b.latestTerminalUpdatedAt;
 }
@@ -301,4 +302,12 @@ export function useProjectRunStatuses(
     }
     return statuses;
   }, [runSummaries]);
+}
+
+/**
+ * Whether a turn is under way anywhere in the project. Not the same as drawing "running": a turn
+ * that waits for the user is drawn as waiting, and still holds the project.
+ */
+export function useProjectRunActive(projectId: string | null, options?: UseProjectRunStatusesOptions): boolean {
+  return useProjectRunSummaries(projectId ? [projectId] : [], options).get(projectId ?? '')?.active ?? false;
 }

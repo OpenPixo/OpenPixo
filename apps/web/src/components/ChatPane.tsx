@@ -117,13 +117,14 @@ import { NextStageLine } from './chat/NextStageLine';
 import { ArtBudgetLine } from './chat/ArtBudgetLine';
 import { useGamePlan } from './game-plan/useGamePlan';
 import { PANEL_PLAN_ROOT } from './panel/panel-nav';
-import { useProjectRunStatuses } from '../hooks/useProjectRunStatuses';
+import { useProjectRunActive } from '../hooks/useProjectRunStatuses';
 import { useRunSilentSince } from '../hooks/useRunSilentSince';
 import { lastArtRequest } from '../runtime/chat/art-request';
 import { nextStageOffer } from '../runtime/chat/next-stage';
 import { earlierPlanIn, isSteeredMessage, latestReviewTurn, planApproval } from '../runtime/chat/review-turn';
 import { planQuestion } from '../runtime/chat/plan-question';
 import { conversationWaitsFor, deriveRunStatusLine } from '../runtime/chat/run-status';
+import { onShowWaiting } from '../runtime/run-notices';
 import { RunApprovals } from './chat/CodexApprovals';
 import { QueuedSendStack, type QueuedSendDropEdge } from './chat/QueuedSendStack';
 import { ChatScrollEdge } from './chat/ChatScrollEdge';
@@ -271,6 +272,8 @@ interface Props {
   streaming: boolean;
   codexApprovalRunId?: string | null;
   approvalRunId?: string | null;
+  /** The running turn stopped for the user's approval. The page brings the chat back when it is hidden. */
+  onApprovalWaiting?: () => void;
   loading?: boolean;
   error: string | null;
   // Identifies a pane-level error produced by an assistant run. This lets the
@@ -663,6 +666,7 @@ export function ChatPane({
   streaming,
   codexApprovalRunId = null,
   approvalRunId = codexApprovalRunId,
+  onApprovalWaiting,
   loading = false,
   sendDisabled = false,
   viewerOnly = false,
@@ -1331,7 +1335,7 @@ export function ChatPane({
    * 出现;这一行永远在,答「此刻在干什么」,当前那一步的名字只当细节带上。
    * 清单取同一份 `planPillTodos` —— agent 本轮没重发清单,这一行也不认领上一轮的。
    */
-  const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
+  const [approvalWaitingSince, setApprovalWaitingSince] = useState<number | null>(null);
   const contextUsage = useMemo(
     () => (config?.mode === 'daemon' ? latestContextUsage(displayMessages, config.agentId) : null),
     [displayMessages, config?.mode, config?.agentId],
@@ -1358,13 +1362,13 @@ export function ChatPane({
     latest: statusTurn,
     streaming,
     waitingFor: conversationWaitsFor(displayMessages),
-    awaitingApproval: pendingApprovalCount > 0,
+    awaitingApproval: approvalWaitingSince !== null,
     reconnecting: reconnect ? !reconnect.exhausted : agentReconnect != null,
     todos: planPillTodos,
     ...(statusTurn?.runId ? { mediaTasks: mediaTasksByRunId.get(statusTurn.runId) ?? [] } : {}),
     silentSince,
     projectFiles,
-  }), [statusTurn, displayMessages, streaming, pendingApprovalCount, reconnect, agentReconnect, planPillTodos, mediaTasksByRunId, silentSince, projectFiles]);
+  }), [statusTurn, displayMessages, streaming, approvalWaitingSince, reconnect, agentReconnect, planPillTodos, mediaTasksByRunId, silentSince, projectFiles]);
   /*
    * A question form is waiting on the user (owner decision 2026-11-10: it must
    * be impossible to miss). The composer stays usable — a typed reply is a
@@ -1372,6 +1376,8 @@ export function ChatPane({
    * a "question above ↑" button that brings the form back into view.
    */
   const questionPending = runStatusLine.activity === 'awaitingAnswer' && !viewerOnly;
+  /** The same for a step or art spending that waits for the user's approval. */
+  const approvalPending = runStatusLine.activity === 'awaitingApproval' && !viewerOnly;
   /**
    * 这一轮**有没有**计划可展示 —— 和「此刻挂不挂得出来」是两件事,别并成一个。
    *
@@ -3044,7 +3050,7 @@ export function ChatPane({
   }
 
   /**
-   * 把 question-form 的上沿顶到视口上沿,并把跟随意图和基线一起落定。
+   * 把一张等用户的卡(question-form、审批卡)的上沿顶到视口上沿,并把跟随意图和基线一起落定。
    *
    * ## 【不变量】我们自己发起的滚动一律**瞬时**
    *
@@ -3062,11 +3068,22 @@ export function ChatPane({
    * 还没动的 `scrollTop`),再滚,最后落定基线。三步收在这一个函数里,是为了让
    * 「预测」和「移动」不可能再各写一份然后跑偏 —— 上一次就是两份拷贝只修了一份。
    */
+  function scrollCardToTop(el: HTMLDivElement, card: HTMLElement): void {
+    const distance = distanceFromBottomAfterAligningTop(el, card);
+    card.scrollIntoView({ block: 'start', behavior: 'auto' });
+    settleFollowAfterPredictedScroll(el, distance);
+  }
+
   function scrollQuestionFormToTop(el: HTMLDivElement, formEl: HTMLElement): void {
     scrolledToFormRef.current.add(formEl.dataset.formId!);
-    const distance = distanceFromBottomAfterAligningTop(el, formEl);
-    formEl.scrollIntoView({ block: 'start', behavior: 'auto' });
-    settleFollowAfterPredictedScroll(el, distance);
+    scrollCardToTop(el, formEl);
+  }
+
+  function flashCard(card: HTMLElement): void {
+    card.dataset.highlight = 'true';
+    window.setTimeout(() => {
+      delete card.dataset.highlight;
+    }, 700);
   }
 
   function revealOlderTurns(): void {
@@ -3105,11 +3122,34 @@ export function ChatPane({
       'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
     );
     firstControl?.focus({ preventScroll: true });
-    formEl.dataset.highlight = 'true';
-    window.setTimeout(() => {
-      delete formEl.dataset.highlight;
-    }, 700);
+    flashCard(formEl);
   }
+
+  /**
+   * The same for an approval card. The keyboard lands on the card, never on its
+   * Allow button: a key pressed too early must not approve anything.
+   */
+  function jumpToPendingApproval(): void {
+    const el = logRef.current;
+    if (!el) return;
+    const card = el.querySelector<HTMLElement>('[data-awaits-approval="run"]')
+      ?? [...el.querySelectorAll<HTMLElement>('[data-awaits-approval="art"]')].at(-1);
+    // Out of the drawn rows, the card is still in the last turn.
+    if (!card) return jumpToBottom();
+    scrollCardToTop(el, card);
+    card.focus({ preventScroll: true });
+    flashCard(card);
+  }
+
+  // A click on a system notice lands here when this conversation is already open.
+  const jumpToWaitingRef = useRef(() => {});
+  jumpToWaitingRef.current = () => {
+    if (approvalPending) jumpToPendingApproval();
+    else if (questionPending) jumpToPendingQuestion();
+  };
+  useEffect(() => onShowWaiting((conversationId) => {
+    if (conversationId === activeConversationId) jumpToWaitingRef.current();
+  }), [activeConversationId]);
 
   // Resize the tail spacer so the anchored message can sit at the top with
   // just enough room below it — no more. This is a resize ONLY (never a
@@ -3359,8 +3399,8 @@ export function ChatPane({
   const planApproved = projectMetadata?.gamePlan?.status === 'approved';
   const gamePlan = useGamePlan(projectId, { enabled: planApproved && !viewerOnly, running: streaming });
   const planKnown = gamePlan.settled && !gamePlan.behind;
-  const projectRunStatus = useProjectRunStatuses(projectId ? [projectId] : [], { enabled: gamePlan.view !== null }).get(projectId ?? '');
-  const planHeld = streaming || projectRunStatus === 'running' || projectRunStatus === 'queued';
+  const projectRunActive = useProjectRunActive(projectId, { enabled: gamePlan.view !== null });
+  const planHeld = streaming || projectRunActive;
   const artAsks = planApproved && latestTurn !== undefined && !nextUserContentByAssistantId.has(latestTurn.id) && lastArtRequest(latestAssistantText) !== null;
   const planAsks = useMemo(
     () => (planApproved && planKnown && !viewerOnly && !artAsks ? planQuestion(gamePlan.view, planHeld) : null),
@@ -3376,6 +3416,7 @@ export function ChatPane({
     <RunStatusLine
       status={runStatusLine}
       onJumpToQuestion={questionPending ? jumpToPendingQuestion : undefined}
+      onJumpToApproval={approvalPending ? jumpToPendingApproval : undefined}
       trailing={contextUsage ? <ContextIndicator usage={contextUsage} /> : null}
     />
     {guideSlot}
@@ -3433,6 +3474,7 @@ export function ChatPane({
       onRestoreQuotes={setQuotes}
       projectId={projectId}
       projectFiles={projectFiles}
+      turnWaits={approvalWaitingSince !== null}
       questionPending={questionPending}
       sessionMode={sessionMode}
       skills={skills}
@@ -3636,7 +3678,7 @@ export function ChatPane({
        页面上像是没渲染,而单测一条都不会红。
        抹在 .pane 自己身上、**不另外包一层**:包一层会打断 `.split-chat-slot > .pane`
        这类子选择器(全仓 11 条),聊天卡的圆角 / 白底 / backdrop-filter 会集体失效。 */
-    <div {...chatSeam('pane')}>
+    <div {...chatSeam('pane')} data-turn-waits={approvalWaitingSince !== null ? '' : undefined}>
         {historyPortalTarget ? (
           /* The dock host lives outside the chat tree, so the portal
              re-applies the --chat-* seam for the control's own styles. No
@@ -3798,6 +3840,8 @@ export function ChatPane({
                   lastAssistantId={lastAssistantId}
                   lastTurnAssistantId={lastTurnAssistantId}
                   planWaits={planWaits}
+                  approvalRunId={approvalRunId}
+                  approvalWaitingSince={approvalWaitingSince}
                   activePluginSnapshot={activePluginSnapshot}
                   errorCardOwnerId={errorCardOwnerId}
                   nextUserContentByAssistantId={nextUserContentByAssistantId}
@@ -3970,7 +4014,14 @@ export function ChatPane({
                 ) : agentReconnect ? (
                   <Reconnect reason="agent-reconnect" attempt={agentReconnect.attempt} max={agentReconnect.max} />
                 ) : null}
-                <RunApprovals runId={viewerOnly ? null : approvalRunId} streaming={streaming} onPendingChange={setPendingApprovalCount} />
+                <RunApprovals
+                  runId={viewerOnly ? null : approvalRunId}
+                  streaming={streaming}
+                  onWaitingChange={(since) => {
+                    setApprovalWaitingSince(since);
+                    if (since !== null) onApprovalWaiting?.();
+                  }}
+                />
                 {/* Dynamic spacer: when a turn is anchored to the top, this
                     grows just enough to let the user message reach the top of
                     the viewport, then shrinks as the reply streams in below. */}
@@ -4002,6 +4053,7 @@ export function ChatPane({
                     <PlanPill
                       todos={planPillTodos}
                       running={planPillRunning}
+                      waiting={approvalWaitingSince !== null}
                     />
                   ) : (
                     <button
@@ -4571,6 +4623,8 @@ function ChatRows({
   lastAssistantId,
   lastTurnAssistantId,
   planWaits,
+  approvalRunId,
+  approvalWaitingSince,
   activePluginSnapshot,
   errorCardOwnerId,
   nextUserContentByAssistantId,
@@ -4641,6 +4695,9 @@ function ChatRows({
   lastTurnAssistantId: string | undefined;
   /** The bar above the message box asks about the plan: a reply offers no other next step. */
   planWaits: boolean;
+  approvalRunId: string | null;
+  /** Since when the turn of `approvalRunId` waits for the user's approval. */
+  approvalWaitingSince: number | null;
   activePluginSnapshot?: AppliedPluginSnapshot | null;
   errorCardOwnerId: string | null;
   nextUserContentByAssistantId: Map<string, string>;
@@ -4806,6 +4863,7 @@ function ChatRows({
         nextStepContinueAiExtractionBusy={nextStepContinueAiExtractionBusy}
         onNextStepSuggestion={onNextStepSuggestion}
         planWaits={planWaits}
+        waitingSince={m.runId && m.runId === approvalRunId ? approvalWaitingSince : null}
         onOpenAccount={() => assistantCallbacksRef.current.onOpenSettings?.('account')}
         onArtifactDownload={onArtifactDownload}
         nextStepVariant={nextStepVariant}

@@ -151,6 +151,8 @@ export function ArtRequestCard({
       aria-label={t('chat.artRequest.title')}
       data-testid="art-request-card"
       data-status={status.kind}
+      data-awaits-approval="art"
+      tabIndex={-1}
     >
       <div className={styles.head}>
         <span className={styles.title}>{heading(t, count)}</span>

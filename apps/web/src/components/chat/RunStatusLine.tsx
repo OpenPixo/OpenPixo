@@ -63,6 +63,7 @@ export function RunStatusLine({
   status,
   trailing,
   onJumpToQuestion,
+  onJumpToApproval,
 }: {
   status: RunStatusLineData;
   trailing?: ReactNode;
@@ -73,10 +74,13 @@ export function RunStatusLine({
    * this always-mounted, fixed-height line so no new pinned element is needed.
    */
   onJumpToQuestion?: () => void;
+  /** The same for an approval: a step of the running turn, or art that waits for the user's yes. */
+  onJumpToApproval?: () => void;
 }): ReactElement {
   const t = useT();
   const busy = status.tone === 'busy';
-  const jump = status.activity === 'awaitingAnswer' && onJumpToQuestion ? onJumpToQuestion : null;
+  const jump = status.activity === 'awaitingAnswer' ? onJumpToQuestion
+    : status.activity === 'awaitingApproval' ? onJumpToApproval : undefined;
 
   let activity = status.activity === 'generating'
     ? t(GENERATING[status.surface ?? 'image'])
@@ -117,7 +121,7 @@ export function RunStatusLine({
             data-testid="chat-run-status-jump"
             onClick={jump}
           >
-            {t('chat.status.jumpToQuestion')}
+            {t(status.activity === 'awaitingAnswer' ? 'chat.status.jumpToQuestion' : 'chat.status.jumpToApproval')}
           </Button>
         ) : step ? (
           <>

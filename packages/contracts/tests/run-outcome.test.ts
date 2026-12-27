@@ -8,6 +8,7 @@ const FACTS = {
   resumable: true,
   endedWithUnfinishedWork: true,
   cutShort: 'output_limit',
+  askedUser: 'question',
   failureCategory: 'rate_limit',
   failureDetail: 'hard_quota',
   failureAction: 'none',
@@ -36,7 +37,7 @@ describe('readRunOutcome', () => {
   });
 
   it('ignores a fact of the wrong shape', () => {
-    expect(readRunOutcome({ code: '1', cutShort: 'bored', artifactCount: -1, artifactPaths: 'index.html', retryable: 'no', mediaTaskFailures: [] }))
+    expect(readRunOutcome({ code: '1', cutShort: 'bored', askedUser: 'money', artifactCount: -1, artifactPaths: 'index.html', retryable: 'no', mediaTaskFailures: [] }))
       .toStrictEqual({ exitCode: null, signal: null });
     expect(readRunOutcome({ artifactPaths: ['a.js', ' ', 'a.js', 3] }).artifactPaths).toEqual(['a.js']);
   });
@@ -45,7 +46,7 @@ describe('readRunOutcome', () => {
 describe('runOutcomeFacts', () => {
   it('answers what a reader may ask of any run, and leaves out what the daemon never looked at', () => {
     expect(runOutcomeFacts({ status: 'succeeded', unrelated: 1 })).toStrictEqual({
-      terminalAt: null, resumable: false, endedWithUnfinishedWork: false, cutShort: null,
+      terminalAt: null, resumable: false, endedWithUnfinishedWork: false, cutShort: null, askedUser: null,
       failureCategory: null, failureDetail: null, failureAction: null, retryable: null,
     });
     expect(runOutcomeFacts(FACTS)).toStrictEqual({ ...FACTS });

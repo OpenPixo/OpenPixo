@@ -3,13 +3,17 @@
  * 输入框上方那一行状态(`chat/RunStatusLine`)—— 画什么、读屏念什么。
  * 判据本身在 `tests/runtime/chat/run-status.test.ts`;这里只钉「结论 → 一句话」。
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PersistedAgentEvent } from '@openpixo/contracts';
 import { ChatPane } from '../../../src/components/ChatPane';
 import { RunStatusLine } from '../../../src/components/chat/RunStatusLine';
+import styles from '../../../src/components/chat/RunStatusLine.module.css';
 import { I18nProvider } from '../../../src/i18n';
 import { __resetUpstreamActivity, markUpstreamActivity } from '../../../src/runtime/chat/upstream-activity';
+import { showWaiting } from '../../../src/runtime/run-notices';
 import type { ChatMessage } from '../../../src/types';
 
 let originalResizeObserver: typeof ResizeObserver | undefined;
@@ -35,6 +39,18 @@ function line() {
 }
 
 describe('RunStatusLine', () => {
+  it('takes a mouse click on its button inside the composer layer, which lets clicks through', () => {
+    const names = styles as Record<string, string | undefined>;
+    const read = (file: string) => readFileSync(resolve(__dirname, '../../../src', file), 'utf8');
+    const sheet = document.head.appendChild(document.createElement('style'));
+    sheet.textContent = read('styles/chat.css').match(/^\.chat-composer-fixed-layer \{[^}]*\}/mu)![0]
+      + read('components/chat/RunStatusLine.module.css').replace(/\.([a-z]\w*)/giu, (rule, name: string) => names[name] ? `.${names[name]}` : rule);
+    render(<div className="chat-composer-fixed-layer"><RunStatusLine status={{ activity: 'awaitingApproval', tone: 'attention' }} onJumpToApproval={() => {}} /></div>);
+    expect(getComputedStyle(line()).pointerEvents).toBe('none');
+    expect(getComputedStyle(within(line()).getByRole('button')).pointerEvents).toBe('auto');
+    sheet.remove();
+  });
+
   it('describes package installation without promising to launch a game', () => {
     render(<I18nProvider initial="zh-CN"><RunStatusLine status={{ activity: 'installing', tone: 'busy' }} /></I18nProvider>);
     expect(within(line()).getByRole('status').textContent).toBe('正在安装项目所需的软件包');
@@ -115,7 +131,7 @@ describe('RunStatusLine inside ChatPane', () => {
         onSend={() => {}}
         onStop={() => {}}
         conversations={[]}
-        activeConversationId={null}
+        activeConversationId={extra.activeConversationId ?? null}
         onSelectConversation={() => {}}
         onDeleteConversation={() => {}}
       />,
@@ -194,10 +210,82 @@ describe('RunStatusLine inside ChatPane', () => {
     renderPane([user, assistant({ runStatus: 'succeeded', content, events: [{ kind: 'text', text: content }] })]);
     expect(line().getAttribute('data-activity')).toBe('awaitingApproval');
     expect(line().getAttribute('data-tone')).toBe('attention');
-    expect(within(line()).getByRole('status').textContent).toBe('Waiting for your approval');
-    // There is no question to jump to, and the composer does not claim one.
-    expect(screen.queryByTestId('chat-run-status-jump')).toBeNull();
+    // The card can be scrolled out of sight, so the line leads to it. The composer claims no question.
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scrollIntoView });
+    fireEvent.click(screen.getByRole('button', { name: 'Your OK is needed — show me' }));
+    expect(scrollIntoView.mock.contexts.at(-1)).toBe(screen.getByTestId('art-request-card'));
     expect(screen.queryByText('Answer the question above, or type your own reply here')).toBeNull();
+  });
+
+  describe('while the running turn waits for an approval', () => {
+    const startedAt = 1_000_000;
+    const askedAt = startedAt + 65_000;
+    const events: PersistedAgentEvent[] = [
+      { kind: 'tool_use', id: 'plan', name: 'TodoWrite', input: { todos: [{ content: 'Install', status: 'in_progress' }] }, startedAt },
+      { kind: 'tool_use', id: 'c1', name: 'Bash', input: { command: 'npm install' }, startedAt: startedAt + 60_000 },
+    ];
+    let pending: boolean;
+    beforeEach(() => {
+      vi.useFakeTimers({ now: askedAt });
+      pending = true;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => String(input).endsWith('/run-1/approvals')
+        ? Response.json({ approvals: pending ? [{ id: 'q1', runtime: 'claude', tool: 'Bash', command: 'npm install', summary: 'Run npm install', createdAt: askedAt, status: 'pending' }] : [] })
+        : new Response('{}', { status: 503 }));
+    });
+    afterEach(() => { vi.useRealTimers(); });
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const open = async (extra: Partial<Parameters<typeof ChatPane>[0]> = {}) => {
+      renderPane([user, assistant({ runId: 'run-1', agentId: 'claude', runStatus: 'running', startedAt, events })], true, { approvalRunId: 'run-1', ...extra });
+      await wait(0);
+    };
+
+    it('says so in the header, and no clock or spinner goes on', async () => {
+      await open();
+      const reply = screen.getByTestId('assistant-message');
+      expect(within(reply).getByText('Waiting for you')).toBeTruthy();
+      expect(within(reply).queryByText('Working')).toBeNull();
+      const before = reply.textContent;
+      await wait(30_000);
+      expect(reply.textContent).toBe(before);
+      expect(document.querySelector('[data-testid="chat-plan-pill"] [data-orb]')).toBeNull();
+      expect(screen.getByTestId('composer-running-status').textContent).toBe('Waiting for you');
+      expect(screen.queryByTestId('composer-running-dots')).toBeNull();
+
+      pending = false;
+      await wait(2_000);
+      expect(within(reply).getByText('Working')).toBeTruthy();
+      expect(reply.textContent).toContain('1m 37s');
+      expect(screen.getByTestId('composer-running-dots')).toBeTruthy();
+    });
+
+    it('always offers the way to the card, without putting the keyboard on Allow', async () => {
+      const scrollIntoView = vi.fn();
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scrollIntoView });
+      await open();
+      fireEvent.click(within(line()).getByRole('button', { name: 'Your OK is needed — show me' }));
+      const card = scrollIntoView.mock.contexts.at(-1) as HTMLElement;
+      expect(within(card).getByRole('button', { name: 'Allow once' })).toBeTruthy();
+      expect(document.activeElement).toBe(card);
+    });
+
+    it('goes to the card when the user clicks the notice, only in the conversation it is about', async () => {
+      const scrollIntoView = vi.fn();
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scrollIntoView });
+      await open({ activeConversationId: 'chat' });
+      scrollIntoView.mockClear();
+      act(() => showWaiting('another'));
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      act(() => showWaiting('chat'));
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks for a hidden chat to come back, once', async () => {
+      const onApprovalWaiting = vi.fn();
+      await open({ onApprovalWaiting });
+      await wait(5_000);
+      expect(onApprovalWaiting).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('says done once the turn succeeded', () => {

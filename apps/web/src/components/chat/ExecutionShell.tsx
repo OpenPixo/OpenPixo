@@ -118,6 +118,8 @@ export interface ExecutionShellProps {
   interrupted?: boolean;
   /** A limit ended this turn early: the head says unfinished, never done. */
   cutShort?: boolean;
+  /** The running turn stands still until the user approves a step: the head says so, and nothing moves or counts. */
+  waiting?: boolean;
 }
 
 export function ExecutionShell({
@@ -133,10 +135,13 @@ export function ExecutionShell({
   pixoCardScope,
   interrupted = false,
   cutShort = false,
+  waiting = false,
 }: ExecutionShellProps): ReactElement {
   const t = useT();
   const running = shell.status === 'running' && !shell.stopped;
-  const elapsed = formatShellElapsed(shell.elapsedMs);
+  const waitingForUser = running && waiting;
+  // A number beside "waiting for you" would read as progress, or as how long it waits.
+  const elapsed = waitingForUser ? null : formatShellElapsed(shell.elapsedMs);
   /**
    * 模型此刻在想 —— **只用来挑出哪一格是「还在写的那一格」**,不再改变壳的形态。
    *
@@ -229,6 +234,14 @@ export function ExecutionShell({
        * 话说两遍;而原来那个「进行中 vs 已取消」的**自相矛盾**正好被这一改消掉。
        */
       return <span>{t(interrupted ? 'chat.record.interrupted' : 'chat.record.canceled')}</span>;
+    }
+    if (waitingForUser) {
+      return (
+        <>
+          <span className={styles.waitDot} aria-hidden />
+          <span>{t('chat.record.waitingForYou')}</span>
+        </>
+      );
     }
     if (running) {
       /**

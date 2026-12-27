@@ -20,7 +20,8 @@ import { projectFileChanged } from './changes/client';
 import { UndoLastTurnDialog } from './chat/UndoLastTurnDialog';
 import { lastTurnFirstRunId } from '../runtime/chat/last-turn-run';
 import { continueTurnPrompt } from '../runtime/chat/continue-turn-prompt';
-import { announceRunEnd, claimRunNotice, showConversationOnScreen } from '../runtime/run-notices';
+import { closingWords } from '../runtime/chat/closing-words';
+import { announceRunEnd, claimRunNotice, onShowWaiting, showConversationOnScreen, showWaiting } from '../runtime/run-notices';
 import { createQueuedSteerer, type QueuedSteerHost } from '../runtime/chat/queued-steer';
 import { turnStartBaseline } from '../runtime/turn-baseline';
 import type { ComposerSlashAction } from './ChatComposer';
@@ -83,7 +84,7 @@ import { conversationWaitsFor } from '../runtime/chat/run-status';
 import { followNewRun, followRun, type FollowedRun, type RunRetryCounts } from '../runtime/chat/run-consumer';
 import { listNamesConversation, routedConversationVerdict } from '../runtime/chat/routed-conversation';
 import { loadConversationTranscript } from '../state/load-conversation-transcript';
-import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, GAME_PLAN_FILE, nativeCodexProviderForConfig, turnCutShortReason, type ChatRunPurpose } from '@openpixo/contracts';
+import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, GAME_PLAN_FILE, nativeCodexProviderForConfig, turnAskedUserFor, turnCutShortReason, type ChatRunPurpose } from '@openpixo/contracts';
 import type { ChatRunStatusResponse, ProjectCheckpoint, RewindConversationResponse } from '@openpixo/contracts';
 import { watchedRunId } from '../runtime/chat/stale-run';
 import { useStaleRunWatchdog } from '../hooks/useStaleRunWatchdog';
@@ -2725,7 +2726,8 @@ export function ProjectView({
     return () => { window.removeEventListener('focus', mark); mark(); };
   }, [activeConversationId, streaming]);
 
-  // This page tells when a turn of its conversation ends; `useRunNotices` tells about all others.
+  // This page tells when a turn of its conversation ends; `useRunNotices` tells about all others,
+  // and about every turn that stops for an approval.
   useEffect(() => activeConversationId ? showConversationOnScreen(activeConversationId) : undefined, [activeConversationId]);
 
   const notifyCompletedRun = useCallback((last: ChatMessage) => {
@@ -2743,15 +2745,21 @@ export function ProjectView({
     if (status !== 'succeeded' && status !== 'failed') return;
     // The app told about it while this conversation was not on screen.
     if (!claimRunNotice(last.runId ?? last.id)) return;
+    const asked = status === 'succeeded' ? turnAskedUserFor(last.content) : null;
     announceRunEnd({
       status,
       cutShort: status === 'succeeded' ? turnCutShortReason(last.events) : null,
+      asked,
       notifications: config.notifications ?? DEFAULT_NOTIFICATIONS,
       t,
-      text: last.content,
-      onClick: () => window.focus(),
+      text: closingWords(last),
+      ...(asked ? { game: project.name } : {}),
+      onClick: () => {
+        window.focus();
+        if (activeConversationId) showWaiting(activeConversationId);
+      },
     });
-  }, [config.notifications, t]);
+  }, [activeConversationId, config.notifications, project.name, t]);
 
   // Fire completion feedback from assistant run-status transitions rather than
   // from the local SSE listener state. A run can finish while its conversation
@@ -8000,6 +8008,9 @@ export function ProjectView({
       setWorkspaceFocused(false);
     });
   }, [project.id]);
+  // A turn that stops for the user, or a click on its notice, brings back a chat that focus mode hid.
+  const revealChat = useCallback(() => setWorkspaceFocused(false), []);
+  useEffect(() => onShowWaiting(revealChat), [revealChat]);
   // Sending an image to chat from the viewer/lightbox reveals the chat column if focus mode hid it.
   useEffect(() => {
     const onStageAttachment = (event: Event) => {
@@ -8972,6 +8983,7 @@ export function ProjectView({
               projectId={project.id}
               sessionMode={activeSessionMode}
               approvalRunId={approvalRunId}
+              onApprovalWaiting={revealChat}
               onSessionModeChange={handleActiveConversationSessionModeChange}
               projectKindForTracking={projectKindFromMetadataToTracking(currentProject.metadata)}
               projectFiles={projectFiles}
