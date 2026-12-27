@@ -46,6 +46,8 @@ type ExecInvocation = { argv: string[]; stdin: string; cwd: string };
 type RunEvent = { event: string; data: unknown };
 
 const THREAD = '019eef4f-0000-7000-8000-000000000abc';
+const COPY = '019eef4f-0000-7000-8000-000000000c0b';
+const FRESH = '019eef4f-0000-7000-8000-000000000f5e';
 const FIRST_REPLY_SENTINEL = 'FIRST_TURN_REPLY_SENTINEL_8af31';
 
 describe('codex native session resume', () => {
@@ -177,6 +179,57 @@ describe('codex native session resume', () => {
     expect(create.argv).not.toContain('resume');
     expect(deadResume.argv.slice(0, 2)).toEqual(['exec', 'resume']);
     expect(fresh.argv).not.toContain('resume');
+  });
+
+  // 阎王牌 run, 2026-12-27: the Codex app had opened the same chat. Every turn failed
+  // within half a minute, and one of the failures was shown as a timeout.
+  describe('while another program has the chat open', () => {
+    beforeEach(() => { process.env.PIXO_CODEX_TRANSPORT = 'app-server'; });
+
+    async function twoTurns(canCopy: boolean) {
+      binDir = await mkdtemp(path.join(os.tmpdir(), 'pixo-codex-busy-bin-'));
+      const { bin, logPath } = await writeBusyChatCodex(binDir, 'codex-busy', canCopy);
+      clearTelemetryEnv();
+      started = (await startServer({ port: 0, returnServer: true })) as StartedServer;
+      await putConfig(started.url, {
+        agentId: 'codex',
+        agentCliEnv: { codex: { CODEX_BIN: bin, CODEX_HOME: binDir } },
+        privacyDecisionAt: Date.now(),
+      });
+      const conversationId = await createConversation(started.url);
+      expect((await sendRunAndWait(started.url, conversationId, 'first request')).status).toBe('succeeded');
+      const second = await sendRunAndWait(started.url, conversationId, 'second request', 'codex',
+        `## user\nfirst request\n\n## assistant\n${FIRST_REPLY_SENTINEL}\n\n## user\nsecond request`);
+      const calls = async (method: string) => (await readFile(logPath, 'utf8')).trim().split('\n')
+        .map((line) => JSON.parse(line) as { method: string; threadId?: string; text?: string })
+        .filter((call) => call.method === method);
+      return { url: started.url, conversationId, second, calls };
+    }
+
+    it('goes on in a copy of the chat, and stays in that copy', async () => {
+      const { url, conversationId, second, calls } = await twoTurns(true);
+      expect(second.status).toBe('succeeded');
+      expect((await readRunEvents(second.eventsLogPath)).filter((e) => e.event === 'error')).toEqual([]);
+
+      expect((await sendRunAndWait(url, conversationId, 'third request')).status).toBe('succeeded');
+      expect((await calls('thread/fork')).map((call) => call.threadId)).toEqual([THREAD]);
+      expect((await calls('thread/resume')).map((call) => call.threadId)).toEqual([THREAD, COPY]);
+      // Each message ran once, and the copy already holds the history.
+      const turns = await calls('turn/start');
+      expect(turns.map((call) => call.threadId)).toEqual([THREAD, COPY, COPY]);
+      expect(turns[1]?.text).toContain('second request');
+      expect(turns[1]?.text).not.toContain(FIRST_REPLY_SENTINEL);
+    });
+
+    it('starts a new chat with the whole conversation when Codex cannot copy it', async () => {
+      const { second, calls } = await twoTurns(false);
+      expect(second.status).toBe('succeeded');
+      expect((await readRunEvents(second.eventsLogPath)).filter((e) => e.event === 'error')).toEqual([]);
+      const turns = await calls('turn/start');
+      expect(turns.map((call) => call.threadId)).toEqual([THREAD, FRESH]);
+      expect(turns[1]?.text).toContain('second request');
+      expect(turns[1]?.text).toContain(FIRST_REPLY_SENTINEL);
+    });
   });
 
   it('starts fresh on turn 2 when turn 1 succeeds without a captured thread id', async () => {
@@ -402,6 +455,66 @@ async function writeMissingRolloutCodex(
   return { bin: await startableAgent(bin), logPath };
 }
 
+// Fake codex app-server. The first chat is open in another program from the second
+// process on, so resuming it is refused the way codex-cli 0.177.4 refuses it.
+async function writeBusyChatCodex(
+  dir: string,
+  name: string,
+  canCopy: boolean,
+): Promise<{ bin: string; logPath: string }> {
+  const bin = path.join(dir, name);
+  const logPath = path.join(dir, `${name}-log.jsonl`);
+  await writeFile(
+    bin,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const argv = process.argv.slice(2);
+if (argv.includes('--version')) { console.log('codex-cli 0.177.4'); process.exit(0); }
+if (!argv.includes('app-server')) { console.log('Usage: codex app-server'); process.exit(0); }
+const THREAD = ${JSON.stringify(THREAD)};
+const COPY = ${JSON.stringify(COPY)};
+const FRESH = ${JSON.stringify(FRESH)};
+const logPath = ${JSON.stringify(logPath)};
+const say = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\\n');
+const asked = (method) => fs.existsSync(logPath)
+  && fs.readFileSync(logPath, 'utf8').split('\\n').some((line) => line && JSON.parse(line).method === method);
+const open = (id, threadId) => say({ id, result: { thread: { id: threadId } } });
+let buffered = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  buffered += chunk;
+  const lines = buffered.split('\\n');
+  buffered = lines.pop();
+  for (const line of lines) if (line) receive(JSON.parse(line));
+});
+process.stdin.on('end', () => process.exit(0));
+function receive({ id, method, params }) {
+  const first = !asked('thread/start');
+  if (id !== undefined) {
+    fs.appendFileSync(logPath, JSON.stringify({ method, threadId: params.threadId, text: params.input?.[0]?.text }) + '\\n');
+  }
+  if (method === 'initialize') say({ id, result: { userAgent: 'openpixo/0.177.4' } });
+  else if (method === 'thread/start') open(id, first ? THREAD : FRESH);
+  else if (method === 'thread/resume' && params.threadId === THREAD) {
+    process.stderr.write('ERROR codex_core::session: Failed to create session: thread-store conflict: thread ' + THREAD + ' already has an active writer\\n');
+    say({ id, error: { code: -32600, message: 'thread ' + THREAD + ' already has an active writer' } });
+  } else if (method === 'thread/resume') open(id, params.threadId);
+  else if (method === 'thread/fork') {
+    if (${canCopy}) open(id, COPY);
+    else say({ id, error: { code: -32601, message: 'Method not found' } });
+  } else if (method === 'turn/start') {
+    const turn = { threadId: params.threadId, turnId: 'turn-1' };
+    say({ id, result: { turn: { id: 'turn-1', status: 'inProgress' } } });
+    say({ method: 'item/completed', params: { ...turn, item: { id: 'item-1', type: 'agentMessage', text: ${JSON.stringify(FIRST_REPLY_SENTINEL)} } } });
+    say({ method: 'turn/completed', params: { ...turn, turn: { id: 'turn-1', status: 'completed' } } });
+  } else if (id !== undefined) say({ id, result: {} });
+}
+`,
+    'utf8',
+  );
+  return { bin: await startableAgent(bin), logPath };
+}
+
 // Fake codex CLI: succeeds but never reports `thread.started.thread_id`.
 // Without a durable handle, the daemon must leave the next turn on fresh `exec`.
 async function writeNoHandleCodex(
@@ -520,6 +633,8 @@ async function sendRunAndWait(
   encoded: string,
   message: string,
   agentId = 'codex',
+  // The app sends the whole conversation as `message`, the newest line as `currentPrompt`.
+  transcript = message,
 ): Promise<RunStatus> {
   const [projectId, conversationId] = encoded.split('::');
   const assistantMessageId = `assistant_codex_${randomUUID()}`;
@@ -537,7 +652,7 @@ async function sendRunAndWait(
       assistantMessageId,
       clientRequestId: `client_codex_${randomUUID()}`,
       agentId,
-      message,
+      message: transcript,
       currentPrompt: message,
     }),
   });

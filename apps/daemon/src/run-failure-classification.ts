@@ -109,6 +109,10 @@ function eventErrorText(data: unknown): string[] {
   ].filter((value): value is string => Boolean(value));
 }
 
+// Codex refreshes its model list beside the turn. Its "request timed out" says
+// nothing about why the turn ended, and it hid the real reason (2026-12-27).
+const CODEX_MODEL_REFRESH_LINE = /^.*codex_models_manager.*failed to refresh available models.*$/gmu;
+
 function eventStderrText(data: unknown): string[] {
   if (typeof data === 'string' && data.trim()) return [data.trim()];
   const payload = data && typeof data === 'object'
@@ -117,7 +121,8 @@ function eventStderrText(data: unknown): string[] {
   return [
     readString(payload.chunk),
     readString(payload.text),
-  ].filter((value): value is string => Boolean(value));
+  ].filter((value): value is string => Boolean(value))
+    .map((value) => value.replace(CODEX_MODEL_REFRESH_LINE, ''));
 }
 
 function latestRetryable(

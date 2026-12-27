@@ -123,6 +123,9 @@ export interface CodexAppServerSession {
   completionShutdownRequested(): boolean;
   /** The prompt could already be running. Never resend it automatically. */
   deliveryUncertain(): boolean;
+  /** The chat is open in another program and Codex could not copy it, so no turn began. */
+  chatInUse(): boolean;
+  /** The thread this turn runs in. A chat in use elsewhere goes on in a copy, with a new id. */
   getDurableSessionId(): string | null;
   getLastSessionPath(): string | null;
   stats(): { unknownNotifications: number; unknownItems: number };
@@ -282,6 +285,7 @@ export function attachCodexAppServerSession(
   let forcedCompletionShutdown = false;
   const ownsThread = !resumeSessionId || opts.resumeSessionOwned === true;
   let patchStreaming = false;
+  let inUseElsewhere = false;
 
   function write(frame: JsonObject, onWritten?: () => void): boolean {
     const stdin = child.stdin;
@@ -559,6 +563,20 @@ export function attachCodexAppServerSession(
         undefined,
         (error) => {
           const message = rpcErrorText('thread/resume', error);
+          // Codex lets one program at a time hold a chat, and the Codex app keeps
+          // each one it has opened. It still copies a held chat with its history.
+          if (/\balready has an active writer\b/u.test(message)) {
+            const copyStartedAt = Date.now();
+            request('thread/fork', { ...shared, threadId: resumeSessionId, excludeTurns: true }, (result) => {
+              onAgentEvent({ type: 'diagnostic', name: 'codex_thread_in_use_copied',
+                durationMs: Date.now() - copyStartedAt });
+              onThread(result);
+            }, undefined, () => {
+              inUseElsewhere = true;
+              reportFatal(message);
+            });
+            return;
+          }
           if (opts.manageThreadVisibility !== true || !ownsThread || !/\bis archived\b/u.test(message)) {
             reportFatal(message);
             return;
@@ -800,6 +818,9 @@ export function attachCodexAppServerSession(
     },
     deliveryUncertain(): boolean {
       return promptSent && !terminalReceived && !turnRejected;
+    },
+    chatInUse(): boolean {
+      return inUseElsewhere;
     },
     getDurableSessionId(): string | null {
       return threadId;

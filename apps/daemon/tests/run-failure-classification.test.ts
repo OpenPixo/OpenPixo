@@ -100,6 +100,24 @@ describe('classifyRunFailure', () => {
     ).toBeUndefined();
   });
 
+  it('does not blame a timeout for a Codex model list refresh that ran in the background', () => {
+    // Recorded 2026-12-27 with codex-cli 0.177.4: the refresh gave up while the chat was refused.
+    const message = 'codex app-server thread/resume (-32600): thread 01a2 already has an active writer';
+    const background = '\u001b[31mERROR\u001b[0m \u001b[2mcodex_models_manager::manager\u001b[0m\u001b[2m:\u001b[0m failed to refresh available models: request timed out\n';
+    const refused = '\u001b[31mERROR\u001b[0m \u001b[2mcodex_core::session\u001b[0m\u001b[2m:\u001b[0m Failed to create session: thread-store conflict: thread 01a2 already has an active writer\n';
+    const events: RunEventForFailureClassification[] = [
+      { event: 'stderr', data: { chunk: background } },
+      { event: 'stderr', data: { chunk: refused } },
+      { event: 'error', data: { message, error: { code: 'AGENT_EXECUTION_FAILED', message }, stderrTail: background + refused } },
+      { event: 'diagnostic', data: { type: 'runtime_close', rpc_close_reason: 'stream_error', status: 'failed', exit_code: 1 } },
+    ];
+    const failure = classifyRunFailure({
+      result: 'failed', status: { status: 'failed', error: message, errorCode: 'AGENT_EXECUTION_FAILED', exitCode: 1, signal: null },
+      errorCode: 'AGENT_EXECUTION_FAILED', agentId: 'codex', events,
+    });
+    expect(failure).toMatchObject({ failure_category: 'process_exit', failure_detail: 'stream_error' });
+  });
+
   it('classifies user cancellation separately from failures', () => {
     expect(
       classifyRunFailure({

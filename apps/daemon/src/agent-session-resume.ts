@@ -157,6 +157,8 @@ export function resolveAgentResumeFailurePolicy(input: {
   stdout?: string;
   isResuming: boolean;
   resumeSessionId: string | null | undefined;
+  /** The session itself reports that its chat cannot be used, whatever the output says. */
+  chatInUse?: boolean | undefined;
 }): AgentResumeFailurePolicy {
   const attemptedResume =
     input.isResuming === true
@@ -164,7 +166,7 @@ export function resolveAgentResumeFailurePolicy(input: {
     && input.resumeSessionId.length > 0;
   const resumeFailed =
     attemptedResume &&
-    isAgentResumeFailure(input.agentId, input.stderr, input.stdout ?? '');
+    (input.chatInUse === true || isAgentResumeFailure(input.agentId, input.stderr, input.stdout ?? ''));
   return {
     resumeFailed,
     clearStaleSession: resumeFailed,
