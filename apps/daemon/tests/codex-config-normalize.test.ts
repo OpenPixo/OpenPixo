@@ -1,25 +1,13 @@
-// Regression tests for codex-config-normalize.ts — originally #4276, extended
-// for the wildcard-removal fix (#3408 Slice 1 / fix_config).
+// Regression tests for codex-config-normalize.ts (#4276, #3408, #4648).
 //
-// Codex CLI rejects any service_tier value outside {fast, flex} with:
+// A Codex CLI before 0.131.0 exits on a service_tier outside {fast, flex}, and
+// one before 0.119.0 on a nested [features.*] table. Newer versions accept both,
+// so the user's config.toml may only be edited for a version that refuses it.
+// These tests assert that:
 //
-//   Error loading config.toml: unknown variant '<value>', expected 'fast'
-//   or 'flex' in `service_tier`
-//
-// The original normalizer mapped a HARDCODED stale set ({priority, default})
-// to "fast" and left every other invalid value untouched — so each new stale
-// value the Codex app writes (measured in production after `default` was
-// already patched) keeps crashing the CLI until someone adds it to the map.
-// This is whack-a-mole.
-//
-// The fix replaces the stale-map strategy with a wildcard: ANY service_tier
-// value not in {fast, flex} has its line REMOVED, so the Codex CLI falls back
-// to its built-in default instead of crashing. These tests assert that:
-//
-//   1. normalizeCodexConfigContent REMOVES the service_tier line for any
-//      invalid value (priority, default, and previously-unhandled values such
-//      as "turbo"/"ultra"), in-memory.
-//   2. Valid values ("fast", "flex") are left verbatim (returns null).
+//   1. A version that accepts the file, or an unknown version, never changes it.
+//   2. For an old version the refused line or table is REMOVED, whatever its
+//      value, and valid values stay verbatim.
 //   3. normalizeCodexConfigFile writes back a patched config.toml only when
 //      needed and leaves the rest of the file intact.
 //   4. BLOCKER 1 (regression): an invalid value inside an unrelated string
@@ -41,21 +29,43 @@ import {
   type CodexConfigIO,
 } from '../src/codex-config-normalize.js';
 
+/** Refuses both other service tiers and features tables. */
+const OLD_CODEX = 'codex-cli 0.118.0';
+const oldCodex = async () => OLD_CODEX;
+
 // ---------------------------------------------------------------------------
 // normalizeCodexConfigContent — pure string-level normalization (remove-only)
 // ---------------------------------------------------------------------------
 
 describe('normalizeCodexConfigContent', () => {
+  const TIER = 'service_tier = "priority"\n';
+  const TABLE = '[features.multi_agent_v2]\nenabled = true\n';
+
+  it.each([
+    ['codex-cli 0.118.0', ''],
+    ['codex-cli 0.119.0', TABLE],
+    ['codex-cli 0.130.0', TABLE],
+    ['codex-cli 0.130.0-alpha.5', TABLE],
+    ['codex-cli 0.131.0-alpha.1', null],
+    ['codex-cli 0.131.0', null],
+    ['codex-cli 0.177.4', null],
+    ['codex-cli 1.0.5', null],
+    ['codex-cli unknown', null],
+    [null, null],
+  ])('removes only what %s refuses', (version, expected) => {
+    expect(normalizeCodexConfigContent(TIER + TABLE, version)).toBe(expected);
+  });
+
   it('removes the service_tier line when the value is "priority" (double quotes)', () => {
     const input = `[model]\nservice_tier = "priority"\nmodel = "gpt-5.5"\n`;
-    const result = normalizeCodexConfigContent(input);
+    const result = normalizeCodexConfigContent(input, OLD_CODEX);
     // The whole stale line is dropped (Codex uses its built-in default tier).
     expect(result).toBe(`[model]\nmodel = "gpt-5.5"\n`);
   });
 
   it('removes the service_tier line when the value is "default"', () => {
     const input = `[model]\nservice_tier = "default"\nmodel = "gpt-5.5"\n`;
-    const result = normalizeCodexConfigContent(input);
+    const result = normalizeCodexConfigContent(input, OLD_CODEX);
     expect(result).toBe(`[model]\nmodel = "gpt-5.5"\n`);
   });
 
@@ -64,51 +74,51 @@ describe('normalizeCodexConfigContent', () => {
     // "turbo" slipped through, returned null (no change), and the Codex CLI
     // crashed with `unknown variant 'turbo'`. The wildcard fix removes it.
     const input = `service_tier = "turbo"\n`;
-    expect(normalizeCodexConfigContent(input)).toBe('');
+    expect(normalizeCodexConfigContent(input, OLD_CODEX)).toBe('');
   });
 
   it('removes the service_tier line for any other arbitrary invalid value ("ultra")', () => {
     const input = `service_tier = "ultra"\n`;
-    expect(normalizeCodexConfigContent(input)).toBe('');
+    expect(normalizeCodexConfigContent(input, OLD_CODEX)).toBe('');
   });
 
   it("removes the service_tier line for an invalid single-quoted value ('priority')", () => {
     const input = `service_tier = 'priority'`;
-    expect(normalizeCodexConfigContent(input)).toBe('');
+    expect(normalizeCodexConfigContent(input, OLD_CODEX)).toBe('');
   });
 
   it('removes the service_tier line together with its trailing inline comment', () => {
     const input = `service_tier = "priority" # set by fast-mode toggle\nmodel = "gpt-5.5"\n`;
-    const result = normalizeCodexConfigContent(input);
+    const result = normalizeCodexConfigContent(input, OLD_CODEX);
     expect(result).toBe(`model = "gpt-5.5"\n`);
   });
 
   it('preserves indentation context when removing an indented invalid line', () => {
     const input = `[model]\n  service_tier = "priority"\n  model = "gpt-5.5"\n`;
-    const result = normalizeCodexConfigContent(input);
+    const result = normalizeCodexConfigContent(input, OLD_CODEX);
     // The indented stale line is removed; the rest keeps its indentation.
     expect(result).toBe(`[model]\n  model = "gpt-5.5"\n`);
   });
 
   it('returns null (no change) when service_tier is already "fast"', () => {
     const input = `service_tier = "fast"\n`;
-    expect(normalizeCodexConfigContent(input)).toBeNull();
+    expect(normalizeCodexConfigContent(input, OLD_CODEX)).toBeNull();
   });
 
   it('returns null (no change) when service_tier is "flex"', () => {
     const input = `service_tier = "flex"\n`;
-    expect(normalizeCodexConfigContent(input)).toBeNull();
+    expect(normalizeCodexConfigContent(input, OLD_CODEX)).toBeNull();
   });
 
   it('returns null (no change) when service_tier is absent', () => {
     const input = `[model]\nmax_tokens = 4096\n`;
-    expect(normalizeCodexConfigContent(input)).toBeNull();
+    expect(normalizeCodexConfigContent(input, OLD_CODEX)).toBeNull();
   });
 
   it('keeps a valid value but removes a second invalid occurrence', () => {
     // Mixed config: the valid line survives verbatim, the invalid one is dropped.
     const input = `service_tier = "fast"\nservice_tier = "priority"\n`;
-    const result = normalizeCodexConfigContent(input);
+    const result = normalizeCodexConfigContent(input, OLD_CODEX);
     expect(result).toBe(`service_tier = "fast"\n`);
   });
 
@@ -123,7 +133,7 @@ describe('normalizeCodexConfigContent', () => {
       'limit = 100',
     ].join('\n');
 
-    const result = normalizeCodexConfigContent(input);
+    const result = normalizeCodexConfigContent(input, OLD_CODEX);
     expect(result).not.toBeNull();
     // The stale line is gone entirely (no rewrite to "fast").
     expect(result).not.toContain('service_tier');
@@ -138,7 +148,7 @@ describe('normalizeCodexConfigContent', () => {
 
   it('removes every occurrence when multiple invalid service_tier lines exist', () => {
     const input = `service_tier = "priority"\nservice_tier = "default"\n`;
-    const result = normalizeCodexConfigContent(input);
+    const result = normalizeCodexConfigContent(input, OLD_CODEX);
     expect(result).toBe('');
   });
 
@@ -153,7 +163,7 @@ describe('normalizeCodexConfigContent', () => {
       'service_tier = "fast"',
     ].join('\n');
     // No invalid standalone service_tier key — should be a no-op.
-    expect(normalizeCodexConfigContent(input)).toBeNull();
+    expect(normalizeCodexConfigContent(input, OLD_CODEX)).toBeNull();
   });
 
   it('BLOCKER 1: does NOT touch "default" appearing inside an unrelated string value', () => {
@@ -161,7 +171,7 @@ describe('normalizeCodexConfigContent', () => {
       'description = "use default service_tier in old configs"',
       'service_tier = "fast"',
     ].join('\n');
-    expect(normalizeCodexConfigContent(input)).toBeNull();
+    expect(normalizeCodexConfigContent(input, OLD_CODEX)).toBeNull();
   });
 
   it('BLOCKER 1: does NOT touch a fully commented-out service_tier line', () => {
@@ -169,7 +179,7 @@ describe('normalizeCodexConfigContent', () => {
       '# service_tier = "priority"',
       'service_tier = "fast"',
     ].join('\n');
-    expect(normalizeCodexConfigContent(input)).toBeNull();
+    expect(normalizeCodexConfigContent(input, OLD_CODEX)).toBeNull();
   });
 
   it('BLOCKER 1: removes the real invalid key line but preserves unrelated occurrences', () => {
@@ -178,7 +188,7 @@ describe('normalizeCodexConfigContent', () => {
       'service_tier = "priority"',
       '# service_tier = "priority"  (old value)',
     ].join('\n');
-    const result = normalizeCodexConfigContent(input);
+    const result = normalizeCodexConfigContent(input, OLD_CODEX);
     expect(result).not.toBeNull();
     // The real key line is gone.
     expect(result).not.toMatch(/^service_tier/m);
@@ -192,7 +202,7 @@ describe('normalizeCodexConfigContent', () => {
       'notes = "previously used priority"',
       'service_tier = "flex"',
     ].join('\n');
-    expect(normalizeCodexConfigContent(input)).toBeNull();
+    expect(normalizeCodexConfigContent(input, OLD_CODEX)).toBeNull();
   });
 
   it('removes nested features tables that make Codex parse features as maps (#4648)', () => {
@@ -208,7 +218,7 @@ describe('normalizeCodexConfigContent', () => {
       'model = "gpt-5.5"',
     ].join('\n');
 
-    const result = normalizeCodexConfigContent(input);
+    const result = normalizeCodexConfigContent(input, OLD_CODEX);
 
     expect(result).toBe([
       '[features]',
@@ -228,7 +238,7 @@ describe('normalizeCodexConfigContent', () => {
       'trust_level = "trusted"',
     ].join('\n');
 
-    const result = normalizeCodexConfigContent(input);
+    const result = normalizeCodexConfigContent(input, OLD_CODEX);
 
     expect(result).toBe([
       '[profiles.default]',
@@ -246,7 +256,7 @@ describe('normalizeCodexConfigContent', () => {
 
   it('CRLF regression: removes the invalid line while preserving surrounding \\r\\n endings', () => {
     const crlfContent = '[model]\r\nservice_tier = "priority"\r\nmodel = "gpt-5.5"\r\n';
-    const result = normalizeCodexConfigContent(crlfContent);
+    const result = normalizeCodexConfigContent(crlfContent, OLD_CODEX);
 
     expect(result).not.toBeNull();
     // The stale line is removed.
@@ -262,7 +272,7 @@ describe('normalizeCodexConfigContent', () => {
 
   it('CRLF regression: removes nested features tables while preserving surrounding \\r\\n endings', () => {
     const crlfContent = '[features]\r\nhide_spawn_agent_metadata = false\r\n[features.multi_agent_v2]\r\nenabled = false\r\n[model]\r\nmodel = "gpt-5.5"\r\n';
-    const result = normalizeCodexConfigContent(crlfContent);
+    const result = normalizeCodexConfigContent(crlfContent, OLD_CODEX);
 
     expect(result).not.toBeNull();
     expect(result).not.toContain('[features.multi_agent_v2]');
@@ -295,7 +305,7 @@ describe('normalizeCodexConfigFile', () => {
       'utf8',
     );
 
-    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir });
+    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir }, oldCodex);
 
     const after = readFileSync(configPath, 'utf8');
     expect(after).not.toContain('service_tier');
@@ -311,7 +321,7 @@ describe('normalizeCodexConfigFile', () => {
       'utf8',
     );
 
-    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir });
+    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir }, oldCodex);
 
     const after = readFileSync(configPath, 'utf8');
     expect(after).not.toContain('service_tier');
@@ -330,7 +340,7 @@ describe('normalizeCodexConfigFile', () => {
       'utf8',
     );
 
-    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir });
+    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir }, oldCodex);
 
     const after = readFileSync(configPath, 'utf8');
     expect(after).not.toContain('service_tier');
@@ -355,7 +365,7 @@ describe('normalizeCodexConfigFile', () => {
       'utf8',
     );
 
-    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir });
+    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir }, oldCodex);
 
     const after = readFileSync(configPath, 'utf8');
     expect(after).toContain('[features]');
@@ -372,7 +382,7 @@ describe('normalizeCodexConfigFile', () => {
     writeFileSync(configPath, original, 'utf8');
     const { mtimeMs: mtimeBefore } = statSync(configPath);
 
-    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir });
+    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir }, oldCodex);
 
     const after = readFileSync(configPath, 'utf8');
     expect(after).toBe(original);
@@ -381,9 +391,30 @@ describe('normalizeCodexConfigFile', () => {
     expect(mtimeAfter).toBe(mtimeBefore);
   });
 
+  it('does not ask for the version when no Codex would refuse the file', async () => {
+    writeFileSync(join(tmpDir, 'config.toml'), 'model = "gpt-5.5"\nservice_tier = "fast"\n', 'utf8');
+    const readVersion = vi.fn(oldCodex);
+
+    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir }, readVersion);
+
+    expect(readVersion).not.toHaveBeenCalled();
+  });
+
+  it('keeps a change the user makes while the version is being read', async () => {
+    const configPath = join(tmpDir, 'config.toml');
+    writeFileSync(configPath, 'service_tier = "priority"\nmodel = "gpt-5.5"\n', 'utf8');
+
+    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir }, async () => {
+      writeFileSync(configPath, 'service_tier = "priority"\nmodel = "gpt-5.6-terra"\n', 'utf8');
+      return OLD_CODEX;
+    });
+
+    expect(readFileSync(configPath, 'utf8')).toBe('model = "gpt-5.6-terra"\n');
+  });
+
   it('does nothing when config.toml is absent (no throw)', async () => {
     await expect(
-      normalizeCodexConfigFile({ CODEX_HOME: tmpDir }),
+      normalizeCodexConfigFile({ CODEX_HOME: tmpDir }, oldCodex),
     ).resolves.toBeUndefined();
   });
 
@@ -400,7 +431,7 @@ describe('normalizeCodexConfigFile', () => {
     const configPath = join(tmpDir, 'config.toml');
     writeFileSync(configPath, `service_tier = "priority"\nmodel = "gpt-5.5"\n`, 'utf8');
 
-    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir });
+    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir }, oldCodex);
 
     const files = readdirSync(tmpDir);
     expect(files).toEqual(['config.toml']);
@@ -419,7 +450,7 @@ describe('normalizeCodexConfigFile', () => {
     const configPath = join(tmpDir, 'config.toml');
     writeFileSync(configPath, original, 'utf8');
 
-    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir });
+    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir }, oldCodex);
 
     const after = readFileSync(configPath, 'utf8');
     // The stale line is removed (not rewritten to "fast").
@@ -447,7 +478,7 @@ describe('normalizeCodexConfigFile', () => {
 
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir }, stubbedIO);
+    await normalizeCodexConfigFile({ CODEX_HOME: tmpDir }, oldCodex, stubbedIO);
 
     expect(warnSpy).toHaveBeenCalledWith(
       '[codex-config-normalize] atomic write failed:',
@@ -479,7 +510,7 @@ describe('normalizeCodexConfigFile', () => {
       CODEX_HOME: altCodexHome,
     };
 
-    await normalizeCodexConfigFile(mergedEnv);
+    await normalizeCodexConfigFile(mergedEnv, oldCodex);
 
     const after = readFileSync(configPath, 'utf8');
     expect(after).not.toContain('service_tier');
@@ -513,7 +544,7 @@ describe('normalizeCodexConfigFile', () => {
       const relSuffix = tildeTmpDir.slice(home.length).replace(/\\/g, '/');
       const tildeCodexHome = '~' + relSuffix;
 
-      await normalizeCodexConfigFile({ ...process.env, CODEX_HOME: tildeCodexHome });
+      await normalizeCodexConfigFile({ ...process.env, CODEX_HOME: tildeCodexHome }, oldCodex);
 
       const after = readFileSync(configPath, 'utf8');
       expect(after).not.toContain('service_tier');
@@ -536,7 +567,7 @@ describe('normalizeCodexConfigFile', () => {
     const envWithoutCodexHome: NodeJS.ProcessEnv = { ...process.env };
     delete envWithoutCodexHome.CODEX_HOME;
 
-    await normalizeCodexConfigFile(envWithoutCodexHome);
+    await normalizeCodexConfigFile(envWithoutCodexHome, oldCodex);
 
     // The alt-location config was NOT patched (normalizer looked elsewhere).
     const after = readFileSync(configPath, 'utf8');
