@@ -322,9 +322,9 @@ const REGISTRY: readonly Entry[] = [
     why: 'The selected engine is unavailable. The user decides whether to install it or choose another engine before work continues.',
   },
   {
-    file: 'packages/contracts/src/prompts/openpixo-game.ts',
-    match: 'Keep the screen probe connected after replacing starter scenes',
-    chars: [711],
+    file: 'packages/contracts/src/prompts/game-picture.ts',
+    match: 'A passing command proves neither visual fidelity nor user approval',
+    chars: [266],
     verdict: 'self-report',
     why: 'A visual comparison and explicit acceptance are required before proceeding. The agent identifies missing verification evidence.',
   },
