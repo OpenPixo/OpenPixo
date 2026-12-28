@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_DRAWING_MAX_CHARS, GAME_DRAWING_MAX_ITEMS, parseGameDrawing, type GameDrawing } from '@openpixo/contracts';
+import { GAME_DRAWING_MAX_CHARS, GAME_DRAWING_MAX_ITEMS, GAME_DRAWING_MAX_STRETCH, parseGameDrawing, type GameDrawing } from '@openpixo/contracts';
 import { readPlaybackBytes } from './playtest-godot-input.js';
 
 /**
@@ -23,11 +23,14 @@ var view: Rect2
 var items := []
 var covers := []
 var looks := {}
+# Pictures the game repeats as its ground.
+var grounds := {}
 # Of the node being looked at.
 var place: Transform2D
 var clip: Rect2
 var alpha: float
 var nearest: bool
+var partly: bool
 var depth: Vector2i
 var turn := 0
 
@@ -35,6 +38,7 @@ func look(root: Window) -> String:
     view = root.get_visible_rect()
     items = []
     covers = []
+    grounds = {}
     turn = 0
     _walk(root, Transform2D.IDENTITY, view, 1.0, root.canvas_item_default_texture_filter in [Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST, Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS], Vector2i.ZERO)
     items = items.filter(_is_seen)
@@ -45,6 +49,10 @@ func look(root: Window) -> String:
         var key := str(item.kind, "/", item.name, "/", item.scale)
         many[key] = many.get(key, 0) + 1
         if many[key] <= 2 and kept.size() < ${GAME_DRAWING_MAX_ITEMS}:
+            if item.has("texture"):
+                if grounds.has(item.texture) and item.has("control"):
+                    item.ground = true
+                item.erase("texture")
             item.erase("depth")
             item.erase("turn")
             kept.append(item)
@@ -63,6 +71,7 @@ func _walk(node: Node, outer: Transform2D, open: Rect2, strength: float, sharp: 
         clip = open
         alpha = strength * node.self_modulate.a
         nearest = sharp
+        partly = false
         depth = layer
         turn += 1
         if node.is_visible_in_tree() and alpha >= 0.15 and not (node.material is CanvasItemMaterial and node.material.blend_mode == CanvasItemMaterial.BLEND_MODE_ADD):
@@ -86,9 +95,13 @@ func _walk(node: Node, outer: Transform2D, open: Rect2, strength: float, sharp: 
 func _note(node: CanvasItem) -> void:
     if node is Sprite2D and node.texture:
         var part: Rect2 = node.region_rect if node.region_enabled else Rect2(Vector2.ZERO, node.texture.get_size())
+        if node.region_enabled and not Rect2(Vector2.ZERO, node.texture.get_size()).encloses(part):
+            grounds[_base(node.texture)] = true
         part.size /= Vector2(node.hframes, node.vframes)
         part.position += part.size * Vector2(node.frame_coords)
         _picture(node, node.texture, part, node.get_rect(), Vector2.ONE, node.flip_h, node.flip_v)
+    elif node is Polygon2D and node.texture and _repeats(node):
+        grounds[_base(node.texture)] = true
     elif node is AnimatedSprite2D and node.sprite_frames and node.sprite_frames.has_animation(node.animation):
         var texture: Texture2D = node.sprite_frames.get_frame_texture(node.animation, node.frame)
         if texture:
@@ -101,8 +114,10 @@ func _note(node: CanvasItem) -> void:
         if texture or node.texture_normal:
             _fitted(node, texture if texture else node.texture_normal)
     elif node is NinePatchRect and node.texture:
-        _framed(node, node.texture, node.region_rect, Rect2(Vector2.ZERO, node.size), node.patch_margin_left + node.patch_margin_right + node.axis_stretch_horizontal,
-            node.patch_margin_top + node.patch_margin_bottom + node.axis_stretch_vertical)
+        _framed(node, node.texture, node.region_rect, Rect2(Vector2.ZERO, node.size), Vector2(node.patch_margin_left + node.patch_margin_right, node.patch_margin_top + node.patch_margin_bottom),
+            Vector2(node.axis_stretch_horizontal, node.axis_stretch_vertical))
+    elif node is TextureProgressBar:
+        _bar(node)
     elif node is ColorRect:
         if node.color.a > 0.95:
             _cover(node, _seen(place * Rect2(Vector2.ZERO, node.size)), FULL)
@@ -147,18 +162,35 @@ func _style(node: Control, style: StyleBox) -> void:
     elif style is StyleBoxTexture and style.texture and style.modulate_color.a >= 0.15:
         alpha *= style.modulate_color.a
         _framed(node, style.texture, style.region_rect, Rect2(Vector2.ZERO, node.size).grow_individual(style.expand_margin_left, style.expand_margin_top, style.expand_margin_right, style.expand_margin_bottom),
-            style.texture_margin_left + style.texture_margin_right + style.axis_stretch_horizontal, style.texture_margin_top + style.texture_margin_bottom + style.axis_stretch_vertical)
+            Vector2(style.texture_margin_left + style.texture_margin_right, style.texture_margin_top + style.texture_margin_bottom), Vector2(style.axis_stretch_horizontal, style.axis_stretch_vertical))
 
-# A frame cut into nine parts, or one that repeats, keeps the size of its pixels at the edges. One that does neither is pulled to the node's size.
-func _framed(node: Control, texture: Texture2D, part: Rect2, shown: Rect2, edges_across: float, edges_down: float) -> void:
+# A frame cut into nine parts, or one that repeats, keeps the size of its pixels at the edges. One that does neither is
+# pulled to the node's size, and one with clearly less room than its edges need loses some of them.
+func _framed(node: Control, texture: Texture2D, part: Rect2, shown: Rect2, edges: Vector2, repeats: Vector2) -> void:
     if not part.has_area():
         part = Rect2(Vector2.ZERO, texture.get_size())
     var keeps := Vector2.ONE
-    if edges_across > 0:
-        keeps.x = part.size.x / maxf(1, shown.size.x)
-    if edges_down > 0:
-        keeps.y = part.size.y / maxf(1, shown.size.y)
+    for axis in 2:
+        if edges[axis] + repeats[axis] > 0 and edges[axis] <= shown.size[axis] * ${GAME_DRAWING_MAX_STRETCH}:
+            keeps[axis] = part.size[axis] / maxf(1, shown.size[axis])
     _picture(node, texture, part, shown, keeps, false, false)
+
+# A bar shows up to three pictures, at their own size or pulled to that of the node. Its level is another one than in the
+# picture beside it, so it is not looked for there.
+func _bar(node: TextureProgressBar) -> void:
+    var strength := alpha
+    partly = true
+    for layer in ["under", "progress", "over"]:
+        var texture: Texture2D = node.get("texture_" + layer)
+        var fills: bool = layer == "progress"
+        alpha = strength * node.get("tint_" + layer).a
+        if texture == null or alpha < 0.15 or (fills and node.ratio <= 0):
+            continue
+        if node.nine_patch_stretch:
+            _framed(node, texture, Rect2(), Rect2(Vector2.ZERO, node.size), Vector2(node.stretch_margin_left + node.stretch_margin_right, node.stretch_margin_top + node.stretch_margin_bottom), Vector2.ZERO)
+        else:
+            var own := Rect2(node.texture_progress_offset if fills else Vector2.ZERO, texture.get_size())
+            _picture(node, texture, Rect2(Vector2.ZERO, own.size), own, Vector2.ONE, false, false)
 
 # \`part\` of the texture fills \`shown\` of the node. \`keeps\` takes back what does not enlarge its pixels.
 func _picture(node: CanvasItem, texture: Texture2D, part: Rect2, shown: Rect2, keeps: Vector2, flip_h: bool, flip_v: bool) -> void:
@@ -169,7 +201,9 @@ func _picture(node: CanvasItem, texture: Texture2D, part: Rect2, shown: Rect2, k
     if not box.has_area():
         return
     var scale := shown.size / part.size * keeps * Vector2(place.x.length(), place.y.length())
-    var item := {"kind": "picture", "name": _title(texture, node), "scale": [snappedf(scale.x, 0.001), snappedf(scale.y, 0.001)], "source": [roundi(part.size.x), roundi(part.size.y)]}
+    var item := {"kind": "picture", "name": _title(texture, node), "scale": [snappedf(scale.x, 0.001), snappedf(scale.y, 0.001)], "source": [roundi(part.size.x), roundi(part.size.y)], "texture": _base(texture)}
+    if node is Control:
+        item.control = true
     if box.size.x * box.size.y >= 0.002:
         var seen := _looks(texture, part)
         var shape: String = seen.shape
@@ -188,7 +222,7 @@ func _picture(node: CanvasItem, texture: Texture2D, part: Rect2, shown: Rect2, k
                 shape = _mirrored(shape)
         else:
             shape = FULL
-        if not clip.grow(1).encloses(area) or flip_v or absf(place.x.y) > 0.02 * absf(place.x.x):
+        if partly or not clip.grow(1).encloses(area) or flip_v or absf(place.x.y) > 0.02 * absf(place.x.x):
             item.cut = true
         elif seen.solid.has_area():
             item.shape = shape
@@ -244,6 +278,15 @@ func _is_seen(item: Dictionary) -> bool:
 func _fills(shape: String, at: Vector2) -> bool:
     var cell := Vector2i(at * 16).min(Vector2i(15, 15))
     return shape.substr(cell.y * 4, 4).hex_to_int() >> (15 - cell.x) & 1 == 1
+
+func _repeats(node: Node) -> bool:
+    while node is CanvasItem and node.texture_repeat == CanvasItem.TEXTURE_REPEAT_PARENT_NODE:
+        node = node.get_parent()
+    return node is CanvasItem and node.texture_repeat != CanvasItem.TEXTURE_REPEAT_DISABLED
+
+# The file behind a picture that was cut from a sheet.
+func _base(texture: Texture2D) -> int:
+    return texture.atlas.get_instance_id() if texture is AtlasTexture and texture.atlas else texture.get_instance_id()
 
 func _title(texture: Texture2D, node: Node) -> String:
     var from := texture.resource_path

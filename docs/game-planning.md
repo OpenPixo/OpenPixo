@@ -368,7 +368,8 @@ screens whole, and six spots close up at the screenshot's own size. In a Phaser 
 the capture also measures what is drawn
 ([game-drawing.ts](../packages/contracts/src/api/game-drawing.ts)). It names:
 
-- pictures shown more than 1.3 times their size (a backdrop 1.6), or squeezed out of proportion;
+- pictures shown more than 1.3 times their size (a backdrop 1.6), or squeezed out of proportion, each
+  once, and again where it is shown twice as large or half as large as that;
 - text under 16 px on a 1280×720 screen, or 18 px in Chinese, Japanese and Korean;
 - in a Phaser game, fonts asked for by name that the game never loaded, and missing pictures;
 - beside a picture ([picture-match.ts](../apps/daemon/src/game/picture-match.ts)), pieces shown 8%
@@ -387,12 +388,17 @@ screen looks like its picture is still for the user to say.
 A Godot game is measured from its scene tree
 ([playtest-godot-drawing.ts](../apps/daemon/src/game/playtest-godot-drawing.ts)), only beside a
 picture, and at every compared capture of a replay too, which reports the faults and does not fail:
-sprites, texture rects and buttons, frames in nine parts, and labels, named by their texture's path.
-What a panel hides, and what a game paints in `_draw()`, is left out. When nothing can be measured,
-or the project's own warning settings refuse the script, the result has no `drawing`. A figure is
+sprites, texture rects and buttons, progress bars, frames in nine parts, and labels, named by their
+texture's path. A frame counts as pulled where its margins are missing or need clearly more room than
+it has. Pictures of the interface are judged from about 30×30 px on a 1280×720 screen, those of a level from six
+times that, because stones and planks are cut to length on purpose. The ground a game repeats may lie
+flat in its small map. What a panel hides, and what a game paints in `_draw()`, is left out. When
+nothing can be measured, or the project's own warning settings refuse the script, the result has no
+`drawing`. A figure is
 looked for by its own outline from 0.55 to 1.9 times its size, and its lines and its colours must
 agree on the place and the size. That takes the same drawing in both: a hero who is painted anew in
-another pose is not found. In 堕天 (2026-12-29) this named the portrait in the bag and at the smith,
+another pose is not found. Nothing is said about the size of a progress bar, a thin strip or a narrow
+pole, which fit almost anywhere. In 堕天 (2026-12-29) this named the portrait in the bag and at the smith,
 shown at 259×324 where the design has about 184×230, and nothing that was not so. Its hero came out
 two thirds as wide as the one in the design, but as tall and in another pose, so that stayed for the
 eye.

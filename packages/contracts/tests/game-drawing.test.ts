@@ -22,6 +22,22 @@ describe('what a player would see as wrong', () => {
     expect(kinds(picture('preview', [0.7, 0.2, 0.25, 0.15], [0.31, 0.19]), picture('hero', [0.1, 0.5, 0.1, 0.2], [1.05, 0.95]))).toEqual(['stretched preview']);
   });
 
+  // 堕天, 2026-12-29: the wings on every panel, 190×30 on a 1920×1080 screen, were pulled to 2.7 times their width.
+  it('judges a small picture of the interface, but no stone or plank of a level, and no ground laid flat in a small map', () => {
+    const wings = picture('wings', [0.4, 0.1, 0.1, 0.028], [0.81, 0.3]);
+    expect(kinds({ ...wings, control: true })).toEqual(['stretched wings']);
+    expect(kinds(wings)).toEqual([]);
+    expect(kinds({ ...wings, box: [0.4, 0.1, 0.02, 0.03], control: true })).toEqual([]);
+    expect(kinds(picture('soil', [0.8, 0.1, 0.13, 0.11], [0.24, 0.115], { ground: true, control: true }))).toEqual([]);
+    expect(kinds(picture('soil', [0.3, 0.1, 0.4, 0.4], [3, 3], { ground: true, control: true }))).toEqual(['enlarged soil']);
+  });
+
+  it('names a picture again where it is pulled to quite another size', () => {
+    const map = picture('panel', [0.82, 0.02, 0.16, 0.19], [0.61, 0.32], { source: [493, 640] });
+    expect(gameDrawingFaults(drawing(map, { ...map, scale: [0.63, 0.32] }, picture('panel', [0.1, 0.1, 0.46, 0.77], [1.8, 1.3], { source: [493, 640], pixelated: true }))))
+      .toMatchObject([{ kind: 'stretched', shown: [311, 205] }, { kind: 'stretched', shown: [887, 832] }]);
+  });
+
   it('allows a painted backdrop a little more, and glows, pixel art and tiny parts any size', () => {
     expect(kinds(
       picture('backdrop', [0, 0, 1, 1], [1.5, 1.5]),

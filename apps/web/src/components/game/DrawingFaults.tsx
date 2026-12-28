@@ -6,7 +6,8 @@ export function DrawingFaults({ faults }: { faults?: GameDrawingFault[] }) {
   const t = useT();
   return faults?.length ? <div data-testid="game-verify-drawing">
     <p>{t('gameVerify.drawing')}</p>
-    <ul>{faults.map((fault, index) => <li key={index}>{drawingFaultText(t, fault)}</li>)}</ul>
+    {/* One picture pulled to two sizes reads the same here. */}
+    <ul>{[...new Set(faults.map(fault => drawingFaultText(t, fault)))].map(text => <li key={text}>{text}</li>)}</ul>
   </div> : null;
 }
 

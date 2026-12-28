@@ -26,6 +26,8 @@ const MAX_PIECES = 14;
 const FIGURE_SCALES = Array.from({ length: 27 }, (_, i) => 0.55 * 1.048 ** i);
 const FIGURE_OUTLINE = 0.5, FIGURE_COLOUR = 0.82, FIGURE_APART = 0.06;
 const FIGURE_LEAST_AREA = 0.002, MAX_FIGURES = 40;
+/** A strip fits along itself at any length and a pole fits any other. Pixels of the half-size picture, and how many times longer than wide. */
+const FIGURE_LEAST_SIDE = 18, FIGURE_LONGEST = 8;
 
 interface Pixels { width: number; height: number; data: Buffer }
 type Box = [number, number, number, number];
@@ -198,7 +200,8 @@ interface Screen { outline: Float32Array; pixels: Pixels }
 
 /** The figure in the picture, at another size only where nothing else explains it. */
 function findFigure(target: Screen, game: Screen, box: Box, shape: string): { scale: number; box: Box } | null {
-  const { width, height } = game.pixels;
+  const { width, height } = game.pixels, side = Math.min(box[2], box[3]);
+  if (side < FIGURE_LEAST_SIDE || Math.max(box[2], box[3]) > side * FIGURE_LONGEST) return null;
   const outline = searchFigure(target.outline, game.outline, 1, width, height, box, shape);
   const placed = ({ x, y }: Found, scale: number): Box => [x - box[2] * scale / 2, y - box[3] * scale / 2, box[2] * scale, box[3] * scale];
   if (!outline) return null;
@@ -263,7 +266,13 @@ export async function gamePictureDifferences(targetFile: string, capture: Buffer
     const there = faceColour(target, full(found.box)), shown = faceColour(game, full(box));
     if (!there || !shown) return;
     const a = lab(there), b = lab(shown);
-    if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) >= COLOUR_LEAST) { faults.push({ kind: 'colour', name: item.name, shown: hex(shown), wanted: hex(there) }); said.add(item.name); }
+    const apart = (one: number[], other: number[]) => Math.hypot(one[0]! - other[0]!, one[1]! - other[1]!, one[2]! - other[2]!);
+    // Where another frame of this size comes closer to that colour, the search has found the gold tab beside a grey one.
+    const beside = item.shape && compared.some(other => {
+      const face = other.name !== item.name && Math.abs(other.box[2] / item.box[2] - 1) < SIZE_LEAST && Math.abs(other.box[3] / item.box[3] - 1) < SIZE_LEAST ? faceColour(game, full(inHalf(other))) : null;
+      return face !== null && apart(a, lab(face)) < apart(a, b);
+    });
+    if (!beside && apart(a, b) >= COLOUR_LEAST) { faults.push({ kind: 'colour', name: item.name, shown: hex(shown), wanted: hex(there) }); said.add(item.name); }
   };
   for (const item of pieces) {
     if (said.has(item.name)) continue;
