@@ -619,7 +619,7 @@ function runImageModels({ mediaExecution, modelCatalog }: GameMediaContractInput
 export interface GamePlanArtFacts {
   /** The pictures are paid with OpenPixo credits, or would be once the user sets a budget. */
   credits: boolean;
-  /** Nothing can loop a clip, so a moving character needs a picture for each direction it faces. */
+  /** Nothing can loop a clip, so a moving character's directions are drawn on sheets. */
   picturePerDirection: boolean;
 }
 

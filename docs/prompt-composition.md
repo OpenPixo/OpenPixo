@@ -331,7 +331,7 @@ and two steps never share a form. A step is never skipped because Game setup ans
 - What each screen shows and lets the player do belongs in the plan. Pixel sizes, file names and version
   numbers are left to the build, except for an experienced user.
 - `planArt` (`gamePlanArtFacts`) carries two facts from the model catalogue into the plan's art list: whether the
-  pictures would be paid with credits, and whether a moving character needs one per direction (never when credits pay,
+  pictures would be paid with credits, and whether a moving character's directions are drawn on sheets, up to 16 frames each (never when credits pay,
   because the budget covers the hosted clip too). The plan mentions credits only in the first case. It is its own input because a run without the planning tool gets no media section.
 - The plan, short and in plain words, lists 3-6 build stages: stage 1 is the smallest playable
   core loop, and each says what the user can try at its end, which screens it adds and which art it

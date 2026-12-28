@@ -1301,9 +1301,11 @@ describe('planning goes by the user\'s own words and what this computer can do',
     expect(written({ ...onPhaser, gameSetup: { perspective: 'side-2d' } })).not.toContain('In 3D they are models');
   });
 
-  it('counts a picture for every direction where no clip can be made (PR3)', () => {
+  // 堕天, 2026-12-29: a picture for every direction came to 2,415 for the game. Four directions drawn on one sheet matched.
+  it('counts the sheets that hold the directions where no clip can be made (PR3)', () => {
     const count = (picturePerDirection: boolean) => written({ gamePlan: planning, planArt: { credits: false, picturePerDirection } });
-    expect(count(true)).toMatch(/its design, and for each state one image per direction it faces/);
+    expect(count(true)).toMatch(/for each state the sheets that hold the directions it faces/);
+    expect(count(true)).toMatch(/four directions of four frames are one image/);
     expect(count(false)).toMatch(/its states, one image each, plus its design/);
   });
 

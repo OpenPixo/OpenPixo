@@ -1127,7 +1127,7 @@ export function renderGamePlanBlock(
   const approveAsk = `Then ask the user to press "${GAME_PLAN_APPROVE_LABELS.en}" ("${GAME_PLAN_APPROVE_LABELS['zh-CN']}") above the message box, or to reply with changes. That button is there only while your latest reply is the complete plan, so answer anything they say at this step, be it a question or a yes in chat, in a line or two under the step label, then give the complete plan again, unchanged unless they asked for a change. Do not ask for approval with a form.`;
   const artList = threeDimensional ? 'List the art to be made in all.'
     : `List the art to be made in all, naming the animations of each character that moves (${planArt?.picturePerDirection
-      ? 'its design, and for each state one image per direction it faces: eight when it moves freely seen from above, one in a side view'
+      ? 'its design, and for each state the sheets that hold the directions it faces: eight when it moves freely seen from above, one in a side view. A sheet is one image of up to 16 frames, so four directions of four frames are one image, and a character that looks the same from both sides needs five directions, the other three mirrored'
       : 'its states, one image each, plus its design'}).${starters.some(option => option.templates.some(template => template.perspectives?.some(view => view.endsWith('-3d')))) ? ' In 3D they are models or shapes moved in code and need none of these pictures.' : ''}`;
   const stages = quick ? '3' : '3 to 6';
   const writtenPlan = [
