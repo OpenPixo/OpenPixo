@@ -19,4 +19,4 @@ A 2D game made from OpenPixo's Godot 4 starter (`1280x720`, `canvas_items` stret
 ## Check and play
 
 - Check imports with `godot --headless --path . --import --quit`. In Godot, press F5 and Enter to start or continue. Move with WASD or arrows and pause with Esc.
-- In OpenPixo, `pixo game playtest --script <file.json> --json` replays keys and pointer input inside a temporary copy. Movie capture starts a new game and skips the first title screen.
+- In OpenPixo, `pixo game playtest --script <file.json> --json` replays keys and pointer input inside a temporary copy. It opens on the title screen as a new player: press Enter to start. A preset or a plain recording starts in the game.

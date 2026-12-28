@@ -23,4 +23,5 @@ or `SaveGame` does not compile there. `game/game.gd` keeps that out of `player.g
 Keep the same split for rules you check with a `SceneTree` script.
 
 A Movie Maker capture (`--write-movie`) skips the title screen, so it records the
-game. It starts a new game each time and ignores the saved window mode.
+game. It starts a new game each time and ignores the saved window mode. An OpenPixo
+replay with a script opens on the title screen, like a player.

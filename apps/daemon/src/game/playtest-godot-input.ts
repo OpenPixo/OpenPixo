@@ -152,7 +152,7 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
   const name = 'pixo_input_' + id;
   const { captures, ...schedule } = godotInputTimeline(request);
   const notes = schedule.events.some(event => 'kind' in event) ? await realMouseNotes(copy) : [];
-  await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
+  await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, ownScript: request.script.length > 0 && !request.preset, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
   await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_DRIVER, { flag: 'wx' });
   await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n');
   return {
@@ -194,6 +194,9 @@ func _ready() -> void:
     process_priority = -10000
     stem = get_script().resource_path.get_basename()
     schedule = JSON.parse_string(FileAccess.get_file_as_string(stem + ".json"))
+    # The starters' title screen skips itself in a recording. Someone's own script starts where a player does.
+    if schedule.ownScript:
+        get_tree().set_meta("replays_script", true)
 
 func _send(event: InputEventWithModifiers) -> void:
     event.shift_pressed = held.has("Shift")

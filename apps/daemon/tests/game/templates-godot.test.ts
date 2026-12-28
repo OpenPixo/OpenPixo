@@ -1,8 +1,9 @@
-import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { playtestGame } from '../../src/game/playtest.js';
 import { copyGameTemplate } from '../../src/game/templates.js';
 import { godotSmokeRunner } from './godot-smoke.js';
 
@@ -155,6 +156,26 @@ it('shares Godot infrastructure and gives each starter instructions for its own 
 const godot = process.env.PIXO_TEST_GODOT;
 
 describe.skipIf(!godot).each(STARTERS)('%s in a real Godot', id => {
+  // 堕天, 2026-12-29: every replay skipped the title, so no replay could begin where a player does.
+  it('replays a script from the title screen, and a preset from the game', { timeout: 300_000 }, async () => {
+    const parentDir = await mkdtemp(path.join(tmpdir(), 'openpixo-godot-title-'));
+    scratch.push(parentDir);
+    const project = await copyGameTemplate(templatesRoot, { parentDir, name: 'game', templateId: id });
+    const run = await godotSmokeRunner(godot!, parentDir, project);
+    await run(['--import', '--quit']);
+    for (const [file, screen] of [['ui/title_screen.gd', 'title'], ['game/game.gd', 'game']] as const) {
+      await appendFile(path.join(project, file), `\n\nfunc _enter_tree() -> void:\n\tprint("SCREEN ${screen}")\n\n\nfunc openpixo_state() -> Dictionary:\n\treturn {"screen": "${screen}"}\n`);
+    }
+    const play = (request: object) => playtestGame({ projectDir: project, artifactDir: parentDir, request, resolveTool: () => godot!,
+      profile: { detectorVersion: 1, engine: 'godot', confidence: 'certain', evidence: [], languages: [], assetRoots: [], importMetadata: 'none',
+        commands: { run: { argv: ['godot', '--path', '.'], cwd: '.', timeoutMs: 60_000 } }, tools: [], detectedAt: 0 } });
+    const played = await play({ durationMs: 3000, script: [{ wait: 600 }, { capture: 'opened' }, { key: 'Enter', press: true }, { wait: 1000 }, { capture: 'started' }],
+      assertions: [{ step: 'opened', path: 'screen', op: 'eq', value: 'title' }, { step: 'started', path: 'screen', op: 'eq', value: 'game' }] });
+    expect(played).toMatchObject({ status: 'passed', playtest: { completed: true, assertions: { ok: true } } });
+    const seen = await play({ durationMs: 600 });
+    expect(await readFile(path.join(parentDir, `${seen.steps[0]!.logRef}.log`), 'utf8')).toMatch(/SCREEN game/);
+  });
+
   it('plays through title, settings, game, pause and a restart', { timeout: 300_000 }, async () => {
     const parentDir = await mkdtemp(path.join(tmpdir(), 'openpixo-godot-run-'));
     scratch.push(parentDir);

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { playtestGame } from '../../src/game/playtest.js';
 import { copyGameTemplate, listGameTemplates } from '../../src/game/templates.js';
 import { godotSmokeRunner } from './godot-smoke.js';
 
@@ -135,6 +136,14 @@ describe.skipIf(!godot)('the story kit in a real Godot', () => {
     const run = await godotSmokeRunner(godot!, parentDir, project);
 
     await run(['--import', '--quit']);
+    // The replay the kit ships and its notes name, from the title to an ending.
+    const { duration } = /--script checks\/playtest\.json --duration (?<duration>[\d.]+) --assert-genre visual-novel/.exec(await readFile(path.join(project, 'AGENTS.md'), 'utf8'))!.groups!;
+    expect(await playtestGame({ projectDir: project, artifactDir: parentDir, resolveTool: () => godot!,
+      request: { script: JSON.parse(await readFile(path.join(project, 'checks/playtest.json'), 'utf8')), durationMs: Number(duration) * 1000, assertGenre: 'visual-novel' },
+      profile: { detectorVersion: 1, engine: 'godot', confidence: 'certain', evidence: [], languages: [], assetRoots: [], importMetadata: 'none',
+        commands: { run: { argv: ['godot', '--path', '.'], cwd: '.', timeoutMs: 60_000 } }, tools: [], detectedAt: 0 } }))
+      .toMatchObject({ status: 'passed', playtest: { completed: true, assertions: { ok: true } } });
+
     const check = await run(['--script', 'checks/story_check.gd']);
     expect(check.stdout).toMatch(/STORY CHECK passed: 2 language\(s\) en, zh_CN, 10 label\(s\), 3 ending\(s\)/);
 

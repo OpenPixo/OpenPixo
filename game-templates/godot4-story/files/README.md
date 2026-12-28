@@ -102,6 +102,7 @@ machine, and a machine without them shows empty boxes.
 `game/story/` holds the parser, the runner and the file lookup. They name no
 autoload, so `checks/story_check.gd` can use them from a `--script` run; keep it
 that way. A Movie Maker capture (`--write-movie`) skips the first title screen.
+An OpenPixo replay with a script starts on it.
 Returning to the title then allows Continue.
 
 ## Test a saved branch
@@ -110,7 +111,7 @@ From the project root, replace `<project-id>` with the OpenPixo project ID
 and run the sample script. Update the inputs when you change the story.
 
 ```sh
-pixo game playtest --project <project-id> --script checks/playtest.json --duration 7.3 --assert-genre visual-novel --json
+pixo game playtest --project <project-id> --script checks/playtest.json --duration 8.2 --assert-genre visual-novel --json
 ```
 
 The `visual-novel` playtest reads `openpixo_state()` on the game scene. The

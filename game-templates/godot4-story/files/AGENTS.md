@@ -43,8 +43,8 @@ changes. A label that runs out of lines goes on to the next label in file order.
   unreachable labels and endings, and translations that drifted.
 - In Godot press F5, then Enter to start. Enter, Space, a click or gamepad A advances. Arrows and Enter choose.
   Hold Ctrl or RB to skip. Keyboard A or gamepad X toggles auto. L, Y or wheel up opens the log. Esc or Start pauses.
-- Movie capture skips the first title screen. Replay the sample with
-  `pixo game playtest --project <project-id> --script checks/playtest.json --duration 7.3 --assert-genre visual-novel --json`.
+- A replay with a script opens on the title screen, like a player; a plain recording skips it. Replay the sample with
+  `pixo game playtest --project <project-id> --script checks/playtest.json --duration 8.2 --assert-genre visual-novel --json`.
   Adjust the inputs after story changes. `openpixo_state()` in `game/game.gd` supplies the game state.
 - Saves: `user://save.json` (removed when an ending is reached), endings found:
   `user://endings.json`, settings: `user://settings.cfg`.
