@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { gameMapFaults, gameMapFindingText, type GameMap } from '@openpixo/contracts';
 import { checkMap } from '../../../src/game/map/check.js';
 import { drawMap } from '../../../src/game/map/draw.js';
-import { yard } from './places.js';
+import { piece, yard } from './places.js';
 
 const problems = (map: GameMap) => checkMap(map).report.findings.filter(found => found.level === 'problem').map(({ at: _at, level: _level, ...found }) => found);
 
@@ -37,6 +37,17 @@ describe('checking a place', () => {
     const big = { ...yard().kinds, tower: { covers: [[-1, -1, 1, 1]] as [[number, number, number, number]], height: 5 } };
     expect(problems(yard({ kinds: big, objects: [{ id: 'tower', kind: 'tower', at: [8, 11] }], exits: [{ id: 'gate', at: [5.5, 8.5] }] }))).toEqual([{ kind: 'hidden', what: 'exit', id: 'gate', by: 'tower' }]);
     expect(problems(yard({ objects: [{ id: 'grass', kind: 'wall', at: [5.5, 6.5], solid: false }] }))).toEqual([]);
+  });
+
+  it('finds what lies outside of what the camera ever shows', () => {
+    const camera = (at: [number, number], size: [number, number]) => yard({ camera: { at, size } });
+    expect(problems(camera([6, 6], [1536, 768]))).toEqual([]);
+    expect(problems(camera([5, 5], [900, 300]))).toEqual([{ kind: 'hidden', what: 'exit', id: 'south' }, { kind: 'hidden', what: 'spawn', id: 'south (arrive)' }]);
+    expect(checkMap(camera([5, 5], [900, 300])).report.findings.map(gameMapFindingText)[0]).toBe('The player cannot see the exit south (5.5, 10.5): it lies outside the "camera" of this map');
+    expect(problems(camera([9, 2.5], [500, 300]))).toContainEqual({ kind: 'hidden', what: 'start', id: 'start' });
+    for (const wrong of [{ at: [5, 5] }, { at: [5, 5], size: [20, 20] }, { size: [900, 500] }, 'all', null]) expect(gameMapFaults(yard({ camera: wrong as never })).join()).toContain('"camera" must be');
+    // Pieces are joined, so none of them has an end the camera could stop at.
+    expect(gameMapFaults(piece('camp', ['-x'], { camera: { at: [4.5, 4.5], size: [900, 500] } })).join()).toContain('a place that stands alone');
   });
 
   it('mirrors a thing on screen by changing its x and z', () => {

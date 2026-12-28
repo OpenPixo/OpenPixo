@@ -5362,6 +5362,7 @@ export const zhCN: Dict = {
   'gameMaps.finding.overlap': '{a} 和 {b} 叠在一起了。',
   'gameMaps.finding.closedOff': '有 {n} 格空地走不进去。',
   'gameMaps.finding.hidden': '{by} 挡住了 {name}，玩家看不见。',
+  'gameMaps.finding.outOfView': '镜头拍不到 {name}。',
   'gameMaps.finding.hiddenGround': '{by} 挡住了 {n} 格能走的地面。',
   'gameMaps.finding.narrow': '去 {names} 的唯一一条路很窄。',
   'gameMaps.finding.openEdge': '地面一直铺到地图边缘，但那里没有出口。',

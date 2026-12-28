@@ -115,6 +115,25 @@ describe('pixo game map', () => {
     expect(await paint('field')).toBe(0);
   });
 
+  it('paints no more than the camera ever shows, and that without a gap', { timeout: 60_000 }, async () => {
+    const field = grass(30, 24, { start: [5, 5] });
+    await write('field', field);
+    const { answer: { ground: whole } } = await run('field', '--ground');
+    expect(whole!.sections.total).toBeGreaterThan(3);
+    expect(whole!.hint).toContain('"camera"');
+    // It looks past the edge of the map in the north, where the ground goes on as it is.
+    await write('field', { ...field, camera: { at: [3, 3], size: [1400, 900] } });
+    const { answer: { ground: shown } } = await run('field', '--ground');
+    expect(shown!.sections.total).toBe(1);
+    expect(shown!.hint).toBeUndefined();
+    await paint('field');
+    const [picture, ...more] = (await read('field')).pictures!;
+    expect(more).toEqual([]);
+    expect(picture).toMatchObject({ left: -700, top: -258, width: 1400, height: 900 });
+    const { data, info } = await sharp(await readFile(path.join(game, picture!.file))).raw().toBuffer({ resolveWithObject: true });
+    for (const [x, y] of [[4, 4], [1395, 4], [4, 895], [1395, 895], [700, 450]] as const) expect(data[(y * info.width + x) * info.channels]!, `${x}, ${y}`).toBeGreaterThan(0x66 - 30);
+  });
+
   it('changes nothing but the pictures in a file that somebody works on', { timeout: 60_000 }, async () => {
     const field = { ...grass(6, 6, { start: [3, 3] }), ground: { ...grass(6, 6).ground, note: 'mine' } };
     await write('field', field);

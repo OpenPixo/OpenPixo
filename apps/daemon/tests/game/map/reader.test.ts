@@ -5,7 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { EngineProfile, GameMap } from '@openpixo/contracts';
+import { gameMapCameraBox, type EngineProfile, type GameMap } from '@openpixo/contracts';
 import type { PixoMap as Reader } from '../../../../../game-sdk/openpixo-map/web/pixo-map.js';
 import { installMapReader, mapReader } from '../../../src/game/map/reader.js';
 import { Floor } from '../../../src/game/map/walk.js';
@@ -98,6 +98,12 @@ describe('the reader a game gets', () => {
     }
   });
 
+  it('says where the camera stops', () => {
+    const shown = yard({ camera: { at: [5.3, 6.1], size: [901, 501] } }), { left, top, width, height } = gameMapCameraBox(shown)!;
+    expect(new PixoMap(shown).camera).toEqual({ left, top, right: left + width, bottom: top + height });
+    expect(map.camera).toBeUndefined();
+  });
+
   it('draws the small map from the same ground', () => {
     const pixels = map.smallMap(60, 30), alpha = (cell: [number, number]) => { const { x, y } = map.toScreen(cell), { left, right, top, bottom } = map.bounds(); return pixels[(Math.floor((y - top) / (bottom - top) * 30) * 60 + Math.floor((x - left) / (right - left) * 60)) * 4 + 3]; };
     expect(alpha([5.5, 6.5])).toBeGreaterThan(0);
@@ -135,7 +141,7 @@ describe('putting it into a game', () => {
 
   /** `PIXO_TEST_GODOT` names a Godot 4 executable. */
   it.runIf(process.env.PIXO_TEST_GODOT)('says the same in Godot as in a web game', { timeout: 120_000 }, async () => {
-    const place = yard({ objects: [...yard().objects, { id: 'wall', kind: 'wall', at: [8, 5], flip: true }] }), map = new PixoMap(place), cells = points(1200);
+    const place = yard({ objects: [...yard().objects, { id: 'wall', kind: 'wall', at: [8, 5], flip: true }], camera: { at: [5.3, 6.1], size: [901, 501] } }), map = new PixoMap(place), cells = points(1200);
     await installMapReader(dir, (await mapReader(dir, sdkDir, godot))!);
     await writeFile(path.join(dir, 'project.godot'), 'config_version=5\n');
     await writeFile(path.join(dir, 'maps', 'yard.json'), JSON.stringify(place));
@@ -152,11 +158,14 @@ func _init() -> void:
 		var there: Vector2 = map.slide(a, (b - a) * 0.1, 0.28)
 		var way: PackedVector2Array = map.way(a, b) if room else PackedVector2Array()
 		said.append([room, snappedf(there.x, 0.01), snappedf(there.y, 0.01), way.is_empty(), map.order([{ "cell": a }, { "cell": b }])])
+	said.append([map.camera.position.x, map.camera.position.y, map.camera.end.x, map.camera.end.y])
 	FileAccess.open("res://said.json", FileAccess.WRITE).store_string(JSON.stringify(said))
 	quit()
 `);
     await promisify(execFile)(process.env.PIXO_TEST_GODOT!, ['--headless', '--path', dir, '-s', 'ask.gd'], { env: { ...process.env, APPDATA: path.join(dir, 'user') }, windowsHide: true });
     const said = JSON.parse(await readFile(path.join(dir, 'said.json'), 'utf8')) as Array<[boolean, number, number, boolean, unknown[]]>;
+    const { left, top, right, bottom } = map.camera!;
+    expect(said.pop()).toEqual([left, top, right, bottom]);
     expect(said).toHaveLength(cells.length - 1);
     said.forEach(([room, x, z, stuck, order], i) => {
       const a = cells[i]!, b = cells[i + 1]!;

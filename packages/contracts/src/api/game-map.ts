@@ -78,6 +78,9 @@ export interface GameMapExit {
 /** Painted ground: an image, and where it lies in screen pixels from the corner of cell 0, 0. */
 export interface GameMapPicture { file: string; left: number; top: number; width: number; height: number }
 
+/** What the camera ever shows of a place: around the cell `at`, as wide and high as `size` in pixels. */
+export interface GameMapCamera { at: GameMapCell; size: [width: number, height: number] }
+
 export interface GameMap {
   /** Says what this file is, and its version. */
   map: 1;
@@ -86,6 +89,8 @@ export interface GameMap {
   tile: number;
   ground: { kinds: Record<string, GameMapGround>; rows: string[] };
   pictures?: GameMapPicture[];
+  /** The camera stops at this edge, so nothing past it is painted. Without one, all the ground is. */
+  camera?: GameMapCamera;
   kinds: Record<string, GameMapKind>;
   objects: GameMapObject[];
   people?: GameMapPerson[];
@@ -149,6 +154,13 @@ export function gameMapThing(map: Pick<GameMap, 'kinds'>, object: GameMapObject)
     covers: covers.map(([x0, z0, x1, z1]) => [...point([x0, z0]), ...point([x1, z1])] as unknown as GameMapBox),
     ...(use ? { use: point(use) } : {}), ...(group ? { group } : {}), ...(object.shuts ? { shuts: object.shuts } : {}), ...(parts ? { parts } : {}),
   };
+}
+
+/** The same in screen pixels from the corner of cell 0, 0, like a picture. */
+export function gameMapCameraBox({ camera, tile }: Pick<GameMap, 'camera' | 'tile'>): Omit<GameMapPicture, 'file'> | null {
+  if (!camera) return null;
+  const { at: [x, z], size: [width, height] } = camera;
+  return { left: Math.round((x - z) * tile / 2 - width / 2), top: Math.round((x + z) * tile / 4 - height / 2), width, height };
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -230,6 +242,11 @@ export function gameMapFaults(value: unknown): string[] {
     if (exit.side !== undefined && !GAME_MAP_SIDES.includes(exit.side)) say(`${exit.id}: "side" can be ${GAME_MAP_SIDES.join(', ')}`);
     if (exit.width !== undefined && !(Number.isInteger(exit.width) && exit.width > 0 && exit.width <= MAX_SIDE)) say(`${exit.id}: "width" must be a whole number of cells`);
   }
+  if (map.camera !== undefined) {
+    const { at, size } = isObject(map.camera) ? map.camera : {};
+    if (!isCell(at) || !Array.isArray(size) || size.length !== 2 || !size.every(side => Number.isInteger(side) && side >= 100 && side <= 40_000)) say('"camera" must be { "at": [x, z], "size": [width, height] }: the cell in the middle of what the camera ever shows, and how many pixels that is, at least one screen');
+    else if (exits.some(exit => exit.side)) say('"camera" is for a place that stands alone. The pieces of a wild area are joined, so the camera goes on into the next one');
+  }
   if (!isCell(map.start)) say('"start" must be the cell [x, z] where the hero begins');
   if (map.pictures !== undefined && !(Array.isArray(map.pictures) && map.pictures.every(one => isObject(one) && typeof one.file === 'string' && [one.left, one.top, one.width, one.height].every(isNumber)))) say('"pictures" must hold { file, left, top, width, height }');
   if (!faults.length && !fits(value as unknown as GameMap)) say('The things of this map cover far more floor than a place has. Give in "covers" only what touches the ground, in few boxes');
@@ -269,8 +286,8 @@ export type GameMapFinding = { level: 'problem' | 'note'; at: GameMapCell } & (
   | { kind: 'overlap'; ids: [string, string] }
   /** Open ground that nobody can walk to. */
   | { kind: 'closed-off'; cells: number }
-  /** The player cannot see it, because a tall thing stands before it. */
-  | { kind: 'hidden'; what: GameMapWhat; id: string; by: string }
+  /** The player cannot see it, because a tall thing stands before it, or because the camera never gets there. */
+  | { kind: 'hidden'; what: GameMapWhat | 'start'; id: string; by?: string }
   | { kind: 'hidden-ground'; cells: number; by: string }
   /** The only way there is narrower than a cell. */
   | { kind: 'narrow'; ids: string[] }
@@ -328,6 +345,8 @@ export interface GameMapGroundWork {
   colors?: Array<{ color: string; name: string }>;
   /** How many sections there are, and how many are painted. */
   sections: { done: number; total: number };
+  /** How to need fewer paintings. */
+  hint?: string;
   /** Written into the map once every section is painted. */
   pictures?: GameMapPicture[];
 }
@@ -341,7 +360,7 @@ export function gameMapFindingText(found: GameMapFinding): string {
     case 'blocked': return `${found.what === 'start' ? 'The start' : `${WHAT[found.what][0]!.toUpperCase()}${WHAT[found.what].slice(1)} ${found.id}`} ${where} ${found.by ? `is blocked by ${found.by}` : 'lies where nobody can walk'}`;
     case 'overlap': return `${found.ids[0]} and ${found.ids[1]} stand in each other ${where}. Move one, or give both the same "group" if they are built as one`;
     case 'closed-off': return `${found.cells} cells of open ground ${where} cannot be reached. Open a way, or make it ground nobody walks on`;
-    case 'hidden': return `The player cannot see ${WHAT[found.what]} ${found.id} ${where}: ${found.by} stands before it`;
+    case 'hidden': return `The player cannot see ${WHAT[found.what]}${found.what === 'start' ? '' : ` ${found.id}`} ${where}: ${found.by ? `${found.by} stands before it` : 'it lies outside the "camera" of this map'}`;
     case 'hidden-ground': return `${found.by} hides ${found.cells} cells the player can walk on ${where}`;
     case 'narrow': return `The only way to ${found.ids.join(', ')} is narrower than a cell ${where}`;
     case 'open-edge': return `The ground runs off the ${found.side} edge ${where} and there is no exit`;

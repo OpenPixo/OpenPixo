@@ -5382,6 +5382,7 @@ export const en = {
   'gameMaps.finding.overlap': '{a} and {b} stand in each other.',
   'gameMaps.finding.closedOff': '{n} cells of open ground cannot be reached.',
   'gameMaps.finding.hidden': '{by} hides {name} from the player.',
+  'gameMaps.finding.outOfView': 'The camera never shows {name}.',
   'gameMaps.finding.hiddenGround': '{by} hides {n} cells the player can walk on.',
   'gameMaps.finding.narrow': 'The only way to {names} is very narrow.',
   'gameMaps.finding.openEdge': 'The ground runs off the edge of the map where there is no exit.',

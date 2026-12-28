@@ -1,4 +1,4 @@
-import { GAME_MAP_BODY, GAME_MAP_EXIT_WIDTH, gameMapFaults, type GameMap, type GameMapBox, type GameMapCell, type GameMapExit, type GameMapFinding, type GameMapReport, type GameMapSide,
+import { GAME_MAP_BODY, GAME_MAP_EXIT_WIDTH, gameMapCameraBox, gameMapFaults, type GameMap, type GameMapBox, type GameMapCell, type GameMapExit, type GameMapFinding, type GameMapReport, type GameMapSide,
   type GameMapWhat } from '@openpixo/contracts';
 import { FINE, Floor, Ways } from './walk.js';
 import { hiddenBy, viewMap, type MapView } from './view.js';
@@ -52,7 +52,7 @@ export function checkMap(value: unknown): CheckedMap {
     if (ways.nearest(at, reach, reached) >= 0) continue;
     if (ways.nearest(at, reach, passable) < 0) inside(what, id, at); else findings.push({ level: 'problem', kind: 'unreachable', what, id, at });
   }
-  const found = [findings, overlaps(floor), edges(map, floor), start >= 0 ? closedOff(ways, Boolean(map.joined)) : [], start >= 0 ? narrow(floor, ways, start, targets) : [], hidden(floor, view, ways, targets)].flat()
+  const found = [findings, overlaps(floor), edges(map, floor), start >= 0 ? closedOff(ways, Boolean(map.joined)) : [], start >= 0 ? narrow(floor, ways, start, targets) : [], outside(map, targets), hidden(floor, view, ways, targets)].flat()
     .sort((a, b) => Number(a.level === 'note') - Number(b.level === 'note'));
 
   let longest = 0;
@@ -156,6 +156,16 @@ function narrow(floor: Floor, ways: Ways, start: number, targets: Target[]): Gam
     if (known) known.ids.push(id); else squeezes.push({ at: cell, ids: [id] });
   }
   return squeezes.map(squeeze => ({ level: 'note', kind: 'narrow', ...squeeze }));
+}
+
+/** Where the camera never gets, nobody sees anything. */
+function outside(map: GameMap, targets: Target[]): GameMapFinding[] {
+  const box = gameMapCameraBox(map);
+  if (!box) return [];
+  return [{ what: 'start' as const, id: 'start', at: map.start }, ...targets].flatMap(({ what, id, at }): GameMapFinding[] => {
+    const x = (at[0] - at[1]) * map.tile / 2 - box.left, y = (at[0] + at[1]) * map.tile / 4 - box.top;
+    return x >= 0 && y >= 0 && x <= box.width && y <= box.height ? [] : [{ level: 'problem', kind: 'hidden', what, id, at }];
+  });
 }
 
 function hidden(floor: Floor, view: MapView, ways: Ways, targets: Target[]): GameMapFinding[] {

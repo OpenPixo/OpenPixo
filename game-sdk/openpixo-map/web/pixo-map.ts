@@ -17,6 +17,7 @@ export interface MapData {
   name: string; tile: number; body?: number; start: Cell;
   ground: { kinds: Record<string, { name: string; walk: boolean; color?: string }>; rows: string[] };
   pictures?: Array<{ file: string; left: number; top: number; width: number; height: number }>;
+  camera?: { at: Cell; size: [width: number, height: number] };
   kinds: Record<string, Kind>;
   objects: MapObject[];
   people?: MapPerson[]; spawns?: Array<{ id: string; at: Cell; [own: string]: unknown }>; exits?: MapExit[];
@@ -43,6 +44,8 @@ export class PixoMap {
   readonly width: number;
   readonly depth: number;
   readonly things: Thing[];
+  /** What the camera ever shows, in pixels. Stop it at this edge. Undefined when the map does not say. */
+  readonly camera: Rect | undefined;
   private readonly near: Solid[][];
   private readonly open = new Set<string>();
   private readonly walls = new Set<string>();
@@ -56,6 +59,10 @@ export class PixoMap {
     this.width = data.ground.rows[0]!.length;
     this.depth = data.ground.rows.length;
     this.things = data.objects.map(object => this.thing(object));
+    if (data.camera) {
+      const { at, size: [width, height] } = data.camera, middle = this.toScreen(at), left = Math.round(middle.x - width / 2), top = Math.round(middle.y - height / 2);
+      this.camera = { left, top, right: left + width, bottom: top + height };
+    }
     this.near = Array.from({ length: this.width * this.depth }, () => []);
     for (const thing of this.things) if (thing.solid) for (const box of thing.covers) this.addSolid({ id: thing.id, box });
     for (const { id, at, solid } of data.people ?? []) if (solid && at) this.addSolid({ id, box: [at[0] - 0.25, at[1] - 0.25, at[0] + 0.25, at[1] + 0.25] });
