@@ -33,3 +33,33 @@ describe('panels of a picture in a window of another shape', () => {
     expect((await docked([player, bar], 400, 300)).bar).toEqual([0, 0]);
   });
 });
+
+describe('buttons of a picture', () => {
+  /** A picture whose clock and undo list the test holds, as the real one does once a frame. */
+  async function buttons(reduced = false) {
+    const { Hud } = await import(HUD) as { Hud: new (picture: unknown, stage: unknown, motion: unknown) => { point(id: string, on: boolean): void; playAnswers(): void } };
+    const image = { scaleX: 0.5, scaleY: 0.5, active: true }, undo: (() => void)[] = [], picture = { data: { width: 1600, height: 900, parts: [] }, image: () => image, seconds: 0, reduced };
+    const offset = (item: Record<string, number>, key: string, by: number) => { const base = item[key]!; item[key] = base + by; undo.push(() => { item[key] = base; }); };
+    const hud = new Hud(picture, {}, { offset });
+    const play = (seconds: number) => { for (let i = 0; i < seconds * 60; i++) { for (const back of undo.splice(0)) back(); picture.seconds += 1 / 60; hud.playAnswers(); } return image.scaleX; };
+    return { hud, play };
+  }
+
+  it('grow while they are pointed at and settle back to the size they were painted', async () => {
+    const { hud, play } = await buttons();
+    expect(play(0.1)).toBe(0.5);
+    hud.point('start', true);
+    const soon = play(0.03), there = play(0.5);
+    expect(soon).toBeGreaterThan(0.5);
+    expect(there).toBeGreaterThan(soon);
+    expect(there).toBeCloseTo(0.53, 3);
+    hud.point('start', false);
+    expect(play(1)).toBe(0.5);
+  });
+
+  it('change size at once for a player who asked for less motion', async () => {
+    const { hud, play } = await buttons(true);
+    hud.point('start', true);
+    expect(play(1 / 60)).toBeCloseTo(0.53, 6);
+  });
+});

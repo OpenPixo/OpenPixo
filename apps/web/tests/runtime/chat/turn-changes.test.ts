@@ -56,6 +56,18 @@ describe('turnChangeRows', () => {
     expect(rows.map((row) => row.path)).toEqual(['src/a.js']);
   });
 
+  // 龙骨城, 2026-12-28: 199 changed files, most of them Godot's own notes beside pictures and scripts.
+  it('leaves out what the engine writes by itself, but shows an import setting somebody changed', () => {
+    const rows = turnChangeRows({
+      blocks: [], scope, counts: new Map(),
+      checkpoint: checkpoint([
+        { path: 'art/bow/air-1.png.import', status: 'added' }, { path: 'game/battle.gd.uid', status: 'added' }, { path: 'art/old.png.meta', status: 'deleted' },
+        { path: 'art/hero.png.import', status: 'modified' }, { path: 'game/battle.gd', status: 'added' },
+      ]),
+    });
+    expect(rows.map((row) => row.path)).toEqual(['art/hero.png.import', 'game/battle.gd']);
+  });
+
   it('leaves the plan file to the line about the plan', () => {
     const plan = tool({ file: { path: 'C:/games/demo/openpixo-plan.md', label: 'openpixo-plan.md' }, delta: { added: 2, removed: 0 } });
     const names = (frozen: ProjectCheckpoint['runChanges']) => turnChangeRows({

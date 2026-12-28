@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { renderNextStageKickoff } from '@openpixo/contracts';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -125,6 +126,28 @@ describe('an art card waits for the user like a question form does', () => {
     seedProject(db, 'mention', ['assistant', 'I will send an <art-request> card next.']);
     expect(listProjectsAwaitingInput(db)).toEqual(new Set());
     expect(listConversationsAwaitingInput(db)).toEqual(new Set());
+  });
+});
+
+describe('the question at the end of a build stage', () => {
+  // The card's "go on" opens the next stage's conversation, so nothing answers it where it stands.
+  it.each(['zh-CN', 'en'] as const)('stops waiting once a later stage has begun in another conversation (%s)', (locale) => {
+    const db = openFixture();
+    const end = (stage: number) => `${locale === 'en' ? `Stage ${stage} of 3: Beach\n\nStage complete.` : `阶段 ${stage} / 共 3：海滩\n\n阶段完成。`}\n\n${FORM}`;
+    seedProject(db, 'game', ['assistant', end(1)]);
+    seedProject(db, 'other-game', ['assistant', end(1)]);
+    insertConversation(db, { id: 'colour', projectId: 'game', createdAt: 2, updatedAt: 2 });
+    upsertMessage(db, 'colour', { id: 'colour-0', role: 'assistant', createdAt: 5, content: `Which colour? ${FORM}` });
+    expect(listConversationsAwaitingInput(db, 'game')).toEqual(new Set(['conversation-game', 'colour']));
+
+    insertConversation(db, { id: 'stage-2', projectId: 'game', createdAt: 20, updatedAt: 20 });
+    upsertMessage(db, 'stage-2', { id: 'stage-2-0', role: 'user', createdAt: 20, content: renderNextStageKickoff({ stage: 2, total: 3, locale }) });
+    expect(listConversationsAwaitingInput(db)).toEqual(new Set(['colour', 'conversation-other-game']));
+    expect(listProjectsAwaitingInput(db)).toEqual(new Set(['other-game']));
+
+    upsertMessage(db, 'stage-2', { id: 'stage-2-1', role: 'assistant', createdAt: 30, content: end(2) });
+    expect(listConversationsAwaitingInput(db, 'game')).toEqual(new Set(['colour', 'stage-2']));
+    expect(listProjectsAwaitingInput(db, 'game')).toEqual(new Set(['game']));
   });
 });
 

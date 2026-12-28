@@ -12,6 +12,7 @@ import { planSpritesheet } from './export-spritesheet.js';
 import { planVideoFrames } from './video.js';
 import { runIsoOp } from './iso/run.js';
 import { alignFrames, encodePng, measureFrame, readRgba, summarizeFrames, type FrameMeasure } from './frames.js';
+import { readFrameMatch } from './frame-match.js';
 import { outputStem } from './images.js';
 import { detectEngineProfile } from '../../game/engine-detect.js';
 
@@ -163,7 +164,8 @@ function canvasParam(value: unknown): { width: number; height: number } | undefi
 /**
  * Animation frames as one set, in input order. `frames-check` only measures and writes
  * nothing but the report. `frames-align` writes each frame on one shared canvas, feet
- * on one line at the bottom centre, with one scale for all (`alignFrames`).
+ * on one line at the bottom centre, with one scale for all (`alignFrames`). `match` names
+ * finished frames of the same character: both ops then compare or copy its size.
  */
 async function runFramesOp(root: string, op: 'frames-check' | 'frames-align', params: Record<string, unknown>, out: string,
   report: AssetOpReport, sources: { result: AssetOpItemResult; source: string; file: string }[]): Promise<void> {
@@ -181,9 +183,17 @@ async function runFramesOp(root: string, op: 'frames-check' | 'frames-align', pa
     return;
   }
   const measures = loaded.map(({ image: frame }) => measureFrame(frame));
+  let match;
+  try {
+    if (params.match !== undefined) match = await readFrameMatch(root, params.match);
+    if (match && params.matchHeight === true) throw new Error('Use match or matchHeight, not both');
+  } catch (error) {
+    for (const { result } of loaded) result.error = message(error);
+    return;
+  }
   if (op === 'frames-check') {
     loaded.forEach(({ result }, index) => { result.status = 'succeeded'; result.detail = frameDetail(measures[index]!, index + 1); result.parentHashes = [result.sourceSha256!]; });
-    report.summary = summarizeFrames(measures);
+    report.summary = summarizeFrames(measures, match);
     return;
   }
   try {
@@ -191,12 +201,12 @@ async function runFramesOp(root: string, op: 'frames-check' | 'frames-align', pa
     const filter = choiceParam(params, 'filter', ['nearest', 'lanczos'] as const, 'lanczos');
     const aligned = await alignFrames(loaded.map(({ image: frame }) => frame), {
       canvas: canvasParam(params.canvas), padding: integerParam(params, 'padding', 0, 0, 4096),
-      matchHeight: params.matchHeight === true, pixelArt: filter === 'nearest',
+      matchHeight: params.matchHeight === true, match, pixelArt: filter === 'nearest',
     });
     const outputs = loaded.map(({ source }) => `${outputStem(out, source)}.png`);
     if (new Set(outputs).size !== outputs.length) throw new Error('Two frames would be written to the same file; give them different names');
     for (const output of outputs) if (await occupied(await assetPath(root, output))) throw new OccupiedOutputError(output);
-    report.summary = summarizeFrames(aligned.frames.map(measureFrame));
+    report.summary = summarizeFrames(aligned.frames.map(measureFrame), match);
     const encoded = await Promise.all(aligned.frames.map(encodePng));
     const hashes = report.dryRun ? {} : await publishFiles(root, outputs, async targets => {
       for (let i = 0; i < targets.length; i++) await writeNew(targets[i]!, encoded[i]!);

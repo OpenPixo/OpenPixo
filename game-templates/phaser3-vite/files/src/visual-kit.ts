@@ -135,13 +135,20 @@ export function mountVisuals(scene: Phaser.Scene, screen: string) {
       const key = skin(spec(id), name);
       if (scene.textures.exists(key)) body.setTexture(key);
     };
-    body.on('pointerover', () => { if (enabled) show('hover'); });
-    body.on('pointerout', () => { pressed = false; if (enabled) show('normal'); });
-    body.on('pointerdown', () => { if (enabled) { pressed = true; show('pressed'); } });
+    // It grows about its own centre, which keeps it on its design anchor.
+    const rest = { x: body.scaleX, y: body.scaleY };
+    const grow = (size: number, duration: number) => {
+      scene.tweens.killTweensOf(body);
+      scene.tweens.add({ targets: body, scaleX: rest.x * size, scaleY: rest.y * size, duration, ease: size > 1 ? 'Back.easeOut' : 'Sine.easeOut' });
+    };
+    body.on('pointerover', () => { if (enabled) { show('hover'); grow(1.05, 130); } });
+    body.on('pointerout', () => { pressed = false; grow(1, 100); if (enabled) show('normal'); });
+    body.on('pointerdown', () => { if (enabled) { pressed = true; show('pressed'); grow(0.96, 60); } });
     body.on('pointerup', () => {
       if (!enabled || !pressed) return;
       pressed = false;
       show('hover');
+      grow(1.05, 130);
       action();
     });
     return { body, setEnabled(value: boolean) {

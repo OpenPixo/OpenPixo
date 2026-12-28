@@ -50,11 +50,16 @@ const SECTION_INPUTS = {
   ],
   runtime: [
     'agentId',
+    // Follows the agent and the daemon's own environment: the lean rules (`game/lean-prompt.ts`).
+    'lean',
     // Derived from `agentId` + `streamFormat`, so it can never move on its own
     // — but it IS a composer argument name, and this table is keyed on those.
     // Listing it keeps a future caller that passes a note without changing the
     // agent from landing in `unattributed`.
     'planToolNote',
+    // The same: how this runtime waits and which workers it can start.
+    'waitNote',
+    'workers',
     'runtimeToolPrompt',
     // Follows the hosted model and the cloud catalogue: whether the run sees images through `pixo look`.
     'imageLook',

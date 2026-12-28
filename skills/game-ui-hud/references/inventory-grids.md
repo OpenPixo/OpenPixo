@@ -23,7 +23,7 @@ You decide the grid size, details panel, sort action and input mapping. Ask firs
 
 - **Slots are always visible**, empty ones included, so the player sees capacity. Empty slots are a dim version of the full slot from the art.
 - **Icon first.** The icon fills about 70–80 % of the slot. Stack count in a bottom corner with an outline; no item names inside slots.
-- **Selection is unmistakable**: a frame or glow plus a small scale or bounce, visible on every slot background. Hover and controller selection are the same selection.
+- **Selection is unmistakable**: it stands out on every slot background, in this game's own look. Hover and controller selection are the same selection.
 - **Details beside the grid**, never in a tooltip that covers the next slot: name, one-line effect, the numbers that matter, and what the action buttons will do. Compare against the equipped item with a plain up/down for each changed stat.
 - **State marks that do not need words.** Equipped: a small corner badge. New: a dot that clears on first selection. Unusable: dimmed. Rarity: a frame tint plus a shape or pip, because colour alone fails for colour-blind players.
 - **Actions show their binding.** "Use", "Equip", "Drop" with the button glyph for the current device. Destructive actions (drop, sell, salvage) ask once or need a hold.

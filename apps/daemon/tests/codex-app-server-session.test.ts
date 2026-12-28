@@ -213,6 +213,27 @@ describe('OpenPixo Codex permissions', () => {
     expect(h.session.listApprovals()[0]?.paths).toEqual(['/workspace/assets/player.png']);
   });
 
+  it('brings a worker\'s request to the user, and still refuses an agent nobody started', () => {
+    const h = harness();
+    completeHandshake(h.child);
+    const asks = (id: string, threadId: string, itemId: string) => h.child.say({ id, method: 'item/fileChange/requestApproval',
+      params: { threadId, turnId: 'worker-turn', itemId, grantRoot: null } });
+    asks('too-early', 'worker', 'patch-0');
+    expect(h.child.frames().find((frame) => frame.id === 'too-early')?.error.code).toBe(-32602);
+    h.child.say({ method: 'item/completed', params: { threadId: 'th-1', item: { id: 'a1', type: 'subAgentActivity', kind: 'started', agentThreadId: 'worker', agentPath: '/root/art' } } });
+    h.child.say({ method: 'item/started', params: { threadId: 'worker', item: { id: 'patch-1', type: 'fileChange', changes: [{ path: '/workspace/assets/fox.png', kind: { type: 'add' } }] } } });
+    asks('worker-asks', 'worker', 'patch-1');
+    const request = h.session.listApprovals()[0]!;
+    expect(request).toMatchObject({ threadId: 'worker', turnId: 'worker-turn', paths: ['/workspace/assets/fox.png'] });
+    expect(h.session.respondApproval(request.requestId, 'accept')).toBe(true);
+    expect(h.child.frames().find((frame) => frame.id === 'worker-asks')?.result).toEqual({ decision: 'accept' });
+    asks('stranger', 'someone-else', 'patch-1');
+    expect(h.child.frames().find((frame) => frame.id === 'stranger')?.error.code).toBe(-32602);
+    // The main turn keeps its own id: stopping still stops the main agent.
+    h.session.abort();
+    expect(h.child.sent('turn/interrupt')?.params).toEqual({ threadId: 'th-1', turnId: 'tu-1' });
+  });
+
   it('refuses foreign turns and decisions the runtime did not offer', () => {
     const h = harness();
     completeHandshake(h.child);

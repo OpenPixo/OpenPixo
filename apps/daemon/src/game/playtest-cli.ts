@@ -7,18 +7,20 @@ import { resolveDaemonUrl } from '../daemon-url.js';
 import { decodeAgentTextBytes } from '../text-file-decoding.js';
 import { gameToolResolver } from './verify.js';
 import { playtestGame } from './playtest.js';
+import { frozenGameDir } from './frozen-copy.js';
 import { gameReportPathFromArgs, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
 const starterGenres = GAME_ASSERTION_GENRES.filter(genre => gameStarterPlaytest(genre)).join(', ');
 export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project <id>] [--starter-inputs <genre> | --script <file|-> [--assert-genre <genre> | --assertions-file <file|->] | --preset <'
-  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30, up to 3600 with --fast>] [--fast [--player <project file>]] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--query <name=value&…>] [--json] [--report <file>]\n'
+  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30, up to 3600 with --fast>] [--fast [--player <project file>]] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--query <name=value&…>] [--frozen <id>] [--json] [--report <file>]\n'
   + PRODUCT_CLI_NAME + ' game playtest --list-presets [--json]\n'
   + '    --starter-inputs runs the default Phaser controls and gameplay checks for ' + starterGenres + '.\n'
   + '    Use named capture steps in --script for gameplay checks. Supported genres include ' + GAME_ASSERTION_GENRES.join(', ') + '.\n'
   + '    --assertions-file accepts a JSON array such as [{"step":"harvest","path":"harvested","op":"gt","value":0}].\n'
   + '    --fast plays a web game on its own clock as fast as this PC can draw, so a whole round takes seconds. --duration is then game time.\n'
   + '    --player names a .js or .ts file in the project whose default export plays after the script: (state, ms) => ({ hold: ["D"], press: "Enter", click: [x, y], done: false }).\n'
-  + '    --query opens a web game with these URL parameters, for example --query layout=example, instead of a switch built into the game.';
+  + '    --query opens a web game with these URL parameters, for example --query layout=example, instead of a switch built into the game.\n'
+  + '    --frozen plays a copy made with `game freeze` instead of the game\'s own folder. A --player file is then read from that copy.';
 
 /** Expand --preset/--seed through the same pure preset functions the UI uses. A seeded preset without
  * --seed draws a fresh seed; the report records it so the run can be replayed with --seed. */
@@ -84,7 +86,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       'assert-genre': { type: 'string' }, 'assertions-file': { type: 'string' }, 'starter-inputs': { type: 'string' },
       preset: { type: 'string' }, seed: { type: 'string' }, 'list-presets': { type: 'boolean' }, viewport: { type: 'string' },
       json: { type: 'boolean' }, report: { type: 'string' }, 'daemon-url': { type: 'string' }, query: { type: 'string' },
-      fast: { type: 'boolean' }, player: { type: 'string' },
+      fast: { type: 'boolean' }, player: { type: 'string' }, frozen: { type: 'string' },
     } });
     const starter = values['starter-inputs'];
     if (starter !== undefined && (values.script !== undefined || values.preset !== undefined || values.seed !== undefined
@@ -127,11 +129,14 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       return data;
     };
     let result: GamePlaytestResult;
+    // Outside a run the daemon plays the game itself, and it plays only the game's own folder.
+    if (values.frozen !== undefined && !process.env.PIXO_TOOL_TOKEN) throw new Error('--frozen works only for an agent inside a run');
     if (process.env.PIXO_TOOL_TOKEN) {
       const context = await api<GameVerifyContext>('verify/context');
+      if (values.frozen !== undefined) context.projectDir = await frozenGameDir(context.artifactDir, values.frozen);
       const local = await playtestGame({ ...context, request, resolveTool: gameToolResolver(context.toolPaths),
         ...(context.webCaptureAvailable ? { captureWeb: input => api<GameWebCaptureResult>('verify/capture', input) } : {}) });
-      result = await api<GamePlaytestResult>('verify/register', { result: local, runId: context.runId ?? process.env.PIXO_RUN_ID });
+      result = await api<GamePlaytestResult>('verify/register', { result: { ...local, ...(values.frozen !== undefined ? { frozen: values.frozen } : {}) }, runId: context.runId ?? process.env.PIXO_RUN_ID });
     } else result = await api<GamePlaytestResult>('playtest', request);
     const assertions = result.playtest.assertions;
     if (checking && result.status === 'passed' && !assertions?.checks.length) throw new Error('No gameplay assertion results returned');

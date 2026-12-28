@@ -66,7 +66,7 @@ export const RUNTIME_CAPABILITY_MATRIX = {
     interrupt: { state: 'implemented', evidence: 'apps/daemon/src/runtimes/runs.ts' },
     resume: { state: 'implemented', evidence: 'apps/daemon/tests/runtimes/antigravity.test.ts' },
     steer: { state: 'unsupported', note: 'agy reads the prompt from stdin to EOF and runs one turn; queued messages stop and send.' },
-    'sub-agents': { state: 'unknown' },
+    'sub-agents': { state: 'implemented', evidence: 'apps/daemon/tests/runtimes/antigravity.test.ts' },
     'image-input': { state: 'unknown' },
     'media-cli': { state: 'implemented', evidence: `apps/daemon/src/cli.ts (${PRODUCT_CLI_NAME} media)` },
     'game-verify': { state: 'implemented', evidence: 'apps/daemon/src/game/verify-cli.ts' },

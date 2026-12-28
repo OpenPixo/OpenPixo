@@ -98,9 +98,12 @@ export interface FramesCheckSummary {
   emptyFrames: number[];
   edgeFrames: number[];
   baselineSpreadPx: number;
+  /** How far the body moves sideways between frames. The name is older than the measure: feet and weapons are left out. */
   feetXSpreadPx: number;
   heightDriftPercent: number;
   widthDriftPercent: number;
+  /** With `match`: how much larger (below zero: smaller) the character is than in those frames. */
+  sizeAgainstMatchPercent?: number;
   issues: string[];
   ok: boolean;
 }

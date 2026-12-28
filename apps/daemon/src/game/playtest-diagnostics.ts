@@ -10,6 +10,23 @@ import { GAME_PLAYTEST_LIMITS } from '@openpixo/contracts';
  * playtest of a GDScript game on a machine without the .NET SDK.
  */
 const GODOT_DOTNET_ERROR = /^\s*ERROR:\s*\.NET(?:\s+Sdk not found\b|:)/i;
+/**
+ * An agent's sandbox may close Windows' certificate store to Godot, which says so on some starts
+ * and goes on. Counted as an error, it made the agent ask the user to run the game outside the sandbox.
+ */
+const GODOT_CERTIFICATE_ERROR = /^\s*ERROR:\s*Failed to read the root certificate store\b/i;
+/**
+ * What Godot counts while it closes: a run that is stopped in the middle of its music leaves some behind.
+ * The player never sees it, and counted as an error it failed every check of a game with sound.
+ */
+const GODOT_EXIT_COUNT = /^\s*ERROR:\s*(?:\d+ resources still in use at exit|\d+ RID allocations? of type .+ leaked at exit|Pages in use exist at exit)/i;
+/** Godot read a resource, such as the game's theme, before it had imported a file in it. */
+const GODOT_NOT_IMPORTED_YET = /No loader found for resource: res:\/\//;
+
+/** Whether importing once more may clear these errors: the first import has made what they miss. */
+export function godotReadTooEarly(errors: readonly string[]): boolean {
+  return errors.some(error => GODOT_NOT_IMPORTED_YET.test(error));
+}
 
 export interface GodotErrorCollectorOptions {
   /** False for a project without C#: the .NET build's tooling errors are not the game's. */
@@ -23,7 +40,7 @@ export function createGodotErrorCollector(options: GodotErrorCollectorOptions = 
   const errors: string[] = [];
   const line = (text: string) => {
     if (errors.length >= GAME_PLAYTEST_LIMITS.pageErrors || !/^\s*(?:SCRIPT ERROR|ERROR):/.test(text)) return;
-    if (!usesCSharp && GODOT_DOTNET_ERROR.test(text)) return;
+    if (GODOT_CERTIFICATE_ERROR.test(text) || GODOT_EXIT_COUNT.test(text) || (!usesCSharp && GODOT_DOTNET_ERROR.test(text))) return;
     errors.push(text.slice(0, GAME_PLAYTEST_LIMITS.messageLength));
   };
   return {

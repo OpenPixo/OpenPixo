@@ -35,6 +35,11 @@ export function hasAgreedWork(view: GamePlanView): boolean {
   return currentGameStage(view)?.state === 'ready' && view.changes.some((change) => change.work === 'build' && change.stageId === view.currentStageId);
 }
 
+/** The user marked the stage before finished, and nobody has begun the current one. */
+export function startsNextStage(view: GamePlanView): boolean {
+  return currentGameStage(view)?.state === 'todo' && approvedGameStages(view).some((stage) => stage.state === 'done');
+}
+
 function nextPlanStage(view: GamePlanView): NextGameStage | null {
   // What the plan asks the user comes first: the answer can change which stage is next.
   if (planQuestion(view, false)) return null;
@@ -43,7 +48,7 @@ function nextPlanStage(view: GamePlanView): NextGameStage | null {
   // `missing`: the AI called it complete. The offer is made and says what is still to do.
   const next = current?.state === 'ready' || current?.missing.length
     ? stages.find((stage) => stage.id !== current.id && stage.state === 'todo')
-    : current?.state === 'todo' && stages.some((stage) => stage.state === 'done') ? current : null;
+    : startsNextStage(view) ? current : null;
   return next?.number ? { stage: next.number, total: stages.length, locale: view.locale } : null;
 }
 

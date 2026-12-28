@@ -20,6 +20,7 @@ the folder for this game's saves after it.
 | Music and sound | `audio/music/<name>.ogg`, `audio/sfx/<name>.ogg` | `@music <name>` loops, `@sfx <name>` plays once |
 | Menus and button text | `ui/`, `i18n/strings.csv` | As in the plain Godot starter: every player-facing string is a row in the table |
 | The look | `game/game.tscn`, `ui/theme.tres` | Text box, choices, log and ending card |
+| How buttons answer | `ui/menu_feel.gd` | Growth, brightness, speed and the two menu sounds |
 | Typing and auto speed | `game/game.gd`, constants at the top | |
 | Input | `project.godot`, `[input]` | `advance` (Enter, Space, A, left click), `story_log` (L, Y, wheel up), `story_auto` (A key, X), `story_skip` (hold Ctrl or RB) and `pause`. All can be rebound in Settings |
 

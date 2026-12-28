@@ -24,6 +24,7 @@ func _set_open(open: bool) -> void:
 	get_tree().paused = open
 	if open:
 		%Resume.grab_focus()
+		MenuFeel.open(%Menu)
 	else:
 		get_viewport().gui_release_focus()
 
@@ -38,6 +39,7 @@ func _open_settings() -> void:
 func _on_settings_closed() -> void:
 	%Menu.show()
 	%SettingsButton.grab_focus()
+	MenuFeel.open(%Menu)
 
 
 func _quit_to_title() -> void:

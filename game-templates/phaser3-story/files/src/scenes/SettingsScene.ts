@@ -41,6 +41,7 @@ export class SettingsScene extends Phaser.Scene {
 
   /** `focused` keeps the row in focus when a change redraws the screen; a fresh visit starts on the first. */
   private build(focused = 0): void {
+    const lit = this.menu?.lit ?? false;
     this.children.removeAll(true);
     this.menu?.destroy();
     const { width, height } = this.scale;
@@ -60,6 +61,7 @@ export class SettingsScene extends Phaser.Scene {
       [t('SETTINGS_BACK'), () => this.close()],
     ];
     rows.forEach(([label, onPress], index) => this.menu.add(width / 2, height / 2 - 100 + index * 62, label, onPress));
+    this.menu.lit = lit;
     this.menu.focus(focused);
   }
 

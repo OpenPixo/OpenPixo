@@ -43,6 +43,7 @@ export const CHAT_TOOL_ENDPOINTS = [
   '/api/projects/:id/game/verify/latest',
   '/api/projects/:id/game/verify/:ref',
   '/api/projects/:id/game/picture/player',
+  '/api/projects/:id/game/worker/:role',
   '/api/projects/:id/game/scaffold',
   '/api/projects/:id/game-plan/edit',
   '/api/projects/:id/publish',

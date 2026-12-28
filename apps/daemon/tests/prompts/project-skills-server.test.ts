@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { LEAN_PROMPT_ENV_VAR } from '../../src/game/lean-prompt.js';
 import { startServer } from '../../src/server.js';
 import { openDatabase } from '../../src/db.js';
 import { upsertInstalledPlugin } from '../../src/plugins/registry.js';
@@ -13,7 +14,9 @@ import { handlePlanRequest, planSkillFolders } from '../../src/runtimes/plan-mcp
 type Started = { url: string; server: Server; shutdown?: () => Promise<void> | void };
 type Invocation = { argv: string[]; stdin: string; cwd: string; mcp: { mcpServers: Record<string, { env: Record<string, string> }> } | null; scratch: Record<string, string> };
 let started: Started | undefined;
+const previousRules = process.env[LEAN_PROMPT_ENV_VAR];
 afterEach(async () => {
+  if (previousRules === undefined) delete process.env[LEAN_PROMPT_ENV_VAR]; else process.env[LEAN_PROMPT_ENV_VAR] = previousRules;
   await started?.shutdown?.();
   if (started) await new Promise<void>(resolve => started!.server.close(() => resolve()));
   started = undefined;
@@ -59,12 +62,27 @@ async function fakeClaude(root: string) {
   return { bin, log };
 }
 
-describe('default skills on a project nobody configured', () => {
+/** Where the index says a skill's SKILL.md is, in the lean line or the detailed one; null when it is not listed. */
+function indexedPath(prompt: string, id: string): string | null {
+  for (const line of prompt.split('\n')) {
+    const lean = line.startsWith(`- ${id}: `) ? /`([^`]+SKILL\.md)`$/.exec(line)?.[1] : undefined;
+    const detailed = line.includes(`"${id}"`) ? /SKILL\.md: ("[^"]+")/.exec(line)?.[1] : undefined;
+    if (lean) return lean;
+    if (detailed) return JSON.parse(detailed) as string;
+  }
+  return null;
+}
+
+/** Claude Code works by the lean rules; the switch gives it the detailed ones, which other agents always get. */
+const RULES = [{ rules: 'lean', value: '1' }, { rules: 'detailed', value: '0' }];
+
+describe.each(RULES)('default skills on a project nobody configured, with the $rules rules', ({ value }) => {
   async function setup(appConfig: Record<string, unknown> = {}, { planning = false } = {}) {
     const dataDir = process.env.PIXO_DATA_DIR!;
     const fixtureRoot = path.join(dataDir, 'default-skill-fixtures', randomUUID());
     await mkdir(fixtureRoot, { recursive: true });
     const fake = await fakeClaude(fixtureRoot);
+    process.env[LEAN_PROMPT_ENV_VAR] = value;
     started = await startServer({ port: 0, returnServer: true }) as Started;
     await json(started.url + '/api/app-config', 'PUT', {
       agentId: 'claude', agentCliEnv: { claude: { CLAUDE_BIN: fake.bin } }, disabledSkills: [],
@@ -107,20 +125,18 @@ describe('default skills on a project nobody configured', () => {
     const { prompt, cwd, argv } = await run(context);
 
     expect(prompt).toContain('## Project skills');
-    expect(prompt).toContain('"godot-gdscript"');
-    expect(prompt).toContain('"player-controller-2d"');
-    expect(prompt).not.toContain('"phaser-game-dev"');
-    expect(prompt).not.toContain('"unity-csharp"');
+    expect(indexedPath(prompt, 'player-controller-2d')).toBeTruthy();
+    expect(indexedPath(prompt, 'phaser-game-dev')).toBeNull();
+    expect(indexedPath(prompt, 'unity-csharp')).toBeNull();
     expect(prompt).not.toContain('Godot 4 platformer anchor');
     expect(argv.filter(value => value === '--add-dir').length).toBeLessThan(5);
 
-    const flow = /"game-flow-review"[^\n]*SKILL\.md: ("[^"]+")/.exec(prompt)?.[1];
-    expect(flow).toBeTruthy();
-    expect(await readFile(path.resolve(cwd, JSON.parse(flow!)), 'utf8')).toContain('name: game-flow-review');
+    for (const id of ['game-flow-review', 'godot-gdscript']) {
+      const listed = indexedPath(prompt, id);
+      expect(listed, id).toBeTruthy();
+      expect(await readFile(path.resolve(cwd, listed!), 'utf8')).toContain(`name: ${id}`);
+    }
     expect(prompt).not.toContain('name: game-flow-review');
-    const staged = /"godot-gdscript"[^\n]*SKILL\.md: ("[^"]+")/.exec(prompt)?.[1];
-    expect(staged).toBeTruthy();
-    expect(await readFile(path.resolve(cwd, JSON.parse(staged!)), 'utf8')).toContain('name: godot-gdscript');
     expect(await readFile(path.join(cwd, '.pixo-skills', '.gitignore'), 'utf8')).toBe('*\n');
   }, 30_000);
 
@@ -129,16 +145,15 @@ describe('default skills on a project nobody configured', () => {
   it('lists the planning skills in a planning turn and opens them through the planning tool, copying nothing', async () => {
     const context = await setup({}, { planning: true });
     const { prompt, cwd, mcp, scratch } = await run(context);
-    const listed = (id: string) => JSON.parse(new RegExp(`"${id}"[^\\n]*SKILL\\.md: ("[^"]+")`).exec(prompt)?.[1] ?? 'null') as string | null;
     expect(prompt).toContain('## Project skills');
-    expect(prompt).not.toContain('"godot-gdscript"');
+    expect(indexedPath(prompt, 'godot-gdscript')).toBeNull();
 
     const file = path.basename(mcp!.mcpServers.pixo_plan!.env.PIXO_PLAN_SKILLS!);
     const copy = path.join(context.dataDir, 'default-skill-fixtures', randomUUID() + '.json');
     await writeFile(copy, scratch[file]!);
     const skills = planSkillFolders(copy);
     for (const id of ['game-design-doc', 'game-flow-review', 'game-key-image']) {
-      const read = await handlePlanRequest({ id: 1, method: 'tools/call', params: { name: 'plan', arguments: { action: 'read', path: listed(id) } } },
+      const read = await handlePlanRequest({ id: 1, method: 'tools/call', params: { name: 'plan', arguments: { action: 'read', path: indexedPath(prompt, id) } } },
         { project: cwd, projectId: context.projectId, token: 'none', base: started!.url, request: fetch, skills });
       expect(JSON.stringify(read), id).toContain(`name: ${id}`);
     }
@@ -161,17 +176,17 @@ describe('default skills on a project nobody configured', () => {
   it('honors the Settings switch', async () => {
     const context = await setup({ disabledSkills: ['godot-gdscript', 'game-flow-review'] });
     const { prompt } = await run(context);
-    expect(prompt).not.toContain('"godot-gdscript"');
-    expect(prompt).not.toContain('"game-flow-review"');
-    expect(prompt).toContain('"player-controller-2d"');
+    expect(indexedPath(prompt, 'godot-gdscript')).toBeNull();
+    expect(indexedPath(prompt, 'game-flow-review')).toBeNull();
+    expect(indexedPath(prompt, 'player-controller-2d')).toBeTruthy();
   }, 30_000);
 
   it('reports a skill the user picked for the turn as used, and does not list it twice', async () => {
     const context = await setup();
     const { prompt, events } = await run(context, { skillIds: ['game-feel-juice'] });
     expect(events).toMatch(/skills_loaded[^\n]*game-feel-juice/);
-    expect(prompt).not.toContain('"game-feel-juice"');
-    expect(prompt).toContain('"player-controller-2d"');
+    expect(indexedPath(prompt, 'game-feel-juice')).toBeNull();
+    expect(indexedPath(prompt, 'player-controller-2d')).toBeTruthy();
   }, 30_000);
 });
 
@@ -253,9 +268,9 @@ describe('server project skill composition', () => {
     expect(prompts[3]).toContain('## Project skills');
     expect(prompts[3]).not.toContain('T3_PRIVATE_WORKFLOW_START');
     expect(prompts[4]).toContain(pluginBody);
-    const stagedPath = /SKILL\.md: ("[^"]+")/.exec(prompts[0]!)?.[1];
+    const stagedPath = indexedPath(prompts[0]!, skillId);
     expect(stagedPath).toBeTruthy();
-    const file = path.resolve(invocations[0]!.cwd, JSON.parse(stagedPath!));
+    const file = path.resolve(invocations[0]!.cwd, stagedPath!);
     expect(await readFile(file, 'utf8')).toContain(body);
     expect(await readFile(path.join(path.dirname(file), 'references', 'details.md'), 'utf8')).toBe('T3_COMPANION_FILE');
   }, 30_000);

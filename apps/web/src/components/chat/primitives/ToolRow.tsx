@@ -395,8 +395,9 @@ export function ToolRow({
     <div className={rowClass}>
       {icon}
       <span className={styles.name}>
-        {row.tool === 'other' ? `${row.name} ` : null}
-        {row.rawTitle ? <code>{row.title}</code> : row.title}
+        {row.action
+          ? actionLabel(row.action, t, skillNames, false)
+          : <>{row.tool === 'other' ? `${row.name} ` : null}{row.rawTitle ? <code>{row.title}</code> : row.title}</>}
       </span>
       {failButton}
       {metaSlot}
@@ -429,7 +430,9 @@ function actionLabel(action: HostAction, t: Translate, skillNames: (ids: readonl
     ? [t(completed ? 'chat.record.action.verify' : 'projectStart.action.verify'), join(action.steps.map((step) => t(`gameVerify.step.${step}`)))]
     : action.kind === 'skill'
       ? [t('chat.record.action.skill'), join(skillNames(action.names))]
-      : [t('chat.record.action.test'), action.script];
+      : action.kind === 'worker'
+        ? [t('chat.record.action.worker'), action.role ? t(`chat.record.worker.${action.role}`) : action.label]
+        : [t('chat.record.action.test'), action.script];
   return detail ? `${verb} · ${detail}` : verb;
 }
 

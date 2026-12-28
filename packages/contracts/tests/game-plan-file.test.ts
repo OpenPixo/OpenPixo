@@ -5,6 +5,7 @@ import {
   gamePlanDocument,
   gameStagePictures,
   gameStageScreens,
+  gameStageTextWithoutScreens,
   readGamePlanFile,
   renderGamePlanFile,
   renderGamePlanText,
@@ -165,6 +166,11 @@ describe('gamePlanDocument', () => {
       { name: 'World map', target: 'concept/screen-map.png' }, { name: 'Level select', target: 'concept/refs/ref-03.jpg' },
       { name: '过关', target: 'references/弹弓小巫师/06.jpg' }, { name: '图鉴', target: 'concept/refs/ref 11.jpg' },
     ]);
+  });
+
+  it('takes only those lines out of the text shown beside the pictures', () => {
+    const text = 'Try the map.\n\nScreen target: World map = concept/screen-map.png\n界面目标：图鉴 = concept/refs/ref-11.jpg\nScreen target: Shop\n\nPictures: 4';
+    expect(gameStageTextWithoutScreens(text)).toBe('Try the map.\n\nScreen target: Shop\n\nPictures: 4');
   });
 
   it('keeps an amount that is no plain number out of the count', () => {

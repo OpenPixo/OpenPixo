@@ -26,6 +26,7 @@ func _ready() -> void:
 	%Back.pressed.connect(_close)
 	%ResetControls.pressed.connect(_reset_controls)
 	%DisplayMode.grab_focus()
+	MenuFeel.open($Margin/Scroll/Center/Rows)
 
 
 func _input(event: InputEvent) -> void:

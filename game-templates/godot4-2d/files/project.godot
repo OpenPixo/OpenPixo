@@ -9,6 +9,7 @@ config/features=PackedStringArray("4.3", "GL Compatibility")
 Strings="*res://autoload/strings.gd"
 Settings="*res://autoload/settings.gd"
 SaveGame="*res://autoload/save_game.gd"
+MenuFeel="*res://ui/menu_feel.gd"
 
 [display]
 window/size/viewport_width=1280

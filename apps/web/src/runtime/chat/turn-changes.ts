@@ -11,6 +11,7 @@
  *      只能打开文件本身,改动量有多少报多少。
  *
  * 媒体文件不列:它们在 `AssetGallery` 里已经画过了,这里只说代码和文本。
+ * 引擎给每个素材和脚本自动写的附属文件(`.import`、`.uid`、`.meta`)新增或删除时不列:几十张图就有几十行,把真正改了的盖住。
  * 计划文件也不列:这一轮改了计划的什么,由 `TurnPlanChanges` 那一行说。
  */
 import { GAME_PLAN_FILE, type ProjectCheckpoint } from '@openpixo/contracts';
@@ -43,8 +44,13 @@ export interface TurnChangesInput {
   producedPaths?: readonly string[];
 }
 
-function listed(path: string): boolean {
-  return !isTurnMediaPath(path) && !/(^|\/)\.pixo/.test(path) && path.toLowerCase() !== GAME_PLAN_FILE;
+/** 引擎自己写的;内容被改了才说明有人动过导入设置 */
+function engineWrote(path: string, status: TurnChangeRow['status']): boolean {
+  return status !== 'modified' && /\.(?:import|uid|meta)$/i.test(path);
+}
+
+function listed(path: string, status: TurnChangeRow['status']): boolean {
+  return !engineWrote(path, status) && !isTurnMediaPath(path) && !/(^|\/)\.pixo/.test(path) && path.toLowerCase() !== GAME_PLAN_FILE;
 }
 
 interface ToolChange { status: TurnChangeRow['status']; added: number | null; removed: number | null }
@@ -79,7 +85,7 @@ export function turnChangeRows({ blocks, scope, checkpoint, counts, producedPath
   const tools = toolChanges(blocks, scope);
   const frozen = checkpoint?.runChanges ?? null;
   if (frozen) {
-    return frozen.filter((change) => listed(change.path)).map((change) => {
+    return frozen.filter((change) => listed(change.path, change.status)).map((change) => {
       const count = counts.get(change.path);
       const tool = tools.get(change.path);
       return {
@@ -93,11 +99,11 @@ export function turnChangeRows({ blocks, scope, checkpoint, counts, producedPath
   }
   const rows: TurnChangeRow[] = [];
   for (const [path, change] of tools) {
-    if (listed(path)) rows.push({ path, ...change, checkpointId: checkpoint?.id ?? null });
+    if (listed(path, change.status)) rows.push({ path, ...change, checkpointId: checkpoint?.id ?? null });
   }
   for (const raw of producedPaths) {
     const path = raw.replace(/^\.\//, '');
-    if (listed(path) && !tools.has(path)) rows.push({ path, status: 'added', added: null, removed: null, checkpointId: checkpoint?.id ?? null });
+    if (listed(path, 'added') && !tools.has(path)) rows.push({ path, status: 'added', added: null, removed: null, checkpointId: checkpoint?.id ?? null });
   }
   return rows;
 }

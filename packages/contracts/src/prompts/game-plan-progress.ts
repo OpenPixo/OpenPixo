@@ -26,6 +26,8 @@ export function renderGamePlanFileRules(): string[] {
 }
 
 export interface GamePlanProgressInput {
+  /** The lean rules (`lean-game.ts`): a picture is there for the look, and a comparison holds no stage back. */
+  lean?: boolean;
   view: GamePlanView;
   /** The plan as it reads now, waiting changes included. */
   document: GamePlanDocument;
@@ -184,10 +186,11 @@ export function renderGamePlanProgressNote(input: GamePlanProgressInput): string
   const worked = !builds || view.checkedByUser ? [] : [current, ...(current?.state === 'ready' ? [approved.find(stage => stage.state === 'todo')] : [])];
   const open = worked.flatMap(stage => (stage?.screens ?? []).filter(screen => screen.check !== 'compared').map(screen => `"${screen.name}" of stage ${stage!.number} (\`${screen.target}\`): ${gameScreenText(screen, 'en')}`));
   if (open.length) {
-    lines.push(`Screens to match with their picture: ${listed(open, 8)}. Before you finish the stage a screen belongs to, run \`game verify --screenshot --compare <picture>\` on it, look at the close-ups and put right what it reports.`);
+    lines.push(input.lean ? `Screens not yet put beside their picture: ${listed(open, 8)}. Compare each with \`game verify --screenshot --compare <picture>\` before you finish its stage, for its look and quality. The layout can differ where the game plays better for it.`
+      : `Screens to match with their picture: ${listed(open, 8)}. Before you finish the stage a screen belongs to, run \`game verify --screenshot --compare <picture>\` on it, look at the close-ups and put right what it reports.`);
   }
   if (builds && !view.checkedByUser && input.loosePictures?.length) {
-    lines.push(`No stage names the picture of a screen, so no screen is compared with one. The project has ${input.loosePictures.length === 1 ? 'a picture' : 'pictures'} that may show one: ${listed(input.loosePictures.map(file => `\`${file}\``), 16)}. Look at them. For each that shows a screen of this game, put its \`Screen target:\` line into the stage that builds the screen; a style sample or a cast sheet gets none. This is no change the user has to approve. Then run \`game verify --screenshot --compare <picture>\` on every screen you work on, and put right what it reports before you call it done.`);
+    lines.push(`No stage names the picture of a screen, so no screen is compared with one. The project has ${input.loosePictures.length === 1 ? 'a picture' : 'pictures'} that may show one: ${listed(input.loosePictures.map(file => `\`${file}\``), 16)}. Look at them. For each that shows a screen of this game, put its \`Screen target:\` line into the stage that builds the screen; a style sample or a cast sheet gets none. This is no change the user has to approve. ${input.lean ? 'Then compare the screens you work on with \`game verify --screenshot --compare <picture>\`, for their look and quality.' : 'Then run \`game verify --screenshot --compare <picture>\` on every screen you work on, and put right what it reports before you call it done.'}`);
   }
   const unfinished = approved.filter(stage => stage.state !== 'todo' && stage.state !== 'done' && stage.id !== current?.id);
   if (unfinished.length) {

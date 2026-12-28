@@ -3,7 +3,8 @@
 OpenPixo has one prompt composer: `composeOpenPixoGamePrompt` in
 `packages/contracts/src/prompts/openpixo-game.ts`. The legacy designer charter,
 metadata-driven design workflows and slim/classic switches have been removed. A
-new game is planned in chat first; see [New game plan](#new-game-plan).
+new game is planned in chat first; see [New game plan](#new-game-plan). The user's
+own coding agents get shorter instructions: [the lean rules](#the-lean-rules).
 
 ## Project coverage and working directory
 
@@ -21,7 +22,7 @@ by the root [Daemon data directory contract](../AGENTS.md#daemon-data-directory-
 
 The shared composer renders base behavior, the essential-question contract,
 read-only skill guidance for tool-capable runs, engine profile, project art style, game setup, the
-user's game experience, game plan, game shape, game media, asset recipes, verification, runtime planning notes, user/project
+user's game experience, game plan, game shape, game media, asset recipes, verification, waiting and workers, runtime planning notes, user/project
 instructions, skills, plugin context and active stages. Optional blocks are omitted when absent.
 While a new game is being planned, the engine profile is omitted until an engine is known, and
 the recipe and verification blocks are omitted because the host refuses that work.
@@ -414,9 +415,10 @@ priority over the kit defaults. The block also says to read a root
 `README.md` before the first change, because starters and kits map what they already have there. The status and the recorded plan are stable inputs attributed to
 the `project` section, so approval resends the instructions to a resumed session.
 
-A user can start in a fresh conversation of the same project using the plan approval
-button or the next-stage line (`components/chat/NextStageLine.tsx`, `runtime/chat/next-stage.ts`).
-Both call `POST /api/projects/:id/game-plan/next-stage-conversation`
+A stage starts in a fresh conversation of the same project from the plan approval button, from
+“go on” in the question that ends a stage (the prompt gives that option the value `next-stage`),
+from the next-stage line (`components/chat/NextStageLine.tsx`, `runtime/chat/next-stage.ts`) or
+from “Go on” in the Plan panel. All call `POST /api/projects/:id/game-plan/next-stage-conversation`
 (`pixo game plan next-stage --from <id>`). The daemon's record says which stage comes next. The
 current one has to be ready to try (its completion line, its `Built:` line in the plan file, a
 passing input replay where the engine has one and any required visual comparison) or marked finished
@@ -661,7 +663,9 @@ animation frames are one `media generate --sheet <C>x<R> [--names …] [--frames
 the grid's shape before anything is priced (`media/sheet-request.ts`), the render carries no size so its
 cutout is not cropped to the subject, and `media/image-sheet.ts` cuts the grid from the size actually
 returned and writes each piece under its name; `--frames` puts them on one canvas, one scale, feet on one
-line. `pixo asset frames check|align` measure and fix frames deterministically and answer in numbers plus
+line. A model draws the same character at another size in every sheet, so `--match <finished frames>` (read
+before anything is priced) draws it as large as in another state, compared by the painted surface, pose by
+pose (`matchScale` in `assets/ops/frames.ts`); a pose that needs more room gets a larger canvas. `pixo asset frames check|align` measure and fix frames deterministically and answer in numbers plus
 one sentence per problem, so a model that cannot see images can judge them. Every image's `file.note` says
 what was rendered, what the file became and what it cost (sizes and credits only, never a vendor or link).
 The "Small art in one image" and "Characters that move" sections teach only these commands. The two-step
@@ -742,6 +746,87 @@ The Verification block defines a playable stage as one whose core loop responded
 
 The desktop sidecar hosts capture. A web-only `tools-dev run web` reports `SCREENSHOT_HOST_UNAVAILABLE`. The packaged app and a full `tools-dev` run include the capture host.
 
+## Workers and waiting
+
+Two full Codex builds measured on 2026-12-27 spent 26% and 37% of their time with nothing running but a picture or a
+test. Between 26% and 30% of what they read again came from asking whether a command had finished, and neither started a
+sub-agent. Two blocks after Verification answer that. Both are left out of Plan mode and text-only runs.
+
+- **Waiting for slow commands** gives the runtime's one way to wait to the end. `pixo media wait` takes several task
+  ids and `--wait <seconds>` (110 unless given), and prints one line per task.
+- **Workers** hands two jobs to a second agent: an *art worker* for three or more approved files, and a *checker* that
+  plays a finished stage or a finished round of requested changes. Code, plan, to-do list, questions and approvals stay with the main agent. Two writers in one
+  game break each other's work, so no other job goes to a worker. The art worker is offered when the run may make media,
+  the checker when the engine can be copied (web engines and Godot).
+
+A sub-agent never sees OpenPixo's prompt. Its brief therefore starts with `pixo game worker <art|checker>`, which prints
+its instructions, written from the same facts as the run's own prompt (`game/worker-guides.ts`,
+`renderGameWorkerGuide`). They are kept only while the run lasts and need the run's token
+(`GET /api/projects/:id/game/worker/:role`). There is no page for them in the app, because only an agent has a worker to instruct.
+
+The checker needs a game that holds still. `pixo game freeze` copies the project's files into the run's verification
+artifacts, with packages as hard links in a folder of their own. `pixo game verify` and `pixo game playtest` take
+`--frozen <id>` to use that copy. The last two copies of a run are kept, and all go when it ends. What happens on a copy
+proves nothing about the game as it is: such a result keeps its own record, but it neither finishes a stage, stands as a
+screen comparison, nor replaces the latest result in the game view.
+
+[Agent adapters](agent-adapters.md#waiting-and-workers) has each runtime's tools and limits.
+
+## The lean rules
+
+Codex, Claude Code and Antigravity get a shorter set of instructions (owner decision,
+2026-12-28, after three games built with them). Rules that keep an agent small and
+careful also hold a strong model back. The hosted agent, OpenCode and text-only
+providers can run a smaller model and get the detailed rules. The agent decides, at the
+start of each run (`runUsesLeanPrompt` in `apps/daemon/src/game/lean-prompt.ts`). No
+game has been built with both for comparison. To do that, or to go back, start the daemon
+with the detailed rules for everyone:
+
+```powershell
+$env:PIXO_LEAN_PROMPT = '0'
+pnpm tools-dev run web --namespace detailed --daemon-port <port> --web-port <port>
+```
+
+### Rule, tool or skill
+
+- A **rule** says what the game needs or what waits for the user's yes, in a sentence, and names the tool or skill.
+- A **tool** (a `pixo` command) does what can be measured or computed, the same way for every agent and engine.
+- A **skill** holds the way to do it: the order, the commands, the engine traps. An agent opens it when the work needs it.
+
+A character's size is the example. The rule says it stays the same in every state. `pixo asset frames check|align --match`
+and `media generate --sheet --frames --match` measure and set it. The `sprite-animation-pipeline` skill says when to run which.
+Add new know-how to a tool or a skill first. Put it into a rule only when an agent has to know it before it could look it up.
+
+### What differs
+
+| Detailed | Lean |
+| --- | --- |
+| The smallest complete change, no effects or features nobody asked for | That holds for a fix. A stage is made as good as it can be within the plan. |
+| 60 to 90 seconds of looking at the result | No limit. Play, improve the weakest part, play again. |
+| One playable screen first | The agent orders the work inside the stage. |
+| New art only for what no picture shows | Whatever the game needs, in the style of its pictures. |
+| Every piece of a picture matched before the stage can finish | Look and quality matched. The layout may change. A place may be cut from its picture; interface is always built from the picture's own pieces, never from boxes drawn in code. |
+| A stage waits for its first screen's comparison | The comparison is advice. A `Built:` line and a passing playtest are still required. |
+| "Keep this turn compact" after a large run | Left out of a building turn. |
+| The checker plays for about ten minutes | It plays the whole stage with each character, a loss and a second start included, and never works out a result with a formula. |
+| Skill list with full descriptions and triggers | One line a skill. Error codes, recipes and command details are shortened too. |
+
+Lean adds a goal for the whole game (`LEAN_WHOLE_GAME_GOAL`), a "The whole game" list in
+the plan (every place with its size in screens and its connections, every story moment,
+and which picture shows it) and a check of each stage against that list. The user's
+approvals, the art list before spending, the stop after a stage, real playtests, text sizes,
+real sounds and the length check are the same.
+
+The text lives in `packages/contracts/src/prompts/lean-game.ts` and `lean-media.ts`. The
+composer, the media contract, the skill index and the turn note each take `lean`. The keeper
+stores it on the open run, so a stage is read by the same rules after a restart. A game
+[approved before there was a plan file](game-planning.md#games-approved-before-there-was-a-file)
+whose stages cannot be read keeps the normal comparison check.
+
+Do not let the two drift: a rule about approvals, evidence or the plan is one shared text
+(`shared` in `renderLeanBuildRules`). When the other agents can work by the lean rules as well,
+delete the detailed text, the switch and every `lean` input. Contracts `lean-game-prompt.test.ts` and daemon `game/lean-prompt.test.ts` cover it.
+
 ## Validation
 
 Shared prompt behavior is covered by contracts `openpixo-game-prompt.test.ts` (standing rules included) and
@@ -749,6 +834,8 @@ Shared prompt behavior is covered by contracts `openpixo-game-prompt.test.ts` (s
 `game-plan-progress.test.ts`; the Antigravity rules folder by daemon `runtimes/antigravity-standing-rules.test.ts`,
 `runtimes/antigravity-standing-rules-run.test.ts` (a real daemon run) and `runtimes/antigravity.test.ts`; the plan gate by daemon `game/game-plan.test.ts`,
 `game/game-plan-run-gate.test.ts` and `runtimes/read-only-turn.test.ts`.
+Workers and waiting are covered by contracts `game-workers-prompt.test.ts`, daemon `runtimes/agent-work-note.test.ts`,
+`game/game-workers.test.ts`, `game/frozen-copy.test.ts` and `claude-background-worker-run.test.ts` (a real daemon run), and web `runtime/chat/worker-rows.test.ts`.
 Daemon tests cover game media parity, model policy, Plan mode, skill boundaries,
 runtime plan-tool names and stable-prefix drift. Cross-boundary question-form
 guards compare the shared contract with the renderer. Session/run tests continue

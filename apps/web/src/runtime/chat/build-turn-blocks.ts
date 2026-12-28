@@ -59,6 +59,7 @@ import {
 } from './tool-kind';
 import {
   hostActionOf,
+  workerCallOf,
   isHostPlumbing,
   isHeldMediaRequest,
   isMediaGenerateCommand,
@@ -1212,13 +1213,13 @@ export function buildTurnBlocks(input: BuildTurnInput): TurnBlock[] {
      * 虽然不落行,它的任务也已经用掉了 —— 那里照样给它记上,免得成功的那次拿到它。
      */
     const taskSlice = mediaOwners.byCall.get(event.id) ?? [];
-    const waitTask = command ? mediaWaitCall(command)?.taskId : null;
+    const waitTasks = (command ? mediaWaitCall(command)?.taskIds : null) ?? [];
     /*
      * 不落行,但时间照记:这次调用占掉的墙钟不能算到相邻那段思考头上,
      * 壳的跨度也要照常推进。`openText` 不动 —— 用户眼里这次调用不存在,
      * 前后两段正文本来就是连着的。
      */
-    if (retried.has(event.id) || (command && isHostPlumbing(command)) || (waitTask && ownMediaTasks.has(waitTask))) {
+    if (retried.has(event.id) || (command && isHostPlumbing(command)) || (waitTasks.length > 0 && waitTasks.every((task) => ownMediaTasks.has(task)))) {
       stamp(results.get(event.id)?.completedAt);
       continue;
     }
@@ -1288,7 +1289,7 @@ export function buildTurnBlocks(input: BuildTurnInput): TurnBlock[] {
     openText = null;
     sink().push(row);
     /*
-     * 不写 `media generate` 的命令也会生图:agent 自己写的批量脚本(B6)。命令那一行照常留着
+     * 不写 `media generate` 的调用也会生图:agent 自己写的批量脚本(B6),画素材的子代理。那一行照常留着
      * (输出、退出码、失败原因都在那里),它做出来的图在紧跟着的一行生图行里逐格亮起。
      */
     if (taskSlice.length > 0) {
@@ -2299,7 +2300,7 @@ function buildToolRow(
   const kind = toolKind(event.name, event.input);
   const command = isCommandTool(event.name) ? commandOf(event.input) : '';
   const file = fileOf(event.input) ?? (command ? commandFile(command) : null);
-  const hostAction = command ? hostActionOf(command) : null;
+  const hostAction = command ? hostActionOf(command) : workerCallOf(event.name, event.input);
   /*
    * `pixo game verify --json` 验证没过时退出码照样可能是 0 —— 结论在输出的顶层 `status` 上。
    * 只认 `failed`:`unavailable`(本机没装引擎)不是这次改动的错。

@@ -243,14 +243,21 @@ function screenPicture(text: string): string | null {
   return null;
 }
 
+function screenOfLine(line: string): GameScreenTarget | null {
+  if (!SCREEN_LINE.test(line)) return null;
+  const [, name, picture] = /^(.+?)\s*(?:=>?|→|->|[:：])\s*(.+)$/u.exec(line.replace(SCREEN_LINE, '').trim()) ?? [];
+  const target = picture ? screenPicture(picture) : null, title = (name ?? '').replace(/[*_`]/gu, '').trim().slice(0, 80);
+  return title && target ? { name: title, target } : null;
+}
+
+/** A stage's text for a page that shows its screens as pictures. A line that could not be read as one stays. */
+export function gameStageTextWithoutScreens(text: string): string {
+  return text.split('\n').filter(line => !screenOfLine(line)).join('\n').replace(/\n{3,}/gu, '\n\n').trim();
+}
+
 /** The screens a stage names, from its `Screen target: World map = concept/screen-map.png` or `界面目标：大地图 = …` lines. */
 export function gameStageScreens(stage: Pick<GamePlanStage, 'body'>): GameScreenTarget[] {
-  const screens = stage.body.split('\n').flatMap(line => {
-    if (!SCREEN_LINE.test(line)) return [];
-    const [, name, picture] = /^(.+?)\s*(?:=>?|→|->|[:：])\s*(.+)$/u.exec(line.replace(SCREEN_LINE, '').trim()) ?? [];
-    const target = picture ? screenPicture(picture) : null, title = (name ?? '').replace(/[*_`]/gu, '').trim().slice(0, 80);
-    return title && target ? [{ name: title, target }] : [];
-  });
+  const screens = stage.body.split('\n').flatMap(line => screenOfLine(line) ?? []);
   return screens.filter((screen, i) => !screens.slice(0, i).some(({ name, target }) => name === screen.name && target === screen.target)).slice(0, GAME_STAGE_MAX_SCREENS);
 }
 

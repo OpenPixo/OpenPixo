@@ -12,8 +12,10 @@ import type { ChatMessage, ProjectBrowserWorkspaceTab, ProjectTabsState } from '
 import {
   ART_REQUEST_TAG,
   eventsEndedWithUnfinishedWork,
+  finishedGameStage,
   isTodoWriteToolName,
   latestTodoWriteInputFromEvents,
+  NEXT_STAGE_KICKOFF_OPENINGS,
   stripArtifactFocusMarkers,
   stripDoneMarkers,
   stripNextStepMarkers,
@@ -603,11 +605,13 @@ interface AwaitingInputCandidate {
   content: string;
 }
 
-type AwaitingInputWinner = Omit<AwaitingInputCandidate, 'partitionKey' | 'content'>;
+type AwaitingInputWinner = Omit<AwaitingInputCandidate, 'partitionKey' | 'content'> & { stageEnd: boolean };
 
 /**
  * Which partitions are still waiting on the user: a form to answer, or an art
  * card to approve? Approving sends an ordinary user message, so a reply ends both.
+ * The question at the end of a build stage also ends when a later stage begins in another
+ * conversation of the game: going on opens one and leaves no reply behind.
  *
  * The invariant this preserves, unchanged from the single-statement query it
  * replaces: within each partition take the NEWEST asking assistant
@@ -639,6 +643,7 @@ function listPartitionsAwaitingInput(
       conversationId: candidate.conversationId,
       createdAt: candidate.createdAt,
       position: candidate.position,
+      stageEnd: finishedGameStage(candidate.content) !== null,
     });
   }
   // The loop above drains the row iterator before this point, so no statement
@@ -655,6 +660,16 @@ function listPartitionsAwaitingInput(
         )
       LIMIT 1`,
   );
+  const laterStage = db.prepare(
+    `SELECT 1
+       FROM messages m
+       JOIN conversations c ON c.id = m.conversation_id
+      WHERE c.project_id = (SELECT project_id FROM conversations WHERE id = ?)
+        AND m.role = 'user'
+        AND m.created_at > ?
+        AND (${NEXT_STAGE_KICKOFF_OPENINGS.map(() => 'instr(m.content, ?) = 1').join(' OR ')})
+      LIMIT 1`,
+  );
   const awaiting = new Set<string>();
   for (const [partitionKey, winner] of winners) {
     const answered = laterUserReply.get(
@@ -662,7 +677,7 @@ function listPartitionsAwaitingInput(
       winner.createdAt,
       winner.createdAt,
       winner.position,
-    );
+    ) ?? (winner.stageEnd ? laterStage.get(winner.conversationId, winner.createdAt, ...NEXT_STAGE_KICKOFF_OPENINGS) : undefined);
     if (!answered) awaiting.add(partitionKey);
   }
   return awaiting;

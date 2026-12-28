@@ -52,10 +52,28 @@ describe('the screens of a stage', () => {
     expect(within(screen.getByTestId('game-plan-screens')).getAllByRole('listitem').map((item) => item.textContent)).toEqual(lines);
   });
 
-  it('says nothing about a stage that was not begun, or has no such screens', () => {
+  it('names the screens of a stage that was not begun without saying they were not compared', () => {
     const view = planView();
     show({ ...view, stages: view.stages.map((item) => (item.id === 's4' ? { ...item, screens } : item)) });
-    expect(screen.queryByTestId('game-plan-screens')).toBeNull();
+    fireEvent.click(row('The ending'));
+    expect(within(screen.getByTestId('game-plan-screens')).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['World map', 'Shop', 'Bag', 'Ending']);
+  });
+
+  // 龙骨城, 2026-12-28: fourteen file paths in the text, and the same screens by name further down.
+  it('shows their pictures in place of the paths the plan names them by', () => {
+    const onOpenItem = vi.fn();
+    const view = planView();
+    const written = 'Waves rise.\n\nScreen target: World map = concept/map.png\nScreen target: Shop = concept/shop.png\n\nPictures: 3';
+    show({ ...view, stages: view.stages.map((item) => (item.id === 's3' ? { ...item, text: written, screens: screens.slice(0, 2) } : item)) }, { onOpenItem });
+    expect(stage('The storm')).toHaveTextContent('Waves rise.');
+    expect(stage('The storm')).toHaveTextContent('Pictures: 3');
+    expect(stage('The storm')).not.toHaveTextContent('concept/');
+    const [map, shop] = [...screen.getByTestId('game-plan-screens').querySelectorAll('img')];
+    expect(map!.getAttribute('src')).toContain('concept/map.png');
+    fireEvent.error(shop!);
+    expect(screen.queryByRole('button', { name: 'View Shop' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'View World map' }));
+    expect(onOpenItem).toHaveBeenCalledWith('concept/map.png');
   });
 });
 
@@ -94,17 +112,17 @@ describe('where the game is', () => {
   });
 
   it.each([
-    ['not started', at('todo')],
-    ['not finished', at('doing')],
-    ['ready, with a change still to build', at('ready', { changes: [planChange('c1', { work: 'build' })] })],
-  ])('sends "go on" to the chat once when the stage is %s', async (_name, view) => {
+    ['not started', at('todo'), true],
+    ['not finished', at('doing'), false],
+    ['ready, with a change still to build', at('ready', { changes: [planChange('c1', { work: 'build' })] }), false],
+  ])('sends "go on" to the chat once when the stage is %s, and says whether it starts one', async (_name, view, newStage) => {
     let sent!: () => void;
-    const onGoOn = vi.fn(() => new Promise<void>((resolve) => { sent = resolve; }));
+    const onGoOn = vi.fn((_newStage: boolean) => new Promise<void>((resolve) => { sent = resolve; }));
     const { update } = show(view, { onGoOn });
     const button = screen.getByRole('button', { name: 'Go on' });
     fireEvent.click(button);
     fireEvent.click(button);
-    expect(onGoOn).toHaveBeenCalledTimes(1);
+    expect(onGoOn.mock.calls).toEqual([[newStage]]);
     await act(async () => { sent(); });
     update(view, { running: true });
     expect(screen.queryByRole('button', { name: 'Go on' })).toBeNull();

@@ -242,6 +242,8 @@ export function createCodexAppServerNormalizer(
   // Keep it under a derived parser item id so a model that emits both forms
   // shows both without one stream's length-based dedupe truncating the other.
   const reasoningContentParts = new Map<string, string[]>();
+  /** Who started whom, by thread. */
+  const childParents = new Map<string, string>();
   const childTasks = new Map<string, { description: string; startedAt: number; signature: string; terminal: boolean; sequence: number }>();
 
   /** Route a synthesized `exec --json` frame; report whether it emitted. */
@@ -498,6 +500,10 @@ export function createCodexAppServerNormalizer(
 
   function publishChildTask(parentThreadId: string, threadId: string, rawStatus: unknown, label: string, newActivity = false): void {
     if (!parentThreadId || !threadId || parentThreadId === threadId) return;
+    // A child that reports back, or writes to another child, has not started an agent of its own.
+    if ((childParents.get(threadId) ?? parentThreadId) !== parentThreadId) return;
+    for (let above = childParents.get(parentThreadId); above; above = childParents.get(above)) if (above === threadId) return;
+    childParents.set(threadId, parentThreadId);
     const taskKey = `codex-agent:${parentThreadId}:${threadId}`;
     const previous = childTasks.get(taskKey);
     const value = isRecord(rawStatus) ? str(rawStatus.status) || str(rawStatus.type) : str(rawStatus);
@@ -528,9 +534,14 @@ export function createCodexAppServerNormalizer(
     lastMessageEndedWithNewline = false;
   }
 
+  /** Codex names a child by its path in the agent tree, `/root/checker`. Only its own name says anything. */
+  function childName(agentPath: unknown): string {
+    return str(agentPath).split('/').filter(Boolean).at(-1) ?? '';
+  }
+
   function handleChildItem(params: JsonObject, item: JsonObject): boolean {
     if (item.type === 'subAgentActivity') {
-      publishChildTask(str(params.threadId), str(item.agentThreadId), item.kind, str(item.agentPath), ['started', 'interacted'].includes(str(item.kind)));
+      publishChildTask(str(params.threadId), str(item.agentThreadId), item.kind, childName(item.agentPath), ['started', 'interacted'].includes(str(item.kind)));
       return true;
     }
     if (item.type !== 'collabAgentToolCall') return false;

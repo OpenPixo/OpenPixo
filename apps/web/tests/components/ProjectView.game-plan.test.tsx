@@ -200,10 +200,10 @@ const file = (name: string, mtime: number): ProjectFile => ({
 });
 const PLAN = 'openpixo-plan.md';
 
-const workspace = () => fileWorkspaceSpy.mock.calls.at(-1)![0] as { files: ProjectFile[]; filesRefreshKey: number; gamePlanApproved: boolean; onPlanGoOn?: () => Promise<void> };
+const workspace = () => fileWorkspaceSpy.mock.calls.at(-1)![0] as { files: ProjectFile[]; filesRefreshKey: number; gamePlanApproved: boolean; onPlanGoOn?: (newStage: boolean) => Promise<void> };
 const chat = () => chatPaneSpy.mock.calls.at(-1)![0] as {
   messages: ChatMessage[]; composerDraftSignal?: unknown; activeConversationId: string | null; streaming: boolean;
-  queuedItems: Array<{ id: string }>; queueHold: string | null; onStartNextStageConversation?: () => Promise<boolean>;
+  queuedItems: Array<{ id: string }>; queueHold: string | null; onStartNextStageConversation?: (note?: string) => Promise<boolean>;
   onSend: (prompt: string, attachments: []) => Promise<unknown>; onSendQueuedNow: (id: string) => void; onSelectConversation: (id: string) => void;
   onNewConversation: () => void; onDeleteConversation: (id: string) => Promise<void>; onForkFromMessage: (message: ChatMessage) => Promise<void>;
 };
@@ -242,9 +242,31 @@ describe('the plan and the game the user is playing', () => {
     cleanup();
     renderProjectView({ config: { ...config, mode: 'daemon', agentId: 'codex' }, agents: [{ id: 'codex', name: 'Codex', available: true } as AgentInfo] });
     await waitFor(() => expect(workspace().onPlanGoOn).toBeTypeOf('function'));
-    await act(async () => { await workspace().onPlanGoOn!(); });
+    await act(async () => { await workspace().onPlanGoOn!(false); });
     await waitFor(() => expect(chat().messages.filter((message) => message.role === 'user').map((message) => message.content)).toEqual(['gamePlan.goOn']));
     expect(chat().composerDraftSignal).toBeUndefined();
+  });
+
+  it('builds a stage that has not begun in a conversation of its own, with what was written beside "go on"', async () => {
+    cleanup();
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => Response.json(String(input).endsWith('/next-stage-conversation')
+      ? { conversation: { ...conversation, id: 'conv-2', title: 'Stage 2' }, firstMessage: 'Build stage 2.', stage: 2, total: 3 } : {})));
+    try {
+      const codex = { config: { ...config, mode: 'daemon' as const, agentId: 'codex' }, agents: [{ id: 'codex', name: 'Codex', available: true } as AgentInfo] };
+      renderProjectView(codex);
+      await waitFor(() => expect(workspace().onPlanGoOn).toBeTypeOf('function'));
+      await act(async () => { await workspace().onPlanGoOn!(true); });
+      await waitFor(() => expect(chat().activeConversationId).toBe('conv-2'));
+      const said = () => chat().messages.filter((message) => message.role === 'user').map((message) => message.content);
+      await waitFor(() => expect(said()).toEqual(['Build stage 2.']));
+      cleanup();
+      renderProjectView(codex);
+      await waitFor(() => expect(chat().activeConversationId).toBe('conv-1'));
+      await act(async () => { await chat().onStartNextStageConversation!('More wind.'); });
+      await waitFor(() => expect(said()).toEqual(['Build stage 2.\n\nMore wind.']));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('leaves "go on" in the message box when no agent can take it yet', async () => {
@@ -252,7 +274,7 @@ describe('the plan and the game the user is playing', () => {
     const onOpenSettings = vi.fn();
     renderProjectView({ config: { ...config, mode: 'daemon' }, onOpenSettings });
     await waitFor(() => expect(workspace().onPlanGoOn).toBeTypeOf('function'));
-    await act(async () => { await workspace().onPlanGoOn!(); });
+    await act(async () => { await workspace().onPlanGoOn!(false); });
     expect(onOpenSettings).toHaveBeenCalledWith('execution', { modal: true });
     expect(chat().composerDraftSignal).toMatchObject({ text: 'gamePlan.goOn', onlyWhenEmpty: true });
     expect(chat().messages).toEqual([]);

@@ -297,6 +297,79 @@ describe('a message passed into the running turn', () => {
 });
 
 describe('the next stage from the plan', () => {
+  // 长夜, 2026-12-28: six stages in one conversation, because the card's "go on" was answered in place.
+  const card = ['Stage 3 is done.', '<question-form id="next" title="Next">', JSON.stringify({ questions: [
+    { id: 'go', label: 'What next?', type: 'radio', required: true, options: [{ value: 'next-stage', label: 'Go on to stage 4: The ending' }, { value: 'fix', label: 'Change stage 3 first' }] },
+    { id: 'more', label: 'Anything else', type: 'text' },
+  ] }), '</question-form>'].join('\n');
+  const answerCard = async (choice: RegExp, start: boolean) => {
+    plan = ready();
+    const onSubmitQuestionForm = vi.fn(), onStartNextStageConversation = vi.fn(async (_note?: string) => start);
+    show({ messages: reply(card), onSubmitQuestionForm, onStartNextStageConversation });
+    await waitFor(() => expect(open('next-stage-line')).toBe(true));
+    const turn = within(screen.getByTestId('assistant-message'));
+    fireEvent.click(turn.getByRole('radio', { name: choice }));
+    fireEvent.click(turn.getByRole('button', { name: 'Next step' }));
+    fireEvent.change(turn.getByRole('textbox'), { target: { value: 'more wind' } });
+    fireEvent.click(turn.getByRole('button', { name: en['qf.submitDefault'] }));
+    await settle();
+    return { sent: onSubmitQuestionForm.mock.calls, started: onStartNextStageConversation.mock.calls };
+  };
+
+  it('opens a conversation of its own when the card is answered with "go on"', async () => {
+    const { sent, started } = await answerCard(/Go on/, true);
+    expect(started).toEqual([['Anything else more wind']]);
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps the answer here when that conversation cannot be opened, or something has to change first', async () => {
+    const refused = await answerCard(/Go on/, false);
+    expect(refused.started).toHaveLength(1);
+    expect(refused.sent.map(([text]) => text)).toEqual([expect.stringContaining('Go on to stage 4')]);
+    cleanup();
+    const changing = await answerCard(/Change stage 3/, true);
+    expect(changing.started).toEqual([]);
+    expect(changing.sent.map(([text]) => text)).toEqual([expect.stringContaining('Change stage 3 first')]);
+  });
+
+  // The card is on screen some seconds before the turn that wrote it has ended.
+  const answerEarly = async () => {
+    const onSubmitQuestionForm = vi.fn(), onStartNextStageConversation = vi.fn(async (_note?: string) => true);
+    const { update } = show({ messages: reply(card, 'running'), streaming: true, onSubmitQuestionForm, onStartNextStageConversation });
+    const turn = within(screen.getByTestId('assistant-message'));
+    fireEvent.click(turn.getByRole('radio', { name: /Go on/ }));
+    fireEvent.click(turn.getByRole('button', { name: 'Next step' }));
+    fireEvent.click(turn.getByRole('button', { name: en['qf.submitDefault'] }));
+    await settle();
+    expect(onSubmitQuestionForm).not.toHaveBeenCalled();
+    expect(onStartNextStageConversation).not.toHaveBeenCalled();
+    return { sent: onSubmitQuestionForm.mock.calls, started: onStartNextStageConversation.mock.calls, update };
+  };
+  const ended = { messages: reply(card), streaming: false };
+
+  it('waits for the turn to end when the card is answered before that', async () => {
+    const { sent, started, update } = await answerEarly();
+    plan = ready();
+    update(ended);
+    await waitFor(() => expect(started).toEqual([['']]));
+    expect(sent).toEqual([]);
+  });
+
+  it('sends an early answer here after all when the turn did not finish the stage', async () => {
+    const { sent, started, update } = await answerEarly();
+    update(ended);
+    await waitFor(() => expect(sent.map(([text]) => text)).toEqual([expect.stringContaining('Go on to stage 4')]));
+    expect(started).toEqual([]);
+  });
+
+  it('leaves the card open when the user goes to another conversation before the turn has ended', async () => {
+    const { sent, started, update } = await answerEarly();
+    plan = ready();
+    update({ ...ended, activeConversationId: 'c2', messages: reply('It rains.') });
+    await settle();
+    expect([sent, started]).toEqual([[], []]);
+  });
+
   it('has the AI finish what a stage still lacks', async () => {
     const view = planView();
     plan = { ...view, stages: view.stages.map((stage) => (stage.id === 's3' ? { ...stage, missing: ['playtest'] as const } : stage)) } as GamePlanView;

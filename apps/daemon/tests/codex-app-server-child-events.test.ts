@@ -16,15 +16,31 @@ describe('Codex child task projection', () => {
     expect(events).toEqual([
       {
         type: 'tool_in_flight', id: 'codex-agent:parent:child', name: 'Task', startedAt: expect.any(Number),
-        input: { description: '/root/check', threadId: 'child', parentThreadId: 'parent', status: 'running' },
+        input: { description: 'check', threadId: 'child', parentThreadId: 'parent', status: 'running' },
       },
       {
         type: 'tool_use', id: 'codex-agent:parent:child', name: 'Task',
-        input: { description: '/root/check', threadId: 'child', parentThreadId: 'parent', status: 'completed' },
+        input: { description: 'check', threadId: 'child', parentThreadId: 'parent', status: 'completed' },
       },
       { type: 'tool_result', toolUseId: 'codex-agent:parent:child', content: 'completed', isError: false },
     ]);
     expect(normalizer.stats()).toEqual({ unknownNotifications: 0, unknownItems: 0 });
+  });
+
+  // 龙骨城, 2026-12-28: the art helper's report showed up as a second helper called "root", done after 28 s.
+  it('shows no new helper when a child reports to its parent or writes to another child', () => {
+    const events: Event[] = [];
+    const normalizer = createCodexAppServerNormalizer((event) => events.push(event));
+    const activity = (threadId: string, agentThreadId: string, agentPath: string, kind = 'interacted') => normalizer.handleNotification('item/completed', {
+      threadId, item: { id: `${threadId}-${agentThreadId}`, type: 'subAgentActivity', agentThreadId, agentPath, kind },
+    });
+    activity('main', 'art', '/root/art', 'started');
+    activity('main', 'checker', '/root/checker', 'started');
+    activity('art', 'nested', '/root/art/nested', 'started');
+    activity('art', 'main', '/root');
+    activity('nested', 'main', '/root');
+    activity('checker', 'art', '/root/art');
+    expect(events.map((event) => (event.input as Event).description)).toEqual(['art', 'checker', 'nested']);
   });
 
   it('uses child states rather than a completed spawn tool as task completion', () => {

@@ -37,6 +37,8 @@ export interface OpenPlanRun {
   editedOutside: boolean;
   /** A Plan mode turn: only `GamePlanKeeper.edit` changes the file for it. */
   readOnly?: true;
+  /** It works by the lean rules (`lean-prompt.ts`), where no picture has to be matched before a stage is done. */
+  lean?: true;
   /** The hash of the file as `GamePlanKeeper.edit` last left it for this run. */
   planEdit?: string;
   /** `toldChanges` when it began. */

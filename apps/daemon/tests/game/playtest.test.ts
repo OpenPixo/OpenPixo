@@ -7,10 +7,12 @@ import { assertGamePlaytestProvenance, playtestGame, godotMovieArgs } from '../.
 import { registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { normalizeGamePlaytestReport } from '../../src/game/playtest-store.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
+import { godotMovieBytes } from './fixtures/godot-movie.js';
 
 let root: string, projectDir: string, artifactDir: string;
 // A PNG a real decoder accepts: frames are re-encoded, not stored byte for byte.
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWMwTpsJAAICATMDms/iAAAAAElFTkSuQmCC';
+const movie = (frames: number) => godotMovieBytes(Array.from({ length: frames }, () => Buffer.from(png, 'base64'))).toString('base64');
 beforeEach(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'pixo-playtest-'));
   projectDir = path.join(root, 'game'); artifactDir = path.join(root, 'artifacts');
@@ -154,15 +156,15 @@ it('preflights unavailable hosts, tools and unsupported engines without spawning
 });
 
 it('constructs Godot movie argv with a real renderer, bounded frames and a hidden window', () => {
-  const argv = godotMovieArgs(['godot', '--path', '.'], '/artifacts/movie/frame.png', 2000);
-  expect(argv).toEqual(expect.arrayContaining(['--write-movie', '/artifacts/movie/frame.png', '--fixed-fps', '30', '--quit-after', '60', '--minimized']));
+  const argv = godotMovieArgs(['godot', '--path', '.'], '/artifacts/movie/frame.avi', 2000);
+  expect(argv).toEqual(expect.arrayContaining(['--write-movie', '/artifacts/movie/frame.avi', '--fixed-fps', '30', '--quit-after', '60', '--minimized']));
   expect(argv).not.toContain('--headless');
   expect(() => godotMovieArgs(['godot', '--headless'], '/frame.png', 100)).toThrow(/headless/i);
 });
 
 it('samples Godot frames and treats SCRIPT ERROR on stdout as failure even after exit 0', async () => {
   const script = path.join(projectDir, 'fixture.cts');
-  await writeFile(script, `const fs=require('node:fs'); const p=process.argv[process.argv.indexOf('--write-movie')+1]; fs.writeFileSync(p.replace('.png','00001.png'), Buffer.from('${png}','base64'));process.stdout.write('x'.repeat(1024 * 1024 + 1024) + '\\n');console.log('\\x1b[31mSCRIPT ERROR: fixture\\x1b[0m');`);
+  await writeFile(script, `const fs=require('node:fs'); fs.writeFileSync(process.argv[process.argv.indexOf('--write-movie')+1], Buffer.from('${movie(1)}','base64'));process.stdout.write('x'.repeat(1024 * 1024 + 1024) + '\\n');console.log('\\x1b[31mSCRIPT ERROR: fixture\\x1b[0m');`);
   const result = await playtestGame({ profile: profile(['node', script], 'godot'), projectDir, artifactDir,
     request: { durationMs: 100 }, resolveTool: () => process.execPath });
   expect(result).toMatchObject({ status: 'failed', playtest: { frames: [{ width: 1 }], fps: null, pageErrors: [expect.stringContaining('SCRIPT ERROR')] } });
@@ -237,8 +239,7 @@ it.each([[true, '.'], [false, '.'], [true, 'client']] as const)('isolates Godot 
     const schedule = fs.readdirSync('.').find(name => /^pixo_input_.*[.]json$/.test(name));
     assert(schedule);
     assert(JSON.parse(fs.readFileSync(schedule)).events.length > 1);
-    const movie = process.argv[process.argv.indexOf('--write-movie')+1];
-    for(let i=0; i<30; i++) fs.writeFileSync(movie.replace('.png', i+'.png'), Buffer.from('${png}','base64'));
+    fs.writeFileSync(process.argv[process.argv.indexOf('--write-movie')+1], Buffer.from('${movie(30)}','base64'));
     if (${ack}) fs.writeFileSync(schedule.replace('.json','.done'), 'ok');
   `);
   const engine = profile(['node', fixture], 'godot');
@@ -257,7 +258,7 @@ it.each([[true, '.'], [false, '.'], [true, 'client']] as const)('isolates Godot 
 // every Godot playtest asked the user for approval.
 it.runIf(process.platform === 'win32' || process.platform === 'linux')("records Godot with its own folders in the game's verification data", async () => {
   const script = path.join(projectDir, 'env.cts');
-  await writeFile(script, `const fs=require('node:fs'); const p=process.argv[process.argv.indexOf('--write-movie')+1]; fs.writeFileSync(p.replace('.png','00001.png'), Buffer.from('${png}','base64'));
+  await writeFile(script, `const fs=require('node:fs'); fs.writeFileSync(process.argv[process.argv.indexOf('--write-movie')+1], Buffer.from('${movie(1)}','base64'));
     console.log('ENV=' + JSON.stringify({ APPDATA: process.env.APPDATA ?? null, XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null }));`);
   const result = await playtestGame({ profile: profile(['node', script], 'godot'), projectDir, artifactDir,
     request: { durationMs: 100 }, resolveTool: () => process.execPath });

@@ -175,6 +175,34 @@ test('recorded tools: a write becomes a Write card and a refused command a faile
   assert.match(String(results[1]!.content), /denied permission to run command/);
 });
 
+// The frames agy 1.6.4 wrote on 2026-12-27 with a scripted model server. It reports a worker's
+// start twice and its end never; the turn itself ends only after its workers have.
+test('a worker is one row that runs until the turn it belongs to is over', () => {
+  const step = (state: string, workers = ['checker']) => ({ event: 'step_update', step_update: {
+    conversation_id: 'c', step_index: 4, state, step_type: 'subagent',
+    subagent_info: { subagents: workers.map((role) => ({ role, type_name: 'self' })) },
+  } });
+  const run = (...frames: object[]) => {
+    const events: Event[] = [];
+    const handler = createJsonEventStreamHandler('antigravity', (event) => events.push(event));
+    handler.feed(frames.map((frame) => `${JSON.stringify(frame)}\n`).join(''));
+    handler.flush();
+    return events.filter((event) => String(event.type).startsWith('tool_'));
+  };
+  const started = { type: 'tool_in_flight', id: 'c:4:0', name: 'Task', input: { description: 'checker' } };
+  const running = run(step('ACTIVE'), step('DONE'));
+  assert.equal(running.length, 1);
+  assert.deepEqual({ ...running[0], startedAt: undefined }, { ...started, startedAt: undefined });
+
+  const over = run(step('ACTIVE'), step('DONE'), { event: 'result', result: { status: 'SUCCESS', response: 'ok', usage: {} } });
+  assert.deepEqual(over.slice(1), [
+    { type: 'tool_use', id: 'c:4:0', name: 'Task', input: { description: 'checker' } },
+    { type: 'tool_result', toolUseId: 'c:4:0', content: 'completed', isError: false },
+  ]);
+  assert.deepEqual(run(step('ACTIVE'), step('ERROR')).at(-1), { type: 'tool_result', toolUseId: 'c:4:0', content: 'failed', isError: true });
+  assert.deepEqual(run(step('ACTIVE', ['art', 'checker'])).map((event) => event.id), ['c:4:0', 'c:4:1']);
+});
+
 test('recorded plan step list becomes a Todos card', () => {
   const events: Event[] = [];
   const handler = createJsonEventStreamHandler('antigravity', (event) => events.push(event));

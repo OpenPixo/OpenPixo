@@ -8,13 +8,15 @@
  * run the wait polls with `dir`, and the loop guard stops the run (2026-12-11 hosted run).
  */
 export function mediaStillRunningMessage(input: {
+  /** One task, or several separated by spaces. */
   taskId: string;
-  since: number;
+  /** Progress lines already printed. Left out when several tasks are waited for. */
+  since?: number;
   elapsedSeconds: number;
   stillRunningExitCode: number;
   platform: NodeJS.Platform;
 }): string {
-  const args = `media wait ${input.taskId} --since ${input.since}`;
+  const args = `media wait ${input.taskId}${input.since === undefined ? '' : ` --since ${input.since}`}`;
   const bash = `\`"$PIXO_NODE_BIN" "$PIXO_BIN" ${args}\``;
   const command = input.platform === 'win32'
     ? `${bash} (PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN ${args}\`)`
@@ -25,5 +27,5 @@ export function mediaStillRunningMessage(input: {
   return `task ${input.taskId} still running after ${input.elapsedSeconds}s. ` +
     `Run ${command} to continue in an agent runtime (${status}). ` +
     'It blocks until the file is written, up to 2 minutes, then hands off again the same way; ' +
-    'do not list or poll the output folder instead.';
+    'do not list or poll the output folder instead. Name every task you wait for in that one command.';
 }

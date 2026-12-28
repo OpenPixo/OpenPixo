@@ -98,6 +98,8 @@ function perRequestUsageFrom(usage: unknown): ClaudePerRequestUsage | null {
   return seen ? out : null;
 }
 
+const OPENPIXO_SLOW_COMMAND = /\b(?:game\s+(?:verify|playtest)|media\s+(?:generate|wait))\b/;
+
 export interface ClaudeStreamHandlerOptions {
   suppressHtmlArtifactsAfterFileWrite?: boolean;
   /** 墙上时间。只用来给在途那一行盖一个不动的计时起点;测试注入。 */
@@ -140,6 +142,9 @@ export function createClaudeStreamHandler(
   // Most recent assistant message id so content_block_* events without an id
   // can be attributed correctly.
   let currentMessageId: string | null = null;
+  // A worker's report wakes the agent for one more part of the same run, with a `result` of its
+  // own. Its cost is a running total, its token counts are that part's alone (2.1.259 and 2.1.312).
+  let runUsage: Record<string, unknown> | null = null;
   // The main thread's last model call, for how full its context is.
   let mainContextTokens: number | null = null;
   // Message ids that already streamed assistant text/thinking via
@@ -184,6 +189,10 @@ export function createClaudeStreamHandler(
    * both would otherwise announce one turn twice.
    */
   const turnEndEmittedForMessageIds = new Set<string>();
+  /** Calls still at work in the background; see `task_started` below. */
+  const backgroundToolUseIds = new Set<string>();
+  /** OpenPixo's own slow commands, which the prompt lets the agent run in the background. */
+  const slowCommandToolUseIds = new Set<string>();
 
   /**
    * Announce a turn boundary exactly once, whichever frame carried it.
@@ -457,8 +466,19 @@ export function createClaudeStreamHandler(
     if (mergeTaskListResult(content)) emitTaskSnapshot(`${toolUseId}:todo-task`);
   }
 
+  function addToRunUsage(part: unknown): Record<string, unknown> | null {
+    if (!isRecord(part)) return runUsage;
+    const total: Record<string, unknown> = { ...part };
+    for (const [key, tokens] of Object.entries(perRequestUsageFrom(runUsage) ?? {})) {
+      total[key] = tokens + (typeof part[key] === 'number' ? part[key] : 0);
+    }
+    return runUsage = total;
+  }
+
   function emitToolUse(id: unknown, name: unknown, input: unknown): void {
     if (emitCanonicalTaskSnapshot(id, name, input)) return;
+    if (typeof id === 'string' && isRecord(input) && typeof input.command === 'string'
+      && OPENPIXO_SLOW_COMMAND.test(input.command)) slowCommandToolUseIds.add(id);
     if (isFileWriteToolUse(name, input)) {
       suppressNextArtifactText = true;
       const content = fileWriteContent(input);
@@ -778,6 +798,39 @@ export function createClaudeStreamHandler(
       return;
     }
 
+    // A worker the agent sent to the background (`Agent` with `run_in_background`), or a check or a
+    // picture. The call is answered at once with a note meant for the model, and "Verified game"
+    // would stand there before anything was verified. So the row waits for the work itself. Other
+    // background commands keep the first answer: a dev server never ends.
+    if (obj.type === 'system' && obj.subtype === 'task_started') {
+      const id = obj.tool_use_id;
+      if (typeof id === 'string' && obj.is_backgrounded === true && obj.parent_task_id == null
+        && (obj.task_type === 'local_agent' || slowCommandToolUseIds.has(id))) backgroundToolUseIds.add(id);
+      return;
+    }
+    if (obj.type === 'system' && obj.subtype === 'task_notification') {
+      if (typeof obj.tool_use_id === 'string' && backgroundToolUseIds.delete(obj.tool_use_id)) {
+        const status = typeof obj.status === 'string' ? obj.status : 'completed';
+        onEvent({
+          type: 'tool_result',
+          toolUseId: obj.tool_use_id,
+          content: typeof obj.summary === 'string' && obj.summary ? obj.summary : status,
+          isError: status === 'failed',
+        });
+      }
+      return;
+    }
+
+    // What a sub-agent says and does is its own. In the main reply its words would read as the
+    // agent's, its to-do list would replace the user's, and its frames would split a message the
+    // main agent is still writing. The chat shows it as the row of the call that started it.
+    if (obj.parent_tool_use_id != null && (obj.type === 'stream_event' || obj.type === 'assistant' || obj.type === 'user')) {
+      const message = isRecord(obj.message) ? obj.message : null;
+      const usage = obj.type === 'assistant' && typeof message?.id === 'string' ? perRequestUsageFrom(message.usage) : null;
+      if (usage) onEvent({ type: 'request_usage', requestId: message!.id, usage });
+      return;
+    }
+
     if (obj.type === 'stream_event' && isRecord(obj.event)) {
       // `parent_tool_use_id` rides on the OUTER envelope, not on the inner
       // `event`, so the sub-agent guard needs it handed down explicitly.
@@ -903,6 +956,7 @@ export function createClaudeStreamHandler(
           const content = stringifyToolResult(block.content);
           const isError = Boolean(block.is_error);
           absorbTaskToolResult(block.tool_use_id, content, isError);
+          if (!isError && backgroundToolUseIds.has(block.tool_use_id as string)) continue;
           onEvent({
             type: 'tool_result',
             toolUseId: block.tool_use_id,
@@ -934,7 +988,7 @@ export function createClaudeStreamHandler(
       }
       onEvent({
         type: 'usage',
-        usage: obj.usage ?? null,
+        usage: addToRunUsage(obj.usage),
         costUsd: obj.total_cost_usd ?? null,
         durationMs: obj.duration_ms ?? null,
         stopReason:

@@ -54,7 +54,7 @@ export const IMAGE_SIZE_CLI_HELP = [
   '                            daemon keys out a flat background). Same as --background transparent.',
 ].join('\n');
 
-export const IMAGE_SHEET_CLI_STRING_FLAGS = ['sheet', 'names'] as const;
+export const IMAGE_SHEET_CLI_STRING_FLAGS = ['sheet', 'names', 'match'] as const;
 export const IMAGE_SHEET_CLI_BOOLEAN_FLAGS = ['frames'] as const;
 
 /**
@@ -62,15 +62,16 @@ export const IMAGE_SHEET_CLI_BOOLEAN_FLAGS = ['frames'] as const;
  * it; `--frames` makes the cells one animation's frames. Validation is the daemon's
  * (`validateMediaImageSheet`), so the CLI and the UI refuse the same sheets.
  */
-export function imageSheetCliRequestOptions(flags: { sheet?: string | undefined; names?: string | undefined; frames?: boolean | undefined }): Pick<MediaGenerationRequest, 'sheet'> {
+export function imageSheetCliRequestOptions(flags: { sheet?: string | undefined; names?: string | undefined; match?: string | undefined; frames?: boolean | undefined }): Pick<MediaGenerationRequest, 'sheet'> {
   if (flags.sheet === undefined) {
-    if (flags.names !== undefined || flags.frames === true) throw new ImageSizeCliError('--names and --frames go with --sheet <columns>x<rows>');
+    if (flags.names !== undefined || flags.match !== undefined || flags.frames === true) throw new ImageSizeCliError('--names, --frames and --match go with --sheet <columns>x<rows>');
     return {};
   }
   const grid = parseMediaSheetGrid(flags.sheet);
   if (!grid) throw new ImageSizeCliError('--sheet must be <columns>x<rows>, e.g. 3x2');
-  const names = flags.names === undefined ? undefined : flags.names.split(',').map((name) => name.trim()).filter(Boolean);
-  const sheet = { ...grid, ...(names ? { names } : {}), ...(flags.frames === true ? { frames: true } : {}) };
+  const list = (value: string | undefined) => (value === undefined ? undefined : value.split(',').map((name) => name.trim()).filter(Boolean));
+  const names = list(flags.names), match = list(flags.match);
+  const sheet = { ...grid, ...(names ? { names } : {}), ...(flags.frames === true ? { frames: true } : {}), ...(match ? { match } : {}) };
   const validated = validateMediaImageSheet(sheet);
   if (!validated.ok) throw new ImageSizeCliError(validated.message);
   return { sheet };
@@ -85,4 +86,7 @@ export const IMAGE_SHEET_CLI_HELP = [
   '                            extension); fewer names than cells leaves the rest empty. Default <sheet>-1, -2, …',
   '  --frames                  The cells are frames of one animation: same scale, feet on one line at the',
   '                            bottom centre, transparent. Without it each piece is fitted on its own.',
+  '  --match a.png,b.png,...   With --frames: finished frames of the same character (its idle), one per cell in the',
+  '                            same order. The new frames show it at that size; without this every sheet comes out at',
+  '                            its own size and the character grows and shrinks between states.',
 ].join('\n');

@@ -44,19 +44,32 @@ export interface AssetGalleryProps {
 /** 一轮写出几百张切图时,消息里只摆够认出这轮干了什么的那些;其余在改动和文件视图里 */
 const MAX_IMAGES = 24;
 const MAX_VIDEOS = 4;
-const MAX_AUDIOS = 8;
+/** 声音是一行行的播放器,摆多了会把这一轮说的话推走:先给几个,其余点开再看 */
+const FIRST_AUDIOS = 3;
 const MAX_MODELS = 4;
+
+/** 游戏常把同一个声音存成 .ogg 和 .mp3 两份,这里只听一次 */
+function eachSoundOnce(sounds: readonly TurnAsset[]): TurnAsset[] {
+  const heard = new Set<string>();
+  return sounds.filter((asset) => {
+    const name = baseName(asset.path).replace(/\.[^.]+$/, '').toLowerCase();
+    return !heard.has(name) && Boolean(heard.add(name));
+  });
+}
 
 export function AssetGallery({ assets, projectId, imageSrc, onOpenFile }: AssetGalleryProps): ReactElement | null {
   const t = useT();
   const [openIndex, setOpenIndex] = useState<number | null>(null);
+  const [allAudios, setAllAudios] = useState(false);
   const contextMenu = useContextMenu();
   if (assets.length === 0) return null;
   const images = assets.filter((asset) => asset.kind === 'image').slice(0, MAX_IMAGES);
   const videos = assets.filter((asset) => asset.kind === 'video').slice(0, MAX_VIDEOS);
-  const audios = assets.filter((asset) => asset.kind === 'audio').slice(0, MAX_AUDIOS);
+  const sounds = eachSoundOnce(assets.filter((asset) => asset.kind === 'audio'));
+  const audios = allAudios ? sounds : sounds.slice(0, FIRST_AUDIOS);
+  const repeated = assets.filter((asset) => asset.kind === 'audio').length - sounds.length;
   const models = assets.filter((asset) => asset.kind === 'model3d').slice(0, MAX_MODELS);
-  const hidden = assets.length - images.length - videos.length - audios.length - models.length;
+  const hidden = assets.length - images.length - videos.length - sounds.length - repeated - models.length;
   const single = images.length === 1;
   const download = (path: string) => downloadFile(imageSrc(path), baseName(path));
   // One handler for every item: each one marks itself with its path and kind.
@@ -75,9 +88,9 @@ export function AssetGallery({ assets, projectId, imageSrc, onOpenFile }: AssetG
     }));
   };
   return (
-    <section className={styles.gallery} data-testid="chat-asset-gallery" aria-label={t('chat.assets.title', { count: assets.length })}
+    <section className={styles.gallery} data-testid="chat-asset-gallery" aria-label={t('chat.assets.title', { count: assets.length - repeated })}
       onContextMenu={onContextMenu}>
-      <div className={styles.head}>{t('chat.assets.title', { count: assets.length })}</div>
+      <div className={styles.head}>{t('chat.assets.title', { count: assets.length - repeated })}</div>
       {images.length > 0 ? (
         <div className={single ? styles.single : styles.grid}>
           {images.map((asset, index) => (
@@ -112,6 +125,11 @@ export function AssetGallery({ assets, projectId, imageSrc, onOpenFile }: AssetG
         />
         </div>
       ))}
+      {audios.length < sounds.length ? (
+        <button type="button" className={styles.more} onClick={() => setAllAudios(true)}>
+          {t('chat.assets.moreSounds', { count: sounds.length - audios.length })}
+        </button>
+      ) : null}
       {models.map((asset) => (
         <div key={asset.path} className={styles.contextItem} data-context-path={asset.path} data-context-kind="model3d">
           <Model3dViewer src={imageSrc(asset.path)} name={asset.path} height={280}

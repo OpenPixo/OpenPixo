@@ -5,6 +5,7 @@ import { OPENPIXO_MODEL3D_SERVICES } from '../api/openpixo-cloud-media.js';
 import { ART_BUDGET_ESTIMATE_CREDITS, type ArtBudgetApproval, type ArtSpendingMode } from '../api/art-budget.js';
 import { ART_REQUEST_EXAMPLE } from '../api/art-request.js';
 import { PRODUCT_NAME } from '../product.js';
+import { LEAN_MEDIA_FAILURE_RULES, LEAN_MEDIA_INVOCATION, leanArtRules, leanCharacterRules, leanSoundRules } from './lean-media.js';
 
 // Shared game media contract; the daemon adds its model catalogue.
 
@@ -46,6 +47,8 @@ export interface GameMediaModelCatalog {
 }
 
 export interface GameMediaContractInput {
+  /** The lean rules (`lean-game.ts`). Planning and a run without media keep the normal, short text. */
+  lean?: boolean | undefined;
   planning?: boolean | undefined;
   /** The game is played in 3D (`gameIs3d`), so its characters are not drawn as sprites. */
   threeDimensional?: boolean | undefined;
@@ -277,12 +280,17 @@ const GAME_ANIMATION_SHEET_STEPS = `1. Design: one full-body image of the charac
    \`--image\` when the model takes reference images, so every state shows the
    same character; otherwise repeat the design's description word for word.
    For example: \`--sheet 3x2 --frames --size 128x128 --image assets/hero/hero.png --output assets/hero/hero-run-sheet.png\`.
+   The model draws the character at another size in every sheet, so it would grow
+   and shrink between states. Make the idle first and give every later sheet
+   \`--match <idle frames, comma-separated, in the same cell order>\`.
 3. Check each state with \`"$PIXO_NODE_BIN" "$PIXO_BIN" asset frames check <frames in order...> --json\`.
    Its \`summary\` measures whether the feet move, the character slides or changes
    size, or a frame is empty, and \`summary.issues\` says each problem in a
    sentence, so you can judge frames without seeing them. \`asset frames align
    <frames...> --canvas <W>x<H>\` puts loose frames on one canvas and one line
-   (\`--match-height\` when the same pose came out at different sizes). Remake a
+   (\`--match-height\` when the same pose came out at different sizes), and with
+   \`--match <idle frames>\` both commands compare or copy the character's size in
+   another state. Remake a
    sheet once when a frame is empty or shows a different character.
 4. Join each state into the sheet the engine loads with
    \`asset export-spritesheet <frames...> --columns <n> --fps <n>\` (\`--no-loop\`
@@ -644,6 +652,21 @@ export function renderGameMediaGenerationContract(input: GameMediaContractInput 
     ].join('\n\n');
   }
   const sidecar = gameImportSidecarLine(input.engineProfile);
+  if (input.lean) {
+    return [
+      GAME_MEDIA_CONTRACT_HEADING,
+      LEAN_MEDIA_INVOCATION,
+      `### Where the file goes
+
+${gameAssetRootsLine(input.engineProfile)}
+- Put it beside assets of the same kind, named the way they are. Never write into build output or caches, and do not overwrite an asset unless the user asked to replace it.${sidecar ? `\n${sidecar}` : ''}`,
+      leanArtRules(GAME_ART_DECISION_HEADING),
+      leanCharacterRules(GAME_ANIMATED_CHARACTER_HEADING, { threeDimensional: input.threeDimensional === true, canLoop: !input.modelCatalog || input.modelCatalog.loopVideo === true }),
+      leanSoundRules(GAME_SOUND_LIBRARY_HEADING),
+      gameModelSection(input),
+      LEAN_MEDIA_FAILURE_RULES,
+    ].join('\n\n');
+  }
   return `${GAME_MEDIA_CONTRACT_HEADING}
 
 Images, audio, and video for the game come only from the host dispatcher. Never
@@ -704,14 +727,21 @@ In your summary, list every generated file path and where it is referenced.
 An image's \`file.note\` says what the service rendered, what the file became and
 what it cost; read it before the next call.
 
-\`media generate\` waits up to ~25 s and prints either \`{"file":{...}}\` or
-\`{"taskId":"...","nextSince":n}\`. On a \`taskId\`, loop
-\`"$PIXO_NODE_BIN" "$PIXO_BIN" media wait <taskId> --since <nextSince>\`
-(PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN media wait <taskId> --since <nextSince>\`): exit \`0\` is
-done (last stdout line is \`{"file":{...}}\`), exit \`2\` is still running (repeat
-with the returned \`nextSince\`; not an error), exit \`5\` is failed. The wait blocks
-until the file is written, so never wait by listing the output folder. Never say a
-render started or finished unless the command ran and returned that.
+\`media generate\` waits up to 25 seconds and prints either \`{"file":{...}}\` or
+\`{"taskId":"...","nextSince":n}\`. Each command you run has your whole conversation
+read again, so wait with as few as you can:
+
+- One file you need before you can go on: add \`--wait 110\`.
+- Several files, or other work to do meanwhile: order each one with \`--wait 0\`, which
+  prints its \`taskId\` at once. Do the other work, then wait for all of them with one
+  \`"$PIXO_NODE_BIN" "$PIXO_BIN" media wait <taskId> <taskId> …\`
+  (PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN media wait <taskId> <taskId> …\`).
+
+\`media wait\` blocks until every file named is written, for up to 2 minutes. Exit \`0\` is
+done, with a \`{"file":{...}}\` line for each. Exit \`2\` is still running and not an error:
+run it again for the unfinished ones. Exit \`5\` means at least one failed, and its line has
+the \`error\`. Never wait by listing the output folder, and never say a render started or
+finished unless the command ran and returned that.
 
 ${gameModelSection(input)}
 

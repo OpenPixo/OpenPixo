@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { buildOpenPixoAgentOpenCodeConfig } from '../../src/openpixo-agent/runtime.js';
 import {
   OPENCODE_BUILD_AGENT_STEPS,
+  OPENCODE_WORKER_AGENT_STEPS,
   OPENPIXO_OPENCODE_AGENT_PROMPT,
+  OPENPIXO_OPENCODE_WORKER_PROMPT,
   openCodeBuildAgentConfig,
   openCodeUsesDefaultPrompt,
 } from '../../src/runtimes/opencode-build-agent.js';
@@ -27,6 +29,14 @@ describe('bundled OpenCode build agent', () => {
     expect(buildAgent('openpixo-agent-gpt-6-luna')).toEqual({ steps: OPENCODE_BUILD_AGENT_STEPS });
     expect(buildAgent('openpixo-agent-claude-sonnet-5-5')).toEqual({ steps: OPENCODE_BUILD_AGENT_STEPS });
     expect(openCodeBuildAgentConfig('openpixo-agent-flash')).toEqual(buildAgent('openpixo-agent-flash'));
+  });
+
+  it('limits a worker as well, and has it report instead of answering in a few lines', () => {
+    const worker = (model: string) => (buildOpenPixoAgentOpenCodeConfig('http://127.0.0.1:1', model).agent as Record<string, any>).general;
+    expect(worker('openpixo-agent-flash')).toEqual({ steps: OPENCODE_WORKER_AGENT_STEPS, prompt: OPENPIXO_OPENCODE_WORKER_PROMPT });
+    expect(worker('openpixo-agent-gpt-6-luna')).toEqual({ steps: OPENCODE_WORKER_AGENT_STEPS });
+    expect(OPENCODE_WORKER_AGENT_STEPS).toBeLessThan(OPENCODE_BUILD_AGENT_STEPS);
+    expect(OPENPIXO_OPENCODE_WORKER_PROMPT).toContain('Only your last message is passed on');
   });
 
   it('asks for progress in the chat and a reply once the request is done, not terminal silence', () => {

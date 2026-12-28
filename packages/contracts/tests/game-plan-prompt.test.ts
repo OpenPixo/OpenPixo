@@ -781,6 +781,9 @@ describe('after approval, and for games that already exist', () => {
   it('lists the art it will make and waits for the user before generating it', () => {
     const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
     expect(block).toMatch(/Before generating any art, list what you will make \(what, how many, the animation states of each character that moves, and about how many credits when it is paid from the art budget\) and wait for the user's OK/);
+    // Two builds took the approved plan for this OK, and one reported 18 of 293 pictures as a saving (2026-12-28).
+    expect(block).toMatch(/Approving the plan is not that OK\.[^\n]+no budget to save on: make everything the plan promises[^\n]+To make less, ask with this list/u);
+    expect(block).not.toContain('already approved that exact list');
   });
 
   it('states the plan the host recorded at approval, or where to find it', () => {

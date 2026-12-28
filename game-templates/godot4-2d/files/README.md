@@ -7,7 +7,7 @@ screen shows it, and Godot names the folder for this game's saves after it.
 | What | Where | How to extend it |
 | --- | --- | --- |
 | The game | `game/game.tscn` | Replace it with your game and keep the `PauseMenu` node |
-| Menus | `ui/` | `ui/theme.tres` sets their look |
+| Menus | `ui/` | `ui/theme.tres` sets their look, `ui/menu_feel.gd` how buttons move and sound |
 | Text | `i18n/strings.csv` | Add a row per string and a column per language. Set a control's text to the key, or call `tr("KEY")` in a script. Never write player-facing text straight into a scene or script |
 | Input | `project.godot`, `[input]` | Add an action with a key and a gamepad binding, add it to `REBINDABLE` in `autoload/settings.gd`, and add its `ACTION_<NAME>` string |
 | Settings | `autoload/settings.gd` | Stored in `user://settings.cfg` |

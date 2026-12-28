@@ -26,7 +26,7 @@ Write the composition down before building, in one line per layer, back to front
 1. **Background**: the world or a scene, filling the frame at every aspect ratio (cover, not contain; crop the edges, never letterbox the art).
 2. **Mid layers**: one or two parallax layers or the characters, which carry the idle motion.
 3. **Logo**: the largest element, usually in the upper third or on the side opposite the characters.
-4. **Menu** places the available actions in the lower third or under the logo. A touch screen may use one large illustrated button. For several choices, align labels and make selection visible.
+4. **Menu** places the available actions in the lower third or under the logo. A touch screen may use one large illustrated button. For several choices, align labels. How they answer the mouse and keys is in [menu-feel.md](menu-feel.md).
 5. **Corner** can carry an existing version or build number inside the safe margin.
 
 Keep a quiet area behind the menu: darken or blur only that region of the art, not the whole screen.
@@ -44,7 +44,7 @@ Selecting an item plays the confirm sound, gives a short flash or scale on that 
 
 ## Build it
 
-- **Godot 4:** a `Control` scene with `TextureRect`s set to `STRETCH_KEEP_ASPECT_COVERED` for the background, `Parallax2D` or animated nodes for layers, and a `VBoxContainer` of flat `Button`s with a theme that removes the box and styles focus. Animate the entrance with one `Tween` chain; `grab_focus()` on the first item when it appears. Hide Quit on the web export (`OS.has_feature("web")`).
+- **Godot 4:** a `Control` scene with `TextureRect`s set to `STRETCH_KEEP_ASPECT_COVERED` for the background, `Parallax2D` or animated nodes for layers, and a `VBoxContainer` of flat `Button`s with a theme that removes the default boxes. Animate the entrance with one `Tween` chain; `grab_focus()` on the first item, so that keys start there. Hide Quit on the web export (`OS.has_feature("web")`).
 - **Phaser 3:** a `Title` scene that loads its assets in the `Boot` or `Preload` scene so `create` draws the full frame at once. Size the background with `Math.max(width / img.width, height / img.height)` for cover. Text items with one shared selection index; keyboard, gamepad and `pointerover` all set it. `this.cameras.main.fadeOut(300)` then start the next scene on `camerafadeoutcomplete`.
 - **Unity 6:** a Canvas with the background `Image` and an Aspect Ratio Fitter set to Envelope Parent, TextMeshPro buttons with transparent target graphics and a colour or scale transition, `EventSystem.firstSelectedGameObject` set to the top item. Hide Quit under `#if UNITY_WEBGL`.
 - **Web and Three.js:** let the live 3D scene or animated 2D canvas be the background (e.g. a slow camera orbit), await `document.fonts.ready` before drawing the logo/menu into the in-canvas 2D HUD layer (`CanvasTexture` in Three.js or 2D screen-space pass), hit-test pointer hover/clicks in canvas coordinates, and share one `selectedIndex` across pointer, keyboard and gamepad (no HTML `<button>` overlays).

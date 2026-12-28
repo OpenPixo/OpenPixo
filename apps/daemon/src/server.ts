@@ -28,13 +28,14 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 
-import { executionProfileFromStreamFormat, gamePlanIsPending, isOpenPixoAgentAutoModel, OPENPIXO_AGENT_AUTO_PLAN_MODEL, OPENPIXO_AGENT_IMAGE_VIEWER_MODEL, PLUGIN_SHARE_ACTION_PLUGIN_IDS, renderChatTurnHostProtocolInstructions, renderGamePlanTurnNote, projectHasUserArtDirection, renderProjectNotesTurnNote } from '@openpixo/contracts';
+import { executionProfileFromStreamFormat, gamePlanIsPending, isOpenPixoAgentAutoModel, OPENPIXO_AGENT_AUTO_PLAN_MODEL, OPENPIXO_AGENT_IMAGE_VIEWER_MODEL, PLUGIN_SHARE_ACTION_PLUGIN_IDS, renderChatTurnHostProtocolInstructions, renderGamePlanTurnNote, projectHasUserArtDirection, renderProjectNotesTurnNote, withoutPriorRunContextWarning } from '@openpixo/contracts';
 
 
 import { composeGameSystemPrompt, gamePromptProjectInputs, promptEngineProfile } from './game/prompt.js';
 import { canLoopSpriteClips, connectedImageTools, runMediaExecutionForPrompt, usableMediaProviders } from './game/media-contract.js';
 import { artBudgetRunEndHook, artBudgetRunFacts, ArtBudgetLedger } from './game/art-budget.js';
 import { firstScreenTurnNote } from './game/first-screen-note.js';
+import { runUsesLeanPrompt } from './game/lean-prompt.js';
 import { registerArtBudgetRoutes } from './routes/art-budget.js';
 import { registerAgentImageModelRoutes } from './routes/agent-image-model.js';
 import { getArtStyle, getProjectArtStyle, listArtStyles } from './styles/service.js';
@@ -451,6 +452,10 @@ import { registerDoctorRoutes } from './routes/doctor.js';
 import { registerHostToolsRoutes } from './routes/host-tools.js';
 import { registerGamePictureRoutes } from './routes/game-picture.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from './routes/game-verify.js';
+import { removeRunFrozenGames } from './game/frozen-copy.js';
+import { createGameWorkerGuides } from './game/worker-guides.js';
+import { registerGameWorkerRoutes } from './routes/game-workers.js';
+import { gameVerifyArtifactDir } from './game/verify-store.js';
 import { captureWithBrowserFallback } from './game/browser-capture.js';
 import { registerGamePlaytestRoutes } from './game/playtest-routes.js';
 import { registerGameRunRoutes } from './routes/game-run.js';
@@ -2884,6 +2889,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     installPackages: stopGameRuns.control.installPackages };
   registerGameVerifyRoutes(app, gameVerifyRouteDeps);
   registerGamePlaytestRoutes(app, gameVerifyRouteDeps);
+  const gameWorkerGuides = createGameWorkerGuides();
+  registerGameWorkerRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, guides: gameWorkerGuides });
   registerGamePictureRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
   registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
   registerGameContentRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
@@ -3867,6 +3874,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     hostedRun = false,
     cloudTools = [],
     planTool = true,
+    lean = false,
     approvedPlan,
     projectExtensions,
   }) => {
@@ -4074,6 +4082,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       ...(cloudTools.length ? { cloudTools } : {}),
       // A planning turn on a runtime without the host tool defers the style samples to stage 1.
       ...(planTool ? {} : { planTool: false }),
+      ...(lean ? { lean: true } : {}),
     };
     const prompt = composeGameSystemPrompt(systemPromptInputs);
     const defaultSkills = projectId && cwd && streamFormat !== 'plain'
@@ -4117,14 +4126,16 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   const artBudgetFacts = !turn.workNotes || run?.mediaExecution?.mode === 'disabled' || (def?.streamFormat ?? 'plain') === 'plain'
       ? { budgetImages: false, budgetUnset: false, turnNote: '' }
       : await artBudgetRunFacts({ ledger: artBudgetLedger, hasSession: () => openPixoAccount.hasSession(), projectId, metadata: projectRecord?.metadata });
+  // The lean rules, by agent. No picture has to be matched there, so a stale proof is no news.
+  const lean = runUsesLeanPrompt(agentId);
   // Per turn, outside the cached prefix: a stale first-screen proof and why (`renderFirstScreenProofTurnNote`).
-  const firstScreenNote = !turn.workNotes || typeof projectId !== 'string' || !projectId ? ''
+  const firstScreenNote = lean || !turn.workNotes || typeof projectId !== 'string' || !projectId ? ''
     : await firstScreenTurnNote({ artifactsRoot: ARTIFACTS_DIR, projectsRoot: PROJECTS_DIR, projectId, metadata: projectRecord?.metadata });
   // The approved plan as this conversation carries it, and where it stands this turn. Without one the recorded text is used as before.
   const textOnly = (def?.streamFormat ?? 'plain') === 'plain';
   const planTurn = typeof projectId === 'string' && projectId && projectRecord?.metadata?.gamePlan?.status === 'approved'
     ? await gamePlanKeeper.startTurn({ projectId, run, agentId, readOnly: turn.readOnly, planTool: turn.readOnly && turnHasPlanTool,
-        passive: textOnly || chatBody.purpose === 'compact' })
+        passive: textOnly || chatBody.purpose === 'compact', lean })
         .catch((error) => { console.warn('[game-plan] a turn started without the plan file', { projectId, error }); return null; })
     : null;
   const promptContext = await composeDaemonSystemPrompt({
@@ -4142,6 +4153,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         hostedRun: Boolean(openpixoAgentRunModel),
         cloudTools: openpixoAgentRunModel && toolTokenGrant ? await cloudSkills.toolsForHostedRun() : [],
         planTool: turnHasPlanTool,
+        lean,
         ...(planTurn ? { approvedPlan: { approvedPlan: planTurn.approvedPlan, planNow: planTurn.planNow, planFile: !textOnly } } : {}),
         // Plan §3.M2 / §3.V1 — forward the run's snapshot id so the
         // prompt composer can splice in `## Active stage` blocks.
@@ -4157,6 +4169,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       promptTelemetryParts: selectedSkillTelemetryParts,
       stableSectionInputs: selectedSkillSectionInputs,
     } = promptContext;
+    if (run?.id && !turn.readOnly) {
+      gameWorkerGuides.keep(run.id, selectedSkillSectionInputs);
+      onRunFinalize(run, () => gameWorkerGuides.forget(run.id));
+    }
     const effectiveCwd = cwd ?? PROJECT_ROOT;
     // Default skills are copied like the rest, but stay out of `activeSkillDirs`:
     // that list also becomes each runtime's extra read access, one entry per skill.
@@ -4181,7 +4197,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     }
     const projectSkillContext = composeProjectSkillContext({
       skills: projectExtensions.skills, defaultSkills, stagedSkillDirs, selectedSkillDirs, selectedSkillIds,
-      streamFormat: def?.streamFormat ?? 'plain', planTool,
+      streamFormat: def?.streamFormat ?? 'plain', planTool, lean,
     });
     const daemonSystemPrompt = [selectedSkillsSystemPrompt, projectSkillContext.stablePrompt].filter(Boolean).join('\n\n---\n\n');
     const stableSectionInputs = {
@@ -4488,6 +4504,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // direct cancellation, shutdown, and every explicit finish path all consume
     // their filesystem baseline before the terminal SSE frame is published.
     onRunFinalize(run, () => { resolveRunArtifactOutcomeBeforeFinish(); });
+    if (projectId) onRunFinalize(run, () => { void removeRunFrozenGames(gameVerifyArtifactDir(ARTIFACTS_DIR, projectId), run.id); });
     const toolOutputDirs = await chatToolOutputDirs({ artifactsDir: ARTIFACTS_DIR, runtimeDataDir: RUNTIME_DATA_DIR }, projectId);
     const extraAllowedDirs = resolveChatExtraAllowedDirs({
       agentId,
@@ -4684,7 +4701,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           )
         : null;
     const userRequestPrompt = composeChatUserRequestForAgent(
-          message,
+          // A lean building turn is not asked to keep itself short.
+          lean && planTurn?.builds && typeof message === 'string' ? withoutPriorRunContextWarning(message) : message,
           currentPrompt,
           // Only trim to the latest turn when we are actually resuming an
           // existing session. A create turn still sends the full transcript so

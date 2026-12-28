@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { appendFile, copyFile, lstat, mkdir, open, readdir, realpath, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, open, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, isGameSnapshot,
   type GamePlaytestPoint, type GameSnapshot, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
+import { copyGameFiles } from './project-copy.js';
+import { GODOT_MOVIE_SETTINGS } from './playtest-godot-movie.js';
 
 export const GODOT_MOVIE_FPS = 30;
 const frameAt = (ms: number) => Math.round(ms * GODOT_MOVIE_FPS / 1000);
@@ -16,8 +18,10 @@ type Capture = { frame: number; label?: string };
 export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
   const events: InputEvent[] = [], captures: Capture[] = [];
   const end = Math.ceil(request.durationMs * GODOT_MOVIE_FPS / 1000) - 1;
-  let elapsed = 0;
-  const frame = () => Math.min(end, frameAt(elapsed));
+  let elapsed = 0, lastInput = 0, lastCapture = -1;
+  // A recorded frame shows what its own input did, so input written after a capture waits for the next frame.
+  const frame = () => lastInput = Math.min(end, Math.max(frameAt(elapsed), lastCapture + 1));
+  const captureFrame = () => lastCapture = Math.min(end, Math.max(frameAt(elapsed), lastInput));
   const mouse = (kind: PointerKind, point: GamePlaytestPoint) => { events.push({ frame: frame(), kind, point }); };
   const button = (kind: 'down' | 'up', point: GamePlaytestPoint) => {
     mouse('move', point);
@@ -26,8 +30,9 @@ export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
   for (const step of request.script) {
     if ('wait' in step) elapsed += step.wait;
     else if ('capture' in step) {
-      if (request.assertGenre || request.assertions?.length) events.push({ frame: frame(), snapshot: captures.length });
-      captures.push({ frame: frame(), label: step.capture });
+      const at = captureFrame();
+      if (request.assertGenre || request.assertions?.length) events.push({ frame: at, snapshot: captures.length });
+      captures.push({ frame: at, label: step.capture });
     } else if ('key' in step) {
       events.push({ frame: frame(), key: step.key, down: 'down' in step ? step.down : true });
       if ('press' in step) {
@@ -57,7 +62,7 @@ export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
 }
 
 /** Named shots take priority over sampling. Repeated labels at the same instant each get an artifact. */
-export function godotMovieSamples(files: string[], request: ParsedGamePlaytestRequest) {
+export function godotMovieSamples<Frame>(files: readonly Frame[], request: ParsedGamePlaytestRequest) {
   const { captures } = godotInputTimeline(request);
   const last = files.length - 1;
   const shots = captures.filter(shot => shot.frame <= last);
@@ -76,39 +81,13 @@ export function godotMovieSamples(files: string[], request: ParsedGamePlaytestRe
 }
 
 // A scripted run is ephemeral. Preserve the project's autoloads, override.cfg, imported
-// assets and UID cache. Never hard-link a game file or follow links outside its tree.
-async function copyProject(source: string, destination: string) {
-  const ignored = new Set(['node_modules', 'export_credentials.cfg', 'export_presets.cfg', 'desktop.ini', 'thumbs.db']);
-  const godotCache = new Set(['imported', 'uid_cache.bin', 'global_script_class_cache.cfg', 'extension_list.cfg', 'scene_groups_cache.cfg', 'mono']);
-  let bytes = 0, entries = 0;
-  async function walk(from: string, to: string) {
-    await mkdir(to);
-    for (const entry of await readdir(from, { withFileTypes: true })) {
-      const name = entry.name.toLowerCase();
-      const relativeDir = path.relative(source, from).toLowerCase();
-      if (ignored.has(name) || (name.startsWith('.') && !['.godot', '.import', '.gdignore'].includes(name))) continue;
-      if (!relativeDir && entry.isDirectory() && ['build', 'dist', 'exports', 'export'].includes(name)) continue;
-      if (relativeDir === '.godot' && !godotCache.has(name)) continue;
-      if (/\.(?:pem|p12|pfx|keystore|jks|key|log)$/iu.test(name)) continue;
-      const src = path.join(from, entry.name), dest = path.join(to, entry.name);
-      if (++entries > 100_000) throw new Error('Too many files in the Godot playtest copy');
-      const info = await lstat(src);
-      if (info.isSymbolicLink() || (info.isFile() && info.nlink !== 1) || (entry.isDirectory() && path.relative(src, await realpath(src)))) {
-        throw new Error('Scripted Godot playtests require regular project files without links');
-      }
-      if (entry.isDirectory() && info.isDirectory()) await walk(src, dest);
-      else if (entry.isFile() && info.isFile()) {
-        bytes += info.size;
-        if (bytes > 4 * 1024 ** 3) throw new Error('Godot playtest copy exceeds 4 GiB');
-        await copyFile(src, dest, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
-      } else throw new Error('Scripted Godot playtests require regular project files without links');
-    }
-  }
-  const relative = path.relative(source, destination);
-  if (!relative || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep))) {
-    throw new Error('Godot playtest scratch directory must be outside the game');
-  }
-  await walk(source, destination);
+// assets and UID cache.
+const GODOT_CACHE = new Set(['imported', 'uid_cache.bin', 'global_script_class_cache.cfg', 'extension_list.cfg', 'scene_groups_cache.cfg', 'mono']);
+export function skipInGodotCopy(name: string, relativeDir: string, isDirectory: boolean): boolean {
+  if (['export_credentials.cfg', 'export_presets.cfg', 'desktop.ini', 'thumbs.db'].includes(name)) return true;
+  if (name.startsWith('.') && !['.godot', '.import', '.gdignore'].includes(name)) return true;
+  if (!relativeDir && isDirectory && ['build', 'dist', 'exports', 'export'].includes(name)) return true;
+  return relativeDir === '.godot' && !GODOT_CACHE.has(name);
 }
 
 // A project can write arbitrary files into its copy. Limit reads even if a file changes
@@ -140,7 +119,7 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
     throw new Error('Engine command cwd is outside the project');
   }
   const copy = path.join(await realpath(movieDir), 'game');
-  await copyProject(source, copy);
+  await copyGameFiles(source, copy, { label: 'Scripted Godot playtests', skip: skipInGodotCopy });
   const config = path.join(copy, 'project.godot');
   if (!(await lstat(config)).isFile()) throw new Error('Missing project.godot in playtest copy');
   const id = randomUUID().replaceAll('-', '');
@@ -148,7 +127,7 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
   const { captures, ...schedule } = godotInputTimeline(request);
   await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
   await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_DRIVER, { flag: 'wx' });
-  await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n');
+  await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n' + GODOT_MOVIE_SETTINGS);
   return {
     projectDir: copy,
     completed: async () => (await readPlaybackFile(copy, name + '.done', 2)) === 'ok',
