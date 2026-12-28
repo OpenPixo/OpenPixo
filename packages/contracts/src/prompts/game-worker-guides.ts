@@ -1,8 +1,10 @@
 import type { GameWorkerRole } from '../api/game-project.js';
+import { PRODUCT_CLI_NAME } from '../product.js';
 import { renderGameWaitingBlock } from './game-workers.js';
 import { LEAN_CHECKER_PLAY } from './lean-game.js';
 import {
   GAME_HOST_CLI_RULE,
+  gameIsIsometric,
   renderEngineProfileBlock,
   renderGameArtStyleBlock,
   renderGameRecipesBlock,
@@ -35,6 +37,7 @@ export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPr
       ...shared,
       '- Make exactly the files your brief lists, at its paths and sizes. The user has approved that list and its cost, so skip the rules below about asking first. Make nothing beyond it.',
       '- Change no code, scene or settings. The main agent wires the files in, so skip "Wire it in" below.',
+      ...(gameIsIsometric(input) ? [`- Buildings, walls and props of the isometric world are painted over a grey guide with \`${PRODUCT_CLI_NAME} asset iso layout\` and \`cut\`, and a place's ground over the guide of \`${PRODUCT_CLI_NAME} game map <name> --ground\`. Do it that way also when the brief asks for a sheet of them: drawn on a plain sheet, no two stand on the same ground. The guide is \`references/isometric-kit.md\` of the \`game-art-set\` skill, and the map files (\`maps/\`) hold each piece's size and parts.`] : []),
       '- Read the skill files your brief names, then order every picture that does not depend on another, and wait for them together. Where a file says to make a thing another way than your brief does, go by the file and say so in your report.',
       '- Look at each finished picture once, beside the picture your brief takes it from, or the style reference. Make one again only when it is wrong (not the thing that stands there in the picture, cut off, a background where none belongs), and at most once.',
       '- When an order is refused for lack of credits, budget or approval, order nothing more and report it.',

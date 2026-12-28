@@ -775,6 +775,10 @@ sub-agent. Two blocks after Verification answer that. Both are left out of Plan 
   game break each other's work, so no other job goes to a worker. The art worker is offered when the run may make media,
   the checker when the engine can be copied (web engines and Godot).
 
+In an isometric game both the main prompt and the art worker's guide name `pixo game map` and `pixo asset iso`
+(`gameIsIsometric`: the view of the setup, or else what the approved plan says). In 堕天 (2026-12-28) three workers read
+the isometric guide and drew plain sheets all the same, because their briefs ordered sheets.
+
 A sub-agent never sees OpenPixo's prompt. Its brief therefore starts with `pixo game worker <art|checker>`, which prints
 its instructions, written from the same facts as the run's own prompt (`game/worker-guides.ts`,
 `renderGameWorkerGuide`). They are kept only while the run lasts and need the run's token

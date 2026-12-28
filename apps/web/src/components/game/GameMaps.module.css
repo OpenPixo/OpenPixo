@@ -1,0 +1,10 @@
+/* The places of an isometric game, in the 游戏 view (specs/current/openpixo-game-panel.md §4). */
+.maps { display: grid; gap: 16px; }
+.map { display: grid; gap: 6px; font-size: 13px; line-height: 20px; }
+.map h4 { margin: 0; font-size: 14px; font-weight: 500; }
+.map h4 span { margin-left: 8px; color: var(--text-muted); font-size: 13px; font-weight: 400; }
+.map p { margin: 0; color: var(--text-muted); }
+.map ul { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.map img { display: block; width: 100%; height: auto; border-radius: var(--shell-radius); box-shadow: 0 0 0 1px var(--line); }
+.map details { color: var(--text-muted); }
+.map summary { cursor: pointer; }
