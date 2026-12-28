@@ -1,5 +1,5 @@
 import { GAME_ASSERTION_LIMITS, isGameSnapshot, type GameSnapshot } from './game-assertions.js';
-import type { GamePlaytestPoint, ParsedGamePlaytestRequest } from './game-project.js';
+import type { GamePlaytestButton, GamePlaytestPoint, ParsedGamePlaytestRequest } from './game-project.js';
 import type { GameViewport } from './game-viewport.js';
 
 /**
@@ -56,7 +56,7 @@ export interface GameFastRun {
 export interface GameFastHost {
   evaluate(code: string): Promise<unknown>;
   key(name: string, down: boolean): Promise<void>;
-  mouse(type: 'move' | 'down' | 'up', point: GamePlaytestPoint): Promise<void>;
+  mouse(type: 'move' | 'down' | 'up', point: GamePlaytestPoint, button?: GamePlaytestButton): Promise<void>;
   frame(atMs: number, label?: string): Promise<void>;
   delay(ms: number): Promise<void>;
   /** Game time moved on; the host stamps console messages with it. */
@@ -259,16 +259,16 @@ export const GAME_FAST_CLOCK = `(() => {
   }) });
 })();`;
 
-/** A module inside the project folder, as its dev server names it. */
+/** A file inside the project folder: a module as the dev server of a web game names it, or a script of a Godot game. */
 export function parseGamePlayerPath(value: unknown): string {
   const path = typeof value === 'string' ? value.replaceAll('\\', '/').replace(/^\.\//, '') : '';
-  if (path.length > 200 || !/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:m?js|ts)$/.test(path)) {
-    throw new Error('--player names a .js or .ts file inside the project folder, for example checks/player.js');
+  if (path.length > 200 || !/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:m?js|ts|gd)$/.test(path)) {
+    throw new Error('--player names a .js or .ts file (.gd for a Godot game) inside the project folder, for example checks/player.js');
   }
   return path;
 }
 
-interface Wish { hold: string[]; press?: string; click?: GamePlaytestPoint; move?: GamePlaytestPoint; done: boolean }
+interface Wish { hold: string[]; press?: string; click?: GamePlaytestPoint; button?: GamePlaytestButton; move?: GamePlaytestPoint; done: boolean }
 
 /** The page answers for the project, so its wishes are checked like a script's steps. */
 function checkedWish(value: unknown, viewport: GameViewport, keyName: (key: unknown) => string | null): Wish {
@@ -285,7 +285,7 @@ function checkedWish(value: unknown, viewport: GameViewport, keyName: (key: unkn
   };
   const hold = Array.isArray(input.hold) ? input.hold.map(key) : [];
   if (hold.length > MAX_HELD_KEYS) throw new Error(`it holds more than ${MAX_HELD_KEYS} keys`);
-  return { hold, done: input.done === true, ...(input.press != null ? { press: key(input.press) } : {}),
+  return { hold, done: input.done === true, ...(input.button === 'right' ? { button: 'right' } : {}), ...(input.press != null ? { press: key(input.press) } : {}),
     ...(input.click != null ? { click: point(input.click) } : {}), ...(input.move != null ? { move: point(input.move) } : {}) };
 }
 
@@ -370,19 +370,19 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
     if (down) held.add(name); else held.delete(name);
     await host.key(name, down);
   };
-  const mouse = async (type: 'move' | 'down' | 'up', point: GamePlaytestPoint) => {
+  const mouse = async (type: 'move' | 'down' | 'up', point: GamePlaytestPoint, button?: GamePlaytestButton) => {
     played = true; pointer = point;
-    await host.mouse(type, point);
+    await host.mouse(type, point, button);
   };
-  const click = async (point: GamePlaytestPoint) => {
-    await mouse('move', point); await mouse('down', point); await advance(now + 50); await mouse('up', point);
+  const click = async (point: GamePlaytestPoint, button?: GamePlaytestButton) => {
+    await mouse('move', point); await mouse('down', point, button); await advance(now + 50); await mouse('up', point, button);
   };
   const act = async (wish: Wish) => {
     for (const name of [...held]) if (!wish.hold.includes(name)) await key(name, false);
     for (const name of wish.hold) if (!held.has(name)) await key(name, true);
     if (wish.move) await mouse('move', wish.move);
     if (wish.press) { await key(wish.press, true); await advance(now + 80); await key(wish.press, false); }
-    if (wish.click) await click(wish.click);
+    if (wish.click) await click(wish.click, wish.button);
     if (wish.done) done = true;
   };
   /** Advance game time; sample states and pictures on the way. Stops early when the real time is up. */
@@ -424,10 +424,10 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
         if ('down' in step) await key(step.key, step.down);
         else { await key(step.key, true); await advance(now + (step.holdMs ?? 80)); await key(step.key, false); }
       } else if ('capture' in step) { await readState(step.capture); await picture(step.capture); }
-      else if ('click' in step) await click(step.click);
+      else if ('click' in step) await click(step.click, step.button);
       else if ('move' in step) await mouse('move', step.move);
-      else if ('mouseDown' in step) { await mouse('move', step.mouseDown); await mouse('down', step.mouseDown); }
-      else if ('mouseUp' in step) { await mouse('move', step.mouseUp); await mouse('up', step.mouseUp); }
+      else if ('mouseDown' in step) { await mouse('move', step.mouseDown); await mouse('down', step.mouseDown, step.button); }
+      else if ('mouseUp' in step) { await mouse('move', step.mouseUp); await mouse('up', step.mouseUp, step.button); }
       else {
         const { from, to, durationMs = 300 } = step.drag, count = Math.max(1, Math.min(30, Math.round(durationMs / 33)));
         await mouse('move', from); await mouse('down', from);

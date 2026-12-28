@@ -1,6 +1,6 @@
 import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, gameFastStateFields, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot,
   parseGamePlayerPath, parseGameUrlQuery, parseGameViewport, type GameAssertionReport, type GameFastState, type GameSnapshot,
-  type GamePlaytestReport, type GameVerifyScreenshot } from '@openpixo/contracts';
+  type GamePlaytestComparison, type GamePlaytestReport, type GameVerifyScreenshot } from '@openpixo/contracts';
 
 /** Only explicitly labelled captures can carry a bounded JSON state. */
 export function checkedSnapshots(input: unknown): GameSnapshot[] {
@@ -43,7 +43,8 @@ function checkedAssertions(report: GameAssertionReport, snapshots: GameSnapshot[
 }
 
 /** Rebuild report frames (and the overview) from validated on-disk artifacts; ignore all client-supplied paths. */
-export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: GameVerifyScreenshot[], overview?: GameVerifyScreenshot): GamePlaytestReport {
+export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: GameVerifyScreenshot[], overview?: GameVerifyScreenshot,
+  comparisons?: GamePlaytestComparison[]): GamePlaytestReport {
   const invalid = (): never => { throw new Error('Invalid playtest report'); };
   const longest = (value?.fast === true ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs) + 5000;
   if (!value || typeof value.completed !== 'boolean' || typeof value.inputSupported !== 'boolean'
@@ -89,7 +90,7 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
     ...(typeof value.inputReplayed === 'boolean' ? { inputReplayed: value.inputReplayed && value.completed && value.inputSupported } : {}),
     ...(value.assertions !== undefined ? { snapshots, assertions: checkedAssertions(value.assertions, snapshots) } : {}),
     frames, console: messages, pageErrors: value.pageErrors, fps: fps ? { min: fps.min, avg: fps.avg, samples: fps.samples } : null,
-    ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}),
+    ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}), ...(comparisons?.length ? { comparisons } : {}),
     ...(value.preset !== undefined ? { preset: value.preset } : {}), ...(seeded ? { seed: value.seed! } : {}),
     ...(viewport ? { viewport } : {}), ...(query ? { query } : {}), ...fast };
 }

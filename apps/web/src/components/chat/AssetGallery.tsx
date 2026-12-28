@@ -39,10 +39,14 @@ export interface AssetGalleryProps {
   imageSrc: (path: string) => string;
   /** 在右侧工作区打开(永远是最新那份) */
   onOpenFile?: ((name: string) => void) | undefined;
+  /** 这一轮还在做:只摆最新一排,不把正在说的话推走 */
+  live?: boolean | undefined;
 }
 
 /** 一轮写出几百张切图时,消息里只摆够认出这轮干了什么的那些;其余在改动和文件视图里 */
 const MAX_IMAGES = 24;
+/** 还在做的时候给最新的一排(堕天,2026-12-29:前 24 张占满聊天十几分钟不变,新图和新话都看不到) */
+const LIVE_IMAGES = 4;
 const MAX_VIDEOS = 4;
 /** 声音是一行行的播放器,摆多了会把这一轮说的话推走:先给几个,其余点开再看 */
 const FIRST_AUDIOS = 3;
@@ -57,19 +61,49 @@ function eachSoundOnce(sounds: readonly TurnAsset[]): TurnAsset[] {
   });
 }
 
-export function AssetGallery({ assets, projectId, imageSrc, onOpenFile }: AssetGalleryProps): ReactElement | null {
+interface ImageSeries { first: TurnAsset; count: number }
+
+/**
+ * 一轮切出来的几百帧，按「同一个文件夹、去掉末尾编号后同名」收成一组，每组只摆第一张，各文件夹轮着来。
+ * 堕天，2026-12-29：用户批了 180 张，聊天里写「本轮生成 · 1841」，摆出来的 24 张全是同一个骷髅弓手的帧。
+ */
+function imageSeries(images: readonly TurnAsset[]): ImageSeries[] {
+  const series = new Map<string, ImageSeries>();
+  for (const image of images) {
+    const key = image.path.replace(/(?:[-_ ]?\d)+(?=\.[^./]+$)/, '');
+    const known = series.get(key);
+    if (known) known.count += 1;
+    else series.set(key, { first: image, count: 1 });
+  }
+  const folders = new Map<string, ImageSeries[]>();
+  for (const one of series.values()) {
+    const folder = one.first.path.slice(0, one.first.path.lastIndexOf('/') + 1);
+    folders.set(folder, [...(folders.get(folder) ?? []), one]);
+  }
+  const rows = [...folders.values()], longest = Math.max(0, ...rows.map((row) => row.length));
+  return Array.from({ length: longest }, (_, at) => rows.flatMap((row) => row[at] ?? [])).flat();
+}
+
+export function AssetGallery({ assets, projectId, imageSrc, onOpenFile, live }: AssetGalleryProps): ReactElement | null {
   const t = useT();
-  const [openIndex, setOpenIndex] = useState<number | null>(null);
+  // 按路径记,不按序号:还在做的时候,新图会把这一排往前推
+  const [openPath, setOpenPath] = useState<string | null>(null);
   const [allAudios, setAllAudios] = useState(false);
   const contextMenu = useContextMenu();
   if (assets.length === 0) return null;
-  const images = assets.filter((asset) => asset.kind === 'image').slice(0, MAX_IMAGES);
+  const allImages = assets.filter((asset) => asset.kind === 'image');
+  // 收了组还摆得满才收：三十张编了号的卡面不该变成一格
+  const grouped = imageSeries(allImages);
+  const series = grouped.length >= MAX_IMAGES ? grouped : allImages.map((first) => ({ first, count: 1 }));
+  const images = live ? allImages.slice(-LIVE_IMAGES).map((first) => ({ first, count: 1 })) : series.slice(0, MAX_IMAGES);
+  const openIndex = allImages.findIndex((asset) => asset.path === openPath);
   const videos = assets.filter((asset) => asset.kind === 'video').slice(0, MAX_VIDEOS);
   const sounds = eachSoundOnce(assets.filter((asset) => asset.kind === 'audio'));
   const audios = allAudios ? sounds : sounds.slice(0, FIRST_AUDIOS);
   const repeated = assets.filter((asset) => asset.kind === 'audio').length - sounds.length;
   const models = assets.filter((asset) => asset.kind === 'model3d').slice(0, MAX_MODELS);
-  const hidden = assets.length - images.length - videos.length - sounds.length - repeated - models.length;
+  const total = assets.length - allImages.length - repeated + series.length;
+  const hidden = total - images.length - videos.length - sounds.length - models.length;
   const single = images.length === 1;
   const download = (path: string) => downloadFile(imageSrc(path), baseName(path));
   // One handler for every item: each one marks itself with its path and kind.
@@ -88,19 +122,20 @@ export function AssetGallery({ assets, projectId, imageSrc, onOpenFile }: AssetG
     }));
   };
   return (
-    <section className={styles.gallery} data-testid="chat-asset-gallery" aria-label={t('chat.assets.title', { count: assets.length - repeated })}
+    <section className={styles.gallery} data-testid="chat-asset-gallery" aria-label={t('chat.assets.title', { count: total })}
       onContextMenu={onContextMenu}>
-      <div className={styles.head}>{t('chat.assets.title', { count: assets.length - repeated })}</div>
+      <div className={styles.head}>{t('chat.assets.title', { count: total })}</div>
       {images.length > 0 ? (
         <div className={single ? styles.single : styles.grid}>
-          {images.map((asset, index) => (
+          {images.map(({ first: asset, count }) => (
             <AssetTile
               key={asset.path}
               asset={asset}
+              count={count}
               projectId={projectId}
               src={imageSrc(asset.path)}
               large={single}
-              onOpen={() => setOpenIndex(index)}
+              onOpen={() => setOpenPath(asset.path)}
             />
           ))}
         </div>
@@ -137,14 +172,14 @@ export function AssetGallery({ assets, projectId, imageSrc, onOpenFile }: AssetG
         </div>
       ))}
       {hidden > 0 ? <div className={styles.head}>{t('chat.assets.more', { count: hidden })}</div> : null}
-      {openIndex != null && images[openIndex] ? (
+      {openIndex >= 0 ? (
         <AssetViewer
-          assets={images}
+          assets={allImages}
           index={openIndex}
           projectId={projectId}
           imageSrc={imageSrc}
-          onIndex={setOpenIndex}
-          onClose={() => setOpenIndex(null)}
+          onIndex={(index) => setOpenPath(allImages[index]?.path ?? null)}
+          onClose={() => setOpenPath(null)}
           onOpenFile={onOpenFile}
         />
       ) : null}
@@ -170,8 +205,10 @@ function downloadFile(src: string, name: string): void {
 
 interface Natural { width: number; height: number }
 
-function AssetTile({ asset, projectId, src, large, onOpen }: {
+function AssetTile({ asset, count, projectId, src, large, onOpen }: {
   asset: TurnAsset;
+  /** 这一格代表几张图 */
+  count: number;
   projectId: string;
   src: string;
   large: boolean;
@@ -222,7 +259,8 @@ function AssetTile({ asset, projectId, src, large, onOpen }: {
         onLoad={(event) => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
         onError={() => setBroken(true)}
       />
-      {frames ? <span className={styles.badge}>{t('chat.assets.frames', { count: frames.length })}</span> : null}
+      {frames ? <span className={styles.badge}>{t('chat.assets.frames', { count: frames.length })}</span>
+        : count > 1 ? <span className={styles.badge}>{t('chat.assets.series', { count })}</span> : null}
     </button>
   );
 }

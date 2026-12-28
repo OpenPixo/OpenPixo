@@ -45,6 +45,7 @@ const LABEL: Record<Exclude<RunActivity, 'generating'>, keyof Dict> = {
   replying: 'chat.status.replying',
   awaitingAnswer: 'chat.status.awaitingAnswer',
   awaitingApproval: 'chat.status.awaitingApproval',
+  awaitingPlan: 'chat.status.awaitingPlan',
   reconnecting: 'chat.status.reconnecting',
   done: 'chat.status.done',
   cutShort: 'chat.status.cutShort',
@@ -69,7 +70,7 @@ export function RunStatusLine({
   trailing?: ReactNode;
   /**
    * Given while a question form waits for the user's answer: the waiting
-   * sentence becomes a button ("A question above is waiting for you ↑") that
+   * sentence becomes a button ("A question is waiting for you", without a direction: after an answer the next one is below) that
    * brings the form back into view (owner decision 2026-11-10). It lives in
    * this always-mounted, fixed-height line so no new pinned element is needed.
    */

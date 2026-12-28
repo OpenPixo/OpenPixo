@@ -32,8 +32,9 @@ export function ContextIndicator({ usage }: { usage: ContextUsageView }): ReactE
   );
   return (
     <span className={styles.root} tabIndex={0} aria-label={summary} data-testid="context-indicator">
+      {/* Named, because a bare bar beside the running step reads as the build's progress. */}
+      <span>{t('chat.context.label')}</span>
       {meter}
-      <span className={styles.value}>{used} / {limit}</span>
       <span className={styles.percent} data-near={near || undefined}>{usage.percent}%</span>
       <span className={styles.popover} role="tooltip" data-testid="context-indicator-tooltip">
         <strong className={styles.title}>{summary}</strong>

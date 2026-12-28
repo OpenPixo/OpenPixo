@@ -38,7 +38,9 @@ search a list read earlier, but cannot add files.
 | Agents | The media contract's "Music and sound effects" section and the `sfx-and-music-integration` skill |
 
 Search matches every word against the id, both titles and every filter label, so
-`雨`, `rain` and `weather` all find a rain loop. An agent may add files to its own
+`雨`, `rain` and `weather` all find a rain loop. A filter value the library does not
+have is refused with the list of those it does. An empty answer would read as "there
+is no such music". An agent may add files to its own
 game. The request needs the game's `writeFiles` permission, like any file write.
 Adding never spends anything.
 

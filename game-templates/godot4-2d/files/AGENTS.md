@@ -13,10 +13,10 @@ A 2D game made from OpenPixo's Godot 4 starter (`1280x720`, `canvas_items` stret
 ## Input & scene rules
 
 - Defined `[input]` actions in `project.godot`: `ui_accept`, `ui_cancel`, `move_up`, `move_down`, `move_left`, `move_right`, `pause`. Add any new action (`jump`, `attack`, `dash`) to `project.godot` `[input]` (and `Settings.REBINDABLE` + `i18n/strings.csv` when rebindable) before calling `Input.is_action_*`.
-- Keep root viewport at `1280x720` so menus and CJK text stay crisp; zoom pixel-art worlds with `Camera2D.zoom` instead of shrinking `viewport_width`.
-- Build complex node trees in GDScript or keep `.tscn` files small (`<= 30` lines); never hand-write giant `sub_resource` blocks.
+- Menus and Chinese, Japanese or Korean text should stay crisp in the player's window. The starter draws at `1280x720`: go bigger when the game's design or its pictures are (`1920x1080` is fine), never smaller. Zoom a pixel-art world with `Camera2D.zoom` instead of shrinking `viewport_width`.
+- Keep screens and places in scenes (`.tscn`), so they can be opened and changed in Godot, and what the game fills in while it runs in GDScript. Let Godot write a large scene (a script that saves a `PackedScene`) instead of typing it by hand.
 
 ## Check and play
 
 - Check imports with `godot --headless --path . --import --quit`. In Godot, press F5 and Enter to start or continue. Move with WASD or arrows and pause with Esc.
-- In OpenPixo, `pixo game playtest --script <file.json> --json` replays keys and pointer input inside a temporary copy. Movie capture starts a new game and skips the first title screen.
+- In OpenPixo, `pixo game playtest --script <file.json> --json` replays keys and pointer input inside a temporary copy. It opens on the title screen as a new player: press Enter to start. A preset or a plain recording starts in the game.

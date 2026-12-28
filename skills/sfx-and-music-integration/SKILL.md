@@ -94,7 +94,7 @@ pixo sound add character-step-grass-1 character-step-grass-2 --json
 pixo sound add ui-soft-tap --folder src/assets/sounds --json   # where this game already keeps audio
 ```
 
-- Words match titles in English and Chinese, ids and every filter label, so `雨`, `rain` and `weather` all work. A filter takes the key `filters` prints.
+- Words match titles in English and Chinese, ids and every filter label, so `雨`, `rain` and `weather` all work. A filter takes the key `filters` prints. Another word is refused with the list of keys.
 - `add` takes up to 20 ids and puts each MP3 in the engine's usual audio folder unless `--folder` names another:
 
   | Engine | Music | Sound effects |

@@ -270,6 +270,13 @@ describe('a new game is planned before it is built', () => {
   });
 
   // The whole line became the stage's title, repeated at the top of every building reply.
+  // 堕天, 2026-12-29: "4 to 8 weeks for one full-time developer" for a stage that was built in about an hour.
+  it('answers how long it takes with its own time, not a human team\'s weeks', () => {
+    const plan = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning }), GAME_PLAN_BLOCK_HEADING);
+    expect(plan).toContain('give your own time: a stage is one sitting');
+    expect(plan).toContain('Never answer with the weeks or months people would need.');
+  });
+
   it('has each stage open with a short name and hold the rest below it', () => {
     expect(block).toContain('Open each stage with a plain line of its own, "Stage 1: <short name>" or "阶段 1：<短名字>", numbered consecutively');
     expect(block).toMatch(/Write the rest of the stage below that line: what to try, its screens, its art and its "Pictures:" or "图片：" line/);
@@ -1301,9 +1308,11 @@ describe('planning goes by the user\'s own words and what this computer can do',
     expect(written({ ...onPhaser, gameSetup: { perspective: 'side-2d' } })).not.toContain('In 3D they are models');
   });
 
-  it('counts a picture for every direction where no clip can be made (PR3)', () => {
+  // 堕天, 2026-12-29: a picture for every direction came to 2,415 for the game. Four directions drawn on one sheet matched.
+  it('counts the sheets that hold the directions where no clip can be made (PR3)', () => {
     const count = (picturePerDirection: boolean) => written({ gamePlan: planning, planArt: { credits: false, picturePerDirection } });
-    expect(count(true)).toMatch(/its design, and for each state one image per direction it faces/);
+    expect(count(true)).toMatch(/for each state the sheets that hold the directions it faces/);
+    expect(count(true)).toMatch(/four directions of four frames are one image/);
     expect(count(false)).toMatch(/its states, one image each, plus its design/);
   });
 

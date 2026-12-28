@@ -119,7 +119,7 @@ function seededRandom(seed: number): () => number {
 | Use a different seed set after tuning | Reuse seeds and strategies so random variation is not mistaken for improvement |
 | Average successful upgrades only | Report non-reach rate and conditional timing explicitly |
 | Compare random players only | Random play loses for other reasons. Add the sensible player who ignores the game's own rule |
-| Treat simulation as playtest evidence | Check the simulation against one real run per stage (same seed and strategy; compare kills, turns and damage taken), then tune with the simulation. A web game plays that run in seconds with `pixo game playtest --fast --player <file>` |
+| Treat simulation as playtest evidence | Check the simulation against one real run per stage (same seed and strategy; compare kills, turns and damage taken), then tune with the simulation. A web or Godot game plays that run in seconds with `pixo game playtest --fast --player <file>` |
 | Confirm every tuning change with a real-time replay | Rerun the simulation; a real run of the whole game takes minutes and belongs at the end of the stage |
 | Call a value with no target balanced | List it as not judged; balance is measured against a stated target |
 
@@ -127,4 +127,4 @@ function seededRandom(seed: number): () => number {
 
 - [ ] A review identifies the evidence, proposed change and how to test it. For implementation, identify the source and before/after values. Preserve existing save IDs or plan a migration.
 - [ ] Relevant conversion, exact-case and seeded comparisons are reproducible with recorded commands and assumptions.
-- [ ] For implemented changes, separate simulated results from observed gameplay and label untested cases. Use `pixo game playtest --script - --duration 10 --json` for a short encounter on Godot 4 or web, and `pixo game playtest --fast --duration <seconds of game time> --player <file> --json` for a whole round of a web game. Check campaign balance separately.
+- [ ] For implemented changes, separate simulated results from observed gameplay and label untested cases. Use `pixo game playtest --script - --duration 10 --json` for a short encounter on Godot 4 or web, and `pixo game playtest --fast --duration <seconds of game time> --player <file> --json` for a whole round of a web or Godot game. Check campaign balance separately.

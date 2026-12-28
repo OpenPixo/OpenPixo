@@ -1,17 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, evaluateGameAssertions, gameAssertionsFor, gamePlaytestPreset, gameUrlWithQuery, parseGamePlaytestRequest, type EngineProfile, type GamePlaytestReason,
   type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
-import type { GameWebCapture } from './verify.js';
+import { resolveGameCompareTarget, type GameWebCapture } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
 import { resolveGameCommandTool } from './install-deps.js';
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
-import { saveGameFrame, saveGamePlaytestOverview } from './frame-store.js';
-import { godotMovieArgs } from './playtest-godot.js';
+import { saveGameCloseups, saveGameComparison, saveGameFrame, saveGamePlaytestOverview } from './frame-store.js';
+import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
+import { godotFastArgs } from './playtest-godot-fast.js';
 import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
-import { godotMovieSamples, prepareGodotPlayback } from './playtest-godot-input.js';
+import { godotFillsScreen, godotMovieSamples, prepareGodotPlayback } from './playtest-godot-input.js';
 import { godotHomeEnv } from './godot-home.js';
+import { godotRunSaves } from './godot-saves.js';
 export { godotMovieArgs } from './playtest-godot.js';
 import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-diagnostics.js';
 import { checkedFastStates, checkedSnapshots } from './playtest-store.js';
@@ -26,13 +28,24 @@ export function assertGamePlaytestProvenance(request: ParsedGamePlaytestRequest)
   if (JSON.stringify(expected.script) !== JSON.stringify(request.script)) throw new Error('Playtest script does not match the declared preset and seed');
 }
 
-/** The player as the game's dev server names it. The server of a game in a subfolder serves that folder. */
-async function servedPlayer(projectDir: string, cwd: string, player: string): Promise<string> {
+/** The player as the game names it: a path in the folder that the dev server hands out, or that Godot opens. */
+async function servedPlayer(projectDir: string, cwd: string, player: string, web: boolean): Promise<string> {
+  if (player.endsWith('.gd') === web) throw new Error(web ? '--player names a .js or .ts file for a web game' : '--player names a .gd file for a Godot game, for example checks/player.gd');
   const folder = cwd.replaceAll('\\', '/').replace(/^\.\/|\/$/g, '');
   const served = player.startsWith(folder + '/') ? player.slice(folder.length + 1) : player;
   const file = await stat(path.join(projectDir, cwd, served)).catch(() => null);
   if (!file?.isFile()) throw new Error(`--player: there is no ${player} in the game's folder`);
   return served;
+}
+
+const GODOT_TIMEOUT_MS = 120_000;
+/** Real time kept for the last picture of a fast Godot round. */
+const GODOT_REPLY_MS = 10_000;
+const reached = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+/** Why a round on the fast clock ended early. What was seen up to then stays in the report. */
+function assertFastRound(round: { completed: boolean; durationMs: number; problem?: string }, durationMs: number): void {
+  if (round.problem) throw new Error(`${round.problem.slice(0, GAME_PLAYTEST_LIMITS.messageLength)} The pictures and states up to there are in this report.`);
+  if (!round.completed) throw new Error(`The fast clock reached ${reached(round.durationMs)} of ${reached(durationMs)} game time before the time for one playtest ran out. The frames and states up to there are valid. Use a shorter --duration.`);
 }
 
 /** Agent project commands execute in the CLI child; the host only operates the browser. */
@@ -45,24 +58,28 @@ export async function playtestGame(options: {
   const web = ['phaser', 'threejs', 'web-generic'].includes(profile.engine);
   const inputSupported = web || profile.engine === 'godot';
   const scriptInput = request.script.some(input => 'key' in input || 'click' in input || 'mouseDown' in input || 'drag' in input || 'move' in input);
-  // Godot opens at its project's window size, so a requested viewport is reported only for web games.
   const provenance = { ...(inputSupported && (scriptInput || request.player) ? { inputReplayed: false } : {}),
     ...(request.preset ? { preset: request.preset } : {}), ...(request.seed !== undefined ? { seed: request.seed } : {}),
-    ...(web && request.viewport ? { viewport: request.viewport } : {}), ...(web && request.query ? { query: request.query } : {}),
-    ...(web && request.fast ? { fast: true, ...(request.player ? { player: request.player } : {}) } : {}) };
+    ...(inputSupported && request.viewport ? { viewport: request.viewport } : {}), ...(web && request.query ? { query: request.query } : {}),
+    ...(request.fast ? { fast: true, ...(request.player ? { player: request.player } : {}) } : {}) };
   const result: GamePlaytestResult = { status: 'unavailable', steps: [], screenshots: [], missingTools: [],
     playtest: { completed: false, durationMs: 0, frames: [], console: [], pageErrors: [], fps: null, inputSupported, ...provenance } };
   const unavailable = (reasonCode: GamePlaytestReason) => { result.status = 'unavailable'; result.playtest.reasonCode = reasonCode; return result; };
   if (!web && profile.engine !== 'godot') return unavailable('UNSUPPORTED_ENGINE');
   if (request.query && !web) throw new Error(`--query passes URL parameters to a web game; this project runs in ${profile.engine}`);
-  if (request.fast && !web) throw new Error(`--fast runs the clock of a web game; this project runs in ${profile.engine}`);
+  if (request.keepSaves && web) throw new Error('--keep-saves continues a Godot game; a web game always starts in a fresh browser');
   const command = profile.commands.run;
   if (!command?.argv[0]) return unavailable('RUN_COMMAND_UNAVAILABLE');
   if (web && !options.captureWeb) return unavailable('SCREENSHOT_HOST_UNAVAILABLE');
   const tool = await resolveGameCommandTool(command.argv, options.resolveTool);
   if (!tool) { result.missingTools = [command.argv[0]]; result.missingToolGuidance = missingGameToolGuidance(result.missingTools); return result; }
   const { executable } = tool;
-  const played = request.player ? { ...request, player: await servedPlayer(options.projectDir, command.cwd, request.player) } : request;
+  const played = request.player ? { ...request, player: await servedPlayer(options.projectDir, command.cwd, request.player, web) } : request;
+  // A wrong path costs no game start.
+  const compared: { step: string; target: string; file: string }[] = [];
+  for (const input of request.script) {
+    if ('capture' in input && input.compare) compared.push({ step: input.capture, target: input.compare, file: await resolveGameCompareTarget(options.projectDir, input.compare) });
+  }
   await mkdir(artifactDir, { recursive: true });
   const logRef = randomUUID(), started = Date.now();
   const step: GameVerifyStep = { name: 'run', argv: [...tool.argv], status: 'failed', exitCode: null, durationMs: 0, logRef, timedOut: false };
@@ -97,30 +114,38 @@ export async function playtestGame(options: {
     }
     const overview = await saveGamePlaytestOverview(artifactDir, result.playtest.frames);
     if (overview) result.playtest.overview = overview;
+    for (const { step, target, file } of compared) {
+      const shot = result.playtest.frames.find(({ label }) => label === step);
+      if (!shot) continue;
+      const closeups = await saveGameCloseups(artifactDir, file, await readFile(shot.path!), null);
+      (result.playtest.comparisons ??= []).push({ step, target, image: await saveGameComparison(artifactDir, file, target, shot), ...(closeups ? { closeups } : {}) });
+    }
   };
   try {
     let argv = [...tool.argv];
+    // On the fast clock the duration is game time.
+    const timeoutMs = !web && request.fast ? GODOT_TIMEOUT_MS : Math.min(web ? GAME_VISUAL_TIMEOUT_MS : GODOT_TIMEOUT_MS, command.timeoutMs + request.durationMs + 5000);
     let playback: Awaited<ReturnType<typeof prepareGodotPlayback>> | undefined;
     if (!web) {
       movieDir = path.join(artifactDir, randomUUID());
       await mkdir(movieDir);
-      argv = godotMovieArgs(argv, godotMovieFile(movieDir), request.durationMs);
-      if (request.script.length) {
-        // The detected project may be in a subfolder. Run at the root of its private copy.
-        if (argv.some((arg, i) => arg === '--path' && argv[i + 1] !== '.')) {
-          throw new Error('Scripted Godot playtests require a project-root run command');
-        }
-        playback = await prepareGodotPlayback(options.projectDir, movieDir, request, command.cwd);
+      argv = request.fast ? godotFastArgs(argv, request.durationMs, request.viewport) : godotMovieArgs(argv, godotMovieFile(movieDir), request.durationMs, request.viewport);
+      // The detected project may be in a subfolder. Run at the root of its private copy.
+      const atRoot = godotRunsAtRoot(argv);
+      if ((request.script.length || request.fast) && !atRoot) throw new Error('Scripted Godot playtests require a project-root run command');
+      if (atRoot && (request.script.length || request.viewport || request.fast || await godotFillsScreen(options.projectDir, command.cwd))) {
+        playback = await prepareGodotPlayback(options.projectDir, movieDir, played, command.cwd, { realMs: timeoutMs - GODOT_REPLY_MS });
       }
     }
     step.argv = argv;
-    const timeoutMs = Math.min(web ? GAME_VISUAL_TIMEOUT_MS : 120_000, command.timeoutMs + request.durationMs + 5000);
-    const env = web ? {} : await godotHomeEnv(artifactDir);
+    const saves = web ? undefined : await godotRunSaves(artifactDir, movieDir!, { continued: request.keepSaves === true });
+    const env = web ? {} : { ...await godotHomeEnv(artifactDir), ...saves!.env };
     const outcome = await executeGameProcess<GameWebCaptureResult>({ projectDir: playback?.projectDir ?? options.projectDir, command: { ...command, cwd: playback ? '.' : command.cwd, timeoutMs }, argv, executable, output: append, env,
       ...(web ? { action: async ({ urlReady, remainingMs }) => {
         const url = gameUrlWithQuery(await urlReady, request.query); return options.captureWeb!({ url, timeoutMs: remainingMs(), waitMs: 0, playtest: played,
           ...(request.viewport ? { viewport: request.viewport } : {}) });
       } } : {}) });
+    await saves?.keep();
     if (web) {
       const capture = outcome.value;
       if (!capture || capture.status !== 'passed') {
@@ -140,13 +165,22 @@ export async function playtestGame(options: {
           if (visual.issues.length) throw new Error(visual.issues.join('\n'));
         }
       }
-      if (request.fast) {
-        const reached = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
-        if (capture.playtest.problem) throw new Error(`${capture.playtest.problem.slice(0, GAME_PLAYTEST_LIMITS.messageLength)} The pictures and states up to there are in this report.`);
-        if (!capture.playtest.completed) throw new Error(`The fast clock reached ${reached(capture.playtest.durationMs)} of ${reached(request.durationMs)} game time before the time for one playtest ran out. The frames and states up to there are valid. Use a shorter --duration.`);
-      } else if (!capture.playtest.completed || !capture.playtest.fps?.samples) throw new Error('Playtest did not complete or no animation frame timing was measured');
+      if (request.fast) assertFastRound(capture.playtest, request.durationMs);
+      else if (!capture.playtest.completed || !capture.playtest.fps?.samples) throw new Error('Playtest did not complete or no animation frame timing was measured');
       // Zero describes a completed capture operation; the dev server is deliberately stopped afterward.
       step.exitCode = 0;
+    } else if (request.fast) {
+      step.exitCode = outcome.exitCode;
+      const round = await playback!.round(), errors = godotErrors.finish();
+      result.playtest.pageErrors = errors;
+      if (!round?.frames.length) throw new Error(errors.length ? 'Godot stopped with errors before the first picture.' : 'The Godot round never started. Check the log and the project autoloads.');
+      await saveFrames({ completed: round.completed && outcome.exitCode === 0, durationMs: round.durationMs, pageErrors: errors, fps: null,
+        console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states,
+        ...(request.assertGenre || request.assertions ? { snapshots: await playback!.snapshots() } : {}),
+        frames: round.frames.map(({ picture, atMs, label }) => ({ imageBase64: picture.toString('base64'), width: 0, height: 0, atMs, ...(label ? { label } : {}) })) });
+      fastInput = round.played;
+      if (!scriptInput && !fastInput) delete result.playtest.inputReplayed;
+      assertFastRound(round, request.durationMs);
     } else {
       step.exitCode = outcome.exitCode;
       const files = await godotMovieFrames(movieDir!);
@@ -165,7 +199,8 @@ export async function playtestGame(options: {
       const played = !playback || await playback.completed();
       if (!played) step.message = 'Godot input playback did not complete. Check the movie log and the project autoloads.';
       const sampled = godotMovieSamples(files, request);
-      await saveFrames({ completed: outcome.exitCode === 0 && played, durationMs: request.durationMs, console: [], pageErrors: errors, fps: null,
+      await saveFrames({ completed: outcome.exitCode === 0 && played, durationMs: request.durationMs, pageErrors: errors, fps: null,
+        console: (playback?.notes ?? []).map(text => ({ level: 'warning' as const, text, atMs: 0 })),
         ...(playback && (request.assertGenre || request.assertions) ? { snapshots: await playback.snapshots() } : {}),
         frames: await Promise.all(sampled.map(async ({ file, atMs, label }) => ({
           imageBase64: (await readGodotMovieFrame(movieDir!, file)).toString('base64'), width: 0, height: 0,
@@ -175,7 +210,7 @@ export async function playtestGame(options: {
     const unmet = result.playtest.assertions?.checks.find(check => !check.ok);
     if (unmet && !step.message) step.message = `Gameplay check failed at ${unmet.step} (${unmet.path}): ${unmet.message}`;
     const lost = request.script.flatMap(input => 'capture' in input && !result.playtest.frames.some(({ label }) => label === input.capture) ? [input.capture] : []);
-    if (web && lost.length && !step.message) step.message = `The report had no room for these named pictures: ${lost.join(', ')}. Ask for fewer at once or use a smaller --viewport.`;
+    if (lost.length && !step.message) step.message = `The report had no room for these named pictures: ${lost.join(', ')}. Ask for fewer at once${web ? ' or use a smaller --viewport' : ''}.`;
     const failed = !result.playtest.completed || result.playtest.assertions?.ok === false
       || result.playtest.pageErrors.length > 0 || result.playtest.console.some(message => message.level === 'error');
     step.status = result.status = failed ? 'failed' : 'passed';

@@ -82,7 +82,12 @@ export function registerSoundLibraryRoutes(app: Express, ctx: RegisterSoundLibra
     try { query = searchQuery(req); } catch (error) {
       return sendApiError(res, 400, 'BAD_REQUEST', error instanceof QueryError ? error.message : 'Invalid search');
     }
-    res.set('Cache-Control', 'no-store').json(await ctx.soundLibrary.search(query) satisfies SoundLibrarySearchResponse);
+    try {
+      return res.set('Cache-Control', 'no-store').json(await ctx.soundLibrary.search(query) satisfies SoundLibrarySearchResponse);
+    } catch (error) {
+      if (error instanceof SoundLibraryError) return sendApiError(res, error.status, 'BAD_REQUEST', error.message);
+      return sendApiError(res, 500, 'INTERNAL_ERROR', publicErrorMessage(error));
+    }
   });
 
   app.post('/api/sound-library/add', requireLocalDaemonRequest, async (req, res) => {

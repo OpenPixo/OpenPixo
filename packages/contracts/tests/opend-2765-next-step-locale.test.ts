@@ -52,7 +52,7 @@ describe('OPEND-2765 next-step suggestions follow the run locale', () => {
     const { nextSteps } = renderChatTurnHostProtocolInstructions(KEY, 'ordinary', 'zh-CN');
 
     expect(nextSteps).toContain(
-      `<pixo-next key="${KEY}" value="Switch the product cards to a two-column layout"/>`,
+      `<pixo-next key="${KEY}" value="Make the heavy swing stop the picture for a moment when it hits"/>`,
     );
     expect(nextSteps).toContain('marker format only, not the output language');
   });

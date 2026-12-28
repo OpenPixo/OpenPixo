@@ -71,6 +71,12 @@ it.each([['kind=voice'], ['minSeconds=soon'], ['limit=0'], ['limit=500'], ['loop
   expect((await fetch(`${base}/api/sound-library?${query}`)).status).toBe(400);
 });
 
+it('says which filters exist when one does not', async () => {
+  const response = await fetch(`${base}/api/sound-library?kind=music&style=fantasy`);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ error: { message: expect.stringContaining('Choose from: horror, menu') } });
+});
+
 it('adds to the game in its engine\'s folder once the user may write files there', async () => {
   const response = await add({ projectId: 'game', ids: ['ambience-rain-on-roof'] });
   expect(response.status).toBe(200);

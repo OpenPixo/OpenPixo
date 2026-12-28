@@ -3,6 +3,7 @@
 
 import { projectCoverUrl, selectProjectFileCover, type ProjectCoverOverride } from '../components/project-cover';
 
+import { latestGamePicture } from '../providers/game-picture';
 import { fetchProjectFiles } from '../providers/registry';
 import type { Project } from '../types';
 
@@ -19,6 +20,9 @@ export async function resolveProjectCover(
   signal: AbortSignal,
   freshFiles = false,
 ): Promise<ProjectCoverOverride | null | undefined> {
+  const picture = await latestGamePicture(project, signal);
+  if (signal.aborted) return undefined;
+  if (picture) return { kind: 'image', name: project.name, url: picture };
   let files: Awaited<ReturnType<typeof fetchProjectFiles>>;
   try {
     files = await fetchProjectFiles(project.id, {

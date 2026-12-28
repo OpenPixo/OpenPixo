@@ -65,3 +65,20 @@ export function asksFor3d(text: string): boolean {
   });
   return deep > flat;
 }
+
+const ENGINE_WORDS = /\bgodot|\bphaser(?![a-z]|\s+(?:gun|rifle|pistol|cannon|beam|bank|blast|fire|weapon|shot|bolt)s?\b)|\bthree\.?js\b/giu;
+/** "Port my old Godot game to the browser" names the engine the game comes from. */
+const COMES_FROM = /\b(?:old|existing)\s+$|\bfrom\s+(?:my\s+|a\s+|the\s+)?$|\bport(?:ing|ed)?\s+(?:my|a|the|this|an)\s+$/iu;
+
+/** The engine `text` asks for by name ("用 Godot 4 做"), or null: none, more than one, or only one it rules out. */
+export function engineAskedFor(text: string): 'godot' | 'phaser' | 'threejs' | null {
+  const asked = new Set<'godot' | 'phaser' | 'threejs'>();
+  for (const word of text.matchAll(ENGINE_WORDS)) {
+    const end = word.index + word[0].length;
+    const before = text.slice(Math.max(0, word.index - 80), word.index).split(CLAUSE_END).at(-1)!;
+    if (NEGATED.test(before) || NEGATED_AFTER.test(text.slice(end, end + 60)) || COMES_FROM.test(before)) continue;
+    const said = word[0].toLowerCase();
+    asked.add(said === 'godot' || said === 'phaser' ? said : 'threejs');
+  }
+  return asked.size === 1 ? [...asked][0]! : null;
+}

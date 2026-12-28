@@ -130,7 +130,7 @@ export function useProjectHoverCover(
 
   const shown = cover === null ? entryFileCover(project) : cover;
   const coverSrc = shown
-    ? projectCoverUrl(project.id, shown.name, shown.mtime)
+    ? shown.url ?? projectCoverUrl(project.id, shown.name, shown.mtime)
     : null;
   const showsImage = Boolean(coverSrc && (shown?.kind === 'image' || shown?.kind === 'logo'));
   const showsVideo = Boolean(coverSrc && shown?.kind === 'video');

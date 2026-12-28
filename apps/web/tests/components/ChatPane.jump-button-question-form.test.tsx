@@ -269,4 +269,54 @@ describe('jump-to-latest button after landing on a question form (recvqajMdAnfmd
     expect(geom.scrollTop).toBe(900);
     expect(message.getBoundingClientRect().top).toBe(80);
   });
+
+  // 堕天, 2026-12-29: the turn ended with a question, then the list of changed files, the new pictures and the
+  // music appeared under it and took a user who was following along past the question.
+  it('keeps the question in view when the files and pictures of the turn appear under it', async () => {
+    geom = { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 };
+    const asked = questionFormMessages();
+    const { rerender } = render(chatPaneEl(asked, { interactiveQuestionForm: true }));
+    await flushFrames();
+
+    geom.scrollHeight = 1600;
+    rerender(chatPaneEl([{ ...asked[0]!, endedAt: 1_700_000_004_000 }], { interactiveQuestionForm: true }));
+    await flushFrames();
+    expect(geom.scrollTop).toBe(600);
+
+    // The user asked for the newest line: nothing brings them back up.
+    fireEvent.click(screen.getByTestId('chat-jump-btn'));
+    await flushFrames();
+    expect(geom.scrollTop).toBe(1600);
+    geom.scrollHeight = 1700;
+    rerender(chatPaneEl([{ ...asked[0]!, endedAt: 1_700_000_005_000 }], { interactiveQuestionForm: true }));
+    await flushFrames();
+    expect(geom.scrollTop).toBe(1700);
+  });
+
+  // 堕天, 2026-12-29: the user answered, and the new work started 1,500 px below what they were looking at.
+  it.each([900, 1600])('goes along to the new work once the user answers, like any message they send (from %i)', async (from) => {
+    geom = { scrollHeight: 2000, clientHeight: 400, scrollTop: from };
+    const asked = questionFormMessages();
+    const { rerender } = render(chatPaneEl(asked, { interactiveQuestionForm: true }));
+    await flushFrames();
+    geom.scrollTop = from;
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'A dungeon' } });
+    await flushFrames();
+    expect(geom.scrollTop).toBe(from);
+    fireEvent.click(document.querySelector('.qf-primary-action')!);
+    await flushFrames();
+
+    const answered: ChatMessage[] = [...asked, { id: 'answer-1', role: 'user', content: '[form answers — discovery]\n- What are we building?: A dungeon', createdAt: 1_700_000_004_000 }];
+    geom.scrollHeight = 2100;
+    rerender(chatPaneEl(answered, { interactiveQuestionForm: true }));
+    await flushFrames();
+    geom.scrollHeight = 2300;
+    rerender(chatPaneEl([
+      ...answered,
+      { id: 'assistant-2', role: 'assistant', content: 'On it.', createdAt: 1_700_000_005_000, startedAt: 1_700_000_005_000, runStatus: 'running' },
+    ], { interactiveQuestionForm: true }));
+    await flushFrames();
+    expect(geom.scrollTop).toBe(2300);
+  });
 });

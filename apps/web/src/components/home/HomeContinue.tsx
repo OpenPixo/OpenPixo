@@ -25,7 +25,7 @@ export function HomeContinue({ projects, templates, loading, onOpenProject, onVi
   const titleId = useId();
   const openIntent = useProjectOpenIntent();
   const project = projects.reduce<Project | null>((latest, item) => !latest || item.updatedAt > latest.updatedAt ? item : latest, null);
-  const facts = useHomeProjectFacts(project?.id ?? null, project?.updatedAt);
+  const facts = useHomeProjectFacts(project);
   const quest = useQuestProgress(project?.id ?? null);
   const [launching, setLaunching] = useState<string | null>(null);
   const launchRef = useRef(false);

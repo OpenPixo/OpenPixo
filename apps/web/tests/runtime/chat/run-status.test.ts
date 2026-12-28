@@ -79,6 +79,15 @@ describe('deriveRunStatusLine — the run has stopped', () => {
       .toEqual({ activity: 'awaitingApproval', tone: 'attention' });
   });
 
+  // 2026-12-29: 「已完成，可以接着提下一个要求」 stood right above the button that starts the build.
+  it('a written plan waits for the user\'s yes, so the turn is not simply done', () => {
+    expect(deriveRunStatusLine({ latest: { runStatus: 'succeeded' }, streaming: false, planReady: true }))
+      .toEqual({ activity: 'awaitingPlan', tone: 'attention' });
+    expect(deriveRunStatusLine({ latest: { runStatus: 'succeeded' }, streaming: false, planReady: true, waitingFor: 'question' }).activity)
+      .toBe('awaitingAnswer');
+    expect(deriveRunStatusLine({ latest: { runStatus: 'failed' }, streaming: false, planReady: true }).activity).toBe('failed');
+  });
+
   it('a form that is still streaming in does not claim "waiting for you" yet', () => {
     const line = deriveRunStatusLine(running([{ kind: 'text', text: '<question-form' }], { waitingFor: 'question' }));
     expect(line.activity).toBe('replying');

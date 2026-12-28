@@ -36,7 +36,7 @@ Make whatever the game needs and does not have: characters and enemies, places a
 
 const LEAN_LOOP_RECIPES = `- Walks, idles and melee attacks come from recipes in two runs. Give the design as a character card (\`${CLI} character create <slug> --name <name> --description <text> --reference <design>\`), draw the sheet (\`recipe run sprite-walk-sheet-8dir --input character=<slug> --json --wait\`), look at every copy for its facing and one-sided details, then animate the best one (\`recipe run sprite-walk-8dir --source-run <runId> --candidate <id> --json --wait\`). The same pairs exist for \`sprite-idle-…-8dir\` and, seen from the side, \`sprite-walk-…-side\`, \`sprite-idle-…-side\` and \`sprite-attack-…-side\`. The \`game-art-set\` skill has the details.`;
 
-const LEAN_SHEETS_ONLY = `- Nothing connected here can loop a video clip, so the recipes \`sprite-*-8dir\` and \`sprite-*-side\` cannot run. Make every state from sheets, one for each direction the character faces. Do not ask the user to choose a method or to connect a video model.`;
+const LEAN_SHEETS_ONLY = `- Nothing connected here can loop a video clip, so the recipes \`sprite-*-8dir\` and \`sprite-*-side\` cannot run. Make every state from sheets. A sheet holds up to 16 frames, so directions share one (\`--sheet 4x4\`: four directions of four frames), and a character that looks the same from both sides needs five directions, the other three mirrored. The \`sprite-animation-pipeline\` skill says how to ask for them. Do not ask the user to choose a method or to connect a video model.`;
 
 /** In 3D the pose and walk sheets never reach the screen. */
 export function leanCharacterRules(heading: string, { threeDimensional, canLoop }: { threeDimensional: boolean; canLoop: boolean }): string {

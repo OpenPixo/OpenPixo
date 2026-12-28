@@ -1,5 +1,6 @@
 // OpenPixo game projects: engine profile, verify loop, templates.
 // Spec: specs/current/openpixo-phase1-game-harness.md
+import { parseGameCompareTarget } from './game-compare.js';
 import type { GameArchitecture, GamePerspective, GameProjectSetup, GameTemplateConflict } from './game-setup.js';
 import type { GameEngineOption } from './game-plan.js';
 import type { GameArtPlan } from './game-art-plan.js';
@@ -84,7 +85,7 @@ export interface GameVerifyRequest {
   steps?: GameVerifyStepName[];
   screenshot?: boolean;
   runId?: string;
-  /** Web screenshot window size; absent means 1280x720. Godot uses its project's size. */
+  /** Window size of the screenshot; absent means 1280x720, in Godot the project's own size. */
   viewport?: GameViewport;
   /** Project-relative path of the screen's target image, put beside the screenshot (`parseGameCompareTarget`); needs `screenshot`. */
   compare?: string;
@@ -198,6 +199,11 @@ export interface GameVerifyResult {
   status: 'passed' | 'failed' | 'unavailable';
   steps: GameVerifyStep[];
   screenshots: GameVerifyScreenshot[];
+  /**
+   * Set by the daemon for the game view: the newest picture of the game, whichever check or replay
+   * took it. A replay is stored apart from this result, and a plain check takes no picture.
+   */
+  picture?: GameVerifyScreenshot;
   missingTools: string[];
   /** Authoritative tool guidance, also retained in registered CLI results. */
   missingToolGuidance?: GameVerifyToolGuidance[];
@@ -272,7 +278,7 @@ export interface GameWebCaptureRequest {
   /** Poll `GAME_STATE_PROBE` until this holds, then wait `waitMs` and capture. Not with `playtest`. */
   waitFor?: import('./game-capture.js').GameCaptureCondition;
   playtest?: GamePlaytestRequest;
-  /** Capture window size; absent means the playtest's viewport, else 1280x720. */
+  /** Capture window size; absent means the playtest's viewport, else 1280x720, in Godot the project's own size. */
   viewport?: GameViewport;
 }
 
@@ -429,12 +435,16 @@ export const GAME_PLAYTEST_LIMITS = {
 } as const;
 /** Viewport pixel coordinates inside the capture surface (the request's viewport, default 1280x720). */
 export type GamePlaytestPoint = [number, number];
+/** Absent means the left button. */
+export type GamePlaytestButton = 'right';
 export type GamePlaytestStep = { wait: number } | { key: string; down: boolean }
-  | { key: string; press: true; holdMs?: number } | { click: GamePlaytestPoint } | { capture: string }
+  | { key: string; press: true; holdMs?: number } | { click: GamePlaytestPoint; button?: GamePlaytestButton }
+  /** A named picture. `compare` puts it beside a picture of the project, so a screen is compared as the replay reached it. */
+  | { capture: string; compare?: string }
   /** Pointer movement with no button change (hover, aim). */
   | { move: GamePlaytestPoint }
-  /** Left-button press/release for hold gestures; the capture host releases a still-held button at the end. */
-  | { mouseDown: GamePlaytestPoint } | { mouseUp: GamePlaytestPoint }
+  /** Press/release for hold gestures; the capture host releases a still-held button at the end. */
+  | { mouseDown: GamePlaytestPoint; button?: GamePlaytestButton } | { mouseUp: GamePlaytestPoint; button?: GamePlaytestButton }
   /** Left-button drag: press at `from`, move smoothly for `durationMs`, release at `to`. */
   | { drag: { from: GamePlaytestPoint; to: GamePlaytestPoint; durationMs?: number } };
 /** One-click scripts shared by the UI picker, the CLI `--preset` flag and the JSON editor. */
@@ -457,14 +467,16 @@ export interface GamePlaytestRequest {
   /** Opt in to state capture at named script steps with either a genre or custom checks. */
   assertGenre?: string;
   assertions?: GameAssertion[];
-  /** Web capture window size; pointer steps must lie inside it. Absent means 1280x720. */
+  /** Capture window size; pointer steps must lie inside it. Absent means 1280x720. A Godot game then opens at its own size and the steps are scaled to it. */
   viewport?: GameViewport;
   /** Web games: URL parameters the game opens with (`parseGameUrlQuery`), such as `layout=example`. */
   query?: string;
-  /** Web games: run the game's own clock as fast as the PC can draw. Every time here and in the report is then game time. */
+  /** Web and Godot games: run the game's own clock as fast as the PC can. Every time here and in the report is then game time. */
   fast?: boolean;
-  /** With `fast`: a module in the project folder that plays after the script, such as `checks/player.js`. */
+  /** With `fast`: a file in the project folder that plays after the script, such as `checks/player.js` or, in Godot, `checks/player.gd`. */
   player?: string;
+  /** Godot games: continue with what the replay before this one saved. Otherwise every replay starts as a new player. */
+  keepSaves?: boolean;
 }
 export interface ParsedGamePlaytestRequest extends GamePlaytestRequest {
   script: GamePlaytestStep[]; durationMs: number; captureIntervalMs: number;
@@ -501,9 +513,11 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   assertions?: GameAssertionReport;
   /** One image with every frame as a numbered, labelled tile: what an agent opens first. */
   overview?: GameVerifyScreenshot;
+  /** Named pictures beside the pictures their capture steps asked for, in script order. */
+  comparisons?: GamePlaytestComparison[];
   /** Provenance copied from the request: replaying `preset` with `seed` reproduces the exact input script. */
   preset?: GamePlaytestPresetId; seed?: number;
-  /** The web capture window size the request asked for; absent for the 1280x720 default and for Godot. */
+  /** The window size the request asked for; absent for the default. */
   viewport?: GameViewport;
   /** Played on the fast clock: `durationMs` and every `atMs` are game time. */
   fast?: boolean;
@@ -512,6 +526,8 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   /** URL parameters the web game opened with; replaying needs the same ones. */
   query?: string;
 }
+/** `step` is the capture's name. */
+export interface GamePlaytestComparison extends GameVerifyComparison { step: string }
 export interface GamePlaytestResult extends GameVerifyResult { playtest: GamePlaytestReport }
 
 const PLAYTEST_KEYS = 'a letter, a digit, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Space, Enter, Escape, Tab, Backspace, Shift, Control or Alt';
@@ -578,22 +594,28 @@ function parsePlaytestAssertions(value: Record<string, unknown>, script: GamePla
   return assertGenre === undefined ? { assertions: checks } : { assertGenre: assertGenre.trim() };
 }
 
+function compareTarget(value: unknown, wrong: (why: string) => never): string {
+  try { return parseGameCompareTarget(value); }
+  catch { return wrong('"compare" is the path of a PNG, JPEG or WebP picture inside the project.'); }
+}
+
 /** Pure validation shared by CLI, HTTP and the privileged capture host.
- * The pointer is one left button: mouseDown/mouseUp alternate, and click/drag need it released. */
+ * The pointer has a left and a right button: for each, mouseDown/mouseUp alternate, and a click needs it released. A drag uses the left one. */
 export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequest {
   const fail = (why: string): never => { throw new Error(why); };
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('A playtest request is an object.');
   const value = input as Record<string, unknown>;
-  const unknown = Object.keys(value).find(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions', 'query', 'fast', 'player'].includes(key));
+  const unknown = Object.keys(value).find(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions', 'query', 'fast', 'player', 'keepSaves'].includes(key));
   if (unknown !== undefined) return fail(`A playtest does not know ${JSON.stringify(unknown.slice(0, 40))}.`);
   if (value.fast !== undefined && typeof value.fast !== 'boolean') return fail('fast is true or false.');
+  if (value.keepSaves !== undefined && typeof value.keepSaves !== 'boolean') return fail('keepSaves is true or false.');
   if (value.player !== undefined && value.fast !== true) throw new Error('A player needs the fast clock: add --fast');
   const longest = value.fast === true ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs;
   const viewport = parseGameViewport(value.viewport);
   const durationMs = value.durationMs ?? 5000;
   if (Number.isInteger(durationMs) && (durationMs as number) > longest) {
     throw new Error(value.fast === true ? 'A fast playtest covers up to one hour of game time.'
-      : 'A playtest covers up to 30 seconds. To see a whole round of a web game add --fast; --duration is then game time, up to 3600 seconds.');
+      : 'A playtest covers up to 30 seconds. To see a whole round of a web or Godot game add --fast; --duration is then game time, up to 3600 seconds.');
   }
   const captureIntervalMs = value.captureIntervalMs ?? gamePlaytestDefaultCaptureInterval(durationMs);
   if (!Number.isInteger(durationMs) || (durationMs as number) < 100 || (durationMs as number) > longest
@@ -610,30 +632,37 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   if (raw.length > GAME_PLAYTEST_LIMITS.steps || JSON.stringify(raw).length > GAME_PLAYTEST_LIMITS.scriptBytes) {
     return fail(`A playtest script has up to ${GAME_PLAYTEST_LIMITS.steps} steps and ${GAME_PLAYTEST_LIMITS.scriptBytes} characters.`);
   }
-  let elapsed = 0, captures = 0, pointerDown = false;
+  let elapsed = 0, captures = 0;
+  const pressed = new Set<'left' | 'right'>();
   const script = raw.map((item: unknown, index): GamePlaytestStep => {
     const wrong = (why: string): never => fail(`Step ${index + 1} of the playtest script, ${(JSON.stringify(item) ?? 'undefined').slice(0, 120)}: ${why}`);
-    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"}.';
+    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp; add "button":"right" for the right button), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"} (add "compare":"concept/screen-bag.png" to put it beside a picture).';
     const point = (at: unknown): GamePlaytestPoint => gamePlaytestPoint(at, viewport) ?? wrong(`a point is [x, y] inside the ${viewport.width}x${viewport.height} window.`);
     const gesture = (ms: unknown, fallback: number): number => {
       const value = ms ?? fallback;
       if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > GAME_PLAYTEST_LIMITS.gestureMs) return wrong(`holdMs and durationMs are whole milliseconds from 0 to ${GAME_PLAYTEST_LIMITS.gestureMs}.`);
       elapsed += value as number; return value as number;
     };
-    const released = () => { if (pointerDown) wrong('the left button is still down. Release it with mouseUp first.'); };
+    const released = (button: 'left' | 'right' = 'left') => { if (pressed.has(button)) wrong(`the ${button} button is still down. Release it with mouseUp first.`); };
     if (!item || typeof item !== 'object' || Array.isArray(item)) return wrong(shape);
-    const step = item as Record<string, unknown>, keys = Object.keys(step), only = keys.length === 1 ? keys[0] : undefined;
+    const step = item as Record<string, unknown>, keys = Object.keys(step).filter(key => key !== 'button' && !(key === 'compare' && 'capture' in step)), only = keys.length === 1 ? keys[0] : undefined;
+    if ('button' in step && !(['click', 'mouseDown', 'mouseUp'].includes(only ?? '') && (step.button === 'left' || step.button === 'right'))) {
+      return wrong('"button" is "left" or "right" and goes with click, mouseDown or mouseUp.');
+    }
+    // One held button is the one a bare mouseUp lets go of.
+    const button = step.button === 'right' || only === 'mouseUp' && !('button' in step) && !pressed.has('left') && pressed.has('right') ? 'right' : 'left';
+    const which = button === 'right' ? { button } as const : {};
     if (only === 'wait' && Number.isInteger(step.wait) && (step.wait as number) >= 0) { elapsed += step.wait as number; return { wait: step.wait as number }; }
     if (only === 'capture') {
       if (typeof step.capture !== 'string' || !/^[\w-]{1,64}$/.test(step.capture)) return wrong('a capture name has 1 to 64 letters, digits, _ and -.');
-      captures++; return { capture: step.capture };
+      captures++; return { capture: step.capture, ...('compare' in step ? { compare: compareTarget(step.compare, wrong) } : {}) };
     }
     if (only === 'move') return { move: point(step.move) };
-    if (only === 'click') { released(); return { click: point(step.click) }; }
-    if (only === 'mouseDown') { released(); pointerDown = true; return { mouseDown: point(step.mouseDown) }; }
+    if (only === 'click') { released(button); return { click: point(step.click), ...which }; }
+    if (only === 'mouseDown') { released(button); pressed.add(button); return { mouseDown: point(step.mouseDown), ...which }; }
     if (only === 'mouseUp') {
-      if (!pointerDown) return wrong('there is no mouseDown before it.');
-      pointerDown = false; return { mouseUp: point(step.mouseUp) };
+      if (!pressed.delete(button)) return wrong('there is no mouseDown before it.');
+      return { mouseUp: point(step.mouseUp), ...which };
     }
     if (only === 'drag') {
       released();
@@ -653,6 +682,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     ...(preset !== undefined ? { preset } : {}), ...(seeded ? { seed: seed as number } : {}),
     ...(value.viewport !== undefined ? { viewport } : {}),
     ...(value.query !== undefined ? { query: parseGameUrlQuery(value.query) } : {}),
+    ...(value.keepSaves === true ? { keepSaves: true } : {}),
     ...(value.fast === true ? { fast: true } : {}), ...(value.player !== undefined ? { player: parseGamePlayerPath(value.player) } : {}) };
 }
 

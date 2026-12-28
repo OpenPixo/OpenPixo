@@ -22,6 +22,8 @@ export interface LookPickerProps {
   onDirection: (direction: string) => void;
   /** Whether the game starts in 2D or 3D, to say so when a picked look is only the other. */
   startsIn?: '2d' | '3d' | null;
+  /** The user attached pictures of their own. */
+  pictures?: boolean;
   disabled?: boolean;
 }
 
@@ -31,7 +33,7 @@ export interface LookPickerProps {
  * them. No look is greyed out or hidden for not matching another answer, and
  * every pick is a toggle, so there is always a way back.
  */
-export function LookPicker({ looks, loading, failed, onRetry, picked, onPick, direction, onDirection, startsIn = null, disabled }: LookPickerProps) {
+export function LookPicker({ looks, loading, failed, onRetry, picked, onPick, direction, onDirection, pictures = false, startsIn = null, disabled }: LookPickerProps) {
   const { t, locale } = useI18n();
   const id = useId();
   const [showAll, setShowAll] = useState(false);
@@ -56,7 +58,7 @@ export function LookPicker({ looks, loading, failed, onRetry, picked, onPick, di
   const status = full ? t('game.look.full', { max: String(max) })
     : chosen.length > 1 ? t('game.look.many', { looks: names(chosen) })
       : chosen.length === 1 ? t('game.look.one', { look: chosen[0]!.title })
-        : t(direction.trim() ? 'game.look.described' : 'game.look.none');
+        : t(direction.trim() ? 'game.look.described' : pictures ? 'game.look.pictures' : 'game.look.none');
 
   return (
     <fieldset className={styles.picker} disabled={disabled} data-testid="look-picker">

@@ -59,6 +59,42 @@ describe('AssetGallery', () => {
     expect(onOpenFile).toHaveBeenCalledWith('assets/hero.png');
   });
 
+  // 堕天, 2026-12-29: the first 24 of 100 pictures filled the chat for a quarter of an hour. What the agent
+  // said stood above them, and nothing new was ever seen.
+  it('shows the newest row while the turn runs and the whole set once it is done', () => {
+    const assets = Array.from({ length: 30 }, (_, n) => ({ path: `art/p${n + 1}.png`, source: 'media' as const, kind: 'image' as const }));
+    const gallery = (count: number, live: boolean) => <AssetGallery assets={assets.slice(0, count)} projectId="p1" imageSrc={src} live={live} />;
+    const shown = () => within(screen.getByTestId('chat-asset-gallery')).getAllByRole('button').map(tile => tile.getAttribute('title'));
+    const { rerender } = render(gallery(29, true));
+    expect(shown()).toEqual(['p26.png', 'p27.png', 'p28.png', 'p29.png']);
+    expect(screen.getByText('25 more in Changes and Files')).toBeTruthy();
+    // The open picture stays the one that was clicked while new ones arrive, and all can be paged through.
+    fireEvent.click(screen.getByTestId('chat-asset-art/p26.png'));
+    rerender(gallery(30, true));
+    expect(within(screen.getByRole('dialog')).getByText('p26.png')).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByText(/26 of 30/)).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close viewer' }));
+    rerender(gallery(30, false));
+    expect(shown()).toHaveLength(24);
+  });
+
+  // 堕天, 2026-12-29: the user approved 180 pictures and the chat said 1841, over 24 frames of one archer.
+  it('counts a cut animation as one and shows something of every folder', () => {
+    const image = (path: string) => ({ path, source: 'checkpoint' as const, kind: 'image' as const });
+    const frames = ['archer', 'hakon'].flatMap(actor => Array.from({ length: 12 }, (_, move) =>
+      Array.from({ length: 16 }, (_, frame) => image(`art/${actor}/move${String.fromCharCode(97 + move)}-1-${frame + 1}.png`))).flat());
+    render(<AssetGallery assets={[...frames, image('art/ui/panel.png'), image('art/ui/button.png')]} projectId="p1" imageSrc={src} />);
+    const tiles = within(screen.getByTestId('chat-asset-gallery')).getAllByRole('button');
+    expect(tiles.slice(0, 4).map(tile => tile.dataset.contextPath)).toEqual(['art/archer/movea-1-1.png', 'art/hakon/movea-1-1.png', 'art/ui/panel.png', 'art/archer/moveb-1-1.png']);
+    expect(tiles[0]!.textContent).toBe('16 pictures');
+    expect(tiles[2]!.textContent).toBe('');
+    expect(screen.getByText('Assets from this turn · 26')).toBeTruthy();
+    expect(screen.getByText('2 more in Changes and Files')).toBeTruthy();
+    // The viewer still pages through every frame.
+    fireEvent.click(tiles[0]!);
+    expect(within(screen.getByRole('dialog')).getByText(/1 of 386/)).toBeTruthy();
+  });
+
   it('exposes full inspection tools and send-to-chat inside the AssetGallery lightbox', () => {
     const received: StageAttachmentEventDetail[] = [];
     const listener = (event: Event) => {

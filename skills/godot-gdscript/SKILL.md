@@ -36,7 +36,7 @@ The user's choices and existing project conventions, architecture and engine ver
 2. Make the requested change within the existing owner; use the pitfalls table for Godot 3 habits.
 3. Add only necessary actions and resources. Preserve tracked references and import metadata.
 4. Run `pixo game verify --steps check --json`; inspect parse, script and resource errors in logs even if the process exits zero.
-5. For visible changes, use `pixo game playtest --script - --duration 10 --json` with keyboard and pointer steps on stdin, or choose a matching preset from `pixo game playtest --list-presets --json`. Scripted runs use a temporary copy of the game.
+5. For visible changes, use `pixo game playtest --script - --duration 10 --json` with keyboard and pointer steps on stdin, or choose a matching preset from `pixo game playtest --list-presets --json`. Scripted runs use a temporary copy of the game and start as a new player. Add `--keep-saves` to continue with what the replay before it saved, so the game itself needs no test-only save path.
 
 Commands inherit `PIXO_PROJECT_ID`; otherwise add `--project <id>`. In a host that exposes executable paths, PowerShell invokes the CLI with `& $env:PIXO_NODE_BIN $env:PIXO_BIN` in place of `pixo`.
 
@@ -70,7 +70,8 @@ An isometric game built from painted 2D sprites places, orders and lights them b
 - `queue_free()` schedules deletion safely; reserve immediate `free()` for contexts where no active callback needs the object.
 - Follow the project's pause owner. A menu that handles Resume needs `Node.PROCESS_MODE_ALWAYS` or the appropriate existing processing policy.
 - The editor owns generated `.godot/` content. Prefer editor-aware moves and renames; preserve tracked `.import` and version-specific UID companions and update affected `res://` references. Invented `uid://` values break resource identity.
-- Handwritten Godot 4 scenes and resources use `format=3` and string resource IDs (`ExtResource("1")`), never invented `uid://` hashes. Keep handwritten `.tscn` and `.tres` files minimal (`<= 30` lines) and construct complex UI layouts, tile setups, `SpriteFrames` or `Polygon2D` rigs in GDScript `_ready()` so a typo never corrupts scene loading.
+- Screens, places and parts that repeat are scenes the user can open in Godot and change. A screen built in `_ready()` opens there as an empty scene. Large scenes typed by hand break, so let Godot write them: [references/scenes.md](references/scenes.md) has a tested script that makes and changes a `.tscn`.
+- Scenes and resources typed by hand use `format=3` and string resource IDs (`ExtResource("1")`), never invented `uid://` hashes. Keep those small.
 - Inside physics signal callbacks (`body_entered`, `area_entered`), never toggle `monitoring`, `disabled` or `add_child` directly while physics is flushing queries: use `set_deferred("monitoring", false)` or `call_deferred(...)`.
 - OpenPixo's Godot starters (`godot4-2d`, `godot4-3d`) predefine `ui_accept`, `ui_cancel`, `move_up`, `move_down`, `move_left`, `move_right`, and `pause` in `project.godot`. Add any new action (`jump`, `attack`, `dash`) to `project.godot` `[input]` (and `Settings.REBINDABLE` + `i18n/strings.csv` if rebindable) before calling `Input.is_action_*`.
 
@@ -146,11 +147,25 @@ func load_game() -> Dictionary:
 ]
 ```
 
+For anything longer than 30 seconds, such as a whole trip, night or round, let a small player carry on after the script. `pixo game playtest --fast --duration 600 --player checks/player.gd --json` plays ten minutes in well under two. `playtest.states[]` shows the plain fields of `openpixo_state()` over that time.
+
+```gdscript
+extends RefCounted
+
+# Asked ten times per second of game time. Every field is optional; leave a key out of "hold" to let it go.
+func play(state: Dictionary, ms: int) -> Dictionary:
+	if state.get("boss_down", false):
+		return {"done": true}
+	if state.get("hp", 100) < 30:
+		return {"press": "Q"}
+	return {"hold": ["D"], "click": [900, 360], "button": "right"}
+```
+
 Compare the two frames in `playtest.overview.path`. A successful replay alone cannot prove that the player moved. Use project-specific tests for hidden state and test controllers by hand. Movie capture needs a working renderer and runs at a fixed simulation rate. Measure FPS in an interactive run.
 
 ## Pixel art display and readable text
 
-Keep `window/size/viewport_width=1280` and `viewport_height=720` with `window/stretch/mode="canvas_items"` in `project.godot` so the starter's `TitleScreen`, `SettingsMenu`, `PauseMenu`, and CJK fonts render sharply at full resolution. Never shrink `viewport_width` to `480x270` on the starter! Instead, zoom the 2D gameplay world with `Camera2D`:
+Menus and CJK fonts stay sharp when `project.godot` draws at the size the game is made for, with `window/stretch/mode="canvas_items"`: the starter's 1280x720, or more when the design or its pictures are bigger (1920x1080). Do not shrink `viewport_width` to `480x270` for pixel art. Zoom the 2D gameplay world with `Camera2D` instead:
 
 ```gdscript
 # On the gameplay root Node2D and Camera2D:

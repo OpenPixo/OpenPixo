@@ -1395,6 +1395,7 @@ function AssistantMessageImpl({
             projectId={projectId}
             imageSrc={galleryImageSrc}
             onOpenFile={onRequestOpenFile}
+            live={streaming}
           />
         ) : null}
         {turnArtifactPanelEntries.length > 0 ? (

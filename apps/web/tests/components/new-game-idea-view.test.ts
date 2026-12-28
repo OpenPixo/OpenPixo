@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asksFor3d } from '../../src/components/new-game/idea-view';
+import { asksFor3d, engineAskedFor } from '../../src/components/new-game/idea-view';
 
 describe('whether the idea asks for a 3D game', () => {
   it.each([
@@ -102,4 +102,27 @@ describe('whether the idea asks for a 3D game', () => {
     expect(asksFor3d(`不${'真的'.repeat(38)}好3D`)).toBe(true);
     expect(performance.now() - started).toBeLessThan(1000);
   });
+});
+
+describe('which engine the idea names', () => {
+  it.each([
+    // 堕天, 2026-12-29: this idea started on Phaser.
+    ['照着附件的设计用 Godot 4 做这个游戏', 'godot'],
+    ['A dark action RPG, made with Godot.', 'godot'],
+    ['不要 Phaser，用 Godot', 'godot'],
+    ['用 Phaser3 做一个弹幕游戏', 'phaser'],
+    ['a small island in three.js', 'threejs'],
+    ['a small island in ThreeJS', 'threejs'],
+    ['Godot 的 2D 横版，Godot 4.7', 'godot'],
+    ['不用 Godot，太难装了', null],
+    ['anything but not Godot please', null],
+    ['Godot 或者 Phaser 都行', null],
+    ['等待戈多：两个流浪汉的游戏', null],
+    ['A 3D space shooter where I fire phasers at raiders', null],
+    ['my ship has one phaser gun and two shields', null],
+    ['Port my old Godot game to the browser', null],
+    ['Port my game from Phaser to Godot', 'godot'],
+    ['make it from scratch in Godot', 'godot'],
+    ['', null],
+  ] as const)('%s → %s', (idea, engine) => expect(engineAskedFor(idea)).toBe(engine));
 });

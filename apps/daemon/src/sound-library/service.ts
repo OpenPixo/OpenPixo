@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   SOUND_LIBRARY_MAX_LIMIT, SOUND_LIBRARY_TERMS_NOTE, type EngineProfile, type SoundLibraryAddedFile, type SoundLibraryItem,
-  type SoundLibraryNotice, type SoundLibraryRecord, type SoundLibraryRecordEntry, type SoundLibrarySearchQuery,
+  type SoundLibraryKind, type SoundLibraryNotice, type SoundLibraryRecord, type SoundLibraryRecordEntry, type SoundLibrarySearchQuery,
   type SoundLibrarySearchResponse, type SoundLibraryVocabulary,
 } from '@openpixo/contracts';
 import { AccountError } from '../account/errors.js';
@@ -106,6 +106,32 @@ export function soundLibraryTargetFolder(raw: string): string {
   return folder;
 }
 
+/**
+ * Refuses a filter value the library does not have, and names the ones it does. An empty list would read
+ * as "the library has nothing like this", and a game would ship without music.
+ */
+function requireKnownFilters(vocabulary: SoundLibraryVocabulary, query: SoundLibrarySearchQuery): void {
+  const { music, sfx } = vocabulary;
+  const known = {
+    style: { music: music.styles, sfx: sfx.styles },
+    genre: { music: music.genres, sfx: [] },
+    category: { music: [], sfx: sfx.categories },
+    group: { music: [], sfx: sfx.groups },
+    feel: { music: music.moods, sfx: sfx.feels },
+  } satisfies Record<string, Record<SoundLibraryKind, { key: string }[]>>;
+  for (const name of ['style', 'genre', 'category', 'group', 'feel'] as const) {
+    const value = query[name];
+    if (!value) continue;
+    const lists = known[name];
+    const keys = [...new Set((query.kind ? lists[query.kind] : [...lists.music, ...lists.sfx]).map(label => label.key))];
+    if (keys.includes(value)) continue;
+    const flag = name === 'feel' && query.kind === 'music' ? 'mood' : name;
+    throw new SoundLibraryError(400, keys.length
+      ? `The library has no ${query.kind ? `${query.kind} ` : ''}${flag} "${value}". Choose from: ${keys.join(', ')}. Or search by words, without filters.`
+      : `${query.kind === 'music' ? 'Music' : 'Sound effects'} cannot be filtered by ${flag}. \`pixo sound filters\` lists what can.`);
+  }
+}
+
 export class SoundLibraryService {
   private cache: Cache | null = null;
   private loaded: Promise<void> | null = null;
@@ -165,6 +191,7 @@ export class SoundLibraryService {
     const notice = await this.fresh();
     const signedIn = notice !== 'signed-out' && notice !== 'not-configured';
     const cache = notice === 'not-configured' ? null : this.cache;
+    if (cache) requireKnownFilters(cache.vocabulary, query);
     const matches = cache ? this.match(cache, query) : [];
     const offset = Math.max(0, query.offset ?? 0);
     const limit = Math.min(SOUND_LIBRARY_MAX_LIMIT, Math.max(1, query.limit ?? DEFAULT_LIMIT));

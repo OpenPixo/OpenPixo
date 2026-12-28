@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
-import { checkedGameDrawingFaults, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GameVerifyResult,
+import { checkedGameDrawingFaults, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
   type GameVerifyScreenshot } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
 import { auditVisualScreen, checkedVisualReport } from './visual-check.js';
@@ -34,6 +34,16 @@ export async function gameVerifyImage(dir: string, ref: string): Promise<GameVer
   const size = await gameFrameSize(await readFile(file));
   if (!size) throw new Error('Invalid screenshot image');
   return { ref, ...size, path: file };
+}
+
+/** A comparison rebuilt from its files. Its pictures are never the result's own screenshots. */
+async function storedComparison(dir: string, value: GameVerifyResult, pair: GameVerifyComparison): Promise<GameVerifyComparison> {
+  const ref = pair?.image?.ref, closeups = pair?.closeups?.ref;
+  const own = (id: string) => value.screenshots.some(shot => shot.ref === id);
+  if (typeof ref !== 'string' || own(ref) || !value.screenshots.length) throw new Error('Invalid comparison image');
+  if (closeups !== undefined && (typeof closeups !== 'string' || closeups === ref || own(closeups))) throw new Error('Invalid close-up image');
+  return { target: parseGameCompareTarget(pair.target), image: await gameVerifyImage(dir, ref),
+    ...(closeups === undefined ? {} : { closeups: await gameVerifyImage(dir, closeups) }) };
 }
 
 /** Register locally-produced artifacts; supplied filesystem paths are never trusted. */
@@ -76,17 +86,19 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     const overviewRef = value.playtest.overview?.ref;
     if (overviewRef !== undefined && (typeof overviewRef !== 'string' || value.screenshots.some(shot => shot.ref === overviewRef))) throw new Error('Invalid playtest overview');
     const overview = overviewRef === undefined ? undefined : await gameVerifyImage(dir, overviewRef);
-    result.playtest = normalizeGamePlaytestReport(value.playtest, result.screenshots, overview);
+    const pairs = value.playtest.comparisons ?? [];
+    if (!Array.isArray(pairs) || pairs.length >= GAME_PLAYTEST_LIMITS.frames) throw new Error('Invalid playtest comparisons');
+    const comparisons: GamePlaytestComparison[] = [];
+    for (const pair of pairs) {
+      if (!value.playtest.frames?.some(frame => frame.label !== undefined && frame.label === pair?.step)) throw new Error('Invalid playtest comparison');
+      comparisons.push({ step: pair.step, ...await storedComparison(dir, value, pair) });
+    }
+    result.playtest = normalizeGamePlaytestReport(value.playtest, result.screenshots, overview, comparisons);
     if (result.status === 'passed' && (!result.playtest.completed || !result.playtest.frames.length || result.playtest.assertions?.ok === false
       || result.playtest.pageErrors.length || result.playtest.console.some(message => message.level === 'error'))) throw new Error('Invalid passing playtest result');
   }
   if (value.comparison !== undefined) {
-    const ref = value.comparison?.image?.ref;
-    if (typeof ref !== 'string' || value.screenshots.some(shot => shot.ref === ref) || !result.screenshots.length) throw new Error('Invalid comparison image');
-    const closeups = value.comparison.closeups?.ref;
-    if (closeups !== undefined && (typeof closeups !== 'string' || closeups === ref || value.screenshots.some(shot => shot.ref === closeups))) throw new Error('Invalid close-up image');
-    result.comparison = { target: parseGameCompareTarget(value.comparison.target), image: await gameVerifyImage(dir, ref),
-      ...(closeups === undefined ? {} : { closeups: await gameVerifyImage(dir, closeups) }) };
+    result.comparison = await storedComparison(dir, value, value.comparison);
   }
   if (value.comparisonSkipped !== undefined) {
     if (value.comparison !== undefined || value.comparisonSkipped?.reason !== 'missing') throw new Error('Invalid skipped comparison');
@@ -109,7 +121,14 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     await writePrivateFileAtomic(path.join(dir, result.playtest ? 'first-input.json' : 'first-visual.json'), data);
   }
   if (result.comparison) await writePrivateFileAtomic(path.join(dir, screenProofFile(result.comparison.target)), data);
+  for (const { step: _step, ...comparison } of result.playtest?.comparisons ?? []) {
+    // A replay measures nothing on the screen, so it never clears what a verification found there.
+    const file = path.join(dir, screenProofFile(comparison.target));
+    const last = await readFile(file, 'utf8').then(text => JSON.parse(text) as GameVerifyResult).catch(() => null);
+    if (!last?.drawing?.length) await writePrivateFileAtomic(file, JSON.stringify({ ...result, playtest: undefined, comparison }));
+  }
   await writePrivateFileAtomic(path.join(dir, value.playtest ? 'latest-playtest.json' : 'latest.json'), data);
+  if (result.screenshots.length) await writePrivateFileAtomic(path.join(dir, 'latest-picture.json'), data);
   // Only another input replay of an agent run replaces the one a stage counts: watching the game
   // afterwards, or the user's own Playtest, takes nothing back from it.
   if (runId && result.playtest?.inputReplayed !== undefined && result.status !== 'unavailable') {
@@ -118,6 +137,21 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
   // Housekeeping must never cost the user a registered result.
   await pruneGameVerifyArtifacts(dir).catch(() => 0);
   return result;
+}
+
+/** What the game view shows of a game that was replayed but never verified: its newest picture, or null. */
+export async function onlyLatestPicture(dir: string): Promise<GameVerifyResult | null> {
+  const shown = await withLatestPicture(dir, { status: 'unavailable', steps: [], screenshots: [], missingTools: [] });
+  return shown.picture ? shown : null;
+}
+
+/** The result with the newest picture of the game, for the view that shows it. */
+export async function withLatestPicture(dir: string, result: GameVerifyResult): Promise<GameVerifyResult> {
+  try {
+    const { screenshots } = JSON.parse(await readFile(path.join(dir, 'latest-picture.json'), 'utf8')) as GameVerifyResult;
+    const picture = screenshots.at(-1);
+    return picture ? { ...result, picture } : result;
+  } catch { return result; }
 }
 
 /** The last comparison with one picture. A later one of another screen leaves it alone. */

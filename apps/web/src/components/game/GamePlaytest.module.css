@@ -24,6 +24,8 @@
 .result h3 { font-size: 14px; margin: 10px 0 2px; color: var(--text-strong); }
 .result p { font-size: 14px; }
 .preview { display: block; width: 100%; max-height: 42vh; object-fit: contain; background: var(--bg); border-radius: var(--shell-radius); box-shadow: 0 0 0 1px var(--line); }
+.comparison { display: grid; gap: 4px; }
+.comparison img { display: block; width: 100%; height: auto; border-radius: var(--shell-radius); box-shadow: 0 0 0 1px var(--line); }
 .frames { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0; }
 .frames .thumb { display: flex; flex-direction: column; gap: 4px; height: auto; flex-shrink: 0; }
 .thumb[aria-pressed="true"] { border-color: var(--text-muted); }

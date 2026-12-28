@@ -105,8 +105,8 @@ func reset_bindings() -> void:
 
 
 func _apply_display() -> void:
-	# A Movie Maker capture keeps the size and window its command line asked for.
-	if OS.has_feature("movie"):
+	# A replay keeps the window it was opened with, out of the player's sight.
+	if OS.has_feature("movie") or DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED:
 		return
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if is_fullscreen() else DisplayServer.WINDOW_MODE_WINDOWED)
 

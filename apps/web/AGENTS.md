@@ -56,7 +56,7 @@ Before changing rendering, tool calls or execution records, read [the design and
 
 ### Context indicator
 
-`ContextIndicator` sits at the right of the status line. `runtime/chat/context-usage.ts` uses `context_usage` reports and can reuse a prior limit for the same agent. Hide it without usage or a known limit, on agent mismatch, and after compaction until a fresh reading. Never estimate. Show reported parts and thresholds, plus the conversation's compaction count.
+`ContextIndicator` sits at the right of the status line. Its name stays visible, so the bar is not read as the build's progress; the token counts are in its tooltip. `runtime/chat/context-usage.ts` uses `context_usage` reports and can reuse a prior limit for the same agent. Hide it without usage or a known limit, on agent mismatch, and after compaction until a fresh reading. Never estimate. Show reported parts and thresholds, plus the conversation's compaction count.
 
 Preserve the single turn-end line for `context_compacted`. The daemon handles runtime timing, including OpenCode's delayed `compaction_continue` in [json-event-stream.ts](../daemon/src/runtimes/json-event-stream.ts). Hosted windows come from the cloud catalogue.
 

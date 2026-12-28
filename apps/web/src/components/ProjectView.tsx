@@ -5604,7 +5604,7 @@ export function ProjectView({
           : undefined;
       const { agentId: assistantAgentId, agentName: assistantAgentName } = resolveSelectedAssistantIdentity(config, agents);
       // A kickoff turn can start before this page ever loaded the file list; see `turnStartBaseline`.
-      const preTurnBaseline = turnStartBaseline(projectFiles, projectFilesGenerationRef.current > 0, () => refreshProjectFiles());
+      const preTurnBaseline = turnStartBaseline(projectFiles, () => refreshProjectFiles());
       const preTurnFileNames = preTurnBaseline.names;
       const assistantId = meta?.assistantMessageId ?? randomUUID();
       const assistantMsg: ChatMessage = {

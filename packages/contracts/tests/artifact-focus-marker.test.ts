@@ -391,9 +391,9 @@ describe('renderArtifactFocusInstruction — what the model is actually told', (
   const body = renderArtifactFocusInstruction(KEY);
 
   it('shows the exact wire format the parser accepts, with this turn\'s key', () => {
-    expect(body).toContain(renderArtifactFocusMarkerExample(KEY, { open: 'index.html' }));
+    expect(body).toContain(renderArtifactFocusMarkerExample(KEY, { open: 'concept/battle.png' }));
     expect(body).toContain(
-      renderArtifactFocusMarkerExample(KEY, { show: ['index.html', 'report.md'] }),
+      renderArtifactFocusMarkerExample(KEY, { show: ['concept/battle.png', 'art/hero-walk-sheet.png'] }),
     );
     // Round-trips through the parser: the example is not merely key-shaped.
     const parsed = parseArtifactFocusMarker(
@@ -431,7 +431,7 @@ describe('renderArtifactFocusInstruction — what the model is actually told', (
   it('says an edit is a delivery, not only a creation', () => {
     expect(body).toMatch(/created OR changed/);
     expect(body).toMatch(/Changing an existing file is delivering it/i);
-    expect(body).toMatch(/only edited `index\.html`/);
+    expect(body).toMatch(/only repainted `art\/hero\.png`/);
   });
 
   /*

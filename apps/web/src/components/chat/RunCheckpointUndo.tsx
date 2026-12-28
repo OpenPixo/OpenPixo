@@ -17,11 +17,12 @@ export function RunCheckpointUndo({ projectId, runId }: { projectId: string; run
   const checkpoint = data?.status === 'available' ? data.checkpoints.find(item => item.runId === runId) : undefined;
   if (!checkpoint || data?.status !== 'available') return null;
   // A run that ran beside others can own no file yet still have changed some nobody claimed.
-  const noChanges = checkpoint.runChanges?.length === 0 && !checkpoint.overlap?.unattributed.length;
+  // A planning reply changes nothing: a button that can never work only asks what it would undo.
+  if (checkpoint.runChanges?.length === 0 && !checkpoint.overlap?.unattributed.length) return null;
   return <>
-    <Button ref={anchor} variant="ghost" size="sm" className={styles.action} disabled={data.busy || noChanges}
+    <Button ref={anchor} variant="ghost" size="sm" className={styles.action} disabled={data.busy}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={popoverId}
-      title={data.busy ? t('checkpoint.busy') : noChanges ? t('checkpoint.noChanges') : undefined}
+      title={data.busy ? t('checkpoint.busy') : undefined}
       onClick={event => { event.preventDefault(); event.stopPropagation(); setRestored(false); setOpen(true); }}>
       <RotateCcw size={12} aria-hidden="true" />{t('checkpoint.undo')}
     </Button>

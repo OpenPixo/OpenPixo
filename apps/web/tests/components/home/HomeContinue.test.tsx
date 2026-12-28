@@ -118,6 +118,22 @@ it('shows verification only from completed facts and opens while attempting the 
   expect(fetchMock).toHaveBeenCalledWith('/api/projects/new%20game/game/run', { method: 'POST' });
 });
 
+// 堕天, 2026-12-29: after 14 finished screens Home still showed one cropped skeleton, the first file by name.
+it('shows what the game itself looks like once a check or a replay has pictured it', async () => {
+  const facts = mockFacts();
+  let latest: unknown = null;
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, options?: RequestInit) =>
+    String(input).endsWith('/game/verify/latest') ? Response.json(latest) : facts(input, options)));
+  const game = (updatedAt: number): Project => ({ ...project('pictured game', updatedAt), metadata: { kind: 'prototype', templateId: template.id, engineProfile: { engine: 'godot' } as never } });
+  const { rerender } = render(home([game(1)]));
+  await flush(); await flush();
+  expect(document.querySelector('img')?.getAttribute('src')).toContain('path=cover.png');
+  latest = { status: 'passed', steps: [], screenshots: [{ ref: 'old' }], missingTools: [], picture: { ref: 'newest' } };
+  rerender(home([game(2)]));
+  await flush(); await flush();
+  expect(document.querySelector('img')?.getAttribute('src')).toBe('/api/projects/pictured%20game/game/verify/newest');
+});
+
 it('falls back when the project image cannot load', async () => {
   const fetchMock = mockFacts();
   vi.stubGlobal('fetch', fetchMock);

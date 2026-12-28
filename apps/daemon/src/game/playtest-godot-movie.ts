@@ -1,6 +1,8 @@
 import { open, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 
+/** Frames of game time per second in every replay, recorded or on the fast clock. */
+export const GODOT_MOVIE_FPS = 30;
 /**
  * Godot records into one video of JPEG pictures. A PNG file for every frame took 0.26 s each inside an
  * agent's sandbox, so fifteen seconds of play ran out of time (龙骨城, 2026-12-28).

@@ -15,9 +15,11 @@ import { findCutScreen } from './picture/screen.js';
 import { auditVisualScreen } from './visual-check.js';
 import { gamePictureDifferences } from './picture-match.js';
 import { gameCompareViewport, saveGameCloseups, saveGameComparison, saveGameFrame } from './frame-store.js';
-import { godotMovieArgs } from './playtest-godot.js';
+import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
+import { copyGodotGame, godotFillsScreen } from './playtest-godot-input.js';
 import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
 import { godotHomeEnv } from './godot-home.js';
+import { godotRunSaves } from './godot-saves.js';
 import { rememberGodotImport } from './godot-import.js';
 import { findGameTool } from './engine-detect.js';
 import { godotInConfiguredFolder } from './godot-locate.js';
@@ -190,15 +192,17 @@ export async function verifyGame(options: {
         Object.assign(step, GAME_SCREENSHOT_HOST_UNAVAILABLE); unavailable = true; continue;
       }
       const tool = resolved.get(name)!;
-      let argv = [...tool.argv];
+      let argv = [...tool.argv], game = { dir: options.projectDir, cwd: command.cwd }, env = engineEnv;
       if (name === 'run' && profile.engine === 'godot') {
         movieDir = path.join(artifactDir, randomUUID()); await mkdir(movieDir);
-        argv = godotMovieArgs(argv, godotMovieFile(movieDir), Math.max(100, request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS));
+        env = { ...engineEnv, ...(await godotRunSaves(artifactDir, movieDir)).env };
+        argv = godotMovieArgs(argv, godotMovieFile(movieDir), Math.max(100, request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS), viewport);
+        if (godotRunsAtRoot(argv) && (viewport || await godotFillsScreen(options.projectDir, command.cwd))) game = { dir: (await copyGodotGame(options.projectDir, movieDir, command.cwd, viewport)).copy, cwd: '.' };
       }
       step.argv = argv; executed = true;
-      const bounded = { ...command, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) };
-      const outcome = await executeGameProcess<GameWebCaptureResult | undefined>({ projectDir: options.projectDir, command: bounded, argv,
-        executable: tool.executable, output: append, env: engineEnv,
+      const bounded = { ...command, cwd: game.cwd, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) };
+      const outcome = await executeGameProcess<GameWebCaptureResult | undefined>({ projectDir: game.dir, command: bounded, argv,
+        executable: tool.executable, output: append, env,
         ...(name === 'run' && web ? { action: async ({ urlReady, remainingMs }) => {
           const url = gameUrlWithQuery(await urlReady, request.query);
           // The capture ends first, so a page that never got a canvas can still say why.
@@ -286,7 +290,7 @@ export async function verifyGame(options: {
       }
       step.durationMs = Date.now() - started; if (step.message) append('\n' + step.message + '\n');
       await writeFile(path.join(artifactDir, logRef + '.log'), log);
-      if (movieDir) await rm(movieDir, { recursive: true, force: true });
+      if (movieDir) await rm(movieDir, { recursive: true, force: true, maxRetries: 3 });
     }
     // With a screenshot there is still something to compare, whatever failed.
     if (step.status === 'failed' && !result.screenshots.length) { result.status = 'failed'; return result; }

@@ -15,21 +15,32 @@ const starter = [{ name: 'package.json' }, { name: 'src/main.ts' }, { name: 'ind
 describe('the files a turn starts from', () => {
   it('uses the loaded list as it is', async () => {
     let fetched = 0;
-    const baseline = turnStartBaseline(starter, true, async () => { fetched++; return []; });
+    const baseline = turnStartBaseline(starter, async () => { fetched++; return []; });
     await baseline.ready;
     expect([...baseline.set]).toEqual(['package.json', 'src/main.ts', 'index.html']);
     expect(fetched).toBe(0);
   });
 
   it('loads the list first when the page never had it, so starter files are not new', async () => {
-    const baseline = turnStartBaseline([], false, async () => starter);
+    const baseline = turnStartBaseline([], async () => starter);
     await baseline.ready;
     expect(baseline.set.has('package.json')).toBe(true);
     expect(baseline.names).toEqual(['package.json', 'src/main.ts', 'index.html']);
   });
 
+  // 2026-12-29: 37 files, the user's own 16 pictures among them, stood as made by a turn
+  // that only read them. The list had just arrived, so it counted as loaded, but the send
+  // still held the empty list of the render before.
+  it('asks again when the list it was handed is empty, whatever the page believes', async () => {
+    let fetched = 0;
+    const baseline = turnStartBaseline([], async () => { fetched++; return starter; });
+    await baseline.ready;
+    expect(fetched).toBe(1);
+    expect(baseline.names).toHaveLength(3);
+  });
+
   it('settles even when that load fails, keeping what it had', async () => {
-    const baseline = turnStartBaseline([], false, async () => { throw new Error('offline'); });
+    const baseline = turnStartBaseline([], async () => { throw new Error('offline'); });
     await baseline.ready;
     expect(baseline.set.size).toBe(0);
   });

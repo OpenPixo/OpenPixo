@@ -22,7 +22,7 @@ it('teaches the bounded playtest command while retaining evidence and screenshot
   expect(block).toContain('playtest.fps` is null');
   expect(block).not.toContain('without an input script');
   // A whole round used to be out of reach: a playtest ended after 30 real seconds.
-  expect(block).toMatch(/`--fast` plays a whole round of a web game.*`playtest\.states\[\]`.*`--player <file in the project>`.*export default \(state, ms\) => /);
+  expect(block).toMatch(/`--fast` plays a whole round of a web or Godot game.*`playtest\.states\[\]`.*`--player <file in the project>`.*export default \(state, ms\) => .*func play\(state: Dictionary, ms: int\) -> Dictionary/);
   expect(block).toMatchSnapshot();
 });
 

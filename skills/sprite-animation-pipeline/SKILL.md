@@ -64,6 +64,15 @@ pixo asset frames check <walk frames in order...> --match <idle frames, comma-se
 - The canvas becomes the idle's, or larger when a pose needs the room. Draw every frame at its own size from the bottom centre. Forcing one display size brings the fault back.
 - A crouch or a jump may be shorter than the idle. The painted surface is compared, not the height.
 
+## Several directions on one sheet
+
+A sheet holds up to 16 frames, so a character seen from above does not need a picture for each of its eight directions. `--sheet 4x4 --frames` takes four directions of four frames; eight frames a direction fit two to a sheet. The figure keeps its size and dress better between directions drawn together than between separate pictures.
+
+- Name the cells of every direction, how the body is seen, and add an arrow: "4 facings with 4 consecutive frames each, row-major order. Cells 1 through 4: west, strict left profile ←. Cells 5 through 8: northwest, three-quarter back facing away upper left ↖. Cells 9 through 12: north, rear view, back only ↑. …"
+- Then the poses once: "Repeat these consecutive poses in every direction: 1 relax, 2 shoulders lift, 3 weight rocks, 4 settle. Uniform proportions, consistent scale, feet bottom center."
+- A character that looks the same from both sides needs five directions; draw the other three mirrored. A shield, a one-handed weapon or an eye patch changes hands in a mirror, so give such a character all eight.
+- Look at the sheet before you cut on: two rows may show the same direction, or a row the wrong one.
+
 ## Recipe & multi-direction rules (critical)
 
 - **8-direction recipes (`sprite-*-8dir`):** rows already contain distinct drawn directions (`south`, `south-east`, `east`, `north-east`, `north`, `north-west`, `west`, `south-west` — check the adopted `.json`/`.tres` clip names!). **Never set `flipX = true` when playing a `west` / `walk-left` clip** that already faces left—mirroring a left-facing row makes the character moonwalk backward! Map velocity `(vx, vy)` to 8 octants (`Math.round(Math.atan2(vy, vx) / (Math.PI / 4))`) only while speed `> 10` so stopping keeps the last `idle-<dir>`.

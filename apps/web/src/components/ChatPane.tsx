@@ -1086,10 +1086,18 @@ export function ChatPane({
   const goOnRef = useRef<((messageId: string | undefined, answered: QuestionAnswer | undefined) => Promise<boolean> | null) | null>(null);
   assistantCallbacksRef.current = {
     onSubmitQuestionForm: onSubmitQuestionForm && ((...answer) => {
+      // An answer is a message the user sent: the chat goes along to what comes of it. Pressing the card's
+      // button held the view on the card, and its summary draws no bubble the new turn could be pinned to.
+      const send = () => {
+        const form = logRef.current && lastAssistantQuestionFormEl(logRef.current);
+        if (form) scrolledToFormRef.current.add(questionFormKey(form));
+        armFollow();
+        return onSubmitQuestionForm(...answer);
+      };
       const goingOn = goOnRef.current?.(answer[3], answer[5]);
-      if (!goingOn) return onSubmitQuestionForm(...answer);
+      if (!goingOn) return send();
       // `false` leaves the card open: nothing was sent here, and the user may come back to it.
-      return goingOn.then((started) => (started ? false : onSubmitQuestionForm(...answer)));
+      return goingOn.then((started) => (started ? false : send()));
     }),
     onContinueRemainingTasks,
     onAssistantFeedback,
@@ -1374,13 +1382,14 @@ export function ChatPane({
     latest: statusTurn,
     streaming,
     waitingFor: conversationWaitsFor(displayMessages),
+    planReady: !viewerOnly && gamePlanIsPending(projectMetadata) && planApproval(statusTurn ?? undefined, null)?.kind === 'ready',
     awaitingApproval: approvalWaitingSince !== null,
     reconnecting: reconnect ? !reconnect.exhausted : agentReconnect != null,
     todos: planPillTodos,
     ...(statusTurn?.runId ? { mediaTasks: mediaTasksByRunId.get(statusTurn.runId) ?? [] } : {}),
     silentSince,
     projectFiles,
-  }), [statusTurn, displayMessages, streaming, approvalWaitingSince, reconnect, agentReconnect, planPillTodos, mediaTasksByRunId, silentSince, projectFiles]);
+  }), [statusTurn, displayMessages, streaming, viewerOnly, projectMetadata, approvalWaitingSince, reconnect, agentReconnect, planPillTodos, mediaTasksByRunId, silentSince, projectFiles]);
   /*
    * A question form is waiting on the user (owner decision 2026-11-10: it must
    * be impossible to miss). The composer stays usable — a typed reply is a
@@ -2235,7 +2244,7 @@ export function ChatPane({
       const lastAssistantMsg = [...displayMessages].reverse().find((m) => m.role === 'assistant');
       if (lastAssistantMsg?.content.includes('<question-form')) {
         const formEl = lastAssistantQuestionFormEl(el);
-        if (formEl && questionFormNeedsPositioning(formEl)) {
+        if (formEl && questionFormWaits(formEl) && questionFormNeedsPositioning(formEl)) {
           // 和初次加载**同一个**入口。原来这里是自己写的一份拷贝,而且用的是
           // `behavior:'smooth'` —— 见 `scrollQuestionFormToTop` 的不变量。
           scrollQuestionFormToTop(el, formEl);
@@ -2917,7 +2926,11 @@ export function ChatPane({
   function syncFollowState() {
     const el = logRef.current;
     if (!el) return;
-    if (isFollowingTail()) {
+    const waiting = isFollowingTail() ? lastAssistantQuestionFormEl(el) : null;
+    if (waiting && questionFormWaits(waiting) && questionFormNeedsPositioning(waiting)) {
+      // The files and pictures of the turn appear under its question: they must not push it out of view.
+      scrollQuestionFormToTop(el, waiting);
+    } else if (isFollowingTail()) {
       // 瞬时贴底,不用平滑滚动:平滑滚动会吐出一串中间 scroll 事件,
       // 那些事件看起来就像用户在滚,会把跟随打断(这也是当初写死 instant 的原因)。
       // 写的还是 `scrollHeight`(交给浏览器夹取,和以前一模一样);变的只有
@@ -3056,9 +3069,19 @@ export function ChatPane({
     return lastAssistantEl?.querySelector<HTMLElement>('[data-form-id]') ?? null;
   }
 
+  /** Agents reuse form ids from turn to turn, so a form is known by its message too. */
+  function questionFormKey(formEl: HTMLElement): string {
+    return `${formEl.closest<HTMLElement>('[data-assistant-message-id]')?.dataset.assistantMessageId ?? ''} ${formEl.dataset.formId}`;
+  }
+
+  /** Not answered yet. The summary of an answered form carries no state. */
+  function questionFormWaits(formEl: HTMLElement): boolean {
+    return formEl.dataset.state !== undefined && formEl.dataset.state !== 'answered';
+  }
+
   /** 这张表单还没被定位过 —— 每张只顶一次,之后用户爱滚哪儿滚哪儿。 */
   function questionFormNeedsPositioning(formEl: HTMLElement): boolean {
-    return !scrolledToFormRef.current.has(formEl.dataset.formId!);
+    return !scrolledToFormRef.current.has(questionFormKey(formEl));
   }
 
   /**
@@ -3086,9 +3109,13 @@ export function ChatPane({
     settleFollowAfterPredictedScroll(el, distance);
   }
 
+  /**
+   * A form that is still the last thing in the log has not reached the top: the view keeps following,
+   * and stops at the form once enough has appeared under it.
+   */
   function scrollQuestionFormToTop(el: HTMLDivElement, formEl: HTMLElement): void {
-    scrolledToFormRef.current.add(formEl.dataset.formId!);
     scrollCardToTop(el, formEl);
+    if (!followIntentRef.current.following) scrolledToFormRef.current.add(questionFormKey(formEl));
   }
 
   function flashCard(card: HTMLElement): void {
@@ -3118,7 +3145,7 @@ export function ChatPane({
   }, [visibleTurns]);
 
   /**
-   * The status line's "a question above is waiting ↑" button: bring the
+   * The status line's "a question is waiting" button: bring the
    * waiting form back into view and put the keyboard on its first control.
    * Reuses `scrollQuestionFormToTop`, so the jump follows the same instant-scroll
    * invariant as the automatic positioning.

@@ -145,7 +145,7 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
       evaluate: code => page.evaluate(code), delay, remainingMs,
       at: ms => { gameTime = ms; },
       key: (name, down) => page.keyboard[down ? 'down' : 'up'](name),
-      mouse: (type, point) => type === 'move' ? page.mouse.move(...point) : page.mouse[type](),
+      mouse: (type, point, button) => type === 'move' ? page.mouse.move(...point) : page.mouse[type]({ button: button ?? 'left' }),
       frame: (atMs, label) => { gameTime = atMs; return frame(label); },
     }, { viewport: page.viewportSize()!, keyName: gamePlaytestKey });
     return { completed: run.completed, frames, durationMs: run.durationMs, fps: null, console: messages, pageErrors, states: run.states,
@@ -167,10 +167,10 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
     else if ('key' in step) {
       if ('down' in step) await page.keyboard[step.down ? 'down' : 'up'](step.key);
       else { await page.keyboard.down(step.key); await wait(step.holdMs ?? 80); await page.keyboard.up(step.key); }
-    } else if ('click' in step) await page.mouse.click(...step.click);
+    } else if ('click' in step) await page.mouse.click(...step.click, { button: step.button ?? 'left' });
     else if ('move' in step) await page.mouse.move(...step.move);
-    else if ('mouseDown' in step) { await page.mouse.move(...step.mouseDown); await page.mouse.down(); }
-    else if ('mouseUp' in step) { await page.mouse.move(...step.mouseUp); await page.mouse.up(); }
+    else if ('mouseDown' in step) { await page.mouse.move(...step.mouseDown); await page.mouse.down({ button: step.button ?? 'left' }); }
+    else if ('mouseUp' in step) { await page.mouse.move(...step.mouseUp); await page.mouse.up({ button: step.button ?? 'left' }); }
     else if ('drag' in step) {
       const { from, to, durationMs = 300 } = step.drag;
       await page.mouse.move(...from); await page.mouse.down();
