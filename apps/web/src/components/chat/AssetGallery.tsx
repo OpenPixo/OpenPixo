@@ -39,10 +39,14 @@ export interface AssetGalleryProps {
   imageSrc: (path: string) => string;
   /** 在右侧工作区打开(永远是最新那份) */
   onOpenFile?: ((name: string) => void) | undefined;
+  /** 这一轮还在做:只摆最新一排,不把正在说的话推走 */
+  live?: boolean | undefined;
 }
 
 /** 一轮写出几百张切图时,消息里只摆够认出这轮干了什么的那些;其余在改动和文件视图里 */
 const MAX_IMAGES = 24;
+/** 还在做的时候给最新的一排(堕天,2026-12-29:前 24 张占满聊天十几分钟不变,新图和新话都看不到) */
+const LIVE_IMAGES = 4;
 const MAX_VIDEOS = 4;
 /** 声音是一行行的播放器,摆多了会把这一轮说的话推走:先给几个,其余点开再看 */
 const FIRST_AUDIOS = 3;
@@ -57,13 +61,16 @@ function eachSoundOnce(sounds: readonly TurnAsset[]): TurnAsset[] {
   });
 }
 
-export function AssetGallery({ assets, projectId, imageSrc, onOpenFile }: AssetGalleryProps): ReactElement | null {
+export function AssetGallery({ assets, projectId, imageSrc, onOpenFile, live }: AssetGalleryProps): ReactElement | null {
   const t = useT();
-  const [openIndex, setOpenIndex] = useState<number | null>(null);
+  // 按路径记,不按序号:还在做的时候,新图会把这一排往前推
+  const [openPath, setOpenPath] = useState<string | null>(null);
   const [allAudios, setAllAudios] = useState(false);
   const contextMenu = useContextMenu();
   if (assets.length === 0) return null;
-  const images = assets.filter((asset) => asset.kind === 'image').slice(0, MAX_IMAGES);
+  const allImages = assets.filter((asset) => asset.kind === 'image');
+  const images = live ? allImages.slice(-LIVE_IMAGES) : allImages.slice(0, MAX_IMAGES);
+  const openIndex = allImages.findIndex((asset) => asset.path === openPath);
   const videos = assets.filter((asset) => asset.kind === 'video').slice(0, MAX_VIDEOS);
   const sounds = eachSoundOnce(assets.filter((asset) => asset.kind === 'audio'));
   const audios = allAudios ? sounds : sounds.slice(0, FIRST_AUDIOS);
@@ -93,14 +100,14 @@ export function AssetGallery({ assets, projectId, imageSrc, onOpenFile }: AssetG
       <div className={styles.head}>{t('chat.assets.title', { count: assets.length - repeated })}</div>
       {images.length > 0 ? (
         <div className={single ? styles.single : styles.grid}>
-          {images.map((asset, index) => (
+          {images.map((asset) => (
             <AssetTile
               key={asset.path}
               asset={asset}
               projectId={projectId}
               src={imageSrc(asset.path)}
               large={single}
-              onOpen={() => setOpenIndex(index)}
+              onOpen={() => setOpenPath(asset.path)}
             />
           ))}
         </div>
@@ -137,14 +144,14 @@ export function AssetGallery({ assets, projectId, imageSrc, onOpenFile }: AssetG
         </div>
       ))}
       {hidden > 0 ? <div className={styles.head}>{t('chat.assets.more', { count: hidden })}</div> : null}
-      {openIndex != null && images[openIndex] ? (
+      {openIndex >= 0 ? (
         <AssetViewer
-          assets={images}
+          assets={allImages}
           index={openIndex}
           projectId={projectId}
           imageSrc={imageSrc}
-          onIndex={setOpenIndex}
-          onClose={() => setOpenIndex(null)}
+          onIndex={(index) => setOpenPath(allImages[index]?.path ?? null)}
+          onClose={() => setOpenPath(null)}
           onOpenFile={onOpenFile}
         />
       ) : null}
