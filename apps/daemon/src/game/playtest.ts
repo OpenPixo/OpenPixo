@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, evaluateGameAssertions, gameAssertionsFor, gamePlaytestPreset, gameUrlWithQuery, parseGamePlaytestRequest, type EngineProfile, type GamePlaytestReason,
   type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
-import type { GameWebCapture } from './verify.js';
+import { resolveGameCompareTarget, type GameWebCapture } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
 import { resolveGameCommandTool } from './install-deps.js';
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
-import { saveGameFrame, saveGamePlaytestOverview } from './frame-store.js';
+import { saveGameCloseups, saveGameComparison, saveGameFrame, saveGamePlaytestOverview } from './frame-store.js';
 import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
 import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
 import { godotMovieSamples, prepareGodotPlayback } from './playtest-godot-input.js';
@@ -64,6 +64,11 @@ export async function playtestGame(options: {
   if (!tool) { result.missingTools = [command.argv[0]]; result.missingToolGuidance = missingGameToolGuidance(result.missingTools); return result; }
   const { executable } = tool;
   const played = request.player ? { ...request, player: await servedPlayer(options.projectDir, command.cwd, request.player) } : request;
+  // A wrong path costs no game start.
+  const compared: { step: string; target: string; file: string }[] = [];
+  for (const input of request.script) {
+    if ('capture' in input && input.compare) compared.push({ step: input.capture, target: input.compare, file: await resolveGameCompareTarget(options.projectDir, input.compare) });
+  }
   await mkdir(artifactDir, { recursive: true });
   const logRef = randomUUID(), started = Date.now();
   const step: GameVerifyStep = { name: 'run', argv: [...tool.argv], status: 'failed', exitCode: null, durationMs: 0, logRef, timedOut: false };
@@ -98,6 +103,12 @@ export async function playtestGame(options: {
     }
     const overview = await saveGamePlaytestOverview(artifactDir, result.playtest.frames);
     if (overview) result.playtest.overview = overview;
+    for (const { step, target, file } of compared) {
+      const shot = result.playtest.frames.find(({ label }) => label === step);
+      if (!shot) continue;
+      const closeups = await saveGameCloseups(artifactDir, file, await readFile(shot.path!), null);
+      (result.playtest.comparisons ??= []).push({ step, target, image: await saveGameComparison(artifactDir, file, target, shot), ...(closeups ? { closeups } : {}) });
+    }
   };
   try {
     let argv = [...tool.argv];

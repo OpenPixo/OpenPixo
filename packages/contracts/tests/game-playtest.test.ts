@@ -69,6 +69,15 @@ describe('bounded game playtest input', () => {
       expect(() => parseGamePlaytestRequest({ script: [step] })).toThrow(/goes with click, mouseDown or mouseUp/);
     }
   });
+  // 堕天, 2026-12-29: 14 screens were compared by editing which one the game opens on, all of them empty.
+  it('lets a named picture say which picture of the project it is compared with', () => {
+    const script = [{ capture: 'bag', compare: 'concept/screen-bag.png' }, { capture: 'after' }];
+    expect(parseGamePlaytestRequest({ script }).script).toEqual(script);
+    for (const compare of ['../secret.png', 'notes.txt', '', 4]) {
+      expect(() => parseGamePlaytestRequest({ script: [{ capture: 'bag', compare }] })).toThrow(/Step 1 .*"compare" is the path of a PNG, JPEG or WebP picture/);
+    }
+    expect(() => parseGamePlaytestRequest({ script: [{ wait: 1, compare: 'concept/screen-bag.png' }] })).toThrow(/use one of/);
+  });
   it('counts drag durations against the playtest duration', () => {
     expect(() => parseGamePlaytestRequest({ durationMs: 1000, script: [{ drag: { from: [0, 0], to: [9, 9], durationMs: 600 } }, { wait: 400 }] })).not.toThrow();
     expect(() => parseGamePlaytestRequest({ durationMs: 1000, script: [{ drag: { from: [0, 0], to: [9, 9], durationMs: 600 } }, { wait: 401 }] })).toThrow();

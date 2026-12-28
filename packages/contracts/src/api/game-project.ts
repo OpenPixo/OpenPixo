@@ -1,5 +1,6 @@
 // OpenPixo game projects: engine profile, verify loop, templates.
 // Spec: specs/current/openpixo-phase1-game-harness.md
+import { parseGameCompareTarget } from './game-compare.js';
 import type { GameArchitecture, GamePerspective, GameProjectSetup, GameTemplateConflict } from './game-setup.js';
 import type { GameEngineOption } from './game-plan.js';
 import type { GameArtPlan } from './game-art-plan.js';
@@ -437,7 +438,9 @@ export type GamePlaytestPoint = [number, number];
 /** Absent means the left button. */
 export type GamePlaytestButton = 'right';
 export type GamePlaytestStep = { wait: number } | { key: string; down: boolean }
-  | { key: string; press: true; holdMs?: number } | { click: GamePlaytestPoint; button?: GamePlaytestButton } | { capture: string }
+  | { key: string; press: true; holdMs?: number } | { click: GamePlaytestPoint; button?: GamePlaytestButton }
+  /** A named picture. `compare` puts it beside a picture of the project, so a screen is compared as the replay reached it. */
+  | { capture: string; compare?: string }
   /** Pointer movement with no button change (hover, aim). */
   | { move: GamePlaytestPoint }
   /** Press/release for hold gestures; the capture host releases a still-held button at the end. */
@@ -510,6 +513,8 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   assertions?: GameAssertionReport;
   /** One image with every frame as a numbered, labelled tile: what an agent opens first. */
   overview?: GameVerifyScreenshot;
+  /** Named pictures beside the pictures their capture steps asked for, in script order. */
+  comparisons?: GamePlaytestComparison[];
   /** Provenance copied from the request: replaying `preset` with `seed` reproduces the exact input script. */
   preset?: GamePlaytestPresetId; seed?: number;
   /** The window size the request asked for; absent for the default. */
@@ -521,6 +526,8 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   /** URL parameters the web game opened with; replaying needs the same ones. */
   query?: string;
 }
+/** `step` is the capture's name. */
+export interface GamePlaytestComparison extends GameVerifyComparison { step: string }
 export interface GamePlaytestResult extends GameVerifyResult { playtest: GamePlaytestReport }
 
 const PLAYTEST_KEYS = 'a letter, a digit, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Space, Enter, Escape, Tab, Backspace, Shift, Control or Alt';
@@ -587,6 +594,11 @@ function parsePlaytestAssertions(value: Record<string, unknown>, script: GamePla
   return assertGenre === undefined ? { assertions: checks } : { assertGenre: assertGenre.trim() };
 }
 
+function compareTarget(value: unknown, wrong: (why: string) => never): string {
+  try { return parseGameCompareTarget(value); }
+  catch { return wrong('"compare" is the path of a PNG, JPEG or WebP picture inside the project.'); }
+}
+
 /** Pure validation shared by CLI, HTTP and the privileged capture host.
  * The pointer has a left and a right button: for each, mouseDown/mouseUp alternate, and a click needs it released. A drag uses the left one. */
 export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequest {
@@ -624,7 +636,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   const pressed = new Set<'left' | 'right'>();
   const script = raw.map((item: unknown, index): GamePlaytestStep => {
     const wrong = (why: string): never => fail(`Step ${index + 1} of the playtest script, ${(JSON.stringify(item) ?? 'undefined').slice(0, 120)}: ${why}`);
-    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp; add "button":"right" for the right button), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"}.';
+    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp; add "button":"right" for the right button), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"} (add "compare":"concept/screen-bag.png" to put it beside a picture).';
     const point = (at: unknown): GamePlaytestPoint => gamePlaytestPoint(at, viewport) ?? wrong(`a point is [x, y] inside the ${viewport.width}x${viewport.height} window.`);
     const gesture = (ms: unknown, fallback: number): number => {
       const value = ms ?? fallback;
@@ -633,7 +645,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     };
     const released = (button: 'left' | 'right' = 'left') => { if (pressed.has(button)) wrong(`the ${button} button is still down. Release it with mouseUp first.`); };
     if (!item || typeof item !== 'object' || Array.isArray(item)) return wrong(shape);
-    const step = item as Record<string, unknown>, keys = Object.keys(step).filter(key => key !== 'button'), only = keys.length === 1 ? keys[0] : undefined;
+    const step = item as Record<string, unknown>, keys = Object.keys(step).filter(key => key !== 'button' && !(key === 'compare' && 'capture' in step)), only = keys.length === 1 ? keys[0] : undefined;
     if ('button' in step && !(['click', 'mouseDown', 'mouseUp'].includes(only ?? '') && (step.button === 'left' || step.button === 'right'))) {
       return wrong('"button" is "left" or "right" and goes with click, mouseDown or mouseUp.');
     }
@@ -643,7 +655,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     if (only === 'wait' && Number.isInteger(step.wait) && (step.wait as number) >= 0) { elapsed += step.wait as number; return { wait: step.wait as number }; }
     if (only === 'capture') {
       if (typeof step.capture !== 'string' || !/^[\w-]{1,64}$/.test(step.capture)) return wrong('a capture name has 1 to 64 letters, digits, _ and -.');
-      captures++; return { capture: step.capture };
+      captures++; return { capture: step.capture, ...('compare' in step ? { compare: compareTarget(step.compare, wrong) } : {}) };
     }
     if (only === 'move') return { move: point(step.move) };
     if (only === 'click') { released(button); return { click: point(step.click), ...which }; }

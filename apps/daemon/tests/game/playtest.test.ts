@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { gamePlaytestPreset, parseGamePlaytestRequest, type EngineProfile, type GamePlaytestStep, type GameWebCaptureResult } from '@openpixo/contracts';
 import { assertGamePlaytestProvenance, playtestGame, godotMovieArgs } from '../../src/game/playtest.js';
-import { registerGameVerifyResult } from '../../src/game/verify-store.js';
+import { gameScreenStates, registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { normalizeGamePlaytestReport } from '../../src/game/playtest-store.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
 import { GODOT_SAVES_DIRNAME } from '../../src/game/godot-saves.js';
@@ -47,6 +47,31 @@ it('drives a fake run command through the capture host, stores frames, and stops
   expect(result.playtest.overview).toEqual({ ref: expect.any(String), width: expect.any(Number), height: expect.any(Number),
     path: path.join(artifactDir, `${result.playtest.overview!.ref}.jpg`) });
   expect(registered.playtest?.overview).toEqual(result.playtest.overview);
+});
+
+// 堕天, 2026-12-29: `verify --compare` sees only the screen a game opens on, so a builder edited the entry for each.
+it('puts a named picture beside the picture its step names, and the plan counts that screen', async () => {
+  const target = 'concept/screen-bag.png';
+  await mkdir(path.join(projectDir, 'concept'));
+  await writeFile(path.join(projectDir, target), Buffer.from(png, 'base64'));
+  const captureWeb = vi.fn(async () => captured());
+  const play = (compare: string) => playtestGame({ profile: profile(['node', '-e', "console.log('http://localhost:5199/');setInterval(()=>{},1000)"]),
+    projectDir, artifactDir, request: { durationMs: 100, script: [{ capture: 'jump', compare }] }, resolveTool: () => process.execPath, captureWeb });
+  await expect(play('concept/typo.png')).rejects.toThrow('No image at concept/typo.png in the project folder');
+  expect(captureWeb).not.toHaveBeenCalled();
+  const result = await play(target);
+  expect(result.playtest.comparisons).toMatchObject([{ step: 'jump', target, image: { ref: expect.any(String) }, closeups: { ref: expect.any(String) } }]);
+  expect(await gameScreenStates(artifactDir, projectDir, [target])).toEqual(new Map([[target, { check: 'none', faults: 0 }]]));
+  const registered = await registerGameVerifyResult(artifactDir, result, 'agent');
+  expect(registered.playtest?.comparisons).toEqual(result.playtest.comparisons);
+  expect(await gameScreenStates(artifactDir, projectDir, [target])).toEqual(new Map([[target, { check: 'compared', faults: 0 }]]));
+  // A replay measures nothing, so it does not clear what a verification measured on that screen.
+  const { playtest, ...verified } = result, [{ step: _step, ...comparison }] = playtest.comparisons as [NonNullable<typeof playtest.comparisons>[number]];
+  await registerGameVerifyResult(artifactDir, { ...verified, status: 'failed', comparison, drawing: [{ kind: 'missing-picture', name: 'frame' }] }, 'agent');
+  await registerGameVerifyResult(artifactDir, result, 'agent');
+  expect(await gameScreenStates(artifactDir, projectDir, [target])).toEqual(new Map([[target, { check: 'faults', faults: 1 }]]));
+  const wrong = [{ ...playtest.comparisons![0]!, step: 'other' }];
+  await expect(registerGameVerifyResult(artifactDir, { ...result, playtest: { ...playtest, comparisons: wrong } } as typeof result)).rejects.toThrow('Invalid playtest comparison');
 });
 
 it.each(['pass', 'wrong value', 'missing'] as const)('evaluates actual labeled state and keeps it in the registered report: %s', async mode => {

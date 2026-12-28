@@ -181,11 +181,13 @@ const POINTERS = ['latest.json', 'latest-playtest.json', 'latest-picture.json', 
 /** The last comparison of each screen with its picture. */
 const SCREEN_POINTER = /^screen-[0-9a-f]{32}\.json$/u;
 
+interface ComparisonRefs { image?: { ref?: unknown }; closeups?: { ref?: unknown } }
+
 function refsOf(result: unknown): string[] {
   const value = result as { steps?: Array<{ logRef?: unknown }>; screenshots?: Array<{ ref?: unknown }>;
-    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown } }; comparison?: { image?: { ref?: unknown }; closeups?: { ref?: unknown } } } | null;
+    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown }; comparisons?: ComparisonRefs[] }; comparison?: ComparisonRefs } | null;
   const refs = [...(value?.steps ?? []).map(step => step?.logRef), ...(value?.screenshots ?? []).map(shot => shot?.ref),
-    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, value?.comparison?.image?.ref, value?.comparison?.closeups?.ref];
+    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, ...[value?.comparison, ...(value?.playtest?.comparisons ?? [])].flatMap(pair => [pair?.image?.ref, pair?.closeups?.ref])];
   return refs.filter((ref): ref is string => typeof ref === 'string');
 }
 
