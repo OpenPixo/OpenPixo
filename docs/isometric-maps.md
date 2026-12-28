@@ -1,0 +1,64 @@
+# Places of isometric games
+
+`pixo game map <name>` checks and draws a place of an isometric game from one file, and gives the engine the
+code that reads it. In 堕天 (2026-12-28) an agent wrote its places as code with random positions: nothing was
+solid, buildings repeated in rows and the small map was a line. Laid out by hand from its picture, the town
+圣辉城 became a place one can walk through (2026-12-29), and that way of working became this command.
+
+## Who does what
+
+| | |
+| --- | --- |
+| The agent | lays the place out in `maps/<name>.json` (`GameMap`) from its picture, and writes the game |
+| The command | checks the file, draws it, lays the trips of a wild area, prepares and joins the painted ground, installs the reader |
+| The image model | paints the pieces over the isometric kit's guide (`pixo asset iso`) and the ground over the command's guide |
+| The reader | `game-sdk/openpixo-map`, installed into the game: solid things, ways, draw order, small map |
+| The app | the 场景 row of the game view shows each place with its drawing and what is wrong with it |
+
+The agent's guide is [isometric-map.md](../skills/game-art-set/references/isometric-map.md).
+
+## What is checked
+
+A **problem** fails the command: something cannot be reached from the start, a door, exit or spawn point is
+blocked, two solid things stand in each other, three or more cells of open ground are closed off, an exit or a
+person is hidden, the hero is put where a body has no room, a piece of a wild area is open where it has no exit,
+a trip stops before its end, an area makes fewer trips than it asks for. A **note** does not: ground hidden behind
+a house, a way narrower than a cell, a small closed corner.
+
+What is marked as a `door` counts as open, because the game opens it. Reaching something is judged with the
+body that walks there (`body`, 0.28 cells otherwise), on a grid of four steps a cell. Hiding is judged by a depth picture of the things' `parts`, at the height of a head and a chest.
+
+## The modules
+
+All in `apps/daemon/src/game/map/`. Each knows only the ones before it.
+
+- `walk`: what is solid and how far one gets. `view`: what the camera sees of the things.
+- `check` holds a map against both. `draw` makes the picture. `trips` joins the pieces of a wild area.
+- `ground`: guides for the image model, and the finished ground from what it painted.
+- `files` finds, reads and writes map files. `reader` installs the game's reader. `map-cli` is the command.
+
+The command runs in the caller's own process, like `pixo game picture`, so its writes stay in the agent's
+sandbox. It takes the project and its engine from `GET /api/projects/:id/game/verify/context` and the reader
+from `GET /api/projects/:id/game/maps/reader`. The app reads `GET /api/projects/:id/game/maps` and
+`…/maps/:map/drawing`, which change nothing. The command without a name prints the first of these. The app has no
+button for laying out or painting, because both are the agent's reading of a picture.
+
+## Decisions
+
+- **Rules for walking exist twice**, in `walk.ts` and in the reader. Code that ends up in games is Apache-2.0 and
+  the app is not, so neither can import the other. `tests/game/map/reader.test.ts` holds them together. With
+  `PIXO_TEST_GODOT` set to a Godot 4 executable it also compares the Godot reader with the web one.
+- **Trips are laid when the map is made, not while the game runs.** Every trip a player can get was checked, and
+  the game only picks a file. The price is a limited number, twelve unless the area says otherwise.
+- **The ground is one painting**, cut into parts of 2048 pixels for phones. Loose tiles show their repeat. Each
+  section's guide holds the edge of its painted neighbours, the seam runs where two paintings differ least, and a
+  section that came back lighter is brought to its neighbour's colour. Its file name carries a hash of its guide,
+  so a change inside the place asks only for the sections it touches. A new outline can move them all. Keeping the
+  old sections in place was tried on 圣辉城 and saved no painting. Ground is paid for, so it waits until no problem
+  is left, and only `pictures` is written into the map, which somebody may be editing meanwhile.
+- **A map file is an agent's text**, and the app checks it unasked. Sizes and counts are limited in
+  `gameMapFaults`, the search for trips in `trips`, and a file that breaks the check is a fault of that file alone.
+  `MapWatch` checks only what changed, one look at a time for all who ask.
+- **A tree is drawn with its `parts`.** Without them it is a box over its foot, which hides more than a tree does.
+
+Not covered: slopes, stairs and more than one floor in a place, and an editor for people.

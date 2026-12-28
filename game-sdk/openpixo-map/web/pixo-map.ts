@@ -1,0 +1,321 @@
+/**
+ * Reads a map file of an isometric game (`maps/<name>.json`): what is solid, ways through, what stands in
+ * front of what, and the small map. It draws nothing, so it works with Phaser, Three.js or a plain canvas.
+ * Cells: x runs down-right on screen, z down-left, heights up.
+ */
+export type Cell = [x: number, z: number];
+export type Box = [x0: number, z0: number, x1: number, z1: number];
+export interface Rect { left: number; top: number; right: number; bottom: number }
+
+/** A piece of a thing's shape, in the isometric kit's words: `box`, or a `roof`, `cylinder`, `arch` or `archway`. */
+type Part = { box?: number[] } & Record<string, unknown>;
+interface Kind { covers: Box[]; height: number; parts?: Part[]; solid?: boolean; flat?: boolean; flip?: boolean; use?: Cell; [own: string]: unknown }
+export interface MapObject extends Partial<Kind> { id: string; kind: string; at: Cell }
+export interface MapPerson { id: string; at?: Cell; walk?: Cell[]; solid?: boolean; [own: string]: unknown }
+export interface MapExit { id: string; at: Cell; to?: string; arrive?: Cell; [own: string]: unknown }
+export interface MapData {
+  name: string; tile: number; body?: number; start: Cell;
+  ground: { kinds: Record<string, { name: string; walk: boolean; color?: string }>; rows: string[] };
+  pictures?: Array<{ file: string; left: number; top: number; width: number; height: number }>;
+  kinds: Record<string, Kind>;
+  objects: MapObject[];
+  people?: MapPerson[]; spawns?: Array<{ id: string; at: Cell; [own: string]: unknown }>; exits?: MapExit[];
+  [own: string]: unknown;
+}
+
+/** A thing with everything its kind says, the game's own keys as well. `covers` and `use` are cells of the map. */
+export interface Thing { id: string; kind: string; at: Cell; flip: boolean; covers: Box[]; height: number; solid: boolean; flat: boolean; use?: Cell; parts?: Part[]; [own: string]: unknown }
+/** Somebody who moves, for the draw order. */
+export interface Body { cell: Cell; radius?: number; height?: number }
+
+type Solid = { id: string; box: Box };
+type Block = [x0: number, x1: number, z0: number, z1: number, y0: number, y1: number];
+interface Drawn { thing: Thing; whole: Block; parts: Block[]; rect: Rect; behind: number[] }
+
+const FINE = 4;
+const RISE = 0.61;
+const ROOT = Math.SQRT2;
+
+export class PixoMap {
+  readonly data: MapData;
+  readonly tile: number;
+  readonly rise: number;
+  readonly width: number;
+  readonly depth: number;
+  readonly things: Thing[];
+  private readonly near: Solid[][];
+  private readonly open = new Set<string>();
+  private readonly walls = new Set<string>();
+  private readonly grids = new Map<number, Uint8Array>();
+  private readonly drawn: Drawn[];
+
+  constructor(data: MapData) {
+    this.data = data;
+    this.tile = data.tile;
+    this.rise = data.tile * RISE;
+    this.width = data.ground.rows[0]!.length;
+    this.depth = data.ground.rows.length;
+    this.things = data.objects.map(object => this.thing(object));
+    this.near = Array.from({ length: this.width * this.depth }, () => []);
+    for (const thing of this.things) if (thing.solid) for (const box of thing.covers) this.addSolid({ id: thing.id, box });
+    for (const { id, at, solid } of data.people ?? []) if (solid && at) this.addSolid({ id, box: [at[0] - 0.25, at[1] - 0.25, at[0] + 0.25, at[1] + 0.25] });
+    this.drawn = this.things.map(thing => {
+      const parts = thing.covers.map(([x0, z0, x1, z1]): Block => [x0, x1, z0, z1, 0, thing.height]);
+      const whole: Block = [Math.min(...parts.map(p => p[0])), Math.max(...parts.map(p => p[1])), Math.min(...parts.map(p => p[2])), Math.max(...parts.map(p => p[3])), 0, thing.height];
+      return { thing, whole, parts, rect: this.rectOf(reachOf(thing, whole)), behind: [] };
+    });
+    this.pairUp();
+  }
+
+  // ---- places ----
+
+  /** Pixels from the corner of cell 0, 0. `up` is a height in cells. */
+  toScreen([x, z]: Cell, up = 0): { x: number; y: number } { return { x: (x - z) * this.tile / 2, y: (x + z) * this.tile / 4 - up * this.rise }; }
+  toCell({ x, y }: { x: number; y: number }): Cell { const a = x / (this.tile / 2), b = y / (this.tile / 4); return [(a + b) / 2, (b - a) / 2]; }
+  /** The character of the ground here, or an empty text outside. */
+  groundAt([x, z]: Cell): string { return this.data.ground.rows[Math.floor(z)]?.[Math.floor(x)] ?? ''; }
+  findThing(id: string): Thing | undefined { return this.things.find(thing => thing.id === id); }
+  exitAt([x, z]: Cell, reach = 0.8): MapExit | undefined { return this.data.exits?.find(exit => Math.hypot(exit.at[0] - x, exit.at[1] - z) <= reach); }
+
+  // ---- walking ----
+
+  walkable(cell: Cell): boolean { return this.data.ground.kinds[this.groundAt(cell)]?.walk === true; }
+
+  /** Is there room for a body of this size here? */
+  hasRoom([x, z]: Cell, radius: number): boolean {
+    if (!this.walkable([x, z]) || !this.walkable([x + radius, z]) || !this.walkable([x - radius, z]) || !this.walkable([x, z + radius]) || !this.walkable([x, z - radius])) return false;
+    return !this.solidsNear([x, z]).some(({ box }) => { const [nx, nz] = clamp([x, z], box); return (x - nx) ** 2 + (z - nz) ** 2 < Math.max(radius * radius, 1e-9); });
+  }
+
+  /** A door opens, a barrel breaks: what is not solid any more lets bodies through, until it is again. */
+  setSolid(id: string, solid: boolean): void {
+    const thing = solid && !this.walls.has(id) ? this.findThing(id) : undefined;
+    if (thing) { for (const box of thing.covers) this.addSolid({ id, box }); this.grids.clear(); }
+    if (solid ? this.open.delete(id) : !this.open.has(id) && this.open.add(id)) this.grids.clear();
+  }
+
+  /** Where a body gets to that wants to move by `step`. It slides along whatever is solid. One that stands in something walks out of it first. */
+  slide(from: Cell, step: Cell, radius: number): Cell {
+    const long = Math.hypot(step[0], step[1]), most = Math.max(radius * 0.9, 0.05);
+    if (!this.hasRoom(from, radius - 0.02)) {
+      const grid = this.grid(radius), spot = this.openNear(grid, from);
+      if (spot < 0) return from;
+      const [x, z] = this.fineCell(spot), far = Math.hypot(x - from[0], z - from[1]);
+      return far <= long ? [x, z] : [from[0] + (x - from[0]) / far * long, from[1] + (z - from[1]) / far * long];
+    }
+    // A long step, from a slow frame or a dash, is walked in short ones, so that nobody jumps a wall.
+    if (long > most) {
+      const parts = Math.ceil(long / most);
+      let at = from;
+      for (let i = 0; i < parts; i++) at = this.slide(at, [step[0] / parts, step[1] / parts], radius);
+      return at;
+    }
+    let at: Cell = [from[0] + step[0], from[1] + step[1]];
+    for (let turn = 0; turn < 3; turn++) for (const { box } of this.solidsNear(at)) {
+      const [nx, nz] = clamp(at, box), d = Math.hypot(at[0] - nx, at[1] - nz);
+      if (d < 1e-4) at = from; else if (d < radius) at = [nx + (at[0] - nx) / d * radius, nz + (at[1] - nz) / d * radius];
+    }
+    if (this.hasRoom(at, radius - 0.02) && Math.hypot(at[0] - from[0], at[1] - from[1]) < long * 1.2 + 0.01) return at;
+    for (const only of [[from[0] + step[0], from[1]], [from[0], from[1] + step[1]]] as Cell[]) if (this.hasRoom(only, radius - 0.02)) return only;
+    return from;
+  }
+
+  /** The way to a cell in straight lines, without the first point. An end inside something becomes the nearest open spot. When no way leads there, it goes as near as it gets. */
+  way(from: Cell, to: Cell, radius = this.data.body ?? 0.28): Cell[] {
+    const grid = this.grid(radius), first = this.openNear(grid, from, radius - 0.04), last = this.openNear(grid, to);
+    if (first < 0 || last < 0) return [];
+    const points: Cell[] = [from, ...this.search(grid, first, last).map(i => this.fineCell(i))];
+    if (this.hasRoom(to, radius) && this.clear(points[points.length - 1]!, to, radius)) points.push(to);
+    const out: Cell[] = [];
+    for (let i = 0; i < points.length - 1;) {
+      let j = points.length - 1;
+      if (!this.clear(points[i]!, points[j]!, radius)) { j = i + 1; while (j + 2 < points.length && this.clear(points[i]!, points[j + 2]!, radius)) j += 2; }
+      out.push(points[j]!);
+      i = j;
+    }
+    return out;
+  }
+
+  // ---- drawing ----
+
+  /**
+   * Everything from the farthest to the nearest: a thing as its id, a body as its number in `bodies`.
+   * Call it every frame with whoever moves. `view` leaves out what is not on screen.
+   */
+  order(bodies: readonly Body[], view?: Rect): Array<string | number> {
+    const count = this.drawn.length, shown = this.drawn.map(({ rect }) => !view || meets(rect, view)), before = this.drawn.map(({ behind }) => behind.filter(i => shown[i]));
+    const walkers = bodies.map(({ cell: [x, z], radius = 0.2, height = 1.05 }) => { const block: Block = [x - radius, x + radius, z - radius, z + radius, 0, height]; return { block, rect: this.rectOf(block) }; });
+    walkers.forEach((walker, w) => {
+      const mine: number[] = [];
+      this.drawn.forEach((one, i) => {
+        if (!shown[i] || !meets(one.rect, walker.rect)) return;
+        if (one.thing.flat || nearer(walker.block, partAt(one, walker.block))) mine.push(i); else before[i]!.push(count + w);
+      });
+      for (let other = 0; other < w; other++) if (meets(walkers[other]!.rect, walker.rect)) { if (nearer(walker.block, walkers[other]!.block)) mine.push(count + other); else before[count + other]!.push(count + w); }
+      before.push(mine);
+    });
+    const state = new Uint8Array(before.length), out: Array<string | number> = [];
+    for (let i = 0; i < before.length; i++) {
+      if (i < count && !shown[i]) continue;
+      const stack = [i];
+      while (stack.length) {
+        const top = stack[stack.length - 1]!, next = state[top] === 2 ? undefined : before[top]!.find(b => state[b] === 0);
+        if (state[top] === 0) state[top] = 1;
+        if (next !== undefined) { stack.push(next); continue; }
+        if (state[top] !== 2) { state[top] = 2; out.push(top < count ? this.drawn[top]!.thing.id : top - count); }
+        stack.pop();
+      }
+    }
+    return out;
+  }
+
+  /** The small map as RGBA pixels, seen like the game: streets in their colour with a light edge. `view` is in screen pixels. */
+  smallMap(width: number, height: number, view: Rect = this.bounds()): Uint8ClampedArray<ArrayBuffer> {
+    const pixels = new Uint8ClampedArray(width * height * 4), cell = (x: number, y: number) => this.toCell({ x: view.left + (x + 0.5) * (view.right - view.left) / width, y: view.top + (y + 0.5) * (view.bottom - view.top) / height });
+    const open = Uint8Array.from({ length: width * height }, (_, i) => this.hasRoom(cell(i % width, Math.floor(i / width)), 0.02) ? 1 : 0);
+    for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      if (!open[i]) continue;
+      const inside = open[i - 1]! + open[i + 1]! + open[i - width]! + open[i + width]! === 4;
+      const color = Number.parseInt((this.data.ground.kinds[this.groundAt(cell(x, y))]?.color ?? '#808080').slice(1), 16);
+      pixels.set(inside ? [color >> 16, color >> 8 & 255, color & 255, 184] : [153, 171, 199, 242], i * 4);
+    }
+    return pixels;
+  }
+
+  /** The part of the screen the ground covers. */
+  bounds(): Rect { return { left: -this.depth * this.tile / 2, right: this.width * this.tile / 2, top: 0, bottom: (this.width + this.depth) * this.tile / 4 }; }
+
+  // ---- inside ----
+
+  private thing(object: MapObject): Thing {
+    const one = { ...this.data.kinds[object.kind]!, ...object } as Kind & MapObject, { covers, solid, flat, use } = one, [x, z] = object.at, flip = one.flip === true;
+    const point = ([px, pz]: Cell): Cell => flip ? [x + pz, z + px] : [x + px, z + pz];
+    return { ...one, flip, solid: solid !== false && flat !== true, flat: flat === true, ...(use ? { use: point(use) } : {}),
+      covers: covers.map(([x0, z0, x1, z1]) => [...point([x0, z0]), ...point([x1, z1])] as unknown as Box) };
+  }
+  private addSolid(solid: Solid): void {
+    this.walls.add(solid.id);
+    const [x0, z0, x1, z1] = solid.box;
+    for (let z = Math.max(0, Math.floor(z0) - 2); z < Math.min(this.depth, Math.ceil(z1) + 2); z++) for (let x = Math.max(0, Math.floor(x0) - 2); x < Math.min(this.width, Math.ceil(x1) + 2); x++) this.near[z * this.width + x]!.push(solid);
+  }
+  private solidsNear([x, z]: Cell): Solid[] {
+    if (x < 0 || z < 0 || x >= this.width || z >= this.depth) return [];
+    const all = this.near[Math.floor(z) * this.width + Math.floor(x)]!;
+    return this.open.size ? all.filter(solid => !this.open.has(solid.id)) : all;
+  }
+  private fineCell(i: number): Cell { const wide = this.width * FINE; return [(i % wide + 0.5) / FINE, (Math.floor(i / wide) + 0.5) / FINE]; }
+  private grid(radius: number): Uint8Array {
+    let grid = this.grids.get(radius);
+    if (!grid) this.grids.set(radius, grid = Uint8Array.from({ length: this.width * this.depth * FINE * FINE }, (_, i) => this.hasRoom(this.fineCell(i), radius) ? 1 : 0));
+    return grid;
+  }
+  private clear(a: Cell, b: Cell, radius: number): boolean {
+    const steps = Math.ceil(Math.hypot(a[0] - b[0], a[1] - b[1]) / 0.12);
+    for (let i = 1; i < steps; i++) if (!this.hasRoom([a[0] + (b[0] - a[0]) * i / steps, a[1] + (b[1] - a[1]) * i / steps], radius)) return false;
+    return true;
+  }
+  /** The nearest open path cell, and for a body only one it can walk to in a straight line. */
+  private openNear(grid: Uint8Array, cell: Cell, body = 0): number {
+    const wide = this.width * FINE, deep = this.depth * FINE, x = Math.floor(cell[0] * FINE), z = Math.floor(cell[1] * FINE);
+    let best = -1, far = Infinity;
+    for (let dz = -10; dz <= 10; dz++) for (let dx = -10; dx <= 10; dx++) {
+      const px = x + dx, pz = z + dz, d = dx * dx + dz * dz;
+      if (px < 0 || pz < 0 || px >= wide || pz >= deep || d >= far || !grid[pz * wide + px] || (body > 0 && !this.clear(cell, this.fineCell(pz * wide + px), body))) continue;
+      best = pz * wide + px; far = d;
+    }
+    return best;
+  }
+  /** A* in eight directions, never across a corner. Without a way it leads as near as it gets. */
+  private search(grid: Uint8Array, from: number, to: number): number[] {
+    const wide = this.width * FINE, cost = new Map<number, number>([[from, 0]]), before = new Map<number, number>(), done = new Set<number>(), heap: Array<[number, number]> = [];
+    const left = (i: number) => { const dx = Math.abs(i % wide - to % wide), dz = Math.abs(Math.floor(i / wide) - Math.floor(to / wide)); return Math.max(dx, dz) + (ROOT - 1) * Math.min(dx, dz); };
+    push(heap, [left(from), from]);
+    let end = from;
+    while (heap.length) {
+      const i = pop(heap)[1];
+      if (done.has(i)) continue;
+      done.add(i);
+      if (left(i) < left(end)) end = i;
+      if (i === to) break;
+      const x = i % wide;
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        const next = i + dz * wide + dx;
+        if ((!dx && !dz) || x + dx < 0 || x + dx >= wide || !grid[next] || done.has(next) || (dx && dz && (!grid[i + dx] || !grid[i + dz * wide]))) continue;
+        const total = cost.get(i)! + (dx && dz ? ROOT : 1);
+        if (total >= (cost.get(next) ?? Infinity)) continue;
+        cost.set(next, total); before.set(next, i); push(heap, [total + left(next), next]);
+      }
+    }
+    const path: number[] = [];
+    for (let i: number | undefined = end; i !== undefined; i = before.get(i)) path.push(i);
+    return path.reverse();
+  }
+  private rectOf([x0, x1, z0, z1, y0, y1]: Block): Rect {
+    const { tile, rise } = this, more = 0.5; // a painter goes a little past the shape
+    return { left: (x0 - z1 - more) * tile / 2, right: (x1 - z0 + more) * tile / 2, top: (x0 + z0) * tile / 4 - (y1 + more) * rise, bottom: (x1 + z1) * tile / 4 - y0 * rise + more * tile / 4 };
+  }
+  private pairUp(): void {
+    const by = this.drawn.map((_, i) => i).sort((a, b) => this.drawn[a]!.rect.left - this.drawn[b]!.rect.left);
+    for (let p = 0; p < by.length; p++) for (let q = p + 1; q < by.length; q++) {
+      const a = this.drawn[by[p]!]!, b = this.drawn[by[q]!]!;
+      if (b.rect.left >= a.rect.right) break;
+      if (!meets(a.rect, b.rect)) continue;
+      const over = a.thing.flat !== b.thing.flat ? b.thing.flat : nearer(partAt(a, b.whole), partAt(b, a.whole));
+      if (over) a.behind.push(by[q]!); else b.behind.push(by[p]!);
+    }
+  }
+}
+
+const clamp = ([x, z]: Cell, [x0, z0, x1, z1]: Box): Cell => [Math.min(Math.max(x, x0), x1), Math.min(Math.max(z, z0), z1)];
+const meets = (a: Rect, b: Rect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/** Its picture is wider than its foot: eaves, a crown, a banner. `parts` say how far it reaches. */
+function reachOf({ at: [x, z], flip, parts }: Thing, whole: Block): Block {
+  const out = [...whole] as Block;
+  for (const part of parts ?? []) {
+    const s = (part.roof ?? part.cylinder ?? part.arch ?? part.archway ?? {}) as { x?: Cell; z?: Cell; y?: Cell; at?: Cell; r?: number };
+    const [a, b] = s.at ?? [0, 0], r = s.r ?? 0, [x0, x1, , y1, z0, z1] = part.box ?? [...(s.x ?? [a - r, a + r]), 0, s.y?.[1] ?? b + r, ...(s.z ?? (s.x ? [a - r, a + r] : [b - r, b + r]))] as number[];
+    const [p0, p1, q0, q1] = flip ? [z0!, z1!, x0!, x1!] : [x0!, x1!, z0!, z1!];
+    out[0] = Math.min(out[0], x + p0); out[1] = Math.max(out[1], x + p1); out[2] = Math.min(out[2], z + q0); out[3] = Math.max(out[3], z + q1); out[5] = Math.max(out[5], y1!);
+  }
+  return out;
+}
+
+/** Whether `a` stands before `b`: apart along one axis first, then above, then by the middle. */
+function nearer(a: Block, b: Block): boolean {
+  const E = 1e-4;
+  if (a[0] >= b[1] - E && b[2] < a[3] - E) return true;
+  if (b[0] >= a[1] - E && a[2] < b[3] - E) return false;
+  if (a[2] >= b[3] - E && b[0] < a[1] - E) return true;
+  if (b[2] >= a[3] - E && a[0] < b[1] - E) return false;
+  if (a[4] >= b[5] - E) return true;
+  if (b[4] >= a[5] - E) return false;
+  return a[0] + a[1] + a[2] + a[3] > b[0] + b[1] + b[2] + b[3];
+}
+/** Something curved is judged by its part at the other one's place on screen. */
+function partAt({ whole, parts }: Drawn, other: Block): Block {
+  if (parts.length < 2) return whole;
+  const across = (block: Block) => block[0] + block[1] - block[2] - block[3], at = across(other);
+  return parts.reduce((best, part) => Math.abs(across(part) - at) < Math.abs(across(best) - at) ? part : best);
+}
+
+function push(heap: Array<[number, number]>, item: [number, number]): void {
+  let i = heap.push(item) - 1;
+  while (i > 0) { const up = i - 1 >> 1; if (heap[up]![0] <= item[0]) break; heap[i] = heap[up]!; i = up; }
+  heap[i] = item;
+}
+function pop(heap: Array<[number, number]>): [number, number] {
+  const top = heap[0]!, last = heap.pop()!;
+  if (!heap.length) return top;
+  let i = 0;
+  for (;;) {
+    let down = 2 * i + 1;
+    if (down >= heap.length) break;
+    if (down + 1 < heap.length && heap[down + 1]![0] < heap[down]![0]) down++;
+    if (heap[down]![0] >= last[0]) break;
+    heap[i] = heap[down]!; i = down;
+  }
+  heap[i] = last;
+  return top;
+}

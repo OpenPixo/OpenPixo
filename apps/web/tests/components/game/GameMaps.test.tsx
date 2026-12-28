@@ -1,0 +1,56 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { GameMapReport } from '@openpixo/contracts';
+
+import { callsTo, renderGameView, routeFetch } from './game-view-harness';
+
+vi.mock('../../../src/components/tuning/tuning-api', async (original) => ({ ...await original<object>(), listGameTuning: vi.fn(async () => ({ parameters: [] })) }));
+
+const town: GameMapReport = { id: 'town', file: 'maps/town.json', name: '圣辉城', ok: false, faults: [], size: [40, 40], walkable: 217, version: 'a1', findings: [
+  { level: 'problem', kind: 'hidden', what: 'exit', id: 'south', by: 'tree_7', at: [26, 33] },
+  { level: 'note', kind: 'hidden-ground', cells: 9, by: 'statue', at: [16, 15] }] };
+const road: GameMapReport = { id: 'old_road', file: 'maps/old_road.json', name: '旧路', ok: true, faults: [], findings: [], trips: 12 };
+const short: GameMapReport = { ...road, id: 'pass', ok: false, trips: 3, findings: [{ level: 'problem', kind: 'few-trips', found: 3, wanted: 12, at: [0, 0] }] };
+
+let maps: GameMapReport[];
+beforeEach(() => {
+  vi.stubGlobal('fetch', routeFetch(url => url.endsWith('/game/maps') ? Response.json({ maps }) : url.includes('/drawing') ? new Response(new Blob(['png'])) : undefined));
+  URL.createObjectURL = vi.fn(() => 'blob:drawing');
+  URL.revokeObjectURL = vi.fn();
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it('shows each place with its drawing and what to mend, in the user\'s language', async () => {
+  maps = [road, short, town];
+  renderGameView({}, 'zh-CN');
+  const row = await screen.findByTestId('game-maps');
+  expect(row.dataset.status).toBe('failed');
+  expect(row.textContent).toContain('已布置 3 个');
+  // Nothing is drawn before somebody opens the row.
+  expect(callsTo(vi.mocked(fetch), '/drawing?v=a1')).toHaveLength(0);
+  fireEvent.click(within(row).getByRole('button'));
+  expect(await within(row).findByAltText('圣辉城 的布局图')).toBeTruthy();
+  // Asked for by its version, so that a changed place is drawn anew.
+  expect(callsTo(vi.mocked(fetch), '/maps/town/drawing?v=a1')).toHaveLength(1);
+  expect(row.textContent).toContain('tree_7 挡住了 south，玩家看不见。');
+  expect(row.textContent).toContain('12 条不同路线');
+  expect(row.textContent).toContain('只能拼出 3 条不同路线，不够 12 条');
+  expect(within(row).getByText('供参考（1）')).toBeTruthy();
+});
+
+it('says why a file is no map, and draws nothing for it', async () => {
+  maps = [{ ...town, findings: [], faults: ['"start" must be the cell [x, z] where the hero begins'] }];
+  renderGameView();
+  const row = await screen.findByTestId('game-maps');
+  fireEvent.click(within(row).getByRole('button'));
+  expect(row.textContent).toContain('This map file cannot be read:');
+  expect(within(row).queryByRole('img', { name: /Plan of/u })).toBeNull();
+});
+
+it('stays away from a game without map files', async () => {
+  maps = [];
+  renderGameView();
+  await waitFor(() => expect(callsTo(vi.mocked(fetch), '/game/maps')).toHaveLength(1));
+  expect(screen.queryByTestId('game-maps')).toBeNull();
+});

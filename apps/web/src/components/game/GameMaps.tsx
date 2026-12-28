@@ -1,0 +1,61 @@
+import { useEffect, useState } from 'react';
+import type { GameMapFinding, GameMapReport, GameMapsResponse } from '@openpixo/contracts';
+
+import { useT } from '../../i18n';
+import { GameSummaryRow } from './GameSummaryRow';
+import { Screenshot } from './GameVerify';
+import styles from './GameMaps.module.css';
+
+const NO_HEADERS: Record<string, string> = {};
+interface Maps { projectId: string; maps: GameMapReport[] }
+
+/** The places of an isometric game that are laid out in map files. Most games have none, and then nothing shows. */
+export function useGameMaps(projectId: string, enabled: boolean, refreshKey: number): Maps | null {
+  const [state, setState] = useState<Maps | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    fetch(`/api/projects/${encodeURIComponent(projectId)}/game/maps`, { signal: controller.signal }).then(async response => {
+      const maps = response.ok ? (await response.json() as GameMapsResponse).maps : [];
+      // The same answer keeps the pictures that are already there.
+      if (!controller.signal.aborted) setState(old => old?.projectId === projectId && JSON.stringify(old.maps) === JSON.stringify(maps) ? old : { projectId, maps });
+    }).catch(() => {}); // The row is extra: without an answer it stays as it was.
+    return () => controller.abort();
+  }, [projectId, enabled, refreshKey]);
+  return enabled && state?.projectId === projectId && state.maps.length ? state : null;
+}
+
+export function GameMapsSummary({ found: { projectId, maps }, now }: { found: Maps; now: number }) {
+  const t = useT(), [expanded, setExpanded] = useState(false);
+  return <GameSummaryRow label={t('gameMaps.title')} status={maps.every(map => map.ok) ? 'passed' : 'failed'} meta={t('gameMaps.count', { n: maps.length })}
+    now={now} expanded={expanded} onToggle={() => setExpanded(open => !open)} testId="game-maps">
+    <div className={styles.maps}>{maps.map(map => {
+      // What to mend comes first. What is only good to know folds away.
+      const problems = map.findings.filter(found => found.level === 'problem'), notes = map.findings.filter(found => found.level === 'note');
+      return <section key={map.id} className={styles.map}>
+        <h4>{map.name}{map.trips ? <span>{t('gameMaps.trips', { n: map.trips })}</span> : null}</h4>
+        {map.faults.length ? <p>{t('gameMaps.broken')}</p> : null}
+        {map.faults.length ? <ul>{map.faults.map((fault, i) => <li key={i}><code>{fault}</code></li>)}</ul> : null}
+        {problems.length ? <ul>{problems.map((found, i) => <li key={i}>{findingText(t, found)}</li>)}</ul> : null}
+        {map.faults.length ? null : <Screenshot index={0} headers={NO_HEADERS} alt={t('gameMaps.drawing', { name: map.name })}
+          url={`/api/projects/${encodeURIComponent(projectId)}/game/maps/${encodeURIComponent(map.id)}/drawing?v=${map.version ?? ''}`} />}
+        {notes.length ? <details><summary>{t('gameMaps.notes', { n: notes.length })}</summary><ul>{notes.map((found, i) => <li key={i}>{findingText(t, found)}</li>)}</ul></details> : null}
+      </section>;
+    })}</div>
+  </GameSummaryRow>;
+}
+
+function findingText(t: ReturnType<typeof useT>, found: GameMapFinding): string {
+  switch (found.kind) {
+    case 'unreachable': return t('gameMaps.finding.unreachable', { name: found.id });
+    case 'blocked': return found.by ? t('gameMaps.finding.inside', { name: found.id, by: found.by }) : t('gameMaps.finding.offGround', { name: found.id });
+    case 'overlap': return t('gameMaps.finding.overlap', { a: found.ids[0], b: found.ids[1] });
+    case 'closed-off': return t('gameMaps.finding.closedOff', { n: found.cells });
+    case 'hidden': return t('gameMaps.finding.hidden', { name: found.id, by: found.by });
+    case 'hidden-ground': return t('gameMaps.finding.hiddenGround', { by: found.by, n: found.cells });
+    case 'narrow': return t('gameMaps.finding.narrow', { names: found.ids.join(t('gameVerify.listSeparator')) });
+    case 'open-edge': return t(`gameMaps.finding.openEdge`);
+    case 'closed-exit': return t('gameMaps.finding.closedExit', { name: found.id });
+    case 'few-trips': return t('gameMaps.finding.fewTrips', { n: found.found, wanted: found.wanted });
+  }
+}

@@ -36,6 +36,26 @@ describe('workers in the main prompt', () => {
     expect(composeOpenPixoGamePrompt({})).not.toContain(GAME_WORKERS_BLOCK_HEADING);
   });
 
+  it('has isometric places laid out as maps, and their pieces painted over the kit, whoever does it', () => {
+    // 堕天, 2026-12-28: planned in chat, so no view was ever chosen. Three helpers drew plain sheets, because their brief ordered sheets.
+    const planned = { gamePlan: { status: 'approved', approvedPlan: '固定斜俯视、暗黑哥特像素美术。' } } as unknown as Parameters<typeof composeOpenPixoGamePrompt>[0];
+    for (const input of [planned, { gameSetup: { perspective: 'isometric-2d' } } as const]) for (const lean of [false, true]) {
+      const prompt = composeOpenPixoGamePrompt({ ...input, workers, lean });
+      expect(prompt).toContain('pixo game map <name>');
+      expect(prompt).toContain('references/isometric-map.md');
+      expect(prompt).toContain('never a plain sheet of buildings or props');
+      const guide = renderGameWorkerGuide('art', { ...input, lean });
+      expect(guide).toContain('pixo asset iso layout');
+      expect(guide).toContain('also when the brief asks for a sheet');
+      expect(renderGameWorkerGuide('checker', { ...input, lean })).not.toContain('asset iso');
+    }
+    for (const input of [{}, { gameSetup: { perspective: 'side-2d' } }, { gameSetup: { perspective: 'isometric-3d' } }, { gameSetup: { perspective: 'isometric-2d', architecture: { world: 'board' } } },
+      { ...planned, gameSetup: { perspective: 'top-down-2d' } }] as const) {
+      expect(composeOpenPixoGamePrompt({ ...input, workers } as Parameters<typeof composeOpenPixoGamePrompt>[0])).not.toContain('game map');
+    }
+    expect(composeOpenPixoGamePrompt({ gameSetup: { perspective: 'isometric-2d' }, sessionMode: 'plan' })).not.toContain('## Isometric places');
+  });
+
   it('leaves both out where nothing may be built', () => {
     const plan = composeOpenPixoGamePrompt({ workers, waitNote: WAIT, sessionMode: 'plan' });
     expect(plan).not.toContain(GAME_WORKERS_BLOCK_HEADING);
