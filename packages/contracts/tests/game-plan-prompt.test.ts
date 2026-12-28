@@ -270,6 +270,13 @@ describe('a new game is planned before it is built', () => {
   });
 
   // The whole line became the stage's title, repeated at the top of every building reply.
+  // 堕天, 2026-12-29: "4 to 8 weeks for one full-time developer" for a stage that was built in about an hour.
+  it('answers how long it takes with its own time, not a human team\'s weeks', () => {
+    const plan = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning }), GAME_PLAN_BLOCK_HEADING);
+    expect(plan).toContain('give your own time: a stage is one sitting');
+    expect(plan).toContain('Never answer with the weeks or months people would need.');
+  });
+
   it('has each stage open with a short name and hold the rest below it', () => {
     expect(block).toContain('Open each stage with a plain line of its own, "Stage 1: <short name>" or "阶段 1：<短名字>", numbered consecutively');
     expect(block).toMatch(/Write the rest of the stage below that line: what to try, its screens, its art and its "Pictures:" or "图片：" line/);
