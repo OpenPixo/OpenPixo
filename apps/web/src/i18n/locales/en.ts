@@ -4794,6 +4794,7 @@ export const en = {
   'chat.status.awaitingAnswer': "Waiting for your answer",
   'chat.status.jumpToQuestion': 'A question above is waiting for you ↑',
   'chat.status.awaitingApproval': "Waiting for your approval",
+  'chat.status.awaitingPlan': 'The plan is ready. Approve it below or say what to change',
   'chat.status.reconnecting': "Reconnecting",
   'chat.status.done': "Done — you can ask for the next change",
   'chat.status.cutShort': "Stopped early — you can have it continue",

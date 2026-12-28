@@ -55,6 +55,8 @@ export type RunActivity =
   | 'replying'
   | 'awaitingAnswer'
   | 'awaitingApproval'
+  /** The game plan is written and only the user can approve it. */
+  | 'awaitingPlan'
   | 'reconnecting'
   | 'done'
   /** The run ended normally, but a limit stopped it before the work was done. */
@@ -105,6 +107,8 @@ export interface RunStatusInput {
   streaming: boolean;
   /** 会话停在等用户做什么上(`conversationWaitsFor`);没在等就是 null */
   waitingFor?: UserAsk | null;
+  /** The latest reply is a complete plan the user has not approved yet (`planApproval`). */
+  planReady?: boolean;
   /** 当前轮次有没有等用户批准的操作 */
   awaitingApproval?: boolean;
   /** 传输层在重连 */
@@ -149,7 +153,7 @@ export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
   const { latest } = input;
   if (!latest) return input.streaming ? { activity: 'starting', tone: 'busy' } : { activity: 'idle', tone: 'idle' };
   const running = input.streaming || isActive(latest.runStatus);
-  if (!running) return settledLine(latest, input.waitingFor ?? null);
+  if (!running) return settledLine(latest, input.waitingFor ?? null, input.planReady ?? false);
 
   const step = currentStep(input.todos);
   const base = (activity: RunActivity, tone: RunStatusTone = 'busy'): RunStatusLine => ({
@@ -188,13 +192,14 @@ export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
   return base('thinking');
 }
 
-function settledLine(latest: NonNullable<RunStatusInput['latest']>, waitingFor: UserAsk | null): RunStatusLine {
+function settledLine(latest: NonNullable<RunStatusInput['latest']>, waitingFor: UserAsk | null, planReady: boolean): RunStatusLine {
   const status = latest.runStatus;
   if (waitingFor === 'question') return { activity: 'awaitingAnswer', tone: 'attention' };
   if (waitingFor === 'art_approval') return { activity: 'awaitingApproval', tone: 'attention' };
   if (status === 'failed') return { activity: 'failed', tone: 'error' };
   if (status === 'canceled') return { activity: 'stopped', tone: 'idle' };
   if (status === 'succeeded') {
+    if (planReady) return { activity: 'awaitingPlan', tone: 'attention' };
     return turnCutShortReason(latest.events)
       ? { activity: 'cutShort', tone: 'attention' }
       : { activity: 'done', tone: 'success' };

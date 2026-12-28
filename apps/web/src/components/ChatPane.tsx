@@ -1374,13 +1374,14 @@ export function ChatPane({
     latest: statusTurn,
     streaming,
     waitingFor: conversationWaitsFor(displayMessages),
+    planReady: !viewerOnly && gamePlanIsPending(projectMetadata) && planApproval(statusTurn ?? undefined, null)?.kind === 'ready',
     awaitingApproval: approvalWaitingSince !== null,
     reconnecting: reconnect ? !reconnect.exhausted : agentReconnect != null,
     todos: planPillTodos,
     ...(statusTurn?.runId ? { mediaTasks: mediaTasksByRunId.get(statusTurn.runId) ?? [] } : {}),
     silentSince,
     projectFiles,
-  }), [statusTurn, displayMessages, streaming, approvalWaitingSince, reconnect, agentReconnect, planPillTodos, mediaTasksByRunId, silentSince, projectFiles]);
+  }), [statusTurn, displayMessages, streaming, viewerOnly, projectMetadata, approvalWaitingSince, reconnect, agentReconnect, planPillTodos, mediaTasksByRunId, silentSince, projectFiles]);
   /*
    * A question form is waiting on the user (owner decision 2026-11-10: it must
    * be impossible to miss). The composer stays usable — a typed reply is a

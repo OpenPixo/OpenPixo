@@ -4782,6 +4782,7 @@ export const zhCN: Dict = {
   'chat.status.awaitingAnswer': "等待你回答问题",
   'chat.status.jumpToQuestion': "上面有问题等你回答 ↑",
   'chat.status.awaitingApproval': "等待你确认操作",
+  'chat.status.awaitingPlan': '计划写好了，在下面批准，或者说说要改哪里',
   'chat.status.reconnecting': "正在重新连接",
   'chat.status.done': "已完成，可以接着提下一个要求",
   'chat.status.cutShort': "提前停下了，可以让它继续",
