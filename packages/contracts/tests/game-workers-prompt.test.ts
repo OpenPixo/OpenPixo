@@ -27,7 +27,7 @@ describe('workers in the main prompt', () => {
 
   it('offers only the workers a run can use, and none to a runtime without them', () => {
     const checker = renderGameWorkersBlock({ note: NOTE, art: false, checker: true });
-    expect(checker).toContain('**Checker**');
+    expect(checker).toContain('**Checker**: when a stage is built, or a round of changes the user asked for after one');
     expect(checker).not.toContain('**Art worker**');
     const art = renderGameWorkersBlock({ note: NOTE, art: true, checker: false });
     expect(art).toContain('**Art worker**');

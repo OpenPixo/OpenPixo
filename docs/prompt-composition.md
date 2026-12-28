@@ -756,7 +756,7 @@ sub-agent. Two blocks after Verification answer that. Both are left out of Plan 
 - **Waiting for slow commands** gives the runtime's one way to wait to the end. `pixo media wait` takes several task
   ids and `--wait <seconds>` (110 unless given), and prints one line per task.
 - **Workers** hands two jobs to a second agent: an *art worker* for three or more approved files, and a *checker* that
-  plays a finished stage. Code, plan, to-do list, questions and approvals stay with the main agent. Two writers in one
+  plays a finished stage or a finished round of requested changes. Code, plan, to-do list, questions and approvals stay with the main agent. Two writers in one
   game break each other's work, so no other job goes to a worker. The art worker is offered when the run may make media,
   the checker when the engine can be copied (web engines and Godot).
 
