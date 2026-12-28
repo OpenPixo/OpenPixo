@@ -72,6 +72,7 @@ When the task is one of these, read its companion file before building; the game
 | Inventory grid, hotbar, item details | [references/inventory-grids.md](references/inventory-grids.md) |
 | Dialogue box, speech bubbles, choices | [references/dialogue-boxes.md](references/dialogue-boxes.md) |
 | Any menu or button: hover, press, opening, sounds, what "chosen" looks like | [references/menu-feel.md](references/menu-feel.md) |
+| A font for titles, menus or text, Chinese or English: getting, loading and checking it | [references/fonts.md](references/fonts.md) |
 | Building a title or start screen | [references/title-screens.md](references/title-screens.md) |
 | Character, inventory, shop, upgrade, arena or other menu screens opened from the main screen | [references/meta-screens.md](references/meta-screens.md) |
 | Control prompts and tutorial hints | [references/tutorial-prompts.md](references/tutorial-prompts.md) |

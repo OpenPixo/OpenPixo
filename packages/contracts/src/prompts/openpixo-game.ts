@@ -36,6 +36,7 @@ import { gameEngineHasPlaytest } from '../api/game-plan-record.js';
 import { renderDesignDocumentPlanningRule } from './game-design-document.js';
 import { GAME_PICTURE_IS_THE_LOOK, GAME_PICTURE_PLAN_ART, GAME_PICTURE_STYLE_REFERENCE, renderGamePictureBuildRules } from './game-picture.js';
 import { renderGamePlanEditRules, renderGamePlanFileRules } from './game-plan-progress.js';
+import { renderGameFontRule } from './game-fonts.js';
 import { LEAN_PLAN_ART, LEAN_PLAN_SIZE, LEAN_PLAN_WHOLE_GAME, LEAN_SKILL_WRITE_BOUNDARY, renderLeanBaseRules, renderLeanBuildRules, renderLeanShapeBlock, renderLeanVerificationBlock } from './lean-game.js';
 import { GAME_WORKERS_BLOCK_HEADING, renderGameWaitingBlock, renderGameWorkersBlock, type GameWorkersPromptInput } from './game-workers.js';
 import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_RECORD_MAX_CHARS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
@@ -1411,7 +1412,8 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
     : renderGamePlanBlock(input.gamePlan, input.engineProfile, canRunTools, input.gameSetup, input.gameExperience, planTool, { ...input, lean });
   if (reviewOnly && canRunTools) parts.push(`${planTool ? 'Inspect project files with the `pixo_plan` tool’s `list` and `read` actions when available.' : 'Inspect project files with your own read-only file tools.'} Do not run commands, write files, generate assets or start a build.${input.gamePlan?.planFile && planTool ? ' A change to the plan that the user asks for is the one exception: the "Game plan" note of the turn says how to make it.' : ''}`);
   if (planBlock) parts.push(planBlock);
-  parts.push(lean ? renderLeanShapeBlock(GAME_SHAPE_BLOCK_HEADING, !reviewOnly) : renderGameShapeBlock(canRunTools && !reviewOnly));
+  parts.push([lean ? renderLeanShapeBlock(GAME_SHAPE_BLOCK_HEADING, !reviewOnly) : renderGameShapeBlock(canRunTools && !reviewOnly),
+    ...(canBuild ? [renderGameFontRule(HOST_CLI)] : [])].join('\n'));
   if (canRunTools && !reviewOnly && input.imageLook && !(planning && !planTool)) parts.push(planning
     ? 'To inspect a sample, use the `pixo_plan` action `look` with a project-relative `path` and a specific `question`. It uses task credits. If it fails, say you could not inspect the image.'
     : renderImageLookBlock());

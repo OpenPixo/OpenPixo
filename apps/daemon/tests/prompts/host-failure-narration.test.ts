@@ -388,6 +388,14 @@ const REGISTRY: readonly Entry[] = [
       + 'The user is told what to try in the editor, and to close it when it holds the project.',
   },
   {
+    file: 'skills/game-ui-hud/references/fonts.md',
+    match: 'signing in gives the game free fonts',
+    chars: [271],
+    verdict: 'user-requested',
+    why: "The game needs a font and the user is not signed in. It is the user's own setup, not an outage, and the next step is "
+      + 'real. The sound library says the same. "Cannot" is about a download command the user could not judge.',
+  },
+  {
     file: 'skills/game-feel-review/SKILL.md',
     match: 'Frames cannot tell you about sound, vibration, smoothness',
     chars: [165],

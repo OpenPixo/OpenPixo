@@ -9,7 +9,7 @@ A 3D game made from OpenPixo's Godot 4 starter (`1280x720`, `canvas_items` stret
 - `ui/painted_frame.gd` turns a painted frame into the look of a panel or button that keeps its corners at any size. A `PanelContainer` with it is as big as what is in it.
 - `game/player.gd` handles movement. Use literal `@export` defaults for values you want to expose in OpenPixo's Tune tab.
 - `autoload/settings.gd` stores volume, language and bindings in `user://settings.cfg`. `autoload/save_game.gd` calls `save_state()` on nodes in the `saved` group and writes `user://save.json`. See `game/game.gd` for restoring progress.
-- `Strings` (`autoload/strings.gd`) reads `i18n/strings.csv` directly. Keep `importer="keep"` and supply `en` and `zh_CN` for each `tr("KEY")`. Add a CJK font to `ui/theme.tres` for machines without one.
+- `Strings` (`autoload/strings.gd`) reads `i18n/strings.csv` directly. Keep `importer="keep"` and supply `en` and `zh_CN` for each `tr("KEY")`. `ui/theme.tres` names no font yet: `pixo font add sans --text-file i18n/strings.csv` puts a free Chinese one in `ui/fonts/` for machines without one.
 
 ## Input & 3D rules
 

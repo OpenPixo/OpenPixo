@@ -111,7 +111,9 @@ Ready for approval.`);
     expect(godot).not.toContain('2D Phaser game cut them out');
     for (const lean of [godot, compose({ ...building, lean: true })]) {
       expect(lean).toMatch(/Menus are part of the play and should feel alive[^\n]+How is yours to design/u);
-      expect(lean).toContain('carry on and ask at the end');
+      // A font needs no yes any more (D16): the shared rule names the command.
+      expect(lean).toContain('"$PIXO_NODE_BIN" "$PIXO_BIN" font add <style>');
+      expect(lean).not.toContain('carry on and ask at the end');
     }
   });
 
