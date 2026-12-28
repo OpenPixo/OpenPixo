@@ -123,6 +123,16 @@ Build a game, not a webpage about a game. A browser game (Phaser, Three.js, plai
 - Text, HUD and menus are drawn at screen scale, outside the world zoom. In a 1280x720 window text is at least 16 px tall, body text 20 px or more, Chinese, Japanese and Korean text 18 px or more, with an outline or a panel behind it on a busy background. Every string must be readable in the playtest screenshot without zooming in.`;
 }
 
+/**
+ * How the checker plays in the lean version. In 长夜 (2026-12-28) the builder called a formula it had
+ * written "played with all four hunters": one of them froze the game after her first death, and the
+ * hunters shrank by a fifth whenever they walked.
+ */
+export const LEAN_CHECKER_PLAY = [
+  '- Play it for real, with the game\'s own keys and mouse, from the start of the stage to its end: the way it should go, a loss and starting again after it, leaving a place and coming back, saving and loading. When the player chooses between characters, do this with each of them. Working out the result with a formula or a simulation is not playing. Say for each run how far it got and how it ended.',
+  '- Then look at it as the player does. Take pictures while each character stands, walks, attacks and turns: does it keep its size and its place? Put every screen that has a picture beside that picture: which pieces are plainer, flat boxes, bare text, or in another font?',
+];
+
 export interface LeanVerificationInput { heading: string; commands: readonly string[]; plainCommandRule: string; evidenceRule: string }
 
 export function renderLeanVerificationBlock({ heading, commands, plainCommandRule, evidenceRule }: LeanVerificationInput): string {

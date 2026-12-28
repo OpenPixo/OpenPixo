@@ -31,7 +31,7 @@
  */
 import { isTodoWriteToolName, turnAskedUserFor, turnCutShortReason, type ChatRunStatus, type PersistedAgentEvent, type ProjectFile, type ProjectMediaTask, type UserAsk } from '@openpixo/contracts';
 import { isMediaGenerateCommand } from './build-turn-blocks';
-import { mediaWaitCall } from './host-calls';
+import { mediaWaitCall, workerCallOf } from './host-calls';
 import { planCallsAsCommands } from './plan-tool-calls';
 import { isSteeredMessage } from './review-turn';
 import { commandOf, fileOf, isCommandTool, toolKind, unwrapShell } from './tool-kind';
@@ -178,6 +178,9 @@ export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
     return base(activity);
   }
   if (liveMedia.length > 0) return { ...base('generating'), ...mediaDetail(undefined, input.mediaTasks) };
+  // 子代理和主 agent 同时干活:主 agent 自己开着的调用先说,没有才说子代理在做的事
+  const worker = latestOpenToolUse(events, true);
+  if (worker) return base(activityForTool(worker.name, worker.input));
 
   const last = lastMeaningfulEvent(events);
   if (!last) return base('starting');
@@ -217,14 +220,14 @@ function currentStep(todos: readonly RunStatusTodo[] | undefined): string | unde
   return text || undefined;
 }
 
-/** 最后发出、还没有结果的那次调用 */
-function latestOpenToolUse(events: readonly PersistedAgentEvent[]):
+/** 最后发出、还没有结果的那次调用:主 agent 自己的,或者(`worker`)派出去的子代理 */
+function latestOpenToolUse(events: readonly PersistedAgentEvent[], worker = false):
   Extract<PersistedAgentEvent, { kind: 'tool_use' }> | null {
   const answered = new Set<string>();
   for (const event of events) if (event.kind === 'tool_result') answered.add(event.toolUseId);
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i];
-    if (event?.kind === 'tool_use' && !answered.has(event.id)) return event;
+    if (event?.kind === 'tool_use' && !answered.has(event.id) && (workerCallOf(event.name, event.input) != null) === worker) return event;
   }
   return null;
 }
@@ -260,6 +263,8 @@ const WEB_TOOL_RE = /^(webfetch|web_fetch|websearch|web_search|fetch|read_url)$/
 export function activityForTool(name: string, input: unknown): RunActivity {
   if (isTodoWriteToolName(name)) return 'planning';
   if (WEB_TOOL_RE.test(String(name ?? ''))) return 'browsing';
+  const role = workerCallOf(name, input)?.role;
+  if (role) return role === 'art' ? 'generating' : 'testing';
   if (isCommandTool(name)) {
     const command = commandOf(input);
     if (isMediaGenerateCommand(command) || mediaWaitCall(command)) return 'generating';

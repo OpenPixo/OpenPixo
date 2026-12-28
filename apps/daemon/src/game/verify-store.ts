@@ -10,6 +10,7 @@ import { missingGameToolGuidance } from './verify-tools.js';
 import { normalizeGamePlaytestReport } from './playtest-store.js';
 import { gameFrameSize, pruneGameVerifyArtifacts } from './frame-store.js';
 import type { GameScreenState } from './plan-record.js';
+import { FROZEN_GAME_ID } from './frozen-copy.js';
 
 const REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -44,6 +45,10 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
   const result: GameVerifyResult = { status: value.status, steps: [], screenshots: [], missingTools: value.missingTools,
     ...(value.missingTools.length ? { missingToolGuidance: missingGameToolGuidance(value.missingTools) } : {}),
     ...(runId ? { runId } : {}) };
+  if (value.frozen !== undefined) {
+    if (typeof value.frozen !== 'string' || !FROZEN_GAME_ID.test(value.frozen)) throw new Error('Invalid frozen copy');
+    result.frozen = value.frozen;
+  }
   const capture = parseGameCaptureSettings(value.capture);
   if (capture) result.capture = capture;
   for (const step of value.steps) {
@@ -87,13 +92,19 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     if (value.comparison !== undefined || value.comparisonSkipped?.reason !== 'missing') throw new Error('Invalid skipped comparison');
     result.comparisonSkipped = { target: parseGameCompareTarget(value.comparisonSkipped.target), reason: 'missing' };
   }
-  if (firstTarget) result.visualReview = result.visual?.target === firstTarget && result.status === 'passed' &&
+  if (firstTarget && !result.frozen) result.visualReview = result.visual?.target === firstTarget && result.status === 'passed' &&
     result.comparison?.target === firstTarget ? 'needs-replay' : 'pending';
   await mkdir(dir, { recursive: true });
   // Keep every registration (including its runId) and a cheap toolbar read pointer.
   const record = randomUUID();
   const data = JSON.stringify(result);
   await writePrivateFileAtomic(path.join(dir, `${record}.json`), data);
+  if (result.frozen) {
+    // A worker played an older version. That must neither complete a stage, stand as a screen's
+    // comparison, nor replace what the game view shows for the game as it is.
+    await pruneGameVerifyArtifacts(dir).catch(() => 0);
+    return result;
+  }
   if (firstTarget && result.visual?.target === firstTarget) {
     await writePrivateFileAtomic(path.join(dir, result.playtest ? 'first-input.json' : 'first-visual.json'), data);
   }

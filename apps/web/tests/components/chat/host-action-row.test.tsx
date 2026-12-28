@@ -53,6 +53,18 @@ describe('OpenPixo 动作行', () => {
     expect(container.querySelector('summary')!.textContent).toContain('使用技能 · godot-gdscript、player-controller-2d');
   });
 
+  it.each([
+    ['en', 'checker', 'Sub-agent · playing a copy of the game'],
+    ['zh-CN', 'art', '子代理 · 画这一阶段的素材'],
+    ['en', 'Look up the API', 'Sub-agent · Look up the API'],
+  ] as const)('子代理(%s):说它在做什么,不露工具名', (locale, description, words) => {
+    const row = buildTurnBlocks({ events: [{ kind: 'tool_use', id: 'w', name: 'Task', input: { description, threadId: 'x' }, startedAt: 1 } as PersistedAgentEvent], runStatus: 'running' })
+      .flatMap((b) => (b.kind === 'shell' ? b.items : [])).find((i): i is ToolRowData => i.kind === 'tool')!;
+    const { container } = summaryOf(row, locale);
+    expect(container.textContent).toContain(words);
+    expect(container.textContent).not.toMatch(/Task/);
+  });
+
   it('测试:英文界面是「Ran test · dash_test.gd」', () => {
     const { container } = summaryOf(rows.find((r) => r.action?.kind === 'test')!, 'en');
     expect(container.querySelector('summary')!.textContent).toContain('Ran test · dash_test.gd');

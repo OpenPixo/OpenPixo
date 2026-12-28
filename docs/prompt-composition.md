@@ -23,7 +23,7 @@ by the root [Daemon data directory contract](../AGENTS.md#daemon-data-directory-
 
 The shared composer renders base behavior, the essential-question contract,
 read-only skill guidance for tool-capable runs, engine profile, project art style, game setup, the
-user's game experience, game plan, game shape, game media, asset recipes, verification, runtime planning notes, user/project
+user's game experience, game plan, game shape, game media, asset recipes, verification, waiting and workers, runtime planning notes, user/project
 instructions, skills, plugin context and active stages. Optional blocks are omitted when absent.
 While a new game is being planned, the engine profile is omitted until an engine is known, and
 the recipe and verification blocks are omitted because the host refuses that work.
@@ -744,6 +744,32 @@ The Verification block defines a playable stage as one whose core loop responded
 
 The desktop sidecar hosts capture. A web-only `tools-dev run web` reports `SCREENSHOT_HOST_UNAVAILABLE`. The packaged app and a full `tools-dev` run include the capture host.
 
+## Workers and waiting
+
+Two full Codex builds measured on 2026-12-27 spent 26% and 37% of their time with nothing running but a picture or a
+test. Between 26% and 30% of what they read again came from asking whether a command had finished, and neither started a
+sub-agent. Two blocks after Verification answer that. Both are left out of Plan mode and text-only runs.
+
+- **Waiting for slow commands** gives the runtime's one way to wait to the end. `pixo media wait` takes several task
+  ids and `--wait <seconds>` (110 unless given), and prints one line per task.
+- **Workers** hands two jobs to a second agent: an *art worker* for three or more approved files, and a *checker* that
+  plays a finished stage. Code, plan, to-do list, questions and approvals stay with the main agent. Two writers in one
+  game break each other's work, so no other job goes to a worker. The art worker is offered when the run may make media,
+  the checker when the engine can be copied (web engines and Godot).
+
+A sub-agent never sees OpenPixo's prompt. Its brief therefore starts with `pixo game worker <art|checker>`, which prints
+its instructions, written from the same facts as the run's own prompt (`game/worker-guides.ts`,
+`renderGameWorkerGuide`). They are kept only while the run lasts and need the run's token
+(`GET /api/projects/:id/game/worker/:role`). There is no page for them in the app, because only an agent has a worker to instruct.
+
+The checker needs a game that holds still. `pixo game freeze` copies the project's files into the run's verification
+artifacts, with packages as hard links in a folder of their own. `pixo game verify` and `pixo game playtest` take
+`--frozen <id>` to use that copy. The last two copies of a run are kept, and all go when it ends. What happens on a copy
+proves nothing about the game as it is: such a result keeps its own record, but it neither finishes a stage, stands as a
+screen comparison, nor replaces the latest result in the game view.
+
+[Agent adapters](agent-adapters.md#waiting-and-workers) has each runtime's tools and limits.
+
 ## The lean experiment
 
 The question: do the rules that keep an agent small and careful also hold a strong
@@ -767,6 +793,7 @@ pnpm tools-dev run web --namespace lean --daemon-port <port> --web-port <port>
 | Every piece of a picture matched before the stage can finish | Look and quality matched. The layout may change. |
 | A stage waits for its first screen's comparison | The comparison is advice. A `Built:` line and a passing playtest are still required. |
 | "Keep this turn compact" after a large run | Left out of a building turn. |
+| The checker plays for about ten minutes | It plays the whole stage with each character, a loss and a second start included, and never works out a result with a formula. |
 | Skill list with full descriptions and triggers | One line a skill. Error codes, recipes and command details are shortened too. |
 
 Lean adds a goal for the whole game (`LEAN_WHOLE_GAME_GOAL`), a "The whole game" list in
@@ -792,6 +819,8 @@ Shared prompt behavior is covered by contracts `openpixo-game-prompt.test.ts` (s
 `game-plan-progress.test.ts`; the Antigravity rules folder by daemon `runtimes/antigravity-standing-rules.test.ts`,
 `runtimes/antigravity-standing-rules-run.test.ts` (a real daemon run) and `runtimes/antigravity.test.ts`; the plan gate by daemon `game/game-plan.test.ts`,
 `game/game-plan-run-gate.test.ts` and `runtimes/read-only-turn.test.ts`.
+Workers and waiting are covered by contracts `game-workers-prompt.test.ts`, daemon `runtimes/agent-work-note.test.ts`,
+`game/game-workers.test.ts`, `game/frozen-copy.test.ts` and `claude-background-worker-run.test.ts` (a real daemon run), and web `runtime/chat/worker-rows.test.ts`.
 Daemon tests cover game media parity, model policy, Plan mode, skill boundaries,
 runtime plan-tool names and stable-prefix drift. Cross-boundary question-form
 guards compare the shared contract with the renderer. Session/run tests continue

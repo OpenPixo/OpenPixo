@@ -113,6 +113,8 @@ export * from './runtime/capability-matrix.js';
 export * from './sse/common.js';
 export * from './sse/chat.js';
 export * from './prompts/openpixo-game.js';
+export * from './prompts/game-workers.js';
+export * from './prompts/game-worker-guides.js';
 export * from './prompts/game-plan-progress.js';
 export * from './prompts/skill-index.js';
 export * from './prompts/context-warning.js';

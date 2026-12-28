@@ -16,11 +16,11 @@ describe('Codex child task projection', () => {
     expect(events).toEqual([
       {
         type: 'tool_in_flight', id: 'codex-agent:parent:child', name: 'Task', startedAt: expect.any(Number),
-        input: { description: '/root/check', threadId: 'child', parentThreadId: 'parent', status: 'running' },
+        input: { description: 'check', threadId: 'child', parentThreadId: 'parent', status: 'running' },
       },
       {
         type: 'tool_use', id: 'codex-agent:parent:child', name: 'Task',
-        input: { description: '/root/check', threadId: 'child', parentThreadId: 'parent', status: 'completed' },
+        input: { description: 'check', threadId: 'child', parentThreadId: 'parent', status: 'completed' },
       },
       { type: 'tool_result', toolUseId: 'codex-agent:parent:child', content: 'completed', isError: false },
     ]);

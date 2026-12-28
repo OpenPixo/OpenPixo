@@ -722,14 +722,21 @@ In your summary, list every generated file path and where it is referenced.
 An image's \`file.note\` says what the service rendered, what the file became and
 what it cost; read it before the next call.
 
-\`media generate\` waits up to ~25 s and prints either \`{"file":{...}}\` or
-\`{"taskId":"...","nextSince":n}\`. On a \`taskId\`, loop
-\`"$PIXO_NODE_BIN" "$PIXO_BIN" media wait <taskId> --since <nextSince>\`
-(PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN media wait <taskId> --since <nextSince>\`): exit \`0\` is
-done (last stdout line is \`{"file":{...}}\`), exit \`2\` is still running (repeat
-with the returned \`nextSince\`; not an error), exit \`5\` is failed. The wait blocks
-until the file is written, so never wait by listing the output folder. Never say a
-render started or finished unless the command ran and returned that.
+\`media generate\` waits up to 25 seconds and prints either \`{"file":{...}}\` or
+\`{"taskId":"...","nextSince":n}\`. Each command you run has your whole conversation
+read again, so wait with as few as you can:
+
+- One file you need before you can go on: add \`--wait 110\`.
+- Several files, or other work to do meanwhile: order each one with \`--wait 0\`, which
+  prints its \`taskId\` at once. Do the other work, then wait for all of them with one
+  \`"$PIXO_NODE_BIN" "$PIXO_BIN" media wait <taskId> <taskId> …\`
+  (PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN media wait <taskId> <taskId> …\`).
+
+\`media wait\` blocks until every file named is written, for up to 2 minutes. Exit \`0\` is
+done, with a \`{"file":{...}}\` line for each. Exit \`2\` is still running and not an error:
+run it again for the unfinished ones. Exit \`5\` means at least one failed, and its line has
+the \`error\`. Never wait by listing the output folder, and never say a render started or
+finished unless the command ran and returned that.
 
 ${gameModelSection(input)}
 

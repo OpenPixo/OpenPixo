@@ -52,7 +52,7 @@ describe('game media contract (daemon vs contracts)', () => {
     const block = renderGameMediaGenerationContract(undefined, undefined, PHASER_PROFILE);
     expect(block).toContain(GAME_MEDIA_CONTRACT_HEADING);
     expect(block).toContain('"$PIXO_NODE_BIN" "$PIXO_BIN" media generate');
-    expect(block).toContain('media wait <taskId> --since <nextSince>');
+    expect(block).toContain('media wait <taskId> <taskId> …');
     expect(block).toContain('`public/assets`, `src/assets`');
     expect(block).toContain('list every generated file path');
     for (const model of IMAGE_MODELS.slice(0, 3)) expect(block).toContain(`\`${model.id}\``);

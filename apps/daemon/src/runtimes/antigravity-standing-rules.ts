@@ -2,6 +2,8 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { composeOpenPixoStandingRules, type GameProjectPromptInput } from '@openpixo/contracts';
+import { gameWorkersForRun } from '../game/worker-guides.js';
+import { waitNoteForRuntime } from './agent-work-note.js';
 
 /**
  * OpenPixo's instructions where Antigravity keeps them through a compaction.
@@ -74,6 +76,8 @@ export async function stageAntigravityStandingRules(input: StageAntigravityStand
   const instructionsPath = path.join(dir, ANTIGRAVITY_STANDING_INSTRUCTIONS_FILE);
   const rules = composeOpenPixoStandingRules({
     ...input.promptInput,
+    waitNote: waitNoteForRuntime('antigravity', input.promptInput.streamFormat),
+    workers: gameWorkersForRun({ ...input.promptInput, agentId: 'antigravity' }),
     instructionsPath,
     skillIndex: input.skillIndex,
   });

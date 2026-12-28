@@ -344,6 +344,13 @@ const REGISTRY: readonly Entry[] = [
       + 'diagnostic text, model names and provider names out of the reply.',
   },
   {
+    file: 'packages/contracts/src/prompts/game-worker-guides.ts',
+    match: 'order nothing more and report it',
+    chars: [104],
+    verdict: 'self-report',
+    why: 'A worker reports to the main agent, never to the user. Unsaid, the main agent would wire in pictures nobody made; what the user hears follows the media contract.',
+  },
+  {
     file: 'packages/contracts/src/prompts/game-picture.ts',
     match: 'A passing command proves neither visual fidelity nor user approval',
     chars: [266],

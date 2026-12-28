@@ -90,6 +90,7 @@ function agentScript(plan: TurnPlan): string {
   return `
 // Runtime discovery must not dispatch the turn or wait for its prompt.
 if (process.argv.includes('--version')) { console.log('1.18.35'); process.exit(0); }
+if (process.argv.includes('--help')) process.exit(0);
 if (process.argv[2] === 'models') { console.log('default'); process.exit(0); }
 if (process.argv[2] !== 'run') process.exit(0);
 const chunks = [];

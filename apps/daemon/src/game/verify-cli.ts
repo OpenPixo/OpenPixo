@@ -7,12 +7,16 @@ import { gameToolResolver, verifyGame } from './verify.js';
 import { GAME_RUN_USAGE, runGameRunCli } from './run-cli.js';
 import { GAME_PLAYTEST_USAGE, runGamePlaytestCli } from './playtest-cli.js';
 import { GAME_PLAN_USAGE, runGamePlanCli } from './plan-cli.js';
+import { GAME_FREEZE_USAGE, runGameFreezeCli } from './freeze-cli.js';
+import { GAME_WORKER_USAGE, runGameWorkerCli } from './worker-cli.js';
+import { frozenGameDir } from './frozen-copy.js';
 import { gameReportPathFromArgs, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
-const USAGE = `${PRODUCT_CLI_NAME} game verify [--project <id>] [--steps check,build,run] [--screenshot [--viewport <WIDTHxHEIGHT>] [--compare <image>] [--wait-for <state field[=value]>] [--delay <seconds>] [--query <name=value&…>]] [--json] [--report <file>]
+const USAGE = `${PRODUCT_CLI_NAME} game verify [--project <id>] [--steps check,build,run] [--screenshot [--viewport <WIDTHxHEIGHT>] [--compare <image>] [--wait-for <state field[=value]>] [--delay <seconds>] [--query <name=value&…>]] [--frozen <id>] [--json] [--report <file>]
     --wait-for waits until window.openpixoState() reports the field (any truthy value, or the one after =) before the screenshot, for a game that opens on an intro; for example --wait-for phaseName=prepare.
     --delay sets the wait after the canvas appears and after --wait-for holds (default 1, at most 30 seconds).
-    --query opens the web game with these URL parameters, for example --query layout=example.\n${GAME_RUN_USAGE}`;
+    --query opens the web game with these URL parameters, for example --query layout=example.
+    --frozen checks a copy made with \`game freeze\` instead of the game's own folder.\n${GAME_RUN_USAGE}`;
 
 /** One line on the approved first screen's proof: which screen, and why it no longer counts. */
 export function firstScreenLine(review: GameFirstScreenReview | undefined, status: string): string {
@@ -28,6 +32,8 @@ export function firstScreenLine(review: GameFirstScreenReview | undefined, statu
 /** Verification runs in the agent's CLI child; game lifecycle stays daemon-owned. */
 export async function runGameCli(args: string[]): Promise<void> {
   if (args[0] === 'playtest') { await runGamePlaytestCli(args); return; }
+  if (args[0] === 'freeze') { await runGameFreezeCli(args); return; }
+  if (args[0] === 'worker') { await runGameWorkerCli(args); return; }
   if (args[0] === 'export') { await (await import('./export-cli.js')).runGameExportCli(args); return; }
   if (args[0] === 'picture') { await (await import('./picture/picture-cli.js')).runGamePictureCli(args); return; }
   if (args[0] === 'plan' || args[0] === 'scaffold') { await runGamePlanCli(args); return; }
@@ -35,12 +41,12 @@ export async function runGameCli(args: string[]): Promise<void> {
   let json = args.includes('--json');
   const reportFile = gameReportPathFromArgs(args);
   try {
-    if (args.includes('--help') || args.includes('-h') || args.length === 0) { console.log(USAGE + '\n' + GAME_PLAYTEST_USAGE + '\n' + GAME_PLAN_USAGE + '\n' + (await import('./export-cli.js')).GAME_EXPORT_USAGE + '\n' + (await import('./picture/picture-cli.js')).GAME_PICTURE_USAGE); return; }
+    if (args.includes('--help') || args.includes('-h') || args.length === 0) { console.log(USAGE + '\n' + GAME_PLAYTEST_USAGE + '\n' + GAME_FREEZE_USAGE + '\n' + GAME_WORKER_USAGE + '\n' + GAME_PLAN_USAGE + '\n' + (await import('./export-cli.js')).GAME_EXPORT_USAGE + '\n' + (await import('./picture/picture-cli.js')).GAME_PICTURE_USAGE); return; }
     if (args[0] !== 'verify') throw new Error(`Usage: ${USAGE}`);
     const { values } = parseArgs({ args: args.slice(1), options: {
       project: { type: 'string' }, steps: { type: 'string' }, screenshot: { type: 'boolean' }, json: { type: 'boolean' },
       viewport: { type: 'string' }, compare: { type: 'string' }, report: { type: 'string' }, 'daemon-url': { type: 'string' },
-      delay: { type: 'string' }, 'wait-for': { type: 'string' }, query: { type: 'string' },
+      delay: { type: 'string' }, 'wait-for': { type: 'string' }, query: { type: 'string' }, frozen: { type: 'string' },
     } });
     json = values.json === true;
     const projectId = values.project ?? process.env.PIXO_PROJECT_ID;
@@ -72,6 +78,7 @@ export async function runGameCli(args: string[]): Promise<void> {
       return data as T;
     };
     const prepared = await api<GameVerifyContext>('/context');
+    if (values.frozen !== undefined) prepared.projectDir = await frozenGameDir(prepared.artifactDir, values.frozen);
     const runId = prepared.runId ?? process.env.PIXO_RUN_ID;
     const result = await verifyGame({ ...prepared, request: { ...(steps ? { steps } : {}),
       ...(values.screenshot !== undefined ? { screenshot: values.screenshot } : {}), ...(runId ? { runId } : {}), ...(viewport ? { viewport } : {}),
@@ -79,7 +86,7 @@ export async function runGameCli(args: string[]): Promise<void> {
       resolveTool: gameToolResolver(prepared.toolPaths),
       ...(prepared.webCaptureAvailable ? { captureWeb: input => api<GameWebCaptureResult>('/capture', input) } : {}),
     });
-    const registration: GameVerifyRegisterRequest = { result, ...(runId ? { runId } : {}) };
+    const registration: GameVerifyRegisterRequest = { result: { ...result, ...(values.frozen !== undefined ? { frozen: values.frozen } : {}) }, ...(runId ? { runId } : {}) };
     const registered = await api<GameVerifyResult>('/register', registration);
     const saved = await writeGameReport(values.report, registered);
     if (json) process.stdout.write(`${JSON.stringify(registered, null, 2)}\n`);

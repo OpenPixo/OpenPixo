@@ -57,6 +57,9 @@ const SECTION_INPUTS = {
     // Listing it keeps a future caller that passes a note without changing the
     // agent from landing in `unattributed`.
     'planToolNote',
+    // The same: how this runtime waits and which workers it can start.
+    'waitNote',
+    'workers',
     'runtimeToolPrompt',
     // Follows the hosted model and the cloud catalogue: whether the run sees images through `pixo look`.
     'imageLook',

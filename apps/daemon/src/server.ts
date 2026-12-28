@@ -452,6 +452,10 @@ import { registerDoctorRoutes } from './routes/doctor.js';
 import { registerHostToolsRoutes } from './routes/host-tools.js';
 import { registerGamePictureRoutes } from './routes/game-picture.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from './routes/game-verify.js';
+import { removeRunFrozenGames } from './game/frozen-copy.js';
+import { createGameWorkerGuides } from './game/worker-guides.js';
+import { registerGameWorkerRoutes } from './routes/game-workers.js';
+import { gameVerifyArtifactDir } from './game/verify-store.js';
 import { captureWithBrowserFallback } from './game/browser-capture.js';
 import { registerGamePlaytestRoutes } from './game/playtest-routes.js';
 import { registerGameRunRoutes } from './routes/game-run.js';
@@ -2885,6 +2889,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     installPackages: stopGameRuns.control.installPackages };
   registerGameVerifyRoutes(app, gameVerifyRouteDeps);
   registerGamePlaytestRoutes(app, gameVerifyRouteDeps);
+  const gameWorkerGuides = createGameWorkerGuides();
+  registerGameWorkerRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, guides: gameWorkerGuides });
   registerGamePictureRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
   registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
   registerGameContentRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
@@ -4163,6 +4169,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       promptTelemetryParts: selectedSkillTelemetryParts,
       stableSectionInputs: selectedSkillSectionInputs,
     } = promptContext;
+    if (run?.id && !turn.readOnly) {
+      gameWorkerGuides.keep(run.id, selectedSkillSectionInputs);
+      onRunFinalize(run, () => gameWorkerGuides.forget(run.id));
+    }
     const effectiveCwd = cwd ?? PROJECT_ROOT;
     // Default skills are copied like the rest, but stay out of `activeSkillDirs`:
     // that list also becomes each runtime's extra read access, one entry per skill.
@@ -4494,6 +4504,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // direct cancellation, shutdown, and every explicit finish path all consume
     // their filesystem baseline before the terminal SSE frame is published.
     onRunFinalize(run, () => { resolveRunArtifactOutcomeBeforeFinish(); });
+    if (projectId) onRunFinalize(run, () => { void removeRunFrozenGames(gameVerifyArtifactDir(ARTIFACTS_DIR, projectId), run.id); });
     const toolOutputDirs = await chatToolOutputDirs({ artifactsDir: ARTIFACTS_DIR, runtimeDataDir: RUNTIME_DATA_DIR }, projectId);
     const extraAllowedDirs = resolveChatExtraAllowedDirs({
       agentId,

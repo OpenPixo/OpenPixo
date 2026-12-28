@@ -528,9 +528,14 @@ export function createCodexAppServerNormalizer(
     lastMessageEndedWithNewline = false;
   }
 
+  /** Codex names a child by its path in the agent tree, `/root/checker`. Only its own name says anything. */
+  function childName(agentPath: unknown): string {
+    return str(agentPath).split('/').filter(Boolean).at(-1) ?? '';
+  }
+
   function handleChildItem(params: JsonObject, item: JsonObject): boolean {
     if (item.type === 'subAgentActivity') {
-      publishChildTask(str(params.threadId), str(item.agentThreadId), item.kind, str(item.agentPath), ['started', 'interacted'].includes(str(item.kind)));
+      publishChildTask(str(params.threadId), str(item.agentThreadId), item.kind, childName(item.agentPath), ['started', 'interacted'].includes(str(item.kind)));
       return true;
     }
     if (item.type !== 'collabAgentToolCall') return false;
