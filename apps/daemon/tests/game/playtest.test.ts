@@ -162,6 +162,23 @@ it('constructs Godot movie argv with a real renderer, bounded frames and a hidde
   expect(() => godotMovieArgs(['godot', '--headless'], '/frame.png', 100)).toThrow(/headless/i);
 });
 
+// 堕天, 2026-12-29: a game drawn for 1920x1080 was asked for at that size and always came back at 1280x720.
+it('opens a Godot game at the size the request names and says so', async () => {
+  const size = (argv: string[]) => argv[argv.indexOf('--resolution') + 1];
+  expect(size(godotMovieArgs(['godot'], '/frame.avi', 100))).toBe('1280x720');
+  expect(size(godotMovieArgs(['godot'], '/frame.avi', 100, { width: 1920, height: 1080 }))).toBe('1920x1080');
+  const script = path.join(root, 'fixture.cts');
+  await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n');
+  await writeFile(script, `const fs=require('node:fs'); fs.writeFileSync(process.argv[process.argv.indexOf('--write-movie')+1], Buffer.from('${movie(1)}','base64'));
+const settings=fs.readFileSync('project.godot','utf8'); if(!settings.includes('window_width_override=1920')) console.log('SCRIPT ERROR: wrong size');`);
+  const result = await playtestGame({ profile: profile(['node', script], 'godot'), projectDir, artifactDir,
+    request: { durationMs: 100, viewport: { width: 1920, height: 1080 } }, resolveTool: () => process.execPath });
+  expect(size(result.steps[0]!.argv)).toBe('1920x1080');
+  expect(result.playtest.viewport).toEqual({ width: 1920, height: 1080 });
+  expect(result.playtest.pageErrors).toEqual([]);
+  expect(await readFile(path.join(projectDir, 'project.godot'), 'utf8')).toBe('config_version=5\n');
+});
+
 it('samples Godot frames and treats SCRIPT ERROR on stdout as failure even after exit 0', async () => {
   const script = path.join(projectDir, 'fixture.cts');
   await writeFile(script, `const fs=require('node:fs'); fs.writeFileSync(process.argv[process.argv.indexOf('--write-movie')+1], Buffer.from('${movie(1)}','base64'));process.stdout.write('x'.repeat(1024 * 1024 + 1024) + '\\n');console.log('\\x1b[31mSCRIPT ERROR: fixture\\x1b[0m');`);

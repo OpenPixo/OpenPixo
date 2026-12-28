@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { appendFile, lstat, open, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, isGameSnapshot,
-  type GamePlaytestPoint, type GameSnapshot, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
+  type GamePlaytestPoint, type GameSnapshot, type GameViewport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { copyGameFiles } from './project-copy.js';
 import { GODOT_MOVIE_SETTINGS } from './playtest-godot-movie.js';
 
@@ -126,7 +126,11 @@ async function realMouseNotes(copy: string): Promise<string[]> {
   return reading.length ? [`${reading.slice(0, 8).join(', ')} ${reading.length > 1 ? 'ask' : 'asks'} Godot where the mouse is. In a replay that is the real mouse of this computer, not the place this script points at. Keep the \`event.position\` of the last InputEventMouse instead; \`get_canvas_transform().affine_inverse() * position\` turns it into a place in the world.`] : [];
 }
 
-export async function prepareGodotPlayback(projectDir: string, movieDir: string, request: ParsedGamePlaytestRequest, cwd = '.') {
+/**
+ * A private copy that records well. Godot crops its recording to the size in the project's settings,
+ * whatever window it was given, so another window size goes into the copy's settings as well.
+ */
+export async function copyGodotGame(projectDir: string, movieDir: string, cwd = '.', viewport?: GameViewport) {
   const root = await realpath(projectDir);
   const source = await realpath(path.resolve(root, cwd));
   const relative = path.relative(root, source);
@@ -134,16 +138,23 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
     throw new Error('Engine command cwd is outside the project');
   }
   const copy = path.join(await realpath(movieDir), 'game');
-  await copyGameFiles(source, copy, { label: 'Scripted Godot playtests', skip: skipInGodotCopy });
+  await copyGameFiles(source, copy, { label: 'Godot recordings', skip: skipInGodotCopy });
   const config = path.join(copy, 'project.godot');
   if (!(await lstat(config)).isFile()) throw new Error('Missing project.godot in playtest copy');
+  await appendFile(config, GODOT_MOVIE_SETTINGS + (viewport
+    ? `\n[display]\nwindow/size/window_width_override=${viewport.width}\nwindow/size/window_height_override=${viewport.height}\n` : ''));
+  return { copy, config };
+}
+
+export async function prepareGodotPlayback(projectDir: string, movieDir: string, request: ParsedGamePlaytestRequest, cwd = '.') {
+  const { copy, config } = await copyGodotGame(projectDir, movieDir, cwd, request.viewport);
   const id = randomUUID().replaceAll('-', '');
   const name = 'pixo_input_' + id;
   const { captures, ...schedule } = godotInputTimeline(request);
   const notes = schedule.events.some(event => 'kind' in event) ? await realMouseNotes(copy) : [];
   await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
   await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_DRIVER, { flag: 'wx' });
-  await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n' + GODOT_MOVIE_SETTINGS);
+  await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n');
   return {
     projectDir: copy,
     /** What the reader of the report has to know about this replay. */

@@ -8,7 +8,7 @@ import { missingGameToolGuidance } from './verify-tools.js';
 import { resolveGameCommandTool } from './install-deps.js';
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
 import { saveGameFrame, saveGamePlaytestOverview } from './frame-store.js';
-import { godotMovieArgs } from './playtest-godot.js';
+import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
 import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
 import { godotMovieSamples, prepareGodotPlayback } from './playtest-godot-input.js';
 import { godotHomeEnv } from './godot-home.js';
@@ -45,10 +45,9 @@ export async function playtestGame(options: {
   const web = ['phaser', 'threejs', 'web-generic'].includes(profile.engine);
   const inputSupported = web || profile.engine === 'godot';
   const scriptInput = request.script.some(input => 'key' in input || 'click' in input || 'mouseDown' in input || 'drag' in input || 'move' in input);
-  // Godot opens at its project's window size, so a requested viewport is reported only for web games.
   const provenance = { ...(inputSupported && (scriptInput || request.player) ? { inputReplayed: false } : {}),
     ...(request.preset ? { preset: request.preset } : {}), ...(request.seed !== undefined ? { seed: request.seed } : {}),
-    ...(web && request.viewport ? { viewport: request.viewport } : {}), ...(web && request.query ? { query: request.query } : {}),
+    ...(inputSupported && request.viewport ? { viewport: request.viewport } : {}), ...(web && request.query ? { query: request.query } : {}),
     ...(web && request.fast ? { fast: true, ...(request.player ? { player: request.player } : {}) } : {}) };
   const result: GamePlaytestResult = { status: 'unavailable', steps: [], screenshots: [], missingTools: [],
     playtest: { completed: false, durationMs: 0, frames: [], console: [], pageErrors: [], fps: null, inputSupported, ...provenance } };
@@ -104,12 +103,11 @@ export async function playtestGame(options: {
     if (!web) {
       movieDir = path.join(artifactDir, randomUUID());
       await mkdir(movieDir);
-      argv = godotMovieArgs(argv, godotMovieFile(movieDir), request.durationMs);
-      if (request.script.length) {
-        // The detected project may be in a subfolder. Run at the root of its private copy.
-        if (argv.some((arg, i) => arg === '--path' && argv[i + 1] !== '.')) {
-          throw new Error('Scripted Godot playtests require a project-root run command');
-        }
+      argv = godotMovieArgs(argv, godotMovieFile(movieDir), request.durationMs, request.viewport);
+      // The detected project may be in a subfolder. Run at the root of its private copy.
+      const atRoot = godotRunsAtRoot(argv);
+      if (request.script.length && !atRoot) throw new Error('Scripted Godot playtests require a project-root run command');
+      if (atRoot && (request.script.length || request.viewport)) {
         playback = await prepareGodotPlayback(options.projectDir, movieDir, request, command.cwd);
       }
     }

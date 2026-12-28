@@ -84,7 +84,7 @@ export interface GameVerifyRequest {
   steps?: GameVerifyStepName[];
   screenshot?: boolean;
   runId?: string;
-  /** Web screenshot window size; absent means 1280x720. Godot uses its project's size. */
+  /** Window size of the screenshot, in a web game and in Godot; absent means 1280x720. */
   viewport?: GameViewport;
   /** Project-relative path of the screen's target image, put beside the screenshot (`parseGameCompareTarget`); needs `screenshot`. */
   compare?: string;
@@ -457,7 +457,7 @@ export interface GamePlaytestRequest {
   /** Opt in to state capture at named script steps with either a genre or custom checks. */
   assertGenre?: string;
   assertions?: GameAssertion[];
-  /** Web capture window size; pointer steps must lie inside it. Absent means 1280x720. */
+  /** Capture window size; pointer steps must lie inside it. Absent means 1280x720. */
   viewport?: GameViewport;
   /** Web games: URL parameters the game opens with (`parseGameUrlQuery`), such as `layout=example`. */
   query?: string;
@@ -503,7 +503,7 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   overview?: GameVerifyScreenshot;
   /** Provenance copied from the request: replaying `preset` with `seed` reproduces the exact input script. */
   preset?: GamePlaytestPresetId; seed?: number;
-  /** The web capture window size the request asked for; absent for the 1280x720 default and for Godot. */
+  /** The window size the request asked for; absent for the 1280x720 default. */
   viewport?: GameViewport;
   /** Played on the fast clock: `durationMs` and every `atMs` are game time. */
   fast?: boolean;

@@ -15,7 +15,8 @@ import { findCutScreen } from './picture/screen.js';
 import { auditVisualScreen } from './visual-check.js';
 import { gamePictureDifferences } from './picture-match.js';
 import { gameCompareViewport, saveGameCloseups, saveGameComparison, saveGameFrame } from './frame-store.js';
-import { godotMovieArgs } from './playtest-godot.js';
+import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
+import { copyGodotGame } from './playtest-godot-input.js';
 import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
 import { godotHomeEnv } from './godot-home.js';
 import { rememberGodotImport } from './godot-import.js';
@@ -190,14 +191,15 @@ export async function verifyGame(options: {
         Object.assign(step, GAME_SCREENSHOT_HOST_UNAVAILABLE); unavailable = true; continue;
       }
       const tool = resolved.get(name)!;
-      let argv = [...tool.argv];
+      let argv = [...tool.argv], game = { dir: options.projectDir, cwd: command.cwd };
       if (name === 'run' && profile.engine === 'godot') {
         movieDir = path.join(artifactDir, randomUUID()); await mkdir(movieDir);
-        argv = godotMovieArgs(argv, godotMovieFile(movieDir), Math.max(100, request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS));
+        argv = godotMovieArgs(argv, godotMovieFile(movieDir), Math.max(100, request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS), viewport);
+        if (viewport && godotRunsAtRoot(argv)) game = { dir: (await copyGodotGame(options.projectDir, movieDir, command.cwd, viewport)).copy, cwd: '.' };
       }
       step.argv = argv; executed = true;
-      const bounded = { ...command, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) };
-      const outcome = await executeGameProcess<GameWebCaptureResult | undefined>({ projectDir: options.projectDir, command: bounded, argv,
+      const bounded = { ...command, cwd: game.cwd, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) };
+      const outcome = await executeGameProcess<GameWebCaptureResult | undefined>({ projectDir: game.dir, command: bounded, argv,
         executable: tool.executable, output: append, env: engineEnv,
         ...(name === 'run' && web ? { action: async ({ urlReady, remainingMs }) => {
           const url = gameUrlWithQuery(await urlReady, request.query);

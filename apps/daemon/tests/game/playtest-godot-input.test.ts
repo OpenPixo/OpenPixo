@@ -1,9 +1,14 @@
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import sharp from 'sharp';
 import { expect, it } from 'vitest';
 import { parseGamePlaytestRequest } from '@openpixo/contracts';
-import { godotInputTimeline, godotMovieSamples, prepareGodotPlayback } from '../../src/game/playtest-godot-input.js';
+import { copyGodotGame, godotInputTimeline, godotMovieSamples, prepareGodotPlayback } from '../../src/game/playtest-godot-input.js';
+import { godotMovieArgs } from '../../src/game/playtest-godot.js';
+import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from '../../src/game/playtest-godot-movie.js';
 import { godotSmokeRunner } from './godot-smoke.js';
 
 it('places holds, labels, drags and releases on simulation frames and retains every named capture', () => {
@@ -157,6 +162,26 @@ func _input(event):
     ]);
     expect(await readFile(path.join(game, 'project.godot'), 'utf8')).toBe(config);
     expect((await readdir(game)).sort()).toEqual(['keep.gd', 'main.gd', 'main.tscn', 'project.godot']);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+// Godot crops its recording to the project's own size, so a phone window came back as its middle strip.
+it.runIf(process.env.PIXO_TEST_GODOT)('records a game whole at another window size', { timeout: 120_000 }, async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'pixo-input-size-'));
+  try {
+    const game = path.join(scratch, 'original'), movie = path.join(scratch, 'recording');
+    await Promise.all([mkdir(game), mkdir(movie)]);
+    const config = 'config_version=5\n[application]\nrun/main_scene="res://main.tscn"\n[display]\nwindow/size/viewport_width=1920\nwindow/size/viewport_height=1080\nwindow/stretch/mode="canvas_items"\nwindow/stretch/aspect="expand"\n';
+    await writeFile(path.join(game, 'project.godot'), config);
+    await writeFile(path.join(game, 'main.tscn'), '[gd_scene format=3]\n[node name="Main" type="Node2D"]\n');
+    const { copy } = await copyGodotGame(game, movie, '.', { width: 390, height: 844 });
+    const argv = godotMovieArgs(['--path', copy], godotMovieFile(movie), 300, { width: 390, height: 844 });
+    await promisify(execFile)(process.env.PIXO_TEST_GODOT!, argv, { env: { ...process.env, APPDATA: path.join(scratch, 'user') }, windowsHide: true });
+    const frames = await godotMovieFrames(movie);
+    expect(await sharp(await readGodotMovieFrame(movie, frames.at(-1)!)).metadata()).toMatchObject({ width: 390, height: 844 });
+    expect(await readFile(path.join(game, 'project.godot'), 'utf8')).toBe(config);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
