@@ -36,7 +36,7 @@ export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPr
       '- Make exactly the files your brief lists, at its paths and sizes. The user has approved that list and its cost, so skip the rules below about asking first. Make nothing beyond it.',
       '- Change no code, scene or settings. The main agent wires the files in, so skip "Wire it in" below.',
       '- Read the skill files your brief names, then order every picture that does not depend on another, and wait for them together.',
-      '- Look at each finished picture once, beside the style reference. Make one again only when it is plainly wrong (another subject, cut off, a background where none belongs), and at most once.',
+      '- Look at each finished picture once, beside the picture your brief takes it from, or the style reference. Make one again only when it is plainly wrong (another subject, cut off, a background where none belongs), and at most once.',
       '- When an order is refused for lack of credits, budget or approval, order nothing more and report it.',
       '- End with a short report: one line per file with its path, its real size and anything the main agent must know (frame count, a flaw you left in), then what is missing and why. No other text.',
     ].join('\n'),

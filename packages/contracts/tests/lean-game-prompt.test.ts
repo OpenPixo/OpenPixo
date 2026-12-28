@@ -129,6 +129,13 @@ Ready for approval.`);
     expect(compose({ ...planning, lean: true })).not.toContain('game-feel-review');
   });
 
+  // 堕天 again: its list said "houses and gate" and "item values", so the art helper made up a chapel and the item box lost two lines.
+  it('has a picture written down by what stands in it and what its panels say', () => {
+    const lean = compose({ ...building, lean: true });
+    expect(lean).toMatch(/name each thing from the picture before you order art, since whatever an order leaves open gets invented/u);
+    expect(lean).toMatch(/piece by piece and line by line[^\n]+no frame is pulled out of its shape/u);
+  });
+
   it('leaves cutting to flat games and never points a 3D game at pose sheets', () => {
     const threeD = composeOpenPixoGamePrompt({ ...building, lean: true, gameSetup: { perspective: 'third-person-3d' }, engineProfile: PHASER,
       mediaContractBlock: renderGameMediaGenerationContract({ lean: true, threeDimensional: true }) });

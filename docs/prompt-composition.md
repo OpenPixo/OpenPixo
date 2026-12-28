@@ -824,6 +824,10 @@ the list of skills, and have it watch the busiest moment in a `burst`. Until 202
 fights. The reply at the end of a stage now names everything the builder knows is missing or wrong: "some obstacles can be
 walked through" had stood only in the game's own `checks/README.md`.
 
+A picture is written down by what stands in it and what each of its panels says, line by line (`screen-breakdown.md` of
+`game-key-image`), and an art order passes the picture and names those things. 堕天 had listed "houses and gate" and "item
+values": the art worker made up a chapel, and the item box came out without its quality and its gain.
+
 Lean adds a goal for the whole game (`LEAN_WHOLE_GAME_GOAL`), a "The whole game" list in
 the plan (every place with its size in screens and its connections, every story moment,
 and which picture shows it) and a check of each stage against that list. The user's
