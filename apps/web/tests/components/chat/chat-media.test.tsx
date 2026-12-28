@@ -119,6 +119,17 @@ describe('AssetGallery', () => {
     expect(screen.getByTestId('chat-video-artifact')).toBeInTheDocument();
   });
 
+  // 龙骨城, 2026-12-28: twenty players, each sound as .ogg and .mp3, pushed the reply out of sight.
+  it('plays a sound saved in two formats once, and keeps a long list folded', () => {
+    render(gallery([asset('art/a.png', 'image'), asset('music/town.ogg', 'audio'), asset('sfx/town.mp3', 'audio'),
+      ...['hit', 'jump', 'coin', 'door'].map((name) => asset(`sfx/${name}.mp3`, 'audio'))]));
+    expect(screen.getByText('Generated this turn · 6')).toBeInTheDocument();
+    expect(screen.getAllByTestId('chat-audio-artifact')).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: '2 more sounds' }));
+    expect(screen.getAllByTestId('chat-audio-artifact')).toHaveLength(5);
+    expect(screen.queryByRole('button', { name: /more sounds/ })).toBeNull();
+  });
+
   it('shows a clear state for an image that will not load, not a broken picture', () => {
     render(gallery([asset('art/gone.png', 'image')]));
     const tile = screen.getByTestId('chat-asset-art/gone.png');

@@ -98,14 +98,14 @@ const WORKER_TOOL = /^(?:agent|task)$/i;
 const WORKER_BRIEF = new RegExp(`\\bgame\\s+worker\\s+(${GAME_WORKER_ROLES.join('|')})\\b`);
 
 /**
- * 派子代理的那次调用。OpenCode 在途时不带入参,那时只知道是个子代理,跑完才知道是哪一种。
+ * 派子代理的那次调用。Codex 不许重名,同一段对话里的第二个叫 `checker_2`。OpenCode 在途时不带入参,那时只知道是个子代理,跑完才知道是哪一种。
  */
 export function workerCallOf(toolName: string, input: unknown): Extract<HostAction, { kind: 'worker' }> | null {
   if (!WORKER_TOOL.test(String(toolName ?? ''))) return null;
   const { prompt, description } = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
   const label = typeof description === 'string' ? description.trim() : '';
   const named = (typeof prompt === 'string' ? prompt.match(WORKER_BRIEF)?.[1] : undefined) ?? label;
-  return { kind: 'worker', role: GAME_WORKER_ROLES.find((role) => role === named) ?? null, label };
+  return { kind: 'worker', role: GAME_WORKER_ROLES.find((role) => role === named.replace(/_\d+$/, '')) ?? null, label };
 }
 
 /**

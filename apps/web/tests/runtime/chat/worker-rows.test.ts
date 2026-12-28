@@ -38,6 +38,7 @@ describe('which worker a call starts', () => {
   it.each([
     ['Codex', 'Task', ART, 'art'],
     ['Antigravity', 'Task', { description: 'checker' }, 'checker'],
+    ['the second one of a Codex conversation', 'Task', { description: 'checker_2' }, 'checker'],
     ['Claude Code', 'Agent', { description: 'Draw the fox', prompt: 'Run `pixo game worker art` and follow it. Then…' }, 'art'],
     ['OpenCode', 'task', { description: 'Play it', prompt: 'Run `"$PIXO_NODE_BIN" "$PIXO_BIN" game worker checker` and follow it.' }, 'checker'],
   ])('%s', (_agent, name, input, role) => {

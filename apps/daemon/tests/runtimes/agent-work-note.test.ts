@@ -17,6 +17,11 @@ describe('how each runtime waits and starts a worker', () => {
     expect(waitNoteForRuntime(id, streamFormat)).toContain(wait);
   });
 
+  // 龙骨城, 2026-12-28: "agent path `/root/checker` already exists". The second round of changes got no checker.
+  it('tells Codex how to name the next worker of a conversation', () => {
+    expect(workerNoteForRuntime('codex', undefined)).toContain('`checker_2`');
+  });
+
   it('leaves no shipped runtime without one', () => {
     expect(AGENT_DEFS.filter((def) => !workerNoteForRuntime(def.id, def.streamFormat)).map((def) => def.id)).toEqual([]);
   });

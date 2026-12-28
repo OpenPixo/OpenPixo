@@ -21,7 +21,8 @@ text(out);
 \`\`\`
 
 If the script itself is handed back, call \`wait\` with \`yield_time_ms: 120000\`. Without an \`exec\` tool, call \`write_stdin\` with empty \`chars\` and \`yield_time_ms: 110000\`. Use this only for commands that end by themselves, never for a server.`,
-  worker: 'Start a worker with `spawn_agent`: `task_name` `art` or `checker`, `fork_turns: "none"`, and the brief as `message`. Leave `model` and `reasoning_effort` out. When you have nothing left to do without its report, call `wait_agent` once with `timeout_ms: 1800000`: it returns as soon as the worker is done. A worker still running when your turn ends is stopped and its work lost.',
+  // Codex refuses a name it has used before in the conversation, also when that worker is long gone.
+  worker: 'Start a worker with `spawn_agent`: `task_name` `art` or `checker` (the next one in this conversation `art_2` or `checker_2`, and so on), `fork_turns: "none"`, and the brief as `message`. Leave `model` and `reasoning_effort` out. When you have nothing left to do without its report, call `wait_agent` once with `timeout_ms: 1800000`: it returns as soon as the worker is done. A worker still running when your turn ends is stopped and its work lost.',
 };
 
 const CLAUDE: RuntimeWork = {
