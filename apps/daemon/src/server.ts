@@ -453,7 +453,7 @@ import { registerHostToolsRoutes } from './routes/host-tools.js';
 import { registerGamePictureRoutes } from './routes/game-picture.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from './routes/game-verify.js';
 import { removeRunFrozenGames } from './game/frozen-copy.js';
-import { createGameWorkerGuides } from './game/worker-guides.js';
+import { createGameWorkerGuides, reviewSkillPath } from './game/worker-guides.js';
 import { registerGameWorkerRoutes } from './routes/game-workers.js';
 import { gameVerifyArtifactDir } from './game/verify-store.js';
 import { captureWithBrowserFallback } from './game/browser-capture.js';
@@ -4176,10 +4176,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       promptTelemetryParts: selectedSkillTelemetryParts,
       stableSectionInputs: selectedSkillSectionInputs,
     } = promptContext;
-    if (run?.id && !turn.readOnly) {
-      gameWorkerGuides.keep(run.id, selectedSkillSectionInputs);
-      onRunFinalize(run, () => gameWorkerGuides.forget(run.id));
-    }
     const effectiveCwd = cwd ?? PROJECT_ROOT;
     // Default skills are copied like the rest, but stay out of `activeSkillDirs`:
     // that list also becomes each runtime's extra read access, one entry per skill.
@@ -4201,6 +4197,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         }
         if (result.stagedPath) stagedSkillDirs.set(skillDir, path.relative(effectiveCwd, result.stagedPath).replaceAll('\\', '/'));
       }
+    }
+    if (run?.id && !turn.readOnly) {
+      gameWorkerGuides.keep(run.id, { ...selectedSkillSectionInputs, reviewSkillPath: reviewSkillPath(stagedSkillDirs) });
+      onRunFinalize(run, () => gameWorkerGuides.forget(run.id));
     }
     const projectSkillContext = composeProjectSkillContext({
       skills: projectExtensions.skills, defaultSkills, stagedSkillDirs, selectedSkillDirs, selectedSkillIds,

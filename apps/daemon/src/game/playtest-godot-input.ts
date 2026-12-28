@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { appendFile, lstat, open, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, isGameSnapshot,
+import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, gameBurstOf, gamePlaytestHostSteps, isGameSnapshot,
   type GamePlaytestButton, type GamePlaytestPoint, type GameSnapshot, type GameViewport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { copyGameFiles } from './project-copy.js';
 import { GODOT_FAST_CLOCK, godotFastSchedule, godotRealClockNotes, readGodotFastRound } from './playtest-godot-fast.js';
@@ -29,8 +29,9 @@ export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
     mouse('move', point);
     mouse(kind, point, which);
   };
-  for (const step of request.script) {
+  for (const step of gamePlaytestHostSteps(request.script)) {
     if ('wait' in step) elapsed += step.wait;
+    else if ('picture' in step) captures.push({ frame: captureFrame(), label: step.picture });
     else if ('capture' in step) {
       const at = captureFrame();
       if (request.assertGenre || request.assertions?.length) events.push({ frame: at, snapshot: captures.length });
@@ -69,10 +70,12 @@ export function godotFrameSamples(count: number, request: ParsedGamePlaytestRequ
   const { captures } = godotInputTimeline(request);
   const last = count - 1;
   const shots = captures.filter(shot => shot.frame <= last);
-  const occupied = new Set(shots.map(shot => shot.frame));
+  // The pictures of a burst become one image, so they take no room from the frames of the report.
+  const filmed = shots.filter(shot => gameBurstOf(shot.label)).length;
+  const occupied = new Set(shots.filter(shot => !gameBurstOf(shot.label)).map(shot => shot.frame));
   // Keep the last visible frame even if earlier periodic shots fill the limit.
   const add = (frame: number) => {
-    if (occupied.has(frame) || shots.length >= GAME_PLAYTEST_LIMITS.frames) return;
+    if (occupied.has(frame) || shots.length - filmed >= GAME_PLAYTEST_LIMITS.frames) return;
     occupied.add(frame);
     shots.push({ frame });
   };

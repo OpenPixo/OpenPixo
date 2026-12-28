@@ -49,7 +49,7 @@ Every number in this skill is an example that shows the units and the API. Pick 
 3. Start a strong or peak moment bolder than feels safe, play it, then pull back to where it still reads. A timid first pass tends to stay timid.
 4. Apply visual changes to a presentation child and route camera and time effects through their existing owners.
 5. Retain or add an intensity or reduced-motion control for the affected motion; compare enabled, disabled and repeated events.
-6. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for Phaser, then play the action at normal speed. For a strong or peak moment, capture several frames across it with `pixo game playtest` where supported: a single still cannot show whether it hits. `game-feel-review`, when listed, says how to record and judge it.
+6. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for Phaser, then play the action at normal speed. Then film it with a `burst` in `pixo game playtest` where supported: a single still cannot show whether it hits. `game-feel-review`, when listed, says how to film and judge it.
 
 Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Inspect exposed values with `pixo game tuning list --json` only when source tuning helps the task.
 
@@ -66,6 +66,7 @@ When the task is one of these, also read the file named here before building. It
 | Need | Start with | Keep stable |
 | --- | --- | --- |
 | Landing or impact weight | Child visual pose and brief dust | Capsule, body, collider and movement distance |
+| An ordinary hit | The one who was hit answers first: flash, flinch pose, a short push along the blow. Then spark and sound where the two meet | Who was hit and for how much; crowds stay readable when many are hit at once |
 | Damage timing | One owner for stops and slowdowns | Pause, attack authority and network simulation |
 | Readable direction or impact | Camera displacement or static cue | Camera base tracking and aim |
 | Collection reward | A cue sized to its rank; reuse the sound and emitter | Pickup count and collision semantics |
@@ -218,6 +219,7 @@ Overlapping requests merge into one deadline. A slow-motion mode becomes another
 | Set time scale to zero and wait on a scaled timer | Use the existing unscaled clock or time coordinator so recovery can occur |
 | One resume timer per hit | Merge requests; an older timer must not end a newer stop |
 | Create emitters each frame | Reuse a bounded emitter triggered by accepted events |
+| Draw an effect as large as its source file | Size it to its cause and to the body it hits; an effect that covers both hides the hit |
 | Every event gets the same strength | Rank the moments; the strongest cue belongs to the rarest one |
 | Disable all cues for reduced motion | Remove motion while retaining readable static and audio feedback |
 

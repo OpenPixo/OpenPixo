@@ -27,6 +27,20 @@ it('places holds, labels, drags and releases on simulation frames and retains ev
   expect(frames.filter(row => row.label).map(row => [row.file, row.label])).toEqual([['3', 'entered'], ['6', 'dragged'], ['899', 'last']]);
 });
 
+it('films a burst on neighbouring frames of the recording beside the ordinary pictures', () => {
+  const request = parseGamePlaytestRequest({ durationMs: 30000, captureIntervalMs: 100, script: [{ wait: 1000 }, { burst: 'swing' }, { mouseDown: [5, 5] }, { wait: 2000 }, { mouseUp: [5, 5] }, { capture: 'after' }] });
+  const { captures, events } = godotInputTimeline(request);
+  const film = captures.filter(row => row.label?.startsWith('swing#')).map(row => row.frame);
+  expect(film).toHaveLength(12);
+  expect(film.at(-1)! - film[0]!).toBe(36);
+  expect(Math.max(...film.slice(1).map((frame, index) => frame - film[index]!))).toBeLessThanOrEqual(4);
+  // The first picture shows the moment before the button goes down, and it stays down through all the others.
+  expect(events.filter(event => 'kind' in event && event.kind !== 'move')).toEqual([expect.objectContaining({ kind: 'down', frame: film[0]! + 1 }), expect.objectContaining({ kind: 'up' })]);
+  const samples = godotMovieSamples(Array.from({ length: 900 }, (_, i) => String(i)), request);
+  expect(samples.filter(row => !row.label?.includes('#'))).toHaveLength(24);
+  expect(samples).toHaveLength(36);
+});
+
 // 龙骨城, 2026-12-28: a picture of the town, taken just before I was pressed, showed the open bag.
 it('shows the moment before a key in a picture taken before it, and its answer in one taken after', () => {
   const { events, captures } = godotInputTimeline(parseGamePlaytestRequest({ durationMs: 2000, script: [

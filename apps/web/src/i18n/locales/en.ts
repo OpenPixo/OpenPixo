@@ -5308,6 +5308,7 @@ export const en = {
   "gamePlaytest.fastResult": "Played {time} of game time on a sped-up clock",
   "gamePlaytest.frames": "Captured frames ({n})",
   "gamePlaytest.frame": "Playtest frame {n}",
+  "gamePlaytest.burst": "{name}: {seconds} s of play from {time} s, picture by picture.",
   "gamePlaytest.comparison": "{step}: target {target} on the left, the game on the right.",
   "gamePlaytest.fps": "FPS average {avg} · minimum {min} · {n} measured intervals",
   "gamePlaytest.fpsUnavailable": "No measured frame rate is available.",

@@ -20,6 +20,11 @@ Write `art/breakdown/<screen>.md`: one row per visible element of the target, to
 | live | body text, small labels, changing numbers, bar fill amounts, timers | drawn by the game, numbers beside lettering from the painted digit sheet |
 | dropped | parts of a feature this version leaves out | no asset; give the reason and list the row for the user |
 
+**Write down what the picture shows, not what kind of thing it is.** Whoever makes the art or writes the screen fills every gap with an invention.
+
+- A place: every building, wall, gate, tree, cart and light by itself, with where it stands and what marks it out. "Houses and a gate" gets you houses and a gate the picture never had.
+- A panel, box, card or bar: under its row, every line in it from top to bottom: the words, their colour, size and side, the icon, the number, the key to press. "Item values" loses the line that says how rare it is and how much better it is.
+
 Choose the route by what the element does in play:
 
 - The surround of a play area is backdrop while it stays still. Repeated pieces fit only a structure the game changes one part at a time.
@@ -27,9 +32,11 @@ Choose the route by what the element does in play:
 - Each look of a frame in the target gets its own piece. A shared piece covers the elements that look alike. A silver rim and a gold rim are two pieces: tinting one into the other muddies the metal.
 - Light and display words are what players notice first, so they are painted like the characters. Drawing calls are for masks, bar fills and hit areas.
 
-The breakdown is done when every visible element of the target has a row, and every row has one route plus an asset path or a drop reason.
+The breakdown is done when someone who never saw the target could say what stands in it and what each panel says: every visible element of the target has a row, and every row has one route plus an asset path or a drop reason.
 
 ## 2. Make the layers from the target
+
+An order for something the target shows passes the target, or a crop of that spot, and names what is there. It adds nothing. What the target does not show comes later, on top, in the same style.
 
 Edit the target itself; describe only what changes. Words about the look ("bold outlines", "crisp shading", "glossy") repaint it as something else, so leave them out.
 
@@ -41,6 +48,6 @@ Put each layer back over its region of the target at play size before using it; 
 
 ## 3. Review against the breakdown
 
-Open the screen in the state the target shows: the same level, progress, stars and locks. When a new save cannot show it, play up to it in a replay and compare there, in any engine: `{"capture":"bag","compare":"concept/screen-bag.png"}` in a `pixo game playtest` script, one step for each screen. A web game can also have an address option that opens the state. Run it with `pixo game verify --screenshot --compare <target>` and compare its screenshot with the target row by row. In a web game the command fails on pictures shown larger than they are, stretched frames, small text and fonts that did not load, and on a backdrop in focus where the target is not, or a piece of another size or colour: put those right from the target. Mark each row matching, different (say what differs) or dropped. A different row stays open until it matches or the user accepts it. Put the table in the stage report.
+Open the screen in the state the target shows: the same level, progress, stars and locks. When a new save cannot show it, play up to it in a replay and compare there, in any engine: `{"capture":"bag","compare":"concept/screen-bag.png"}` in a `pixo game playtest` script, one step for each screen. A web game can also have an address option that opens the state. Run it with `pixo game verify --screenshot --compare <target>` and compare its screenshot with the target row by row. In a web game the command fails on pictures shown larger than they are, stretched frames, small text and fonts that did not load, and on a backdrop in focus where the target is not, or a piece of another size or colour: put those right from the target. A breakdown from an earlier stage that names only kinds of things is written again from the target first. Read each panel line by line as well: every line the target has is there, in its colour and on its side, and the panel is as full as the target's. Mark each row matching, different (say what differs) or dropped. Something in the game's place that the target never had, where the target has something else, is different. A different row stays open until it matches or the user accepts it. Put the table in the stage report.
 
 Then compare up close. Whole screens side by side hide small faults. The command's close-ups image shows six spots of both at native size. Look at every pair for border thickness, corner ornaments, lettering and depth, then crop the three to five objects that matter most (each piece rank, the main button, the biggest number, the reward) from the screenshot at native size and set each beside its target. For each effect and lettering row, capture a burst of frames of the event and check that it is centred on its source, stays long enough to read, and covers nothing the player still needs.

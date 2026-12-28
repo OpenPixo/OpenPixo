@@ -116,7 +116,47 @@ describe('a playtest on the fast clock', () => {
     expect(result.states.at(-1)!.state).toEqual({ hp: 3 });
   });
 
+  // A player that saw the busiest fight of an eight-minute round could not show it: the next picture came 40 seconds later.
+  it('films the moment its player picks, once, and goes on playing while it films', async () => {
+    const { evaluate } = page(GAME);
+    let wished = 0;
+    const { value, sent, frames } = host(async code => {
+      if (code.includes('.load(')) return '';
+      const reply = await evaluate(code);
+      if (code.includes('start()')) await evaluate(`window.__openpixoClock.play((state, ms) => ({ hold: ['D'], done: ms > 60000, ...(state.hero > 30 ? { burst: 'crowd', seconds: 2, zoom: 3 } : {}) }))`);
+      if (code.includes('.run(') && String(reply).includes('"burst"')) wished++;
+      return reply;
+    });
+    const result = await run({ fast: true, durationMs: 300_000, player: 'checks/player.js', script: [{ burst: 'start' }] }, value);
+    const film = frames.filter(([, label]) => label?.startsWith('crowd#')).map(([at]) => at);
+    expect(result).toMatchObject({ completed: true, bursts: [{ burst: 'crowd', seconds: 2, zoom: 3 }] });
+    expect(film).toHaveLength(12);
+    expect(film[0]).toBeGreaterThanOrEqual(30_000);
+    expect(film.at(-1)! - film[0]!).toBeGreaterThan(1900);
+    expect(film.at(-1)! - film[0]!).toBeLessThan(2300);
+    expect(frames.filter(([, label]) => label?.startsWith('start#'))).toHaveLength(12);
+    expect(sent).toEqual(['+D', '-D']);
+    // It answers the same for thirty seconds, and the page is stopped for it only once.
+    expect(wished).toBe(1);
+  });
+
+  it('presses the right button for a player who asks for it', async () => {
+    const pressed: unknown[] = [];
+    const wishes: unknown[] = [{ hold: [], click: [10, 20], button: 'right', done: false }, { hold: [], done: true }];
+    let now = 0;
+    const { value } = host(async code => {
+      if (code.includes('ready()')) return true;
+      if (!code.includes('.run(')) return code.includes('.load(') ? '' : null;
+      now += 40;
+      return JSON.stringify({ now, ...(code.includes(', true, ') && wishes.length ? { wish: wishes.shift() } : {}) });
+    }, { mouse: async (type, point, button) => { pressed.push([type, point, button]); } });
+    await run({ fast: true, durationMs: 60_000, player: 'checks/player.js' }, value);
+    expect(pressed).toContainEqual(['down', [10, 20], 'right']);
+    expect(pressed).toContainEqual(['up', [10, 20], 'right']);
+  });
+
   it.each([
+    [{ wish: { hold: [], burst: 'crowd', seconds: 90, done: false } }, /checks\/player\.js stopped at 0\.0 s: .*"seconds" from/],
     [{ wish: { hold: ['Jump'], done: false } }, /checks\/player\.js stopped at 0\.0 s: it asked for the key "Jump"/],
     [{ wish: { hold: [], click: [5000, 5], done: false } }, /pointed at \[5000,5\], outside the 1280x720 window/],
     [{ error: "Cannot read properties of null (reading 'x')" }, /checks\/player\.js stopped at 0\.0 s: Cannot read/],
