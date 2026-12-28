@@ -22,6 +22,10 @@ const SIZE_LEAST = 0.08, SIZE_GAIN = 0.05;
 /** CIE76 distance between two faces. Matching pieces stayed under 7, a locked tile painted as an open one had 13.6. */
 const COLOUR_LEAST = 11;
 const MAX_PIECES = 14;
+/** A figure of a Godot game may be far from its size, so its outline and its colours must find the same one (堕天 run, 2026-12-29). */
+const FIGURE_SCALES = Array.from({ length: 27 }, (_, i) => 0.55 * 1.048 ** i);
+const FIGURE_OUTLINE = 0.5, FIGURE_COLOUR = 0.82, FIGURE_APART = 0.06;
+const FIGURE_LEAST_AREA = 0.002, MAX_FIGURES = 40;
 
 interface Pixels { width: number; height: number; data: Buffer }
 type Box = [number, number, number, number];
@@ -128,6 +132,86 @@ function findPiece(target: Float32Array, game: Float32Array, width: number, heig
   return { score: best.score, scale, box: [best.x - w * scale / 2, best.y - h * scale / 2, w * scale, h * scale] };
 }
 
+interface Found { score: number; scale: number; x: number; y: number }
+
+/**
+ * A figure in the picture by one feature of its pixels: its best place at any size, and its best place at its own size.
+ * `shape` keeps what stands around the figure out of the search. A plain frame is looked for by its rim.
+ */
+function searchFigure(target: ArrayLike<number>, game: ArrayLike<number>, channels: 1 | 3, width: number, height: number, [left, top, w, h]: Box, shape: string): { best: Found; same: Found } | null {
+  const rows = Array.from({ length: 16 }, (_, row) => parseInt(shape.slice(row * 4, row * 4 + 4), 16)), plain = /^f+$/u.test(shape);
+  const belongs = (u: number, v: number) => plain ? Math.min(u, 1 - u, v, 1 - v) < 0.2 : (rows[Math.floor(v * 16)]! >> (15 - Math.floor(u * 16)) & 1) === 1;
+  const sample = (count: number) => {
+    const step = Math.max(1, Math.sqrt(w * h / count)), places: number[] = [], values: number[] = [];
+    for (let y = 0.5; y < h; y += step) for (let x = 0.5; x < w; x += step) {
+      const gx = Math.round(left + x), gy = Math.round(top + y);
+      if (!belongs(x / w, y / h) || gx < 0 || gy < 0 || gx >= width || gy >= height) continue;
+      places.push(x - w / 2, y - h / 2);
+      for (let c = 0; c < channels; c++) values.push(game[(gy * width + gx) * channels + c]!);
+    }
+    const points = places.length / 2, own = Float32Array.from(values);
+    let squares = 0;
+    for (let c = 0; c < channels; c++) {
+      let mean = 0;
+      for (let i = c; i < own.length; i += channels) mean += own[i]! / points;
+      for (let i = c; i < own.length; i += channels) { own[i]! -= mean; squares += own[i]! ** 2; }
+    }
+    const spread = Math.sqrt(squares);
+    return { points, spread, score: (scale: number, x: number, y: number): number => {
+      let both = 0, all = 0, sums = 0;
+      for (let c = 0; c < channels; c++) {
+        let sum = 0;
+        for (let i = 0; i < points; i++) {
+          const tx = Math.round(x + places[i * 2]! * scale), ty = Math.round(y + places[i * 2 + 1]! * scale);
+          if (tx < 0 || ty < 0 || tx >= width || ty >= height) continue;
+          const there = target[(ty * width + tx) * channels + c]!;
+          sum += there; all += there * there; both += own[i * channels + c]! * there;
+        }
+        sums += sum * sum;
+      }
+      return both / (spread * Math.sqrt(Math.max(1e-6, all - sums / points)));
+    } };
+  };
+  const rough = sample(260), fine = sample(700);
+  if (fine.points < 40 || !fine.spread || !rough.spread) return null;
+  const cx = left + w / 2, cy = top + h / 2;
+  const look = (score: typeof fine.score, scales: number[], x0: number, y0: number, reach: (scale: number, side: number) => number, stride: number): Found => {
+    let best: Found = { score: -1, scale: 1, x: x0, y: y0 };
+    for (const scale of scales) {
+      const rx = reach(scale, w), ry = reach(scale, h);
+      for (let y = y0 - ry; y <= y0 + ry; y += stride) for (let x = x0 - rx; x <= x0 + rx; x += stride) {
+        const value = score(scale, x, y);
+        if (value > best.score) best = { score: value, scale, x, y };
+      }
+    }
+    return best;
+  };
+  // A larger one also has its middle further away.
+  const near = (scale: number, side: number) => 24 + Math.abs(scale - 1) / 2 * side, exact = () => 2;
+  const refine = (from: Found, scales: number[]) => look(fine.score, scales, from.x, from.y, exact, 1);
+  const best = look(rough.score, FIGURE_SCALES, cx, cy, near, 2);
+  return { best: refine(best, [-0.04, -0.03, -0.02, -0.01, 0, 0.01, 0.02, 0.03, 0.04].map(part => best.scale * (1 + part))),
+    same: refine(look(rough.score, [1], cx, cy, near, 2), [0.98, 0.99, 1, 1.01, 1.02]) };
+}
+
+interface Screen { outline: Float32Array; pixels: Pixels }
+
+/** The figure in the picture, at another size only where nothing else explains it. */
+function findFigure(target: Screen, game: Screen, box: Box, shape: string): { scale: number; box: Box } | null {
+  const { width, height } = game.pixels;
+  const outline = searchFigure(target.outline, game.outline, 1, width, height, box, shape);
+  const placed = ({ x, y }: Found, scale: number): Box => [x - box[2] * scale / 2, y - box[3] * scale / 2, box[2] * scale, box[3] * scale];
+  if (!outline) return null;
+  const { best, same } = outline;
+  if (best.score >= FIGURE_OUTLINE && best.score - same.score >= SIZE_GAIN && Math.abs(best.scale - 1) >= SIZE_LEAST) {
+    const colours = searchFigure(target.pixels.data, game.pixels.data, 3, width, height, box, shape);
+    if (colours && colours.best.score >= FIGURE_COLOUR && colours.best.score - colours.same.score >= SIZE_GAIN && Math.abs(colours.best.scale / best.scale - 1) <= FIGURE_APART
+      && Math.hypot(colours.best.x - best.x, colours.best.y - best.y) <= 3 + 0.1 * Math.max(box[2], box[3])
+      && best.scale > FIGURE_SCALES[0]! * 1.02 && best.scale < FIGURE_SCALES.at(-1)! * 0.98) return { scale: best.scale, box: placed(best, best.scale) };
+  }
+  return same.score >= FOUND ? { scale: 1, box: placed(same, 1) } : null;
+}
+
 const linear = (value: number) => { const v = value / 255; return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92; };
 function lab([r, g, b]: number[]): [number, number, number] {
   const [x, y, z] = [[0.4124, 0.3576, 0.1805, 0.9505], [0.2126, 0.7152, 0.0722, 1], [0.0193, 0.1192, 0.9505, 1.089]]
@@ -167,20 +251,38 @@ export async function gamePictureDifferences(targetFile: string, capture: Buffer
   if (depth) faults.push(depth);
   const targetEdges = edges(smallTarget, 90), gameEdges = edges(smallGame, 90);
   const area = (item: GameDrawnItem) => item.box[2] * item.box[3];
-  const pieces = drawing.items.filter(item => item.kind === 'picture' && !item.soft && !item.missing && area(item) >= 0.004 && area(item) < 0.5).slice(0, MAX_PIECES);
+  const compared = drawing.items.filter(item => item.kind === 'picture' && !item.soft && !item.missing && !item.cut && area(item) < 0.5);
+  const pieces = compared.filter(item => !item.shape && area(item) >= 0.004).slice(0, MAX_PIECES);
   const said = new Set<string>();
-  for (const item of pieces) {
-    if (said.has(item.name)) continue;
-    const box = item.box.map((part, i) => part * (i % 2 ? halfHeight : halfWidth)) as Box;
-    const found = findPiece(targetEdges, gameEdges, halfWidth, halfHeight, box);
-    if (!found || found.score < (Math.max(box[2] / box[3], box[3] / box[2]) > 2.5 ? FOUND_LONG : FOUND)) continue;
+  const inHalf = (item: GameDrawnItem) => item.box.map((part, i) => part * (i % 2 ? halfHeight : halfWidth)) as Box;
+  const judge = (item: GameDrawnItem, box: Box, found: { scale: number; box: Box }, coloured: boolean) => {
     const onCanvas = (times: number): [number, number] => [Math.round(item.box[2] * drawing.width * times), Math.round(item.box[3] * drawing.height * times)];
     if (Math.abs(found.scale - 1) >= SIZE_LEAST) { faults.push({ kind: 'size', name: item.name, shown: onCanvas(1), wanted: onCanvas(found.scale) }); said.add(item.name); }
+    if (!coloured) return;
     const full = (value: Box) => value.map(part => part * 2) as Box;
     const there = faceColour(target, full(found.box)), shown = faceColour(game, full(box));
-    if (!there || !shown) continue;
+    if (!there || !shown) return;
     const a = lab(there), b = lab(shown);
     if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) >= COLOUR_LEAST) { faults.push({ kind: 'colour', name: item.name, shown: hex(shown), wanted: hex(there) }); said.add(item.name); }
+  };
+  for (const item of pieces) {
+    if (said.has(item.name)) continue;
+    const box = inHalf(item), found = findPiece(targetEdges, gameEdges, halfWidth, halfHeight, box);
+    if (found && found.score >= (Math.max(box[2] / box[3], box[3] / box[2]) > 2.5 ? FOUND_LONG : FOUND)) judge(item, box, found, true);
+  }
+  const looked = new Set<string>();
+  for (const item of compared) {
+    const key = `${item.name}/${item.scale.join('×')}`;
+    if (!item.shape || area(item) < FIGURE_LEAST_AREA || said.has(item.name) || looked.has(key) || looked.size >= MAX_FIGURES) continue;
+    looked.add(key);
+    // Each search takes a moment, and the daemon has other things to answer.
+    await new Promise(setImmediate);
+    const box = inHalf(item), found = findFigure({ outline: targetEdges, pixels: smallTarget }, { outline: gameEdges, pixels: smallGame }, box, item.shape);
+    // Scattered stones and trees come in many sizes, and the search may have found the next one.
+    const others = drawing.items.filter(({ name }) => name === item.name).map(({ scale }) => scale[0] / item.scale[0]);
+    if (found && found.scale !== 1 && found.scale >= Math.min(...others) * 0.94 && found.scale <= Math.max(...others) * 1.06) continue;
+    // A figure has no one colour, a plain frame does.
+    if (found) judge(item, box, found, /^f+$/u.test(item.shape));
   }
   return faults;
 }

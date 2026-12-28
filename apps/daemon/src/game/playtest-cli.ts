@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gamePlaytestPreset,
+import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gameDrawingFaultText, gamePlaytestPreset,
   gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
   randomGamePlaytestSeed, type GamePlaytestReport, type GameViewport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
@@ -162,8 +162,9 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       for (const { atMs, state } of result.playtest.states ?? []) console.log((atMs / 1000).toFixed(0) + ' s: ' + JSON.stringify(state));
       if (result.playtest.fps) console.log('FPS avg/min: ' + result.playtest.fps.avg.toFixed(1) + '/' + result.playtest.fps.min.toFixed(1));
       if (result.playtest.overview) console.log('Overview (every frame in one image): ' + result.playtest.overview.path);
-      for (const { step, target, image, closeups } of result.playtest.comparisons ?? []) {
+      for (const { step, target, image, closeups, drawing } of result.playtest.comparisons ?? []) {
         console.log(step + ' beside ' + target + ': ' + image.path + (closeups ? ' (close up: ' + closeups.path + ')' : ''));
+        if (drawing?.length) console.log(['Measured there:', ...drawing.map(gameDrawingFaultText)].join('\n- '));
       }
       for (const frame of result.playtest.frames) console.log('Frame: ' + frame.path + ' (' + frame.atMs + ' ms)');
       for (const error of result.playtest.pageErrors) console.log(error);

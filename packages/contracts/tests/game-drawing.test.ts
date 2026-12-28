@@ -53,6 +53,13 @@ describe('what comes from a page or an agent process', () => {
     for (const bad of [undefined, null, 5, '', '{', '[]', '{"width":0,"height":1,"items":[]}', ' '.repeat(GAME_DRAWING_MAX_CHARS + 1)]) expect(parseGameDrawing(bad)).toBeNull();
   });
 
+  it('keeps the figure a Godot game describes, and drops one it could not have written', () => {
+    const shape = '07e0'.repeat(16), item = picture('hero', [0.3, 0.3, 0.1, 0.3], [1, 1], { shape });
+    const good = drawing(item, picture('half', [0.3, 0.3, 0.1, 0.3], [1, 1], { cut: true }));
+    expect(parseGameDrawing(JSON.stringify(good))).toEqual(good);
+    for (const bad of ['', 'f'.repeat(63), 'g'.repeat(64), 5]) expect(parseGameDrawing(JSON.stringify(drawing({ ...item, shape: bad as string })))?.items).toEqual([]);
+  });
+
   it('accepts only faults of a known shape', () => {
     const faults = gameDrawingFaults(drawing(picture('panel', [0, 0, 0.5, 0.5], [3, 3]), text('小', 10), text('Go', 40, { fontLoaded: false })));
     expect(checkedGameDrawingFaults(JSON.parse(JSON.stringify(faults)))).toEqual(faults);

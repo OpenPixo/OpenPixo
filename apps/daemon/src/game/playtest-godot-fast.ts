@@ -33,7 +33,7 @@ const lastFrame = (request: ParsedGamePlaytestRequest) => Math.ceil(request.dura
 /** What the driver needs beside the input script. */
 export function godotFastSchedule(request: ParsedGamePlaytestRequest, scriptEnd: number, realMs = 100_000) {
   return {
-    shots: godotFrameSamples(lastFrame(request), request).map(({ frame, label }) => ({ frame, ...(label ? { label } : {}) })),
+    shots: godotFrameSamples(lastFrame(request), request).map(({ frame, label, look }) => ({ frame, ...(label ? { label } : {}), ...(look === undefined ? {} : { look }) })),
     seen: SEEN_FRAMES, think: THINK_FRAMES, scriptEnd, realMs, player: request.player ?? '',
     sample: Math.round(Math.max(1000, request.durationMs / 12) * GODOT_MOVIE_FPS / 1000),
   };
@@ -97,7 +97,10 @@ func _process(_delta: float) -> void:
         if tick > next - schedule.seen:
             RenderingServer.force_draw(false, 1.0 / ${GODOT_MOVIE_FPS})
         while shots.size() < schedule.shots.size() and int(schedule.shots[shots.size()].frame) < tick:
-            _picture(tick - 1, schedule.shots[shots.size()].has("label"))
+            var shot: Dictionary = schedule.shots[shots.size()]
+            _picture(tick - 1, shot.has("label"))
+            if shot.has("look"):
+                _look(int(shot.look))
     if tick > schedule.end:
         return _finish(true)
     if Time.get_ticks_msec() > schedule.realMs:

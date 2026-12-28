@@ -1,8 +1,9 @@
 /**
- * What a web game really draws on a screen, measured in its page while a screenshot is taken.
+ * What a game really draws on a screen, measured while a screenshot is taken: in the page of a Phaser
+ * game, in the scene tree of a Godot game's private copy.
  * Whole screens side by side hide a blurred panel edge, and the agent that built a screen called it
  * "consistent" with the user's picture while one 260×181 panel was stretched to 760×910 on most
- * screens (弹弓小巫师 run, 2026-12-26). The page only supplies numbers. The rules are here.
+ * screens (弹弓小巫师 run, 2026-12-26). The game only supplies numbers. The rules are here.
  */
 
 /** One picture or text the game shows, sizes in pixels of the game's own canvas. */
@@ -28,6 +29,13 @@ export interface GameDrawnItem {
   size?: number;
   font?: string;
   fontLoaded?: boolean;
+  /**
+   * Godot only: which cells of a 16×16 grid over the box the figure fills, a row to four hex digits.
+   * The search beside a picture then follows the figure and not what stands around it.
+   */
+  shape?: string;
+  /** Godot only: partly hidden, turned or outside of the screen, so it is not looked for in the picture. */
+  cut?: boolean;
 }
 
 /**
@@ -180,7 +188,7 @@ const pair = (value: unknown, max: number): value is [number, number] => Array.i
 const colour = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/u.test(value);
 const name = (value: unknown): value is string => typeof value === 'string' && value.length <= 80;
 
-/** The probe's answer, or null when the page gave none or not this. A game can put anything into its page. */
+/** The answer of a probe, or null when the game gave none or not this. A game can put anything into its page or its files. */
 export function parseGameDrawing(text: unknown): GameDrawing | null {
   if (typeof text !== 'string' || text.length > GAME_DRAWING_MAX_CHARS) return null;
   let value: GameDrawing;
@@ -189,7 +197,8 @@ export function parseGameDrawing(text: unknown): GameDrawing | null {
     || !Array.isArray(value.items) || value.items.length > GAME_DRAWING_MAX_ITEMS) return null;
   const items = value.items.filter(item => item && ['picture', 'text'].includes(item.kind) && name(item.name)
     && Array.isArray(item.box) && item.box.length === 4 && item.box.every(part => number(Math.abs(part), 4)) && pair(item.scale, 10_000)
-    && (item.kind === 'text' ? number(item.size, 10_000) : pair(item.source, 65_536)) && (item.font === undefined || name(item.font)));
+    && (item.kind === 'text' ? number(item.size, 10_000) : pair(item.source, 65_536)) && (item.font === undefined || name(item.font))
+    && (item.shape === undefined || (typeof item.shape === 'string' && /^[0-9a-f]{64}$/u.test(item.shape))));
   const covered = typeof value.covered === 'string' && value.covered.length === GAME_DRAWING_COVER.long * GAME_DRAWING_COVER.short && /^[01]+$/u.test(value.covered) ? { covered: value.covered } : {};
   return { width: value.width, height: value.height, items, ...covered };
 }

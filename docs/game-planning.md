@@ -364,16 +364,16 @@ it, and it holds no stage back. Only the first screen's own review above does, a
 comparison fails on the faults below too.
 
 A comparison captures the screen at the size of a 16:9 picture and gives two images: both
-screens whole, and six spots close up at the screenshot's own size. In a Phaser game
+screens whole, and six spots close up at the screenshot's own size. In a Phaser or Godot 4 game
 the capture also measures what is drawn
 ([game-drawing.ts](../packages/contracts/src/api/game-drawing.ts)). It names:
 
 - pictures shown more than 1.3 times their size (a backdrop 1.6), or squeezed out of proportion;
 - text under 16 px on a 1280×720 screen, or 18 px in Chinese, Japanese and Korean;
-- fonts asked for by name that the game never loaded, and missing pictures;
-- beside a picture ([picture-match.ts](../apps/daemon/src/game/picture-match.ts)), a backdrop in
-  focus on more than a fifth of its open area where the picture is not, or the reverse, and
-  pieces shown 8% larger or smaller than in the picture, or in a clearly different colour.
+- in a Phaser game, fonts asked for by name that the game never loaded, and missing pictures;
+- beside a picture ([picture-match.ts](../apps/daemon/src/game/picture-match.ts)), pieces shown 8%
+  larger or smaller than in the picture, or in a clearly different colour, and in a Phaser game a
+  backdrop in focus on more than a fifth of its open area where the picture is not, or the reverse.
 
 A piece is found in the picture by its rim. One that is not found there, because it has another
 shape or place, is not judged: the close-ups are for that. The screen has to be in the state the
@@ -383,6 +383,19 @@ Beside a picture any of these fails the check. Without one they are only reporte
 art and small parts of a level are left out. Other engines get the close-ups alone, so nothing
 is measured there. A passed comparison says that nothing was measured as wrong. Whether the
 screen looks like its picture is still for the user to say.
+
+A Godot game is measured from its scene tree
+([playtest-godot-drawing.ts](../apps/daemon/src/game/playtest-godot-drawing.ts)), only beside a
+picture, and at every compared capture of a replay too, which reports the faults and does not fail:
+sprites, texture rects and buttons, frames in nine parts, and labels, named by their texture's path.
+What a panel hides, and what a game paints in `_draw()`, is left out. When nothing can be measured,
+or the project's own warning settings refuse the script, the result has no `drawing`. A figure is
+looked for by its own outline from 0.55 to 1.9 times its size, and its lines and its colours must
+agree on the place and the size. That takes the same drawing in both: a hero who is painted anew in
+another pose is not found. In 堕天 (2026-12-29) this named the portrait in the bag and at the smith,
+shown at 259×324 where the design has about 184×230, and nothing that was not so. Its hero came out
+two thirds as wide as the one in the design, but as tall and in another pose, so that stayed for the
+eye.
 
 An HTML or Markdown design attached to a new game often holds its screens as encoded text. The
 upload saves pictures of at least 200 px to `references/<document>/` with a `pictures.md` that

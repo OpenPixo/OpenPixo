@@ -302,13 +302,16 @@ it('shows a named picture beside the picture its script compares it with', async
   const shot = (ref: string) => ({ ref, width: 32, height: 32 });
   vi.stubGlobal('fetch', playtestFetch(() => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
     playtest: report({ frames: [{ ...shot('bag.png'), atMs: 0, label: 'bag' }],
-      comparisons: [{ step: 'bag', target: 'concept/screen-bag.png', image: shot('beside'), closeups: shot('close') }] }) })));
+      comparisons: [{ step: 'bag', target: 'concept/screen-bag.png', image: shot('beside'), closeups: shot('close'),
+        drawing: [{ kind: 'size', name: 'art/hero.png', shown: [100, 160], wanted: [150, 240] }, { kind: 'small-text', name: 'Boots', size: 9, least: 16 }] }] }) })));
   renderGameView();
   openMenu();
   await act(async () => { fireEvent.click(menuItem('Observe for 5 seconds')); });
   const row = within(screen.getByTestId('game-playtest-summary')).getByTestId('game-playtest-comparison');
   expect(row.textContent).toContain('bag: target concept/screen-bag.png on the left, the game on the right.');
   expect([...row.querySelectorAll('img')].map(image => image.getAttribute('src')?.split('/').at(-1))).toEqual(['beside', 'close']);
+  expect([...row.querySelectorAll('li')].map(item => item.textContent)).toEqual(['art/hero.png is about 33% smaller than in the picture.',
+    '“Boots” is too small to read on a phone (9 px, at least 16).']);
 });
 
 it.each([

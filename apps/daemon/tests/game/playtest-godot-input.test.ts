@@ -41,6 +41,15 @@ it('shows the moment before a key in a picture taken before it, and its answer i
   expect(later.frame).toBe(30);
 });
 
+it('looks at the screen only in the frames that are put beside a picture', () => {
+  const script = [{ wait: 500 }, { capture: 'plain' }, { wait: 500 }, { capture: 'bag', compare: 'concept/bag.png' }];
+  const recorded = godotInputTimeline(parseGamePlaytestRequest({ durationMs: 2000, script }));
+  expect(recorded.events).toEqual([{ frame: 30, look: 1 }]);
+  expect(recorded.captures).toEqual([{ frame: 15, label: 'plain' }, { frame: 30, label: 'bag', look: 1 }]);
+  // The fast clock takes its pictures itself.
+  expect(godotInputTimeline(parseGamePlaytestRequest({ durationMs: 2000, fast: true, script })).events).toEqual([]);
+});
+
 it('refuses a project-external working directory before copying any files', async () => {
   const scratch = await mkdtemp(path.join(tmpdir(), 'pixo-input-cwd-'));
   try {

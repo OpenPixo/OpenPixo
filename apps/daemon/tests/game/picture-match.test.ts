@@ -69,3 +69,42 @@ it('judges nothing without a measured drawing, or beside a picture of another sh
   expect(await gamePictureDifferences(await picture({ blur: 4 }), await screen(), null)).toEqual([]);
   expect(await gamePictureDifferences(await picture({ blur: 4, height: 853 }), await screen(), drawing())).toEqual([]);
 });
+
+// 堕天, 2026-12-29: the hero of a Godot game may be far from the size in the design, and it is no tile with a rim.
+const FIGURE = 'M60 296 L48 190 L10 206 L20 120 L70 96 L64 44 L104 8 L150 30 L158 92 L214 60 L232 74 L176 150 L190 296 Z';
+/** Which cells of a 16×16 grid the figure fills, as the game writes it down. */
+async function figureShape(): Promise<string> {
+  const { data, info } = await sharp(svg(`<path d="${FIGURE}" fill="#fff"/>`, 240, 300)).extract({ left: 10, top: 8, width: 222, height: 288 }).resize(16, 16, { fit: 'fill' }).raw().toBuffer({ resolveWithObject: true });
+  return Array.from({ length: 16 }, (_, y) => Array.from({ length: 16 }, (_, x) => data[(y * 16 + x) * info.channels + 3]! > 127 ? '1' : '0').join('')).map(row => parseInt(row, 2).toString(16).padStart(4, '0')).join('');
+}
+async function camp(scale: number, look: Look = {}, stones: number[] = []): Promise<Buffer> {
+  const figure = (cx: number, cy: number, size: number) => `<g transform="translate(${cx} ${cy}) scale(${size}) translate(-121 -152)"><path d="${FIGURE}" fill="#3d5a8c" stroke="#0e1420" stroke-width="7"/>
+    <circle cx="108" cy="58" r="30" fill="#e8b48a"/><path d="M72 120 L166 112 L172 176 L66 184 Z" fill="#b33a2e"/><path d="M78 200 L112 290 M150 196 L146 290" stroke="#e6d27a" stroke-width="9"/></g>`;
+  return sharp(await screen(look)).composite([{ input: svg((scale ? figure(700, 330, scale) : '') + stones.map((size, i) => figure(120 + i * 60, 600, size)).join(''), 1280, 720) }]).png().toBuffer();
+}
+const figureAt = (cx: number, cy: number, scale: number, over: Partial<GameDrawnItem> = {}): GameDrawnItem => ({ kind: 'picture', name: 'hero', source: [240, 300], scale: [scale, scale],
+  box: [(cx - 111 * scale) / 1280, (cy - 144 * scale) / 720, 222 * scale / 1280, 288 * scale / 720], ...over });
+const campFaults = async (target: Buffer, game: Buffer, ...items: GameDrawnItem[]) => {
+  const file = path.join(dir, 'camp.png');
+  await writeFile(file, target);
+  return gamePictureDifferences(file, game, { width: 1280, height: 720, items });
+};
+
+it('names a figure at two thirds or one and a half times of its size, and leaves one alone that matches', async () => {
+  const shape = await figureShape();
+  for (const [shown, wanted] of [[0.667, 1], [1, 0.667]] as const) {
+    const [fault, ...others] = await campFaults(await camp(wanted), await camp(shown), figureAt(700, 330, shown, { shape }));
+    expect(others).toEqual([]);
+    expect(fault).toMatchObject({ kind: 'size', name: 'hero' });
+    const size = fault as { shown: [number, number]; wanted: [number, number] };
+    expect(size.wanted[0] / size.shown[0] / (wanted / shown)).toBeCloseTo(1, 1);
+  }
+  expect(await campFaults(await camp(1), await camp(1, { words: '9' }), figureAt(700, 330, 1, { shape }))).toEqual([]);
+});
+
+it('says nothing about a figure the picture does not have, one that is partly hidden, or one the game shows at that size elsewhere', async () => {
+  const shape = await figureShape();
+  expect(await campFaults(await camp(0), await camp(0.667), figureAt(700, 330, 0.667, { shape }))).toEqual([]);
+  expect(await campFaults(await camp(1), await camp(0.667), figureAt(700, 330, 0.667, { cut: true }))).toEqual([]);
+  expect(await campFaults(await camp(1, {}, [0.4, 1]), await camp(0.667, {}, [0.4, 1]), figureAt(700, 330, 0.667, { shape }), figureAt(120, 600, 0.4, { cut: true }), figureAt(180, 600, 1, { cut: true }))).toEqual([]);
+});
