@@ -47,7 +47,7 @@ function complete(text: string, status = 'completed') {
 function assetSkillReceipt(prompt: string) {
   const canary = 'OPENPIXO_ASSET_SKILL_CANARY';
   const line = prompt.split('\n').find(value => value.startsWith('- ') && value.includes('Verify game assets without changing originals.'));
-  const file = line?.match(/\| SKILL\.md: "(\.pixo-skills\/[a-zA-Z0-9_-]+\/SKILL\.md)"\s*$/u)?.[1];
+  const file = line?.match(/[`"](\.pixo-skills\/[a-zA-Z0-9_-]+\/SKILL\.md)[`"]\s*$/u)?.[1];
   return {
     assetSkillListed: !!line,
     assetSkillInlined: prompt.includes(canary),

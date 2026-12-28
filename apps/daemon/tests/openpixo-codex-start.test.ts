@@ -102,9 +102,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const invocation = JSON.parse(await readFile(receipt, 'utf8')) as { args: string[]; cwd: string; prompt: string; config: Record<string, unknown> };
   // Project skills are indexed and read on demand. Check the invocation's
   // reference and the exact body available in that run's working directory.
-  const entry = /"startup-project-skill"[^\n]*SKILL\.md: ("[^"]+")/.exec(invocation.prompt);
+  const entry = /^- startup-project-skill: [^\n]*`([^`]+SKILL\.md)`$/m.exec(invocation.prompt);
   expect(entry).not.toBeNull();
-  const relativePath = JSON.parse(entry![1]!) as string;
+  const relativePath = entry![1]!;
   expect(relativePath.replaceAll('\\', '/')).toMatch(/^\.pixo-skills\/startup-project-skill-[a-f0-9]+\/SKILL\.md$/);
   const staged = await readFile(path.join(invocation.cwd, relativePath), 'utf8');
   expect(staged).toContain('OPENPIXO_STARTUP_SKILL_SENTINEL');
