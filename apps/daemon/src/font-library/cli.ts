@@ -6,13 +6,14 @@ import {
 } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 
-const USAGE = `${PRODUCT_CLI_NAME} font search [words...] [--style <key>] [--json]
+const USAGE = `${PRODUCT_CLI_NAME} font search [words...] [--style <key>] [--language zh|en] [--json]
 ${PRODUCT_CLI_NAME} font add <id or style> [<id or style> ...] [--text <text> | --text-file <path|->]
     [--project <id>] [--folder <project-relative folder>] [--json]
 
-OpenPixo's free fonts for Simplified Chinese and Latin letters: sans, serif, brush, cartoon, pixel and more.
-\`search\` without words lists them all. \`add\` takes a font's id, or a style for its first font, and puts the
-font and its licence in the engine's usual font folder (or --folder), beside font-library.json, which records
+OpenPixo's free fonts for games: sans, serif, brush, cartoon, pixel, fantasy, scifi, horror and more. The zh fonts
+draw Simplified Chinese and Latin letters, the en fonts Latin letters only. \`search\` without words lists them all.
+\`add\` takes a font's id, or a style: then --text decides between a Chinese and an English font. It puts the font
+and its licence in the engine's usual font folder (or --folder), beside font-library.json, which records
 where it came from. --text or --text-file (a string table, for example; - reads stdin) names the characters the font lacks.
 Every font is under the SIL Open Font License: it may ship in a sold game with its licence file.
 Downloads need a signed-in OpenPixo account and cost nothing.`;
@@ -20,7 +21,7 @@ Downloads need a signed-in OpenPixo account and cost nothing.`;
 function formatSearch(result: FontLibrarySearchResponse): string {
   const lines = result.message ? [result.message] : [];
   const styles = new Map(result.styles.map(style => [style.key, `${style.key} (${style.en})`]));
-  lines.push(...result.fonts.map(font => [font.id, `${font.title}${font.titleZh ? ` ${font.titleZh}` : ''}`, styles.get(font.style) ?? font.style,
+  lines.push(...result.fonts.map(font => [font.id, `${font.title}${font.titleZh ? ` ${font.titleZh}` : ''}`, styles.get(font.style) ?? font.style, font.language === 'zh' ? 'Chinese and English' : 'English only',
     `weight ${font.weight}`, font.body ? 'titles and long text' : 'titles', ...(font.pixelSize ? [`drawn for ${font.pixelSize}px`] : []),
     `${(font.bytes / 1_000_000).toFixed(1)} MB`].join('\t')));
   if (result.fonts.length) lines.push(`Add with: ${PRODUCT_CLI_NAME} font add <id> --text "<the game's text>"`);
@@ -49,7 +50,7 @@ export async function runFontCli(args: string[]): Promise<void> {
     const command = args[0] === 'list' ? 'search' : args[0];
     if (command !== 'search' && command !== 'add') throw new Error(USAGE);
     const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: {
-      json: { type: 'boolean' }, 'daemon-url': { type: 'string' }, style: { type: 'string' },
+      json: { type: 'boolean' }, 'daemon-url': { type: 'string' }, style: { type: 'string' }, language: { type: 'string' },
       text: { type: 'string' }, 'text-file': { type: 'string' }, project: { type: 'string' }, folder: { type: 'string' },
     } });
     let route: string;
@@ -67,6 +68,7 @@ export async function runFontCli(args: string[]): Promise<void> {
       const query = new URLSearchParams();
       if (positionals.length) query.set('q', positionals.join(' '));
       if (values.style) query.set('style', values.style);
+      if (values.language) query.set('language', values.language);
       route = `/api/font-library${query.size ? `?${query}` : ''}`;
     }
     const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/u, '');

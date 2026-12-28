@@ -1,5 +1,5 @@
 /**
- * OpenPixo's free font library: Chinese fonts a game may ship. The cloud's `font-library` function
+ * OpenPixo's free font library: Chinese and English fonts a game may ship. The cloud's `font-library` function
  * lists them to a signed-in account, and the website serves the files. The daemon keeps a copy of the
  * list, and adds the font a user or an agent picks to a game, beside its licence and a record of where
  * it came from. See docs/font-library.md.
@@ -20,6 +20,10 @@ export type FontLibraryFormat = (typeof FONT_LIBRARY_FORMATS)[number];
 /** Every font is under the SIL Open Font License 1.1: it may be sold inside a game, with its licence. */
 export const FONT_LIBRARY_LICENSE = 'OFL-1.1';
 export const FONT_LIBRARY_LICENSE_NOTE = 'Open licence (SIL OFL 1.1): the font may ship in a free or sold game as long as its licence file goes with it, and it may not be sold on its own.';
+
+/** What a font draws: `zh` Simplified Chinese and Latin letters, `en` Latin letters only. */
+export const FONT_LIBRARY_LANGUAGES = ['zh', 'en'] as const;
+export type FontLibraryLanguage = (typeof FONT_LIBRARY_LANGUAGES)[number];
 
 /** The kind of lettering, in the order the library shows it. */
 export interface FontLibraryStyle {
@@ -42,6 +46,7 @@ export interface FontLibraryCloudFont {
   /** The family name inside the file. */
   family: string;
   style: string;
+  language: FontLibraryLanguage;
   /** 100 to 900; 400 is regular, 700 bold. */
   weight: number;
   /** Readable in long text at small sizes, not only in titles. */
@@ -73,6 +78,7 @@ export interface FontLibraryItem {
   titleZh: string | null;
   family: string;
   style: string;
+  language: FontLibraryLanguage;
   weight: number;
   body: boolean;
   pixelSize?: number;
@@ -85,9 +91,10 @@ export interface FontLibraryItem {
 export type FontLibraryNotice = SoundLibraryNotice;
 
 export interface FontLibrarySearchQuery {
-  /** Words matched against the titles (both languages), the family, the id and the style's labels. */
+  /** Words matched against the titles (both languages), the family, the id, the language and the style's labels. */
   q?: string;
   style?: string;
+  language?: FontLibraryLanguage;
 }
 
 export interface FontLibrarySearchResponse {
@@ -105,11 +112,14 @@ export interface FontLibrarySearchResponse {
 
 export interface FontLibraryAddRequest {
   projectId: string;
-  /** Font ids, or a style key for the first font of that style. At most {@link FONT_LIBRARY_MAX_ADD}. */
+  /**
+   * Font ids, or a style key for the first font of that style that suits `text`: a Chinese one when the
+   * text has Chinese, an English one when it has none. At most {@link FONT_LIBRARY_MAX_ADD}.
+   */
   fonts: string[];
   /** Project-relative folder; omitted, the engine's usual font folder. */
   folder?: string;
-  /** What the game writes with the font. The answer names the characters it lacks. */
+  /** What the game writes with the font. It decides which font a style stands for, and the answer names the characters it lacks. */
   text?: string;
 }
 
@@ -119,6 +129,7 @@ export interface FontLibraryAddedFont {
   /** The family name inside the file. */
   family: string;
   style: string;
+  language: FontLibraryLanguage;
   weight: number;
   body: boolean;
   pixelSize?: number;

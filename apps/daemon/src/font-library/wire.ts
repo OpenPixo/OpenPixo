@@ -1,5 +1,5 @@
 import {
-  FONT_LIBRARY_ID, FONT_LIBRARY_LICENSE, type FontLibraryFormat, type FontLibraryItem, type FontLibraryStyle,
+  FONT_LIBRARY_ID, FONT_LIBRARY_LANGUAGES, FONT_LIBRARY_LICENSE, type FontLibraryFormat, type FontLibraryItem, type FontLibraryStyle,
 } from '@openpixo/contracts';
 import { FreeLibraryWireError } from '../free-library/list.js';
 import { wireBaseUrl, wireChineseTitle, wireKey, wireLabels, wireObject, wireText } from '../free-library/wire.js';
@@ -43,14 +43,15 @@ function font(value: unknown, base: string): FontLibraryEntry | null {
   const title = wireText(entry.title);
   const family = wireText(entry.family);
   const style = wireKey(entry.style);
+  const language = FONT_LIBRARY_LANGUAGES.find(known => known === entry.language);
   const weight = whole(entry.weight, 1, 1000);
   const bytes = whole(entry.bytes, 1, FONT_LIBRARY_MAX_BYTES);
   const pixelSize = entry.pixelSize === undefined ? undefined : whole(entry.pixelSize, 4, 64);
-  if (!title || !family || !style || weight === null || bytes === null || pixelSize === null || typeof entry.body !== 'boolean') return null;
+  if (!title || !family || !style || !language || weight === null || bytes === null || pixelSize === null || typeof entry.body !== 'boolean') return null;
   if (typeof entry.sha256 !== 'string' || !SHA256.test(entry.sha256)) return null;
   if (typeof entry.licenseSha256 !== 'string' || !SHA256.test(entry.licenseSha256)) return null;
   return {
-    id, title, titleZh: wireChineseTitle(entry.title_i18n), family, style, weight, body: entry.body,
+    id, title, titleZh: wireChineseTitle(entry.title_i18n), family, style, language, weight, body: entry.body,
     ...(pixelSize === undefined ? {} : { pixelSize }), format, bytes, license: FONT_LIBRARY_LICENSE,
     url: new URL(`assets/fonts/${id}.${format}`, base).href, sha256: entry.sha256,
     licenseUrl: new URL(`assets/fonts/${id}-LICENSE.txt`, base).href, licenseSha256: entry.licenseSha256,

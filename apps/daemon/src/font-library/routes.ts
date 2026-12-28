@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { Express } from 'express';
 import {
-  FONT_LIBRARY_ID, FONT_LIBRARY_LICENSE_NOTE, FONT_LIBRARY_MAX_ADD, FONT_LIBRARY_MAX_TEXT,
+  FONT_LIBRARY_ID, FONT_LIBRARY_LANGUAGES, FONT_LIBRARY_LICENSE_NOTE, FONT_LIBRARY_MAX_ADD, FONT_LIBRARY_MAX_TEXT,
   type FontLibraryAddRequest, type FontLibraryAddResponse, type FontLibrarySearchQuery, type FontLibrarySearchResponse,
 } from '@openpixo/contracts';
 import { detectEngineProfile } from '../game/engine-detect.js';
@@ -17,7 +17,7 @@ export interface RegisterFontLibraryRoutesDeps extends RouteDeps<'db' | 'http' |
 }
 
 /**
- * `GET /api/font-library` lists OpenPixo's free Chinese fonts and `POST /api/font-library/add` puts
+ * `GET /api/font-library` lists OpenPixo's free Chinese and English fonts and `POST /api/font-library/add` puts
  * chosen ones into one game with their licences. An agent may add fonts to its own game once the plan
  * is approved: they cost nothing and the daemon downloads them, so the user is asked for nothing.
  */
@@ -36,6 +36,11 @@ export function registerFontLibraryRoutes(app: Express, ctx: RegisterFontLibrary
       if (value === undefined || value === '') continue;
       if (typeof value !== 'string' || value.length > 200) return sendApiError(res, 400, 'BAD_REQUEST', `${name} must be given once, in at most 200 characters`);
       query[name] = value.trim();
+    }
+    if (req.query.language !== undefined && req.query.language !== '') {
+      const language = FONT_LIBRARY_LANGUAGES.find(known => known === req.query.language);
+      if (!language) return sendApiError(res, 400, 'BAD_REQUEST', `language must be ${FONT_LIBRARY_LANGUAGES.join(' or ')}`);
+      query.language = language;
     }
     try {
       return res.set('Cache-Control', 'no-store').json(await ctx.fontLibrary.search(query) satisfies FontLibrarySearchResponse);

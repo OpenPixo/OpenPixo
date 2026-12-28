@@ -56,9 +56,10 @@ const BASE = 'https://openpixo.example/';
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 export const BRUSH = fontBytes('堕天骨城ABC123');
 export const PIXEL = fontBytes('天ABC𠮷');
+export const ARCADE = fontBytes('ABCDEGMOVRabc123!');
 export const LICENSE = new TextEncoder().encode('Copyright 2018 The Ma Shan Zheng Project Authors\n\nSIL OPEN FONT LICENSE Version 1.1\n');
 
-function font(id: string, bytes: Uint8Array, rest: Pick<FontLibraryCloudFont, 'title' | 'title_i18n' | 'style' | 'weight' | 'body'> & Partial<FontLibraryCloudFont>): FontLibraryCloudFont {
+function font(id: string, bytes: Uint8Array, rest: Pick<FontLibraryCloudFont, 'title' | 'title_i18n' | 'style' | 'language' | 'weight' | 'body'> & Partial<FontLibraryCloudFont>): FontLibraryCloudFont {
   return { id, file: `assets/fonts/${id}.ttf`, licenseFile: `assets/fonts/${id}-LICENSE.txt`, license: 'OFL-1.1', family: rest.title,
     bytes: bytes.byteLength, sha256: sha256(bytes), licenseSha256: sha256(LICENSE), ...rest };
 }
@@ -69,14 +70,17 @@ export function cloudCatalog(): FontLibraryCloudCatalog {
     version: 'v1',
     baseUrl: BASE,
     fonts: [
-      font('ma-shan-zheng', BRUSH, { title: 'Ma Shan Zheng', title_i18n: { 'zh-CN': '马善政毛笔楷书' }, style: 'brush', weight: 400, body: false }),
-      font('fusion-pixel-12px', PIXEL, { title: 'Fusion Pixel 12px', title_i18n: { 'zh-CN': '缝合像素字体' }, style: 'pixel', weight: 400, body: true, pixelSize: 12 }),
+      font('ma-shan-zheng', BRUSH, { title: 'Ma Shan Zheng', title_i18n: { 'zh-CN': '马善政毛笔楷书' }, style: 'brush', language: 'zh', weight: 400, body: false }),
+      font('fusion-pixel-12px', PIXEL, { title: 'Fusion Pixel 12px', title_i18n: { 'zh-CN': '缝合像素字体' }, style: 'pixel', language: 'zh', weight: 400, body: true, pixelSize: 12 }),
+      font('press-start-2p', ARCADE, { title: 'Press Start 2P', title_i18n: { 'zh-CN': '街机像素字' }, style: 'pixel', language: 'en', weight: 400, body: false, pixelSize: 8 }),
+      font('creepster', ARCADE, { title: 'Creepster', title_i18n: { 'zh-CN': '恐怖片字体' }, style: 'horror', language: 'en', weight: 400, body: false }),
     ],
-    styles: [{ key: 'brush', en: 'Brush', zh: '毛笔' }, { key: 'pixel', en: 'Pixel', zh: '像素' }],
+    styles: [{ key: 'brush', en: 'Brush', zh: '毛笔' }, { key: 'pixel', en: 'Pixel', zh: '像素' }, { key: 'horror', en: 'Horror', zh: '恐怖' }],
   };
 }
 
 const FILES = new Map<string, Uint8Array>([
+  ...['press-start-2p', 'creepster'].flatMap(id => [[`${BASE}assets/fonts/${id}.ttf`, ARCADE], [`${BASE}assets/fonts/${id}-LICENSE.txt`, LICENSE]] as [string, Uint8Array][]),
   [`${BASE}assets/fonts/ma-shan-zheng.ttf`, BRUSH], [`${BASE}assets/fonts/ma-shan-zheng-LICENSE.txt`, LICENSE],
   [`${BASE}assets/fonts/fusion-pixel-12px.ttf`, PIXEL], [`${BASE}assets/fonts/fusion-pixel-12px-LICENSE.txt`, LICENSE],
 ]);

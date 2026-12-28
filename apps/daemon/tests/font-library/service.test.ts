@@ -38,12 +38,16 @@ describe('search', () => {
   it('lists every font, and finds one by style or by words in either language', async () => {
     const library = service();
     const ids = async (query: Parameters<FontLibraryService['search']>[0]) => (await library.search(query)).fonts.map(font => font.id);
-    expect(await ids({})).toEqual(['ma-shan-zheng', 'fusion-pixel-12px']);
-    expect(await ids({ style: 'pixel' })).toEqual(['fusion-pixel-12px']);
+    expect(await ids({})).toEqual(['ma-shan-zheng', 'fusion-pixel-12px', 'press-start-2p', 'creepster']);
+    expect(await ids({ style: 'pixel' })).toEqual(['fusion-pixel-12px', 'press-start-2p']);
+    expect(await ids({ style: 'pixel', language: 'en' })).toEqual(['press-start-2p']);
+    expect(await ids({ language: 'zh' })).toEqual(['ma-shan-zheng', 'fusion-pixel-12px']);
+    expect(await ids({ q: 'english horror' })).toEqual(['creepster']);
+    expect(await ids({ q: '英文 像素' })).toEqual(['press-start-2p']);
     expect(await ids({ q: '毛笔' })).toEqual(['ma-shan-zheng']);
     expect(await ids({ q: 'BRUSH zheng' })).toEqual(['ma-shan-zheng']);
     expect(await ids({ q: 'gothic' })).toEqual([]);
-    await expect(library.search({ style: 'gothic' })).rejects.toMatchObject({ status: 400, message: expect.stringContaining('Choose from: brush, pixel') });
+    await expect(library.search({ style: 'gothic' })).rejects.toMatchObject({ status: 400, message: expect.stringContaining('Choose from: brush, pixel, horror') });
     expect(account.fontLibrary).toHaveBeenCalledTimes(1);
     // Where the files are and what they hash to is the daemon's business.
     expect(JSON.stringify(await library.search({}))).not.toMatch(/https:|sha256/iu);
@@ -63,7 +67,7 @@ describe('add', () => {
   it('puts the font, its licence and a record of both into the game', async () => {
     const result = await add(['ma-shan-zheng'], { text: '堕天' });
     expect(result).toEqual({ signedIn: true, notice: null, message: null, added: [{ id: 'ma-shan-zheng', title: 'Ma Shan Zheng', family: 'Ma Shan Zheng',
-      style: 'brush', weight: 400, body: false, path: 'ui/fonts/ma-shan-zheng.ttf', license: 'ui/fonts/ma-shan-zheng-LICENSE.txt',
+      style: 'brush', language: 'zh', weight: 400, body: false, path: 'ui/fonts/ma-shan-zheng.ttf', license: 'ui/fonts/ma-shan-zheng-LICENSE.txt',
       record: 'ui/fonts/font-library.json', alreadyPresent: false, bytes: BRUSH.byteLength, missing: '', missingCount: 0 }] });
     expect(await files()).toEqual(['font-library.json', 'ma-shan-zheng-LICENSE.txt', 'ma-shan-zheng.ttf']);
     expect(new Uint8Array(await readFile(path.join(projectDir, 'ui/fonts/ma-shan-zheng.ttf')))).toEqual(BRUSH);
@@ -75,7 +79,20 @@ describe('add', () => {
 
   it('takes a style for its first font, and answers an unknown name with what there is', async () => {
     expect((await add(['brush', 'ma-shan-zheng'])).added.map(font => font.id)).toEqual(['ma-shan-zheng']);
-    await expect(add(['gothic'])).rejects.toMatchObject({ status: 404, message: expect.stringContaining('ma-shan-zheng (brush), fusion-pixel-12px (pixel)') });
+    await expect(add(['gothic'])).rejects.toMatchObject({ status: 404, message: expect.stringContaining('ma-shan-zheng (brush), fusion-pixel-12px (pixel), press-start-2p (pixel, English only)') });
+  });
+
+  it('lets the text decide between the Chinese and the English font of a style', async () => {
+    const chosen = async (style: string, text?: string) => (await add([style], text === undefined ? {} : { text })).added.map(font => [font.id, font.missing]);
+    expect(await chosen('pixel', 'GAME OVER')).toEqual([['press-start-2p', '']]);
+    expect(await chosen('pixel', 'GAME 天')).toEqual([['fusion-pixel-12px', 'GME']]);
+    expect(await chosen('pixel')).toEqual([['fusion-pixel-12px', null]]);
+    expect((await add(['pixel'], { text: '  ' })).added.map(font => font.id)).toEqual(['fusion-pixel-12px']);
+    // A style with only one kind: a Chinese font draws English, but an English one cannot draw Chinese.
+    expect(await chosen('brush', 'ABC')).toEqual([['ma-shan-zheng', '']]);
+    await expect(add(['horror'], { text: 'GAME 天' })).rejects.toMatchObject({ status: 404, message: expect.stringMatching(/draw no Chinese.+Styles with Chinese: brush, pixel\./u) });
+    // An id is what the caller chose: it is added, and says what it lacks.
+    expect(await chosen('creepster', 'GAME 天')).toEqual([['creepster', '天']]);
   });
 
   it('names the characters of the game\'s text the font lacks', async () => {
@@ -130,7 +147,7 @@ it('drops a font the app must not put into a game', () => {
   const read = (font: Record<string, unknown>) => parseFontLibraryCatalog({ ...cloudCatalog(), fonts: [font, other] }).fonts.map(entry => entry.id);
   expect(read({ ...good })).toEqual(['ma-shan-zheng', 'fusion-pixel-12px']);
   for (const wrong of [{ license: 'All rights reserved' }, { licenseFile: undefined }, { file: '../secret.ttf' }, { file: 'https://elsewhere.example/a.ttf' },
-    { sha256: 'abc' }, { licenseSha256: undefined }, { bytes: 60_000_000 }, { body: 'yes' }, { weight: 'bold' }]) expect(read({ ...good, ...wrong })).toEqual(['fusion-pixel-12px']);
+    { sha256: 'abc' }, { licenseSha256: undefined }, { bytes: 60_000_000 }, { body: 'yes' }, { weight: 'bold' }, { language: 'ja' }]) expect(read({ ...good, ...wrong })).toEqual(['fusion-pixel-12px']);
   expect(() => parseFontLibraryCatalog({ ...cloudCatalog(), baseUrl: 'http://openpixo.example/' })).toThrow(/does not download from/u);
   expect(() => parseFontLibraryCatalog({ version: 'v1' })).toThrow(/not a list of fonts/u);
 });

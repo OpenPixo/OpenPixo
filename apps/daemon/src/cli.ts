@@ -732,7 +732,7 @@ function printRootHelp() {
       Search OpenPixo's free music and sound effects and add them to a game. Downloads need a signed-in account.
 
   ${PRODUCT_CLI_NAME} font search|add [opts] [--json]
-      List OpenPixo's free Chinese fonts and add one to a game with its licence. Downloads need a signed-in account.
+      List OpenPixo's free Chinese and English fonts and add one to a game with its licence. Downloads need a signed-in account.
 
   ${PRODUCT_CLI_NAME} publish [status|remove] [--project <id>] [--title <text>] [--accept-terms] [--no-build] [--json]
       Put a web game on a public link anyone can play, update it, or take it down. Only when the creator asks.

@@ -86,6 +86,13 @@ it('gives an agent a Chinese title font with its licence in one command, asking 
   expect(daemonFileWritesForRun('run-art').map(file => path.basename(file)).sort()).toEqual(['font-library.json', 'ma-shan-zheng-LICENSE.txt', 'ma-shan-zheng.ttf']);
 });
 
+it('gives an English game an English font for the same style', async () => {
+  await run('add', 'pixel', '--text', 'GAME OVER', '--json');
+  expect((JSON.parse(output.join('\n')) as FontLibraryAddResponse).added).toMatchObject([{ id: 'press-start-2p', language: 'en', missing: '', pixelSize: 8 }]);
+  expect(await inGame()).toContain('press-start-2p-LICENSE.txt');
+  expect(userAuthority).not.toHaveBeenCalled();
+});
+
 it('says in words what was added, what it lacks and what may be done with it', async () => {
   const strings = path.join(root, 'strings.csv');
   await writeFile(strings, 'keys,zh_CN\nTITLE,堕天\nBOSS,魑魅\n');
@@ -101,13 +108,17 @@ it('says in words what was added, what it lacks and what may be done with it', a
 
 it('lists the fonts to choose from', async () => {
   await run('list');
-  expect(output.join('\n')).toContain('ma-shan-zheng\tMa Shan Zheng 马善政毛笔楷书\tbrush (Brush)\tweight 400\ttitles\t');
+  expect(output.join('\n')).toContain('ma-shan-zheng\tMa Shan Zheng 马善政毛笔楷书\tbrush (Brush)\tChinese and English\tweight 400\ttitles\t');
   await run('search', '像素', '--json');
-  expect((JSON.parse(output.join('\n')) as FontLibrarySearchResponse).fonts.map(font => font.id)).toEqual(['fusion-pixel-12px']);
+  expect((JSON.parse(output.join('\n')) as FontLibrarySearchResponse).fonts.map(font => font.id)).toEqual(['fusion-pixel-12px', 'press-start-2p']);
+  await run('search', '--language', 'en', '--style', 'pixel', '--json');
+  expect((JSON.parse(output.join('\n')) as FontLibrarySearchResponse).fonts.map(font => font.id)).toEqual(['press-start-2p']);
+  await run('search', '--language', 'fr');
+  expect(errors.join('\n')).toContain('language must be zh or en');
   await run('search', 'gothic');
   expect(output.join('\n')).toContain('Nothing matches.');
   await run('add', 'gothic');
-  expect(errors.join('\n')).toContain('It has: ma-shan-zheng (brush), fusion-pixel-12px (pixel).');
+  expect(errors.join('\n')).toContain('It has: ma-shan-zheng (brush), fusion-pixel-12px (pixel), press-start-2p (pixel, English only), creepster (horror, English only).');
   expect(process.exitCode).toBe(1);
 });
 

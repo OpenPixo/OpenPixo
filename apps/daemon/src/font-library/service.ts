@@ -48,12 +48,26 @@ function targetFolder(raw: string): string {
     : `"${raw}" is build output or an engine cache; choose the folder the game's fonts live in.`);
 }
 
-/** The font a caller named: by id, or the first of a style. The library is small, so a miss lists it. */
-function pick(library: ParsedFontLibrary, name: string): FontLibraryEntry {
-  const found = library.fonts.find(font => font.id === name) ?? library.fonts.find(font => font.style === name);
+const LANGUAGE_WORDS = { zh: 'zh chinese 中文', en: 'en english latin 英文' } as const;
+
+/**
+ * The font a caller named: by id, or by style, which stands for its first font that suits the text. An
+ * English text gets an English font where the style has one: a Chinese font can draw it too, but is
+ * fifty times the size and its Latin letters are an extra. A miss lists the library.
+ */
+function pick(library: ParsedFontLibrary, name: string, text: string | undefined): FontLibraryEntry {
+  const byId = library.fonts.find(font => font.id === name);
+  if (byId) return byId;
+  const ofStyle = library.fonts.filter(font => font.style === name);
+  const chinese = text?.trim() ? /\p{Script=Han}/u.test(text) : undefined;
+  if (chinese && ofStyle.length && !ofStyle.some(font => font.language === 'zh')) {
+    const styles = [...new Set(library.fonts.filter(font => font.language === 'zh').map(font => font.style))];
+    throw new FontLibraryError(404, `The ${name} fonts draw no Chinese, and the text has some. Styles with Chinese: ${styles.join(', ')}. For the English words alone, give only those as the text.`);
+  }
+  const found = (chinese === undefined ? undefined : ofStyle.find(font => font.language === (chinese ? 'zh' : 'en'))) ?? ofStyle[0];
   if (found) return found;
   throw new FontLibraryError(404, `No font or style named "${name}" in the library. It has: ${
-    library.fonts.map(font => `${font.id} (${font.style})`).join(', ')}.`);
+    library.fonts.map(font => `${font.id} (${font.style}${font.language === 'en' ? ', English only' : ''})`).join(', ')}.`);
 }
 
 export class FontLibraryService {
@@ -84,7 +98,8 @@ export class FontLibraryService {
     const labels = new Map(library?.styles.map(style => [style.key, `${style.key} ${style.en} ${style.zh}`]));
     const fonts = (library?.fonts ?? []).filter(font => {
       if (query.style && font.style !== query.style) return false;
-      const haystack = [font.id, font.title, font.titleZh ?? '', font.family, labels.get(font.style) ?? font.style].join(' ').toLowerCase();
+      if (query.language && font.language !== query.language) return false;
+      const haystack = [font.id, font.title, font.titleZh ?? '', font.family, LANGUAGE_WORDS[font.language], labels.get(font.style) ?? font.style].join(' ').toLowerCase();
       return terms.every(term => haystack.includes(term));
     });
     return {
@@ -116,7 +131,7 @@ export class FontLibraryService {
     }
     const library = this.list.current;
     if (!library) throw new FontLibraryError(503, FONT_LIBRARY_MESSAGES.unavailable);
-    const chosen = [...new Set(input.fonts.map(name => pick(library, name)))];
+    const chosen = [...new Set(input.fonts.map(name => pick(library, name, input.text)))];
     const inGame = (relative: string) => input.resolvePath(relative)
       .catch(() => { throw new FontLibraryError(400, `${target} is not a folder inside the game.`); });
 
@@ -144,7 +159,7 @@ export class FontLibraryService {
       if (!entry.present) await writeAtomic(entry.file, entry.bytes);
       entries.push({ id: font.id, title: font.title, titleZh: font.titleZh, family: font.family, file: `${font.id}.${font.format}`,
         licenseFile: `${font.id}-LICENSE.txt`, license: font.license, source: font.url, sha256: font.sha256, addedAt });
-      added.push({ id: font.id, title: font.title, family: font.family, style: font.style, weight: font.weight, body: font.body,
+      added.push({ id: font.id, title: font.title, family: font.family, style: font.style, language: font.language, weight: font.weight, body: font.body,
         ...(font.pixelSize === undefined ? {} : { pixelSize: font.pixelSize }), path: entry.path, license: entry.license, record: recordPath,
         alreadyPresent: entry.present, bytes: entry.bytes.byteLength,
         missing: missing && missing.slice(0, FONT_LIBRARY_MAX_MISSING).join(''), missingCount: missing?.length ?? 0 });

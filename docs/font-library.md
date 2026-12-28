@@ -1,8 +1,8 @@
 # Font library
 
-A game that shows Chinese has to ship a Chinese font. Fonts installed on the author's
-computer may not be shipped (Microsoft YaHei, SimHei) and are missing on the player's.
-OpenPixo's website serves a small set of free Chinese fonts, and `pixo font` puts one
+A game has to ship the fonts it draws with. Fonts installed on the author's computer may
+not be shipped (Microsoft YaHei, SimHei) and can be missing on the player's. OpenPixo's
+website serves about fifty free fonts, a third of them Chinese, and `pixo font` puts one
 into a game together with its licence.
 
 Owner decision (2026-12-29): served from the site, like the [sound library](sound-library.md),
@@ -33,12 +33,16 @@ downloads, the engine folders and the record file.
 | --- | --- |
 | Contracts | `packages/contracts/src/api/font-library.ts` |
 | Daemon | `apps/daemon/src/font-library/`: `service.ts` searches and adds, `routes.ts` serves `GET /api/font-library` and `POST /api/font-library/add` |
-| CLI | `pixo font search [words] [--style] [--json]`, `pixo font add <id or style>... [--text \| --text-file <path\|->] [--project] [--folder] [--json]` |
+| CLI | `pixo font search [words] [--style] [--language zh\|en] [--json]`, `pixo font add <id or style>... [--text \| --text-file <path\|->] [--project] [--folder] [--json]` |
 | Agents | One line in the lean and the detailed prompt (`renderGameFontRule`) and [`references/fonts.md`](../skills/game-ui-hud/references/fonts.md) of the `game-ui-hud` skill |
 | Web | None yet. A user asks for a font in the chat, and a font only shows in a game once the agent has wired it into the theme or the scene. A picker can use the same two endpoints. |
 
-A style (`brush`, `sans`, …) stands for its first font. An unknown name is refused with
-the list of every font, so an agent does not have to search first.
+A font's `language` is `zh` (Simplified Chinese and Latin letters) or `en` (Latin letters
+only). A style (`brush`, `sans`, …) stands for its first font that suits the text: a `zh`
+font when the text has Chinese, an `en` one when it has none and the style has one. A
+style with English fonts only refuses Chinese text and names the styles that have Chinese.
+An id is added as named. An unknown name is refused with the list of every font, so an
+agent does not have to search first.
 
 `--text` or `--text-file` names what the font will draw. The answer's `missing` lists the
 characters it has no glyph for, read from the file's `cmap` table
@@ -71,11 +75,12 @@ Every font is under the SIL Open Font License 1.1. It may go into a free or sold
 long as its copyright and licence go with it, and may not be sold by itself.
 `FONT_LIBRARY_LICENSE_NOTE` says so in the CLI and the API answer.
 
-The fonts are trimmed to the characters games in Simplified Chinese use: GB2312 and the
-official list of 8,105 common characters, with Latin letters, kana and punctuation as far as
-the font has them. Traditional Chinese is not covered. Under the licence that makes a
-modified version, which may not carry a name the licence reserves. The website's build
-script refuses such a font. Never add one whose licence was not read at its maker's own source.
+Most Chinese fonts are trimmed to the characters games in Simplified Chinese use: GB2312
+and the official list of 8,105 common characters, with Latin letters, kana and punctuation
+as far as the font has them. Traditional Chinese is not covered. Under the licence trimming
+makes a modified version, which may not carry a name the licence reserves. The website's
+build script refuses to trim such a font, and it is served as its maker published it. Never
+add a font whose licence was not read at its maker's own source.
 
 ## Checks
 
