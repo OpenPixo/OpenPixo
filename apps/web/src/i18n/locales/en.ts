@@ -4794,7 +4794,7 @@ export const en = {
   'chat.status.lastSaved': "Last saved: {file}",
   'chat.status.replying': "Writing the reply",
   'chat.status.awaitingAnswer': "Waiting for your answer",
-  'chat.status.jumpToQuestion': 'A question above is waiting for you ↑',
+  'chat.status.jumpToQuestion': 'A question is waiting for you — show me',
   'chat.status.awaitingApproval': "Waiting for your approval",
   'chat.status.awaitingPlan': 'The plan is ready. Approve it below or say what to change',
   'chat.status.reconnecting': "Reconnecting",

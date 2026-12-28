@@ -98,7 +98,7 @@ describe('RunStatusLine', () => {
       <RunStatusLine status={{ activity: 'awaitingAnswer', tone: 'attention' }} onJumpToQuestion={onJump} />,
     );
     const jump = screen.getByTestId('chat-run-status-jump');
-    expect(jump.textContent).toBe('A question above is waiting for you ↑');
+    expect(jump.textContent).toBe('A question is waiting for you — show me');
     fireEvent.click(jump);
     expect(onJump).toHaveBeenCalledTimes(1);
     // Any other activity ignores the jump handler.

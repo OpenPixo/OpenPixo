@@ -3119,7 +3119,7 @@ export function ChatPane({
   }, [visibleTurns]);
 
   /**
-   * The status line's "a question above is waiting ↑" button: bring the
+   * The status line's "a question is waiting" button: bring the
    * waiting form back into view and put the keyboard on its first control.
    * Reuses `scrollQuestionFormToTop`, so the jump follows the same instant-scroll
    * invariant as the automatic positioning.

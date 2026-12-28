@@ -4782,7 +4782,7 @@ export const zhCN: Dict = {
   'chat.status.lastSaved': "刚保存了 {file}",
   'chat.status.replying': "正在回复",
   'chat.status.awaitingAnswer': "等待你回答问题",
-  'chat.status.jumpToQuestion': "上面有问题等你回答 ↑",
+  'chat.status.jumpToQuestion': "有问题等你回答，点这里查看",
   'chat.status.awaitingApproval': "等待你确认操作",
   'chat.status.awaitingPlan': '计划写好了，在下面批准，或者说说要改哪里',
   'chat.status.reconnecting': "正在重新连接",
