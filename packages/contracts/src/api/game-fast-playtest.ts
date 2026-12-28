@@ -259,16 +259,16 @@ export const GAME_FAST_CLOCK = `(() => {
   }) });
 })();`;
 
-/** A module inside the project folder, as its dev server names it. */
+/** A file inside the project folder: a module as the dev server of a web game names it, or a script of a Godot game. */
 export function parseGamePlayerPath(value: unknown): string {
   const path = typeof value === 'string' ? value.replaceAll('\\', '/').replace(/^\.\//, '') : '';
-  if (path.length > 200 || !/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:m?js|ts)$/.test(path)) {
-    throw new Error('--player names a .js or .ts file inside the project folder, for example checks/player.js');
+  if (path.length > 200 || !/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:m?js|ts|gd)$/.test(path)) {
+    throw new Error('--player names a .js or .ts file (.gd for a Godot game) inside the project folder, for example checks/player.js');
   }
   return path;
 }
 
-interface Wish { hold: string[]; press?: string; click?: GamePlaytestPoint; move?: GamePlaytestPoint; done: boolean }
+interface Wish { hold: string[]; press?: string; click?: GamePlaytestPoint; button?: GamePlaytestButton; move?: GamePlaytestPoint; done: boolean }
 
 /** The page answers for the project, so its wishes are checked like a script's steps. */
 function checkedWish(value: unknown, viewport: GameViewport, keyName: (key: unknown) => string | null): Wish {
@@ -285,7 +285,7 @@ function checkedWish(value: unknown, viewport: GameViewport, keyName: (key: unkn
   };
   const hold = Array.isArray(input.hold) ? input.hold.map(key) : [];
   if (hold.length > MAX_HELD_KEYS) throw new Error(`it holds more than ${MAX_HELD_KEYS} keys`);
-  return { hold, done: input.done === true, ...(input.press != null ? { press: key(input.press) } : {}),
+  return { hold, done: input.done === true, ...(input.button === 'right' ? { button: 'right' } : {}), ...(input.press != null ? { press: key(input.press) } : {}),
     ...(input.click != null ? { click: point(input.click) } : {}), ...(input.move != null ? { move: point(input.move) } : {}) };
 }
 
@@ -382,7 +382,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
     for (const name of wish.hold) if (!held.has(name)) await key(name, true);
     if (wish.move) await mouse('move', wish.move);
     if (wish.press) { await key(wish.press, true); await advance(now + 80); await key(wish.press, false); }
-    if (wish.click) await click(wish.click);
+    if (wish.click) await click(wish.click, wish.button);
     if (wish.done) done = true;
   };
   /** Advance game time; sample states and pictures on the way. Stops early when the real time is up. */

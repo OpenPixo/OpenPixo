@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { gamePlaytestPreset, parseGamePlaytestRequest, type EngineProfile, type GamePlaytestStep, type GameWebCaptureResult } from '@openpixo/contracts';
 import { assertGamePlaytestProvenance, playtestGame, godotMovieArgs } from '../../src/game/playtest.js';
+import { createGodotErrorCollector } from '../../src/game/playtest-diagnostics.js';
 import { gameScreenStates, registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { normalizeGamePlaytestReport } from '../../src/game/playtest-store.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
@@ -216,6 +217,12 @@ it('samples Godot frames and treats SCRIPT ERROR on stdout as failure even after
   expect((await readdir(artifactDir)).every(file => file.includes('.') || file === GODOT_HOME_DIRNAME || file === GODOT_SAVES_DIRNAME)).toBe(true);
 });
 
+it('names the script and line of a Godot error', () => {
+  const errors = createGodotErrorCollector();
+  errors.append('SCRIPT ERROR: Parse Error: Expected end of file.\n          at: GDScript::reload (res://checks/player.gd:20)\nERROR: Failed to load script "res://a.gd".\n   at: load (modules/gdscript/gdscript.cpp:3041)\n   at: _ready (res://late.gd:3)\n');
+  expect(errors.finish()).toEqual(['SCRIPT ERROR: Parse Error: Expected end of file. (res://checks/player.gd:20)', 'ERROR: Failed to load script "res://a.gd".']);
+});
+
 it('returns Godot SCRIPT ERROR diagnostics even when it exits before producing any frames', async () => {
   const script = path.join(projectDir, 'no-frames.cts');
   await writeFile(script, "console.error('SCRIPT ERROR: no scene');");
@@ -341,6 +348,86 @@ func _ready() -> void:
   expect((await readdir(artifactDir)).filter(name => name.startsWith(GODOT_SAVES_DIRNAME))).toEqual([GODOT_SAVES_DIRNAME]);
 });
 
+// 堕天, 2026-12-29: a replay ended after 30 s, so the agent built a second save system into the game to show one ten-minute trip.
+it.runIf(process.env.PIXO_TEST_GODOT)('plays a whole round of a Godot game in seconds, and keeps what was seen when it ends early', { timeout: 180_000 }, async () => {
+  await mkdir(path.join(projectDir, 'checks'), { recursive: true });
+  await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n[application]\nconfig/name="Round"\nrun/main_scene="res://main.tscn"\n[display]\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n');
+  await writeFile(path.join(projectDir, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n');
+  await writeFile(path.join(projectDir, 'main.gd'), `extends Node2D
+var x := 0.0
+var clicks := 0
+var spins := 0
+var waves := 0
+var physics := 0
+func _ready() -> void:
+    var timer := Timer.new()
+    timer.wait_time = 60.0
+    timer.autostart = true
+    timer.timeout.connect(func(): waves += 1)
+    add_child(timer)
+func _physics_process(_delta: float) -> void:
+    physics += 1
+func _process(delta: float) -> void:
+    if Input.is_key_pressed(KEY_D):
+        x += 100.0 * delta
+    if Input.is_key_pressed(KEY_Q):
+        get_tree().quit()
+func _input(event: InputEvent) -> void:
+    if event is InputEventMouseButton and event.pressed:
+        if event.button_index == MOUSE_BUTTON_RIGHT:
+            spins += 1
+        else:
+            clicks += 1
+func openpixo_state() -> Dictionary:
+    return {"x": x, "clicks": clicks, "spins": spins, "waves": waves, "physics": physics, "enemies": [[1, 2]]}
+`);
+  const player = (body: string) => writeFile(path.join(projectDir, 'checks', 'player.gd'), `extends RefCounted\nfunc play(state: Dictionary, ms: int) -> Variant:\n${body.replace(/^/gm, '    ')}\n`);
+  const engine = profile(['godot', '--path', '.'], 'godot');
+  engine.commands.run!.timeoutMs = 60_000;
+  const play = async (request: object = {}) => {
+    const result = await playtestGame({ profile: engine, projectDir, artifactDir, request: { fast: true, durationMs: 300_000, player: 'checks/player.gd', ...request }, resolveTool: () => process.env.PIXO_TEST_GODOT! });
+    return { ...result, last: result.playtest.states?.at(-1), message: result.steps[0]?.message ?? '' };
+  };
+
+  await player('if state.enemies.size() != 1:\n    return "blind"\nif ms < 10000:\n    return {"hold": ["D"]}\nif state.clicks < 5:\n    return {"click": [640, 360]}\nif state.spins < 2:\n    return {"click": [640, 360], "button": "right"}\nreturn {}');
+  const round = await play({ script: [{ capture: 'start' }, { wait: 500 }, { click: [20, 20] }], assertions: [{ step: 'start', path: 'clicks', op: 'eq', value: 0 }] });
+  expect(round.message).toBe('');
+  expect(round).toMatchObject({ status: 'passed', playtest: { completed: true, inputReplayed: true, fast: true, player: 'checks/player.gd', durationMs: 300_000, fps: null } });
+  expect(round.last).toMatchObject({ atMs: 300_000, state: { clicks: 5, spins: 2, waves: 4 } });
+  expect(round.last!.state.x).toBeGreaterThan(900);
+  expect(round.last!.state.x).toBeLessThan(1000);
+  // Physics keeps its own steps: sixty a second of game time.
+  expect(round.last!.state.physics).toBeGreaterThan(17_500);
+  expect(round.playtest.frames[0]).toMatchObject({ label: 'start', width: 1280, height: 720 });
+  expect(round.playtest.frames.at(-1)!.atMs).toBeGreaterThan(299_000);
+  expect(round.steps[0]!.durationMs).toBeLessThan(60_000);
+
+  await player('return {"done": true} if ms > 60000 else {"hold": ["D"]}');
+  expect(await play()).toMatchObject({ status: 'passed', playtest: { completed: true, durationMs: 60_100 } });
+
+  await player('return {"hold": ["Q"]} if ms >= 20000 else {}');
+  const closed = await play();
+  expect(closed.message).toMatch(/closed itself at 0:20\. The pictures and states up to there/);
+  expect(closed.playtest.frames.length).toBeGreaterThan(0);
+
+  await player('return {"click": [9999, 10]}');
+  expect((await play()).message).toMatch(/checks\/player\.gd stopped at 0:00: it pointed at \[9999, 10\], outside the 1280x720 window/);
+  await player('return {"hold": ["Jump"]}');
+  expect((await play()).message).toMatch(/asked for the key Jump/);
+
+  // A round nobody plays: what happens to a player who does nothing.
+  const idle = await play({ player: undefined });
+  expect(idle).toMatchObject({ status: 'passed', last: { state: { x: 0, clicks: 0, waves: 4 } } });
+  expect(idle.playtest.inputReplayed).toBeUndefined();
+});
+
+it('takes a player in the language of the engine', async () => {
+  const request = (player: string) => ({ fast: true, player });
+  await expect(playtestGame({ profile: profile(['godot'], 'godot'), projectDir, artifactDir, request: request('checks/player.js'), resolveTool: () => process.execPath })).rejects.toThrow(/\.gd file for a Godot game/);
+  await expect(playtestGame({ profile: profile(['node', '-e', '']), projectDir, artifactDir, request: request('checks/player.gd'),
+    resolveTool: () => process.execPath, captureWeb: async () => captured() })).rejects.toThrow(/\.js or \.ts file for a web game/);
+});
+
 it('says that a web game has no saves to keep', async () => {
   await expect(playtestGame({ profile: profile(['node', '-e', '']), projectDir, artifactDir, request: { durationMs: 100, keepSaves: true },
     resolveTool: () => process.execPath, captureWeb: async () => captured() })).rejects.toThrow(/fresh browser/);
@@ -429,5 +516,4 @@ it('refuses fast claims without the fast clock, invented states and a fast run o
     expect(() => normalizeGamePlaytestReport({ ...result.playtest, states: states as never }, result.screenshots)).toThrow();
   }
   expect(() => normalizeGamePlaytestReport({ ...result.playtest, player: '../outside.js' }, result.screenshots)).toThrow();
-  await expect(playtestGame({ profile: profile(['godot'], 'godot'), projectDir, artifactDir, request: { fast: true }, resolveTool: () => null })).rejects.toThrow(/--fast/);
 });

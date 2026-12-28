@@ -1,0 +1,255 @@
+import { GAME_PLAYTEST_LIMITS, gameFastStateFields, type GameFastState, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
+import { godotFrameSamples, readPlaybackBytes, scriptsWith } from './playtest-godot-input.js';
+import { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
+
+/**
+ * A Godot game on its own clock, as fast as this PC can work it out.
+ *
+ * With a fixed frame rate and no recording Godot does not wait for real time, and a minimised window
+ * draws only when it is asked to. Measured 2026-12-29: nine thousand frames, five minutes of play, in 1.8 s.
+ * Before that a replay ended after 30 s, so nobody could see a whole round of a Godot game. An agent that had
+ * to show a ten-minute trip (堕天) first built a second save system into the game to carry one replay into the next.
+ */
+
+/** Game time between two questions to the player, as in a web game: a quick person's reaction. */
+const THINK_FRAMES = GODOT_MOVIE_FPS / 10;
+/** Drawn before each picture. Particles and shaders move only in frames that are drawn. */
+const SEEN_FRAMES = GODOT_MOVIE_FPS;
+const ROUND_BYTES = 1024 * 1024;
+const PICTURE_BYTES = 20 * 1024 * 1024;
+
+export interface GodotFastRound {
+  durationMs: number;
+  /** Ended where it should: at the asked game time, or because the player said it was done. */
+  completed: boolean;
+  played: boolean;
+  problem?: string;
+  states: GameFastState[];
+  frames: { atMs: number; label?: string; picture: Buffer }[];
+}
+
+const lastFrame = (request: ParsedGamePlaytestRequest) => Math.ceil(request.durationMs * GODOT_MOVIE_FPS / 1000);
+
+/** What the driver needs beside the input script. */
+export function godotFastSchedule(request: ParsedGamePlaytestRequest, scriptEnd: number, realMs = 100_000) {
+  return {
+    shots: godotFrameSamples(lastFrame(request), request).map(({ frame, label }) => ({ frame, ...(label ? { label } : {}) })),
+    seen: SEEN_FRAMES, think: THINK_FRAMES, scriptEnd, realMs, player: request.player ?? '',
+    sample: Math.round(Math.max(1000, request.durationMs / 12) * GODOT_MOVIE_FPS / 1000),
+  };
+}
+
+export function godotFastArgs(argv: string[], durationMs: number, viewport?: { width: number; height: number }): string[] {
+  if (argv.some(arg => ['--headless', '--no-window', '--write-movie', '--fixed-fps', '--quit-after'].includes(arg))) throw new Error('A Godot playtest cannot use headless or conflicting movie flags');
+  // The driver ends the run. The frame limit is only for a game in which it never started.
+  return [...argv, '--minimized', ...(viewport ? ['--resolution', `${viewport.width}x${viewport.height}`] : []), '--audio-driver', 'Dummy', '--disable-vsync',
+    '--fixed-fps', String(GODOT_MOVIE_FPS), '--quit-after', String(Math.ceil(durationMs * GODOT_MOVIE_FPS / 1000) + 3 * GODOT_MOVIE_FPS)];
+}
+
+/** Rules that ask the computer for the time do not run faster with the game. */
+export async function godotRealClockNotes(copy: string): Promise<string[]> {
+  const reading = await scriptsWith(copy, /^[^#\n]*\bTime\s*\.\s*get_(?:ticks_[mu]sec|unix_time_from_system)\s*\(/m);
+  return reading.length ? [`${reading.slice(0, 8).join(', ')} ${reading.length > 1 ? 'read' : 'reads'} the computer's clock (Time.get_ticks_msec and the like). It hardly moves while a whole round is played in seconds, so whatever is counted with it does not happen in time. Add up \`delta\` or use a Timer for the rules of the game.`] : [];
+}
+
+export async function readGodotFastRound(copy: string, name: string, request: ParsedGamePlaytestRequest): Promise<GodotFastRound | null> {
+  const text = await readPlaybackBytes(copy, name + '.round.json', ROUND_BYTES);
+  if (!text) return null;
+  const value = JSON.parse(text.toString('utf8')) as { frame?: unknown; done?: unknown; played?: unknown; problem?: unknown; shots?: unknown; states?: unknown };
+  const atMs = (frame: unknown): number => {
+    if (typeof frame !== 'number' || !Number.isFinite(frame) || frame < 0) throw new Error('Invalid Godot round');
+    return Math.min(request.durationMs, Math.round(frame * 1000 / GODOT_MOVIE_FPS));
+  };
+  if (!Array.isArray(value.shots) || !Array.isArray(value.states) || value.states.length > GAME_PLAYTEST_LIMITS.fastStates) throw new Error('Invalid Godot round');
+  const planned = godotFrameSamples(lastFrame(request), request);
+  const frames: GodotFastRound['frames'] = [];
+  for (const [index, frame] of (value.shots as unknown[]).slice(0, GAME_PLAYTEST_LIMITS.frames).entries()) {
+    const picture = await readPlaybackBytes(copy, `${name}.shot-${index}.jpg`, PICTURE_BYTES);
+    const label = planned.find(shot => shot.frame === frame && shot.label)?.label;
+    if (picture) frames.push({ atMs: atMs(frame), picture, ...(label ? { label } : {}) });
+  }
+  return {
+    durationMs: atMs(value.frame), completed: value.done === true, played: value.played === true, frames,
+    ...(typeof value.problem === 'string' && value.problem ? { problem: value.problem.slice(0, GAME_PLAYTEST_LIMITS.messageLength) } : {}),
+    states: (value.states as { frame?: unknown; state?: unknown }[]).map(item => ({ atMs: atMs(item?.frame), state: gameFastStateFields(item?.state) })),
+  };
+}
+
+/** Follows the helpers of the input driver. `tick` is the frame that is about to be worked out. */
+export const GODOT_FAST_CLOCK = `
+const LONG_KEYS := ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "Enter", "Escape", "Tab", "Backspace", "Shift", "Control", "Alt"]
+var shots := []
+var states := []
+var releases := []
+var wanted := {}
+var player: Object
+var played := false
+var finished := false
+var problem := ""
+
+func _process(_delta: float) -> void:
+    if finished:
+        return
+    # The frame before this one is complete now: show it.
+    if shots.size() < schedule.shots.size():
+        var next: int = schedule.shots[shots.size()].frame
+        if tick > next - schedule.seen:
+            RenderingServer.force_draw(false, 1.0 / ${GODOT_MOVIE_FPS})
+        while shots.size() < schedule.shots.size() and int(schedule.shots[shots.size()].frame) < tick:
+            _picture(tick - 1, schedule.shots[shots.size()].has("label"))
+    if tick > schedule.end:
+        return _finish(true)
+    if Time.get_ticks_msec() > schedule.realMs:
+        return _finish(false)
+    if tick > 0 and tick % int(schedule.sample) == 0:
+        _note_state(tick)
+    played = played or (cursor < schedule.events.size() and schedule.events[cursor].frame <= tick and not schedule.events[cursor].has("snapshot"))
+    _follow_script()
+    _release_due()
+    if schedule.player != "" and tick >= schedule.scriptEnd and (tick - int(schedule.scriptEnd)) % int(schedule.think) == 0:
+        _ask_player()
+    if not finished:
+        tick += 1
+
+func _state() -> Dictionary:
+    var scene := get_tree().current_scene
+    if scene == null or not scene.has_method("openpixo_state"):
+        return {}
+    var state: Variant = scene.call("openpixo_state")
+    return state if state is Dictionary else {}
+
+func _note_state(frame: int) -> void:
+    if states.size() >= ${GAME_PLAYTEST_LIMITS.fastStates}:
+        return
+    var plain := {}
+    var state := _state()
+    for key in state:
+        var value: Variant = state[key]
+        if value == null or value is bool or value is int or value is float:
+            plain[str(key)] = value
+        elif value is String or value is StringName:
+            plain[str(key)] = str(value).left(80)
+    if not plain.is_empty():
+        states.append({"frame": frame, "state": plain})
+    _write(false)
+
+func _picture(frame: int, named: bool) -> void:
+    if named:
+        _note_state(frame)
+    var image := get_viewport().get_texture().get_image()
+    if image == null or image.save_jpg(stem + ".shot-" + str(shots.size()) + ".jpg", 0.9) != OK:
+        push_error("The picture at " + _clock(frame) + " could not be taken")
+    shots.append(frame)
+    _write(false)
+
+func _clock(frame: int) -> String:
+    var seconds := frame / ${GODOT_MOVIE_FPS}
+    return "%d:%02d" % [seconds / 60, seconds % 60]
+
+func _write(done: bool) -> void:
+    var output := FileAccess.open(stem + ".round.json", FileAccess.WRITE)
+    if output:
+        output.store_string(JSON.stringify({"frame": tick, "done": done, "played": played, "problem": problem, "shots": shots, "states": states}))
+        output.close()
+
+func _finish(done: bool) -> void:
+    finished = true
+    # Where it stopped early is the picture that matters most.
+    if tick <= schedule.end:
+        RenderingServer.force_draw(false, 1.0 / ${GODOT_MOVIE_FPS})
+        if shots.size() >= ${GAME_PLAYTEST_LIMITS.frames}:
+            shots.pop_back()
+        _picture(tick, false)
+    _note_state(tick)
+    _let_go()
+    _write(done)
+    if player is Node:
+        player.free()
+    get_tree().quit()
+
+func _exit_tree() -> void:
+    if not finished:
+        problem = "The game closed itself at " + _clock(tick) + "."
+        _write(false)
+
+func _stop(why: String) -> void:
+    problem = "The player " + str(schedule.player) + " stopped at " + _clock(tick) + ": " + why + "."
+    _finish(false)
+
+func _release_due() -> void:
+    for item in releases.duplicate():
+        if item.frame <= tick:
+            releases.erase(item)
+            if item.has("key"):
+                _key(item.key, false)
+            else:
+                _mouse("up", item.point, item.button)
+
+func _key_name(value: Variant) -> String:
+    var id := str(value)
+    if id.length() == 4 and id.begins_with("Key"):
+        id = id.right(1).to_lower()
+    elif id.length() == 6 and id.begins_with("Digit"):
+        id = id.right(1)
+    var letter := id.length() == 1 and (id.is_valid_int() or id.to_lower() != id.to_upper())
+    return id if letter or id in LONG_KEYS else ""
+
+# Null when it is no place in the window.
+func _place(value: Variant) -> Variant:
+    if not (value is Vector2 or value is Vector2i or (value is Array and value.size() == 2 and (value[0] is int or value[0] is float) and (value[1] is int or value[1] is float))):
+        return null
+    var at := Vector2(value[0], value[1])
+    if not Rect2(0, 0, schedule.viewport.width, schedule.viewport.height).has_point(at):
+        return null
+    return at * Vector2(get_window().size) / Vector2(schedule.viewport.width, schedule.viewport.height)
+
+func _ask_player() -> void:
+    if player == null:
+        var script: Variant = load("res://" + str(schedule.player))
+        if not script is GDScript or not script.can_instantiate():
+            return _stop("it has an error and could not be loaded")
+        player = script.new()
+        if not player.has_method("play"):
+            return _stop("it has no function play(state: Dictionary, ms: int) -> Dictionary")
+    var wish: Variant = player.call("play", _state(), int(tick * 1000.0 / ${GODOT_MOVIE_FPS}))
+    if wish == null:
+        wish = {}
+    if not wish is Dictionary:
+        return _stop("play() has to return a Dictionary such as {\\"hold\\": [\\"D\\"], \\"click\\": [640, 360]}")
+    var hold := {}
+    for value in wish.get("hold", []):
+        var id := _key_name(value)
+        if id == "":
+            return _stop("it asked for the key " + str(value) + ". Use playtest key names such as D, ArrowUp, Space or Enter")
+        hold[id] = true
+    for id in wanted.keys():
+        if not hold.has(id):
+            _key(id, false)
+    for id in hold:
+        if not wanted.has(id):
+            played = true
+            _key(id, true)
+    wanted = hold
+    var button := MOUSE_BUTTON_RIGHT if wish.get("button") == "right" else MOUSE_BUTTON_LEFT
+    for kind in ["move", "click"]:
+        if wish.get(kind) == null:
+            continue
+        var at: Variant = _place(wish[kind])
+        if at == null:
+            return _stop("it pointed at " + str(wish[kind]) + ", outside the " + str(int(schedule.viewport.width)) + "x" + str(int(schedule.viewport.height)) + " window")
+        played = true
+        _mouse("move", at)
+        if kind == "click":
+            _mouse("down", at, button)
+            releases.append({"frame": tick + 2, "point": at, "button": button})
+    if wish.get("press") != null:
+        var id := _key_name(wish.press)
+        if id == "":
+            return _stop("it asked for the key " + str(wish.press) + ". Use playtest key names such as D, ArrowUp, Space or Enter")
+        if not held.has(id):
+            played = true
+            _key(id, true)
+            releases.append({"frame": tick + 2, "key": id})
+    if wish.get("done") == true:
+        _finish(true)
+`;

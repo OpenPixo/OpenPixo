@@ -38,10 +38,16 @@ export function createGodotErrorCollector(options: GodotErrorCollectorOptions = 
   const usesCSharp = options.projectUsesCSharp ?? true;
   let tail = '';
   const errors: string[] = [];
+  let open = false;
   const line = (text: string) => {
+    // Godot names the script and its line below the error.
+    const place = open ? /^\s+at: .*\((res:\/\/[^()]+:\d+)\)\s*$/.exec(text)?.[1] : undefined;
+    open = false;
+    if (place) { errors[errors.length - 1] = `${errors.at(-1)} (${place})`.slice(0, GAME_PLAYTEST_LIMITS.messageLength); return; }
     if (errors.length >= GAME_PLAYTEST_LIMITS.pageErrors || !/^\s*(?:SCRIPT ERROR|ERROR):/.test(text)) return;
     if (GODOT_CERTIFICATE_ERROR.test(text) || GODOT_EXIT_COUNT.test(text) || (!usesCSharp && GODOT_DOTNET_ERROR.test(text))) return;
     errors.push(text.slice(0, GAME_PLAYTEST_LIMITS.messageLength));
+    open = true;
   };
   return {
     append(chunk: Buffer | string) {

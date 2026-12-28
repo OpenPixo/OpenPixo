@@ -5,9 +5,10 @@ import path from 'node:path';
 import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, isGameSnapshot,
   type GamePlaytestButton, type GamePlaytestPoint, type GameSnapshot, type GameViewport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { copyGameFiles } from './project-copy.js';
-import { GODOT_MOVIE_SETTINGS } from './playtest-godot-movie.js';
+import { GODOT_FAST_CLOCK, godotFastSchedule, godotRealClockNotes, readGodotFastRound } from './playtest-godot-fast.js';
+import { GODOT_MOVIE_FPS, GODOT_MOVIE_SETTINGS } from './playtest-godot-movie.js';
+export { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
 
-export const GODOT_MOVIE_FPS = 30;
 const frameAt = (ms: number) => Math.round(ms * GODOT_MOVIE_FPS / 1000);
 type PointerKind = 'move' | 'down' | 'up';
 type InputEvent = { frame: number; key: string; down: boolean } | { frame: number; kind: PointerKind; point: GamePlaytestPoint; button?: GamePlaytestButton }
@@ -58,13 +59,13 @@ export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
       button('up', to);
     }
   }
-  return { events, captures, end, viewport: request.viewport ?? GAME_VIEWPORT_DEFAULT };
+  return { events, captures, end, scriptEnd: Math.min(end, Math.max(frameAt(elapsed), lastInput)), viewport: request.viewport ?? GAME_VIEWPORT_DEFAULT };
 }
 
-/** Named shots take priority over sampling. Repeated labels at the same instant each get an artifact. */
-export function godotMovieSamples<Frame>(files: readonly Frame[], request: ParsedGamePlaytestRequest) {
+/** The frames to show out of `count`. Named shots take priority over sampling. Repeated labels at the same instant each get an artifact. */
+export function godotFrameSamples(count: number, request: ParsedGamePlaytestRequest) {
   const { captures } = godotInputTimeline(request);
-  const last = files.length - 1;
+  const last = count - 1;
   const shots = captures.filter(shot => shot.frame <= last);
   const occupied = new Set(shots.map(shot => shot.frame));
   // Keep the last visible frame even if earlier periodic shots fill the limit.
@@ -75,9 +76,11 @@ export function godotMovieSamples<Frame>(files: readonly Frame[], request: Parse
   };
   add(last);
   for (let at = 0; at < request.durationMs && frameAt(at) < last; at += request.captureIntervalMs) add(frameAt(at));
-  return shots.sort((a, b) => a.frame - b.frame).map(shot => ({
-    file: files[shot.frame]!, atMs: shot.frame * 1000 / GODOT_MOVIE_FPS, label: shot.label,
-  }));
+  return shots.sort((a, b) => a.frame - b.frame).map(shot => ({ ...shot, atMs: shot.frame * 1000 / GODOT_MOVIE_FPS }));
+}
+
+export function godotMovieSamples<Frame>(files: readonly Frame[], request: ParsedGamePlaytestRequest) {
+  return godotFrameSamples(files.length, request).map(({ frame, atMs, label }) => ({ file: files[frame]!, atMs, label }));
 }
 
 // A scripted run is ephemeral. Preserve the project's autoloads, override.cfg, imported
@@ -92,7 +95,7 @@ export function skipInGodotCopy(name: string, relativeDir: string, isDirectory: 
 
 // A project can write arbitrary files into its copy. Limit reads even if a file changes
 // after inspecting its metadata and never use a label or game-supplied path as a filename.
-async function readPlaybackFile(dir: string, name: string, maxBytes: number): Promise<string | null> {
+export async function readPlaybackBytes(dir: string, name: string, maxBytes: number): Promise<Buffer | null> {
   const file = path.join(dir, name);
   const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return null;
@@ -107,8 +110,21 @@ async function readPlaybackFile(dir: string, name: string, maxBytes: number): Pr
     const buffer = Buffer.alloc(maxBytes + 1);
     const { bytesRead } = await reader.read(buffer);
     if (bytesRead !== info.size) throw new Error('Godot state changed during capture');
-    return buffer.toString('utf8', 0, bytesRead);
+    return buffer.subarray(0, bytesRead);
   } finally { await reader.close(); }
+}
+const readPlaybackFile = async (dir: string, name: string, maxBytes: number): Promise<string | null> =>
+  (await readPlaybackBytes(dir, name, maxBytes))?.toString('utf8') ?? null;
+
+/** The game's own scripts in which `pattern` occurs. */
+export async function scriptsWith(copy: string, pattern: RegExp): Promise<string[]> {
+  const scripts = (await readdir(copy, { recursive: true, withFileTypes: true }))
+    .filter(entry => entry.isFile() && entry.name.endsWith('.gd'))
+    .map(entry => path.relative(copy, path.join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
+    .filter(name => !name.startsWith('addons/') && !name.startsWith('.')).sort();
+  const found: string[] = [];
+  for (const name of scripts) if (pattern.test(await readFile(path.join(copy, name), 'utf8'))) found.push(name);
+  return found;
 }
 
 const READS_REAL_MOUSE = /^[^#\n]*\bget_(?:global_|local_)?mouse_position\s*\(/m;
@@ -117,12 +133,7 @@ const READS_REAL_MOUSE = /^[^#\n]*\bget_(?:global_|local_)?mouse_position\s*\(/m
  * moving it, so the game aims somewhere else than the script says while every step "passes".
  */
 async function realMouseNotes(copy: string): Promise<string[]> {
-  const scripts = (await readdir(copy, { recursive: true, withFileTypes: true }))
-    .filter(entry => entry.isFile() && entry.name.endsWith('.gd'))
-    .map(entry => path.relative(copy, path.join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
-    .filter(name => !name.startsWith('addons/') && !name.startsWith('.')).sort();
-  const reading: string[] = [];
-  for (const name of scripts) if (READS_REAL_MOUSE.test(await readFile(path.join(copy, name), 'utf8'))) reading.push(name);
+  const reading = await scriptsWith(copy, READS_REAL_MOUSE);
   return reading.length ? [`${reading.slice(0, 8).join(', ')} ${reading.length > 1 ? 'ask' : 'asks'} Godot where the mouse is. In a replay that is the real mouse of this computer, not the place this script points at. Keep the \`event.position\` of the last InputEventMouse instead; \`get_canvas_transform().affine_inverse() * position\` turns it into a place in the world.`] : [];
 }
 
@@ -146,20 +157,25 @@ export async function copyGodotGame(projectDir: string, movieDir: string, cwd = 
   return { copy, config };
 }
 
-export async function prepareGodotPlayback(projectDir: string, movieDir: string, request: ParsedGamePlaytestRequest, cwd = '.') {
+/** `realMs` ends a run on the fast clock before the whole command is cut off. */
+export async function prepareGodotPlayback(projectDir: string, movieDir: string, request: ParsedGamePlaytestRequest, cwd = '.', options: { realMs?: number } = {}) {
   const { copy, config } = await copyGodotGame(projectDir, movieDir, cwd, request.viewport);
   const id = randomUUID().replaceAll('-', '');
   const name = 'pixo_input_' + id;
-  const { captures, ...schedule } = godotInputTimeline(request);
-  const notes = schedule.events.some(event => 'kind' in event) ? await realMouseNotes(copy) : [];
-  await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, ownScript: request.script.length > 0 && !request.preset, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
-  await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_DRIVER, { flag: 'wx' });
+  const { captures, scriptEnd, ...schedule } = godotInputTimeline(request);
+  const fast = request.fast ? godotFastSchedule(request, scriptEnd, options.realMs) : undefined;
+  const notes = fast || schedule.events.some(event => 'kind' in event) ? await realMouseNotes(copy) : [];
+  if (fast) notes.push(...await godotRealClockNotes(copy));
+  await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, ownScript: (request.script.length > 0 || request.player !== undefined) && !request.preset, ...fast, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
+  await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_HANDS + (fast ? GODOT_FAST_CLOCK : GODOT_RECORDED_CLOCK), { flag: 'wx' });
   await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n');
   return {
     projectDir: copy,
     /** What the reader of the report has to know about this replay. */
     notes,
     completed: async () => (await readPlaybackFile(copy, name + '.done', 2)) === 'ok',
+    /** What a run on the fast clock wrote down, also when it ended early. */
+    round: () => readGodotFastRound(copy, name, request),
     snapshots: async (): Promise<GameSnapshot[]> => {
       const result: GameSnapshot[] = [];
       if (!request.assertGenre && !request.assertions?.length) return result;
@@ -179,7 +195,7 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
 
 // Static driver. No request, project text or user-controlled path becomes executable GDScript.
 // Input.parse_input_event drives both InputMap polling and scene/UI event receivers.
-const GODOT_INPUT_DRIVER = `extends Node
+const GODOT_INPUT_HANDS = `extends Node
 
 var schedule: Dictionary
 var tick := 0
@@ -260,7 +276,7 @@ func _snapshot(index: int) -> void:
     output.store_string(text)
     output.close()
 
-func _process(_delta: float) -> void:
+func _follow_script() -> void:
     var events: Array = schedule.events
     while cursor < events.size() and events[cursor].frame <= tick:
         var item: Dictionary = events[cursor]
@@ -274,13 +290,22 @@ func _process(_delta: float) -> void:
             var source := Vector2(schedule.viewport.width, schedule.viewport.height)
             _mouse(item.kind, Vector2(item.point[0], item.point[1]) * screen / source,
                 MOUSE_BUTTON_RIGHT if item.get("button") == "right" else MOUSE_BUTTON_LEFT)
+
+func _let_go() -> void:
+    for id in held.keys():
+        _key(id, false)
+    for index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+        if pressed & (1 << (index - 1)):
+            _mouse("up", pointer, index)
+`;
+
+/** Every frame goes into Godot's recording. */
+const GODOT_RECORDED_CLOCK = `
+func _process(_delta: float) -> void:
+    _follow_script()
     if tick >= schedule.end:
         set_process(false)
-        for id in held.keys():
-            _key(id, false)
-        for index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
-            if pressed & (1 << (index - 1)):
-                _mouse("up", pointer, index)
+        _let_go()
         var done := FileAccess.open(stem + ".done", FileAccess.WRITE)
         done.store_string("ok")
         done.close()

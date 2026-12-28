@@ -471,9 +471,9 @@ export interface GamePlaytestRequest {
   viewport?: GameViewport;
   /** Web games: URL parameters the game opens with (`parseGameUrlQuery`), such as `layout=example`. */
   query?: string;
-  /** Web games: run the game's own clock as fast as the PC can draw. Every time here and in the report is then game time. */
+  /** Web and Godot games: run the game's own clock as fast as the PC can. Every time here and in the report is then game time. */
   fast?: boolean;
-  /** With `fast`: a module in the project folder that plays after the script, such as `checks/player.js`. */
+  /** With `fast`: a file in the project folder that plays after the script, such as `checks/player.js` or, in Godot, `checks/player.gd`. */
   player?: string;
   /** Godot games: continue with what the replay before this one saved. Otherwise every replay starts as a new player. */
   keepSaves?: boolean;
@@ -615,7 +615,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   const durationMs = value.durationMs ?? 5000;
   if (Number.isInteger(durationMs) && (durationMs as number) > longest) {
     throw new Error(value.fast === true ? 'A fast playtest covers up to one hour of game time.'
-      : 'A playtest covers up to 30 seconds. To see a whole round of a web game add --fast; --duration is then game time, up to 3600 seconds.');
+      : 'A playtest covers up to 30 seconds. To see a whole round of a web or Godot game add --fast; --duration is then game time, up to 3600 seconds.');
   }
   const captureIntervalMs = value.captureIntervalMs ?? gamePlaytestDefaultCaptureInterval(durationMs);
   if (!Number.isInteger(durationMs) || (durationMs as number) < 100 || (durationMs as number) > longest
