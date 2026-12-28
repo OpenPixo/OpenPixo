@@ -177,7 +177,7 @@ export async function gameFrameSize(bytes: Buffer): Promise<{ width: number; hei
   } catch { return null; }
 }
 
-const POINTERS = ['latest.json', 'latest-playtest.json', 'latest-replay.json', 'first-visual.json', 'first-input.json'];
+const POINTERS = ['latest.json', 'latest-playtest.json', 'latest-picture.json', 'latest-replay.json', 'first-visual.json', 'first-input.json'];
 /** The last comparison of each screen with its picture. */
 const SCREEN_POINTER = /^screen-[0-9a-f]{32}\.json$/u;
 
@@ -190,7 +190,7 @@ function refsOf(result: unknown): string[] {
 }
 
 /**
- * Keep the newest `keep` registered results and whatever `latest.json`, `latest-playtest.json`,
+ * Keep the newest `keep` registered results and whatever `latest.json`, `latest-playtest.json`, `latest-picture.json`,
  * `latest-replay.json`, the first-screen comparison and each screen's last one name; delete older records and every frame, log or
  * leftover movie folder nothing kept names. Files younger than `graceMs` stay,
  * because a playtest writes its frames before its result is registered. When a

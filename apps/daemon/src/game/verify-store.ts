@@ -110,6 +110,7 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
   }
   if (result.comparison) await writePrivateFileAtomic(path.join(dir, screenProofFile(result.comparison.target)), data);
   await writePrivateFileAtomic(path.join(dir, value.playtest ? 'latest-playtest.json' : 'latest.json'), data);
+  if (result.screenshots.length) await writePrivateFileAtomic(path.join(dir, 'latest-picture.json'), data);
   // Only another input replay of an agent run replaces the one a stage counts: watching the game
   // afterwards, or the user's own Playtest, takes nothing back from it.
   if (runId && result.playtest?.inputReplayed !== undefined && result.status !== 'unavailable') {
@@ -118,6 +119,15 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
   // Housekeeping must never cost the user a registered result.
   await pruneGameVerifyArtifacts(dir).catch(() => 0);
   return result;
+}
+
+/** The result with the newest picture of the game, for the view that shows it. */
+export async function withLatestPicture(dir: string, result: GameVerifyResult): Promise<GameVerifyResult> {
+  try {
+    const { screenshots } = JSON.parse(await readFile(path.join(dir, 'latest-picture.json'), 'utf8')) as GameVerifyResult;
+    const picture = screenshots.at(-1);
+    return picture ? { ...result, picture } : result;
+  } catch { return result; }
 }
 
 /** The last comparison with one picture. A later one of another screen leaves it alone. */

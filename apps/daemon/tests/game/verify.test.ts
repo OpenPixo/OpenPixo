@@ -9,8 +9,8 @@ import type { EngineProfile, GameVerifyResult } from '@openpixo/contracts';
 import { gameToolResolver, verifyGame, VERIFY_LOG_LIMIT } from '../../src/game/verify.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
 import { godotNeedsImport } from '../../src/game/godot-import.js';
-import { firstScreenReview, firstScreenReviewStatus, gameScreenStates, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult } from '../../src/game/verify-store.js';
-import { pruneGameVerifyArtifacts } from '../../src/game/frame-store.js';
+import { firstScreenReview, firstScreenReviewStatus, gameScreenStates, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult, withLatestPicture } from '../../src/game/verify-store.js';
+import { pruneGameVerifyArtifacts, saveGameFrame } from '../../src/game/frame-store.js';
 import { playtestGame } from '../../src/game/playtest.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from '../../src/routes/game-verify.js';
 import { registerGamePlaytestRoutes } from '../../src/game/playtest-routes.js';
@@ -738,6 +738,24 @@ it('still screenshots from the game view when the carried-over compare image is 
   } finally {
     listening.closeAllConnections(); await new Promise<void>(resolve => listening.close(() => resolve())); closeDatabase();
   }
+});
+
+// 堕天, 2026-12-29: the builder replayed its first fight and then checked the imports. The replay is stored
+// apart and the check took no picture, so the user looked at an empty Game panel for the whole build.
+it('keeps the newest picture of the game for the view, whichever check took it', async () => {
+  const shot = await saveGameFrame(artifactDir, Buffer.from(png, 'base64'));
+  const logRef = '11111111-1111-4111-8111-111111111111';
+  await writeFile(path.join(artifactDir, `${logRef}.log`), 'ok');
+  const step = (name: 'check' | 'run') => ({ name, status: 'passed' as const, argv: [], exitCode: 0, durationMs: 1, logRef, timedOut: false });
+  const none = { status: 'passed' as const, missingTools: [], screenshots: [] };
+  await registerGameVerifyResult(artifactDir, { ...none, steps: [step('run')], screenshots: [shot] });
+  const check = await registerGameVerifyResult(artifactDir, { ...none, steps: [step('check')] });
+  expect(check.screenshots).toEqual([]);
+  expect((await withLatestPicture(artifactDir, check)).picture?.ref).toBe(shot.ref);
+  // A worker's frozen copy is an older version of the game.
+  const older = await saveGameFrame(artifactDir, Buffer.from(png, 'base64'));
+  await registerGameVerifyResult(artifactDir, { ...none, frozen: '01234567-012345', steps: [step('run')], screenshots: [older] });
+  expect((await withLatestPicture(artifactDir, check)).picture?.ref).toBe(shot.ref);
 });
 
 // 2026-12-25: a copied or imported game that was never run has no packages, so both buttons ended in

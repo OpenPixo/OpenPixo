@@ -216,18 +216,18 @@ export function GameView({
   );
 }
 
-/** The stage's fallback picture: the newer of the last verify screenshot and the selected playtest frame. */
+/** The stage's fallback picture: the newest one any check took, or the frame selected in the user's own playtest when that is newer. */
 function newestShot(
   verify: ReturnType<typeof useGameVerify>,
   playtest: ReturnType<typeof useGamePlaytest>,
   t: ReturnType<typeof useT>,
 ): GameStageShot | null {
-  const verifyRef = verify.result?.screenshots.at(-1)?.ref;
+  const verifyRef = (verify.result?.picture ?? verify.result?.screenshots.at(-1))?.ref;
   const frames = playtest.result?.playtest.frames ?? [];
   const frameIndex = Math.min(playtest.selected, frames.length - 1);
   const frame = frames.length ? frames[frameIndex] : undefined;
   // A playtest only exists for this page's session; a stored verify result has no time, so it is older.
-  const playtestNewer = frame && (!verifyRef || (playtest.completedAt ?? 0) >= (verify.completedAt ?? 0));
+  const playtestNewer = frame && (!verifyRef || frames.some(item => item.ref === verifyRef) || (playtest.completedAt ?? 0) >= (verify.pictureAt ?? 0));
   if (frame && playtestNewer) return { src: playtest.artifactBase + frame.ref, alt: t('gamePlaytest.frame', { n: frameIndex + 1 }), source: 'playtest' };
   if (verifyRef) return { src: `${verify.base}/${verifyRef}`, alt: t('panel.game.lastScreenshot'), source: 'verify' };
   return null;

@@ -198,6 +198,11 @@ export interface GameVerifyResult {
   status: 'passed' | 'failed' | 'unavailable';
   steps: GameVerifyStep[];
   screenshots: GameVerifyScreenshot[];
+  /**
+   * Set by the daemon for the game view: the newest picture of the game, whichever check or replay
+   * took it. A replay is stored apart from this result, and a plain check takes no picture.
+   */
+  picture?: GameVerifyScreenshot;
   missingTools: string[];
   /** Authoritative tool guidance, also retained in registered CLI results. */
   missingToolGuidance?: GameVerifyToolGuidance[];

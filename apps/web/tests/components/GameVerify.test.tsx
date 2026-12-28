@@ -236,6 +236,27 @@ it('shows the stored latest result and its screenshot on the stage without verif
   expect(callsTo(fetchMock, '/game/verify', 'POST')).toHaveLength(0);
 });
 
+it('shows the picture of an agent replay while it builds, and keeps it after a check without one', async () => {
+  vi.useFakeTimers();
+  try {
+    const answers = [passed, { ...passed, picture: { ref: 'fight', width: 1280, height: 720 } },
+      { ...passed, steps: [{ name: 'check' as const, status: 'passed' as const, argv: [], exitCode: 0, durationMs: 1, logRef: 'later', timedOut: false }],
+        picture: { ref: 'fight', width: 1280, height: 720 } }];
+    let polls = 0;
+    vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest') ? Response.json(answers[Math.min(polls++, 2)]) : undefined));
+    renderGameView({ agentRunning: true });
+    await flush();
+    expect(screen.queryByTestId('panel-game-shot')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(2100));
+    expect(screen.getByTestId('panel-game-shot').getAttribute('src')).toContain('/fight');
+    // The replay is no verification: 上次验证 gets no new time from it.
+    expect(screen.getByTestId('game-verify-summary').querySelector('time')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(2100));
+    expect(screen.getByTestId('panel-game-shot').getAttribute('src')).toContain('/fight');
+    expect(screen.getByTestId('game-verify-summary').querySelector('time')).not.toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
 it('shows the last screenshot under the native-window note while Godot runs', async () => {
   vi.stubGlobal('fetch', routeFetch((path, method) => {
     if (path.endsWith('/game/run') && method === 'GET') return Response.json({ status: 'running', engine: 'godot' });

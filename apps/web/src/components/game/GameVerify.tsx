@@ -78,7 +78,7 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
   viewport?: GameViewport;
 }) {
   const [busy, setBusy] = useState(false);
-  const [state, setState] = useState<{ result: GameVerifyResult; completedAt?: number; fresh: boolean } | null>(null);
+  const [state, setState] = useState<{ result: GameVerifyResult; completedAt?: number; pictureAt?: number; fresh: boolean } | null>(null);
   const [error, setError] = useState<ReturnType<typeof gameRequestError> | null>(null);
   const consumedStartRequest = useRef(0);
   // Bumped when a verification here starts and ends: a poll that overlapped one may have read the stored result before it.
@@ -96,14 +96,16 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
         const latest = await readGameResponse<GameVerifyResult | null>(response);
         if (controller.signal.aborted || started !== localRuns.current || !latest || !Array.isArray(latest.steps)) return;
         setState(old => {
+          // A replay stores its picture without a verification: only the stage changes, not 上次验证.
+          const pictured = old && latest.picture?.ref !== old.result.picture?.ref ? { pictureAt: Date.now() } : {};
           if (old && sameVerification(old.result, latest)) {
             // The proof can go stale without a new screenshot; keep its reason with it.
-            return old.result.visualReview === latest.visualReview && JSON.stringify(old.result.firstScreen) === JSON.stringify(latest.firstScreen) ? old :
-              { ...old, result: { ...old.result, visualReview: latest.visualReview, firstScreen: latest.firstScreen } };
+            return !('pictureAt' in pictured) && old.result.visualReview === latest.visualReview && JSON.stringify(old.result.firstScreen) === JSON.stringify(latest.firstScreen) ? old :
+              { ...old, ...pictured, result: { ...old.result, visualReview: latest.visualReview, firstScreen: latest.firstScreen, picture: latest.picture } };
           }
           // Another verification was stored since this view loaded one: it has just finished.
           return { result: { ...latest, screenshots: latest.screenshots ?? [], missingTools: latest.missingTools ?? [] },
-            fresh: false, ...(old ? { completedAt: Date.now() } : {}) };
+            fresh: false, ...pictured, ...(old ? { completedAt: Date.now() } : {}) };
         });
       } catch { /* A build can be between registrations. Keep the last visible frame. */ }
       finally { if (watch && !controller.signal.aborted) timer = setTimeout(refresh, 2000); }
@@ -136,7 +138,7 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
     consumedStartRequest.current = startRequest;
     if (!busy) void verify();
   });
-  return { enabled, busy, error, result: state?.result ?? null, completedAt: state?.completedAt, fresh: state?.fresh ?? false, verify, base, headers };
+  return { enabled, busy, error, result: state?.result ?? null, completedAt: state?.completedAt, pictureAt: state?.pictureAt ?? state?.completedAt, fresh: state?.fresh ?? false, verify, base, headers };
 }
 
 /**
