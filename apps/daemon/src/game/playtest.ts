@@ -11,7 +11,7 @@ import { saveGameCloseups, saveGameComparison, saveGameFrame, saveGamePlaytestOv
 import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
 import { godotFastArgs } from './playtest-godot-fast.js';
 import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
-import { godotMovieSamples, prepareGodotPlayback } from './playtest-godot-input.js';
+import { godotFillsScreen, godotMovieSamples, prepareGodotPlayback } from './playtest-godot-input.js';
 import { godotHomeEnv } from './godot-home.js';
 import { godotRunSaves } from './godot-saves.js';
 export { godotMovieArgs } from './playtest-godot.js';
@@ -133,7 +133,7 @@ export async function playtestGame(options: {
       // The detected project may be in a subfolder. Run at the root of its private copy.
       const atRoot = godotRunsAtRoot(argv);
       if ((request.script.length || request.fast) && !atRoot) throw new Error('Scripted Godot playtests require a project-root run command');
-      if (atRoot && (request.script.length || request.viewport || request.fast)) {
+      if (atRoot && (request.script.length || request.viewport || request.fast || await godotFillsScreen(options.projectDir, command.cwd))) {
         playback = await prepareGodotPlayback(options.projectDir, movieDir, played, command.cwd, { realMs: timeoutMs - GODOT_REPLY_MS });
       }
     }

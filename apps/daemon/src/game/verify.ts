@@ -16,7 +16,7 @@ import { auditVisualScreen } from './visual-check.js';
 import { gamePictureDifferences } from './picture-match.js';
 import { gameCompareViewport, saveGameCloseups, saveGameComparison, saveGameFrame } from './frame-store.js';
 import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
-import { copyGodotGame } from './playtest-godot-input.js';
+import { copyGodotGame, godotFillsScreen } from './playtest-godot-input.js';
 import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
 import { godotHomeEnv } from './godot-home.js';
 import { godotRunSaves } from './godot-saves.js';
@@ -197,7 +197,7 @@ export async function verifyGame(options: {
         movieDir = path.join(artifactDir, randomUUID()); await mkdir(movieDir);
         env = { ...engineEnv, ...(await godotRunSaves(artifactDir, movieDir)).env };
         argv = godotMovieArgs(argv, godotMovieFile(movieDir), Math.max(100, request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS), viewport);
-        if (viewport && godotRunsAtRoot(argv)) game = { dir: (await copyGodotGame(options.projectDir, movieDir, command.cwd, viewport)).copy, cwd: '.' };
+        if (godotRunsAtRoot(argv) && (viewport || await godotFillsScreen(options.projectDir, command.cwd))) game = { dir: (await copyGodotGame(options.projectDir, movieDir, command.cwd, viewport)).copy, cwd: '.' };
       }
       step.argv = argv; executed = true;
       const bounded = { ...command, cwd: game.cwd, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) };

@@ -90,6 +90,7 @@ var problem := ""
 func _process(_delta: float) -> void:
     if finished:
         return
+    _stay_down()
     # The frame before this one is complete now: show it.
     if shots.size() < schedule.shots.size():
         var next: int = schedule.shots[shots.size()].frame

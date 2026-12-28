@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { expect, it } from 'vitest';
 import { parseGamePlaytestRequest } from '@openpixo/contracts';
-import { copyGodotGame, godotInputTimeline, godotMovieSamples, prepareGodotPlayback } from '../../src/game/playtest-godot-input.js';
+import { godotFillsScreen, copyGodotGame, godotInputTimeline, godotMovieSamples, prepareGodotPlayback } from '../../src/game/playtest-godot-input.js';
 import { godotMovieArgs } from '../../src/game/playtest-godot.js';
 import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from '../../src/game/playtest-godot-movie.js';
 import { godotSmokeRunner } from './godot-smoke.js';
@@ -166,6 +166,33 @@ func _input(event):
     ]);
     expect(await readFile(path.join(game, 'project.godot'), 'utf8')).toBe(config);
     expect((await readdir(game)).sort()).toEqual(['keep.gd', 'main.gd', 'main.tscn', 'project.godot']);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+// 2026-12-29: a game set to fullscreen covered the user's whole screen for every replay, also when its code asked for it.
+it.runIf(process.env.PIXO_TEST_GODOT)('keeps a fullscreen game off the user\'s screen', { timeout: 120_000 }, async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'pixo-input-window-'));
+  try {
+    const game = path.join(scratch, 'original'), movie = path.join(scratch, 'recording');
+    await Promise.all([mkdir(game), mkdir(movie)]);
+    await writeFile(path.join(game, 'project.godot'), 'config_version=5\n[application]\nrun/main_scene="res://main.tscn"\n[display]\nwindow/size/mode=3\n');
+    await writeFile(path.join(game, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node"]\nscript = ExtResource("1")\n');
+    await writeFile(path.join(game, 'main.gd'), `extends Node
+var n := 0
+func _process(_delta):
+    n += 1
+    if n == 10:
+        get_window().mode = Window.MODE_FULLSCREEN
+    elif n != 11:
+        print("mode ", DisplayServer.window_get_mode())
+`);
+    expect(await godotFillsScreen(game)).toBe(true);
+    const copy = await prepareGodotPlayback(game, movie, parseGamePlaytestRequest({ durationMs: 1000 }));
+    const { stdout } = await promisify(execFile)(process.env.PIXO_TEST_GODOT!, ['--path', copy.projectDir, '--minimized', '--audio-driver', 'Dummy', '--fixed-fps', '30', '--quit-after', '30'],
+      { env: { ...process.env, APPDATA: path.join(scratch, 'user') }, windowsHide: true });
+    expect(new Set(stdout.match(/mode \d/g))).toEqual(new Set(['mode 1']));
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
