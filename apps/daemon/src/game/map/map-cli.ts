@@ -69,7 +69,7 @@ export async function runGameMapCli(args: string[]): Promise<void> {
       if (result.ground.pictures) {
         // Joining takes a while, and somebody may have moved things in the file meanwhile. Only the pictures are ours.
         const now = await readMapFile(projectDir, folder, name) as GameMap | null;
-        if (!now || JSON.stringify([now.tile, now.ground]) !== JSON.stringify([map.tile, map.ground])) throw new Error(`The ground of ${name} was changed while it was joined. Run this again`);
+        if (!now || JSON.stringify([now.tile, now.ground, now.camera]) !== JSON.stringify([map.tile, map.ground, map.camera])) throw new Error(`The ground of ${name} was changed while it was joined. Run this again`);
         await writeWhole(inProject(projectDir, report.file), formatMap({ ...now, pictures: result.ground.pictures }));
       }
     }
@@ -100,7 +100,7 @@ function tellResult(result: GameMapResult): string[] {
     ...tell(result), ...(drawing?.length ? [`Look at ${drawing.join(', ')} beside the picture of this place.`] : []),
     ...(reader ? [reader.state === 'changed' ? `${reader.file} was changed by hand and stays as it is.` : `The game reads its maps with ${reader.file}.`] : []),
     ...(ground?.status === 'paint' ? [`Ground: ${ground.sections.done} of ${ground.sections.total} sections are painted. Paint over ${ground.guide} (${ground.size!.join('x')}) into ${ground.painting}, then run this again.`,
-      `  Its colours: ${ground.colors!.map(({ color, name }) => `${color} ${name}`).join(', ')}`] : []),
+      `  Its colours: ${ground.colors!.map(({ color, name }) => `${color} ${name}`).join(', ')}`, ...(ground.hint ? [`  ${ground.hint}.`] : [])] : []),
     ...(ground?.pictures ? [`The ground is finished: ${ground.pictures.map(picture => picture.file).join(', ')}`] : []),
   ];
 }

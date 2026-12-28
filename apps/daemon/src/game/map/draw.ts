@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import type { GameMap, GameMapCell, GameMapFinding } from '@openpixo/contracts';
+import { gameMapCameraBox, type GameMap, type GameMapCell, type GameMapFinding } from '@openpixo/contracts';
 import { hexRgb } from '../../assets/ops/iso/layout.js';
 import { project } from '../../assets/ops/iso/scene.js';
 import { nearness, type MapView } from './view.js';
@@ -52,7 +52,9 @@ export async function drawMap(map: GameMap, floor: Floor, view: MapView, finding
   const word = (x: number, y: number, text: string, color: string) => `<text x="${x}" y="${y}" fill="${color}" stroke="#0a0d12" stroke-width="3" paint-order="stroke" text-anchor="middle">${escape(text)}</text>`;
   const ring = (cell: GameMapCell, text: string, color: string) => { const [x, y] = at(cell); return `<ellipse cx="${x}" cy="${y}" rx="${tile * 0.3}" ry="${tile * 0.15}" fill="none" stroke="${color}" stroke-width="2.5"/>${word(x, y + tile * 0.15 + size, text, color)}`; };
   const figure = (cell: GameMapCell, text: string, color: string) => { const [x, y] = at(cell), [, head] = at(cell, 1); return `<path d="M${x} ${y}V${head}" stroke="${color}" stroke-width="${tile * 0.07}" stroke-linecap="round"/><ellipse cx="${x}" cy="${y}" rx="${tile * 0.14}" ry="${tile * 0.07}" fill="${color}"/>${word(x, head - 5, text, color)}`; };
+  const shown = gameMapCameraBox(map), small = tile / map.tile;
   const marks = [
+    ...(shown ? [`<rect x="${shown.left * small + origin[0]}" y="${shown.top * small + origin[1]}" width="${shown.width * small}" height="${shown.height * small}" fill="none" stroke="#ffffff" stroke-width="2" stroke-dasharray="14 8"/>`] : []),
     ...(map.exits ?? []).map(exit => ring(exit.at, exit.id, MARK.exit)),
     ...(map.spawns ?? []).map(spawn => ring(spawn.at, spawn.id, MARK.spawn)),
     ...(map.people ?? []).map(person => [

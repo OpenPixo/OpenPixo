@@ -21,9 +21,9 @@ The agent's guide is [isometric-map.md](../skills/game-art-set/references/isomet
 
 A **problem** fails the command: something cannot be reached from the start, a door, exit or spawn point is
 blocked, two solid things stand in each other, three or more cells of open ground are closed off, an exit or a
-person is hidden, the hero is put where a body has no room, a piece of a wild area is open where it has no exit,
-a trip stops before its end, an area makes fewer trips than it asks for. A **note** does not: ground hidden behind
-a house, a way narrower than a cell, a small closed corner.
+person is hidden or outside of what the `camera` shows, the hero is put where a body has no room, a piece of a
+wild area is open where it has no exit, a trip stops before its end, an area makes fewer trips than it asks for.
+A **note** does not: ground hidden behind a house, a way narrower than a cell, a small closed corner.
 
 What is marked as a `door` counts as open, because the game opens it. Reaching something is judged with the
 body that walks there (`body`, 0.28 cells otherwise), on a grid of four steps a cell. Hiding is judged by a depth picture of the things' `parts`, at the height of a head and a chest.
@@ -56,6 +56,8 @@ button for laying out or painting, because both are the agent's reading of a pic
   so a change inside the place asks only for the sections it touches. A new outline can move them all. Keeping the
   old sections in place was tried on 圣辉城 and saved no painting. Ground is paid for, so it waits until no problem
   is left, and only `pictures` is written into the map, which somebody may be editing meanwhile.
+- **Only what the camera shows is painted.** Without `camera` in the map, 圣辉城 asked for ten paintings. The camera
+  sees two of them. An agent cannot tell this from the file, so `--ground` says it (`hint`).
 - **A map file is an agent's text**, and the app checks it unasked. Sizes and counts are limited in
   `gameMapFaults`, the search for trips in `trips`, and a file that breaks the check is a fault of that file alone.
   `MapWatch` checks only what changed, one look at a time for all who ask.

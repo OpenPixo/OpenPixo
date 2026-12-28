@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { GAME_MAP_WORK_DIR, type GameMap, type GameMapCell, type GameMapGroundWork, type GameMapPicture } from '@openpixo/contracts';
+import { GAME_MAP_WORK_DIR, gameMapCameraBox, type GameMap, type GameMapCell, type GameMapGroundWork, type GameMapPicture } from '@openpixo/contracts';
 import { hexRgb } from '../../assets/ops/iso/layout.js';
 
 /** One painting, in pixels a side: a size every image model paints. */
@@ -48,15 +48,18 @@ export async function groundWork(projectDir: string, name: string, map: GameMap,
   if (next) {
     // Whatever is painted around it is in the guide by now, on every side.
     await sharp(await canvas.continued(next), { raw: { width: SIDE, height: SIDE, channels: 3 } }).png().toFile(path.join(dir, `${next.name}.png`));
-    return { status: 'paint', guide: `${folder}/${next.name}.png`, painting: `${folder}/${next.name}${PAINTED}`, size: [SIDE, SIDE], colors, sections: { done: sections.length - missing.length, total: sections.length } };
+    return { status: 'paint', guide: `${folder}/${next.name}.png`, painting: `${folder}/${next.name}${PAINTED}`, size: [SIDE, SIDE], colors, sections: { done: sections.length - missing.length, total: sections.length },
+      ...(map.camera || isPiece(map) || sections.length < 3 ? {} : { hint: 'Without a "camera" in the map all of its ground is painted. Say what the camera ever shows, and nothing past it is' }) };
   }
   return { status: 'ready', colors, sections: { done: sections.length, total: sections.length }, pictures: await finish(projectDir, name, map, layout, box, canvas, assets) };
 }
 
 const screen = ([x, z]: GameMapCell, tile: number): [number, number] => [(x - z) * tile / 2, (x + z) * tile / 4];
 
-/** All the ground that has a colour, in screen pixels. */
+/** What the camera ever shows, or else all the ground that has a colour. In screen pixels. */
 function groundBox(map: GameMap): Box {
+  const shown = gameMapCameraBox(map);
+  if (shown) return { left: shown.left, top: shown.top, right: shown.left + shown.width, bottom: shown.top + shown.height };
   const box: Box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity }, past = isPiece(map) ? PAST : 0;
   map.ground.rows.forEach((row, z) => [...row].forEach((key, x) => {
     if (!map.ground.kinds[key]!.color) return;
@@ -99,8 +102,9 @@ function sectionsOf(map: GameMap, { scale, columns, rows }: Layout): Section[] {
 
 /** Flat colours by kind of ground: straight along the cells where it was laid by hand, wandering where it grew. */
 function drawGuide(map: GameMap, scale: number, x0: number, y0: number): { guide: Buffer; used: boolean } {
-  const { rows, kinds } = map.ground, guide = Buffer.alloc(SIDE * SIDE * 3), past = isPiece(map) ? PAST : 0, wide = rows[0]!.length, deep = rows.length;
+  const { rows, kinds } = map.ground, guide = Buffer.alloc(SIDE * SIDE * 3), past = map.camera ? Infinity : isPiece(map) ? PAST : 0, wide = rows[0]!.length, deep = rows.length;
   const colors = new Map(Object.entries(kinds).map(([key, kind]) => [key, kind.color ? hexRgb(kind.color) : EMPTY]));
+  // Where the camera sees past the last cell, the ground goes on as it is there.
   const at = (x: number, z: number): string => x < -past || z < -past || x >= wide + past || z >= deep + past ? '' : rows[Math.min(deep - 1, Math.max(0, Math.floor(z)))]![Math.min(wide - 1, Math.max(0, Math.floor(x)))]!;
   // Only where two kinds meet does an edge wander.
   const mixed = rows.map((row, z) => [...row].map((key, x) => [-1, 0, 1].some(dz => [-1, 0, 1].some(dx => (rows[z + dz]?.[x + dx] ?? key) !== key))));

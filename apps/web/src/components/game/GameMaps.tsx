@@ -51,7 +51,7 @@ function findingText(t: ReturnType<typeof useT>, found: GameMapFinding): string 
     case 'blocked': return found.by ? t('gameMaps.finding.inside', { name: found.id, by: found.by }) : t('gameMaps.finding.offGround', { name: found.id });
     case 'overlap': return t('gameMaps.finding.overlap', { a: found.ids[0], b: found.ids[1] });
     case 'closed-off': return t('gameMaps.finding.closedOff', { n: found.cells });
-    case 'hidden': return t('gameMaps.finding.hidden', { name: found.id, by: found.by });
+    case 'hidden': return found.by ? t('gameMaps.finding.hidden', { name: found.id, by: found.by }) : t('gameMaps.finding.outOfView', { name: found.id });
     case 'hidden-ground': return t('gameMaps.finding.hiddenGround', { by: found.by, n: found.cells });
     case 'narrow': return t('gameMaps.finding.narrow', { names: found.ids.join(t('gameVerify.listSeparator')) });
     case 'open-edge': return t(`gameMaps.finding.openEdge`);
