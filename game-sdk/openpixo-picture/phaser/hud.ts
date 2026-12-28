@@ -9,6 +9,8 @@ import type { Box, Image, Part, Pt, XY } from './types.js';
 
 const { hypot, abs, min, max, round, floor } = Math;
 const PRESS_SECONDS = 0.24, PRESS_DOWN = 0.09;
+/** How much a button grows under the pointer, and how fast. */
+const CHOSEN_GROWTH = 0.06, CHOSEN_SPEED = 18;
 
 export class Hud {
   private readonly picture: Picture;
@@ -16,6 +18,8 @@ export class Hud {
   private readonly motion: Motion;
   private readonly pins = new Map<XY, { x: number; y: number; ax: number; ay: number }>();
   private readonly presses = new Map<Image, number>();
+  private readonly pointed = new Map<Image, { on: boolean; amount: number }>();
+  private answeredAt = 0;
 
   constructor(picture: Picture, stage: Stage, motion: Motion) {
     this.picture = picture;
@@ -114,14 +118,28 @@ export class Hud {
           this.presses.set(i, this.picture.seconds);
           i.emit('press');
         })
-        .on('pointerover', () => i.setAlpha(0.93)).on('pointerout', () => i.setAlpha(1));
+        .on('pointerover', () => this.point(i, true)).on('pointerout', () => this.point(i, false));
     }
     i.on('press', press);
   }
 
-  /** A pressed button gives way for a moment. */
-  playPresses(): void {
+  /** Marks a button as the chosen one. The pointer does it by itself; call it for keys or a gamepad. */
+  point(target: string | Image, on: boolean): void {
+    const i = typeof target === 'string' ? this.picture.image(target) : target;
+    this.pointed.set(i, { on, amount: this.pointed.get(i)?.amount ?? 0 });
+  }
+
+  /** A chosen button grows, and a pressed one gives way for a moment. */
+  playAnswers(): void {
     const { seconds, reduced } = this.picture;
+    const step = reduced ? 1 : 1 - Math.exp(-CHOSEN_SPEED * max(0, seconds - this.answeredAt));
+    this.answeredAt = seconds;
+    for (const [i, state] of this.pointed) {
+      state.amount += ((state.on ? 1 : 0) - state.amount) * step;
+      if (!i.active || (!state.on && state.amount < 0.01)) { this.pointed.delete(i); continue; }
+      this.motion.offset(i, 'scaleX', i.scaleX * CHOSEN_GROWTH * state.amount);
+      this.motion.offset(i, 'scaleY', i.scaleY * CHOSEN_GROWTH * state.amount);
+    }
     for (const [i, start] of this.presses) {
       const age = seconds - start;
       if (age >= PRESS_SECONDS || !i.active || reduced) { this.presses.delete(i); continue; }

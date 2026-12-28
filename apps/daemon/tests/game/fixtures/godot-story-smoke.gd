@@ -59,6 +59,9 @@ func _first_pass() -> void:
 	await _frames(2)
 	_check(_focused() == choices.get_child(0), "a gamepad can start on the first option")
 	await _shot("choice")
+	# After the mouse, the first direction shows what is chosen and the second moves on from it.
+	await _joy(JOY_BUTTON_DPAD_DOWN)
+	_check(_focused() == choices.get_child(0), "the first direction after a click only shows the choice")
 	await _joy(JOY_BUTTON_DPAD_DOWN)
 	await _joy(JOY_BUTTON_A)
 	_check(game.runner.variables.get("trust") == 1.0, "the second option runs its @add")

@@ -71,6 +71,7 @@ When the task is one of these, read its companion file before building; the game
 | Floating damage or heal numbers | [references/damage-numbers.md](references/damage-numbers.md) |
 | Inventory grid, hotbar, item details | [references/inventory-grids.md](references/inventory-grids.md) |
 | Dialogue box, speech bubbles, choices | [references/dialogue-boxes.md](references/dialogue-boxes.md) |
+| Any menu or button: hover, press, opening, sounds, what "chosen" looks like | [references/menu-feel.md](references/menu-feel.md) |
 | Building a title or start screen | [references/title-screens.md](references/title-screens.md) |
 | Character, inventory, shop, upgrade, arena or other menu screens opened from the main screen | [references/meta-screens.md](references/meta-screens.md) |
 | Control prompts and tutorial hints | [references/tutorial-prompts.md](references/tutorial-prompts.md) |
@@ -95,9 +96,10 @@ A card, puzzle or strategy game, or a portrait screen, has its own arrangement. 
 - **Values live on the game's picture:** an icon with a number, a bar, or a holder painted in the game's own materials. Frames belong to things that open, such as a modal, dialogue or item details. A bordered card around every stat with a label like `"Score:"` reads as a web dashboard.
 - **A choice says what it does before it is picked.** Each card, upgrade or item carries its own effect in a few words or icons, on itself or when pointed at. A name and a price are not enough, and neither is an effect that shows only after trying it on the board.
 - **What looks like a button works like one.** Where there is a mouse or a touch screen, Start, Resume, Play again, cards and sliders answer a click as well as the key written on them. When only the keyboard plays, show the key itself instead of a button.
+- **Menus feel alive:** what can be pressed answers when it is reached and pressed, in this game's own way ([menu-feel.md](references/menu-feel.md)).
 - **Text holds up on the busiest frame:** at least `4.5:1` contrast, from an outline, a shadow or the art behind it, whichever suits the style.
 - **Crisp text at zoom 1:** at `1280×720`, minimum text size is `16 px` (`18 px` for CJK, `20–24 px` for body/menus). Even in pixel-art games, keep the HUD Scene / `CanvasLayer` at `zoom = 1` so CJK and Latin text never pixel-shatter; style panels with integer-scaled 9-slice art or Workshop UI packs (`assets/packs/`). On web, await `document.fonts.ready` before measuring custom fonts.
-- **Title screens** ([title-screens.md](references/title-screens.md)) use full-bleed cover art, a stylized logo or display font and a clear entry action. Show only supported choices. Use a visible focus cue for directional navigation.
+- **Title screens** ([title-screens.md](references/title-screens.md)) use full-bleed cover art, a stylized logo or display font and a clear entry action. Show only supported choices.
 
 ## Godot 4.3: pause and focus
 
@@ -127,7 +129,7 @@ func set_paused(paused: bool) -> void:
 	get_tree().paused = paused
 	menu.visible = paused
 	if paused:
-		resume_button.grab_focus()
+		resume_button.grab_focus() # Keys start here.
 	elif is_instance_valid(previous_focus) and previous_focus.is_visible_in_tree():
 		previous_focus.grab_focus()
 ```
@@ -164,6 +166,7 @@ Draw HUD, title and pause inside the canvas:
 ## Done when
 
 - [ ] HUD values subscribe to authoritative gameplay state, stay fixed at `zoom = 1` clear of the screen edges, and pass `>= 18 px` CJK / `>= 4.5:1` contrast over busy gameplay.
+- [ ] In a replay, a button at rest, reached and pressed can be told apart at a glance.
 - [ ] Supported inputs reach the intended action without leaking input on return. Test an applicable cancel, retry or disabled state. On mobile, check touch targets and occlusion at phone size.
 - [ ] For a changed value shared across screens, test another valid value in an isolated run. Check the resulting display and action availability wherever that value is used, including after reopening a panel.
 - [ ] Inspect the relevant verification and playtest results. Compare changed menus side by side with their targets when available (`pixo game verify --screenshot --compare <image>`). Check [meta-screens.md](references/meta-screens.md) for menu guidance. Report any untested controls or missing comparisons.

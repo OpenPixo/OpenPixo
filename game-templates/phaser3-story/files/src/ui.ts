@@ -7,9 +7,8 @@ export const THEME = {
   muted: '#9aa7bd',
   panel: 0x0c0f17,
   button: 0x24303f,
-  buttonHover: 0x334153,
+  buttonHover: 0x3f5068,
   buttonOn: 0x3b4a5e,
-  focus: 0x6ee7b7,
 };
 
 export function text(scene: Phaser.Scene, x: number, y: number, value: string, size = 22, color = THEME.text): Phaser.GameObjects.Text {
@@ -30,10 +29,14 @@ export interface MenuButton {
 /**
  * A column of buttons a player can use with the mouse, the keyboard or a gamepad:
  * up and down move the focus, confirm presses, and the pointer focuses what it is over.
+ * The chosen button grows and brightens. Nothing looks chosen until the player points at
+ * a button or presses a direction, and the first direction only shows where the focus is.
  */
 export class Menu {
   readonly buttons: MenuButton[] = [];
   focused = 0;
+  /** Whether the choice shows. A menu that is drawn again takes it over from the old one. */
+  lit = false;
   private scene: Phaser.Scene;
   private actions: Array<() => void> = [];
   private backgrounds: Phaser.GameObjects.Graphics[] = [];
@@ -50,8 +53,9 @@ export class Menu {
     const caption = text(this.scene, 0, 0, label, 21).setOrigin(0.5);
     const container = this.scene.add.container(x, y, [background, caption]).setSize(this.width, height);
     container.setInteractive({ useHandCursor: true })
-      .on('pointerover', () => this.focus(index))
-      .on('pointerdown', () => { this.focus(index); onPress(); });
+      .on('pointerover', () => { this.lit = true; this.focus(index); })
+      .on('pointerout', () => { this.lit = false; this.draw(); })
+      .on('pointerdown', () => { this.lit = true; this.focus(index); this.dip(); onPress(); });
     const button: MenuButton = { container, label: caption, setLabel: value => caption.setText(value) };
     this.buttons.push(button);
     this.actions.push(onPress);
@@ -67,10 +71,13 @@ export class Menu {
   }
 
   move(step: number): void {
-    this.focus(this.focused + step);
+    const first = !this.lit;
+    this.lit = true;
+    this.focus(first ? this.focused : this.focused + step);
   }
 
   press(): void {
+    this.dip();
     this.actions[this.focused]?.();
   }
 
@@ -83,10 +90,23 @@ export class Menu {
 
   private draw(): void {
     this.backgrounds.forEach((background, index) => {
-      const { width, height } = this.buttons[index]!.container;
-      background.clear().fillStyle(index === this.focused ? THEME.buttonHover : THEME.button, 1)
+      const { container } = this.buttons[index]!, { width, height } = container, chosen = this.lit && index === this.focused;
+      background.clear().fillStyle(chosen ? THEME.buttonHover : THEME.button, 1)
         .fillRoundedRect(-width / 2, -height / 2, width, height, 8);
-      if (index === this.focused) background.lineStyle(2, THEME.focus, 1).strokeRoundedRect(-width / 2 - 2, -height / 2 - 2, width + 4, height + 4, 9);
+      this.grow(container, chosen ? 1.05 : 1, chosen ? 'Back.easeOut' : 'Sine.easeOut');
     });
+  }
+
+  private grow(container: Phaser.GameObjects.Container, scale: number, ease: string): void {
+    this.scene.tweens.killTweensOf(container);
+    if (container.scale !== scale) this.scene.tweens.add({ targets: container, scale, duration: 130, ease });
+  }
+
+  /** The chosen button gives way and springs back. */
+  private dip(): void {
+    const container = this.buttons[this.focused]?.container;
+    if (!container?.active) return;
+    container.setScale(0.95);
+    this.grow(container, this.lit ? 1.05 : 1, 'Back.easeOut');
   }
 }

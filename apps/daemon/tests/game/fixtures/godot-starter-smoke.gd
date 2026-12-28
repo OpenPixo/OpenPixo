@@ -47,6 +47,7 @@ func _first_pass() -> void:
 	_check(not _find_button("Continue").visible, "no Continue button before there is a save")
 	_check(_focused() == _find_button("NewGame"), "a gamepad can start on New game")
 	_check(not FileAccess.file_exists("user://save.json"), "no save file on a first run")
+	await _menu_feel()
 	await _shot("title")
 
 	# Reach the settings with a gamepad alone.
@@ -213,6 +214,37 @@ func _first_pass() -> void:
 	var user_folder := ProjectSettings.globalize_path("user://").simplify_path()
 	_check(not user_folder.begins_with(game_folder), "user data is outside the game folder")
 	_check(not FileAccess.file_exists(game_folder.path_join("save.json")), "no save beside the game files")
+
+
+## Buttons answer the mouse and keys alike, and nothing looks chosen before the player does something.
+func _menu_feel() -> void:
+	var first := _find_button("NewGame")
+	var other := _find_button("SettingsButton")
+	await get_tree().create_timer(0.35).timeout
+	_check(_at_rest(first) and _at_rest(other), "no button looks chosen before the player does anything")
+	await _mouse(other.get_global_rect().get_center())
+	_check(other.scale.x > 1.02 and other.modulate.r > 1.05, "a button grows and brightens under the mouse")
+	_check(_at_rest(first), "only the button under the mouse does")
+	await _shot("title-hover")
+	await _mouse(Vector2(4, 4))
+	_check(_at_rest(other), "it settles when the mouse leaves")
+	first.grab_focus()
+	await _joy(JOY_DOWN)
+	await get_tree().create_timer(0.35).timeout
+	_check(_focused() == first and first.scale.x > 1.02, "the first direction shows what is chosen")
+
+
+func _at_rest(button: Button) -> bool:
+	return button.scale.is_equal_approx(Vector2.ONE) and button.modulate.is_equal_approx(Color.WHITE)
+
+
+func _mouse(to: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = get_viewport().get_screen_transform() * to
+	motion.global_position = motion.position
+	motion.relative = Vector2(3, 3)
+	Input.parse_input_event(motion)
+	await get_tree().create_timer(0.35).timeout
 
 
 func _second_pass() -> void:

@@ -14,7 +14,7 @@ A screen whose layout image shows its own backdrop behind the panels needs that 
 
 ## States
 
-Hover, pressed, disabled and selected each differ from normal clearly enough to see at play size, using colour, brightness, glow or a small shift. The outline, size and view stay the same, so states line up when stacked.
+Hover, pressed, disabled and selected each differ from normal clearly enough to see at play size, using colour, brightness, glow or a small shift. Draw the pieces in the same outline, size and view, so states line up when stacked. Movement comes from the game (`game-ui-hud`, `references/menu-feel.md`).
 
 ## Stretching
 

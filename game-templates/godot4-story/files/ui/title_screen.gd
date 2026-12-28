@@ -19,6 +19,7 @@ func _ready() -> void:
 	%SettingsButton.pressed.connect(_open_settings)
 	%Quit.pressed.connect(get_tree().quit)
 	(%Continue if %Continue.visible else %NewGame).grab_focus()
+	MenuFeel.open(%Menu)
 
 
 func _continue_game() -> void:
@@ -40,3 +41,4 @@ func _open_settings() -> void:
 func _on_settings_closed() -> void:
 	%Menu.show()
 	%SettingsButton.grab_focus()
+	MenuFeel.open(%Menu)

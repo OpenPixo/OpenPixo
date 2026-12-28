@@ -199,7 +199,7 @@ export class Picture extends Phaser.Events.EventEmitter {
     if (!this.paused) for (const fn of this.bobs) fn(this.seconds);
     this.motion.attach();
     this.motion.play(id => this.physics?.falling(id) ?? false);
-    this.hud.playPresses();
+    this.hud.playAnswers();
     this.motion.runFollowers();
   }
 }
