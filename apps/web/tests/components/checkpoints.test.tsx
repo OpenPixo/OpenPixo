@@ -147,6 +147,16 @@ describe('project snapshot UI', () => {
     expect(screen.queryByText(/Permission denied/)).toBeNull();
   });
 
+  it('offers no undo for a reply that changed nothing, such as a planning step', async () => {
+    const api = mockApi();
+    api.fetcher.mockImplementation(async () =>
+      new Response(JSON.stringify({ status: 'available', checkpoints: [{ ...checkpoint, runChanges: [] }], busy: false })));
+    render(<RunCheckpointUndo projectId={projectId} runId="run-1" />);
+    await waitFor(() => expect(api.fetcher).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
   it('asks again when the daemon says so, not every second of a run', async () => {
     vi.useFakeTimers();
     const api = mockApi();
