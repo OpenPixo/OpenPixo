@@ -7,6 +7,7 @@ import { assertGamePlaytestProvenance, playtestGame, godotMovieArgs } from '../.
 import { registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { normalizeGamePlaytestReport } from '../../src/game/playtest-store.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
+import { GODOT_SAVES_DIRNAME } from '../../src/game/godot-saves.js';
 import { godotMovieBytes } from './fixtures/godot-movie.js';
 
 let root: string, projectDir: string, artifactDir: string;
@@ -187,7 +188,7 @@ it('samples Godot frames and treats SCRIPT ERROR on stdout as failure even after
     request: { durationMs: 100 }, resolveTool: () => process.execPath });
   expect(result).toMatchObject({ status: 'failed', playtest: { frames: [{ width: 1 }], fps: null, pageErrors: [expect.stringContaining('SCRIPT ERROR')] } });
   // The movie folder is gone; Godot's own folders stay for the next run.
-  expect((await readdir(artifactDir)).every(file => file.includes('.') || file === GODOT_HOME_DIRNAME)).toBe(true);
+  expect((await readdir(artifactDir)).every(file => file.includes('.') || file === GODOT_HOME_DIRNAME || file === GODOT_SAVES_DIRNAME)).toBe(true);
 });
 
 it('returns Godot SCRIPT ERROR diagnostics even when it exits before producing any frames', async () => {
@@ -269,7 +270,7 @@ it.each([[true, '.'], [false, '.'], [true, 'client']] as const)('isolates Godot 
   else expect(result.steps[0]!.message).toMatch(/playback/i);
   expect(await readFile(path.join(game, 'project.godot'), 'utf8')).toBe(project);
   expect((await readdir(game)).sort()).toEqual(['override.cfg', 'project.godot']);
-  expect((await readdir(artifactDir)).every(file => file.includes('.') || file === GODOT_HOME_DIRNAME)).toBe(true);
+  expect((await readdir(artifactDir)).every(file => file.includes('.') || file === GODOT_HOME_DIRNAME || file === GODOT_SAVES_DIRNAME)).toBe(true);
 });
 
 // C20 (2026-11-21): Godot wrote its user folder in the profile, outside Codex's sandbox, so
@@ -277,14 +278,47 @@ it.each([[true, '.'], [false, '.'], [true, 'client']] as const)('isolates Godot 
 it.runIf(process.platform === 'win32' || process.platform === 'linux')("records Godot with its own folders in the game's verification data", async () => {
   const script = path.join(projectDir, 'env.cts');
   await writeFile(script, `const fs=require('node:fs'); fs.writeFileSync(process.argv[process.argv.indexOf('--write-movie')+1], Buffer.from('${movie(1)}','base64'));
-    console.log('ENV=' + JSON.stringify({ APPDATA: process.env.APPDATA ?? null, XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null }));`);
+    console.log('ENV=' + JSON.stringify(Object.fromEntries(['APPDATA', 'LOCALAPPDATA', 'XDG_DATA_HOME', 'XDG_CACHE_HOME'].map(name => [name, process.env[name] ?? null]))));`);
   const result = await playtestGame({ profile: profile(['node', script], 'godot'), projectDir, artifactDir,
     request: { durationMs: 100 }, resolveTool: () => process.execPath });
   expect(result.status).toBe('passed');
   const line = (await readFile(path.join(artifactDir, result.steps[0]!.logRef + '.log'), 'utf8')).split(/\r?\n/).find(entry => entry.startsWith('ENV='))!;
-  const home = path.join(artifactDir, GODOT_HOME_DIRNAME);
-  expect(JSON.parse(line.slice(4))).toMatchObject(process.platform === 'win32'
-    ? { APPDATA: path.join(home, 'Roaming') } : { XDG_DATA_HOME: path.join(home, 'data') });
+  const home = path.join(artifactDir, GODOT_HOME_DIRNAME), env = JSON.parse(line.slice(4));
+  expect(env).toMatchObject(process.platform === 'win32' ? { LOCALAPPDATA: path.join(home, 'Local') } : { XDG_CACHE_HOME: path.join(home, 'cache') });
+  // The game's own saves are this run's alone, still inside the folder the sandbox may write.
+  const saves = process.platform === 'win32' ? env.APPDATA : env.XDG_DATA_HOME;
+  expect(path.relative(artifactDir, saves)).toMatch(/^[0-9a-f-]{36}[\\/]user$/);
+});
+
+// 堕天, 2026-12-29: Enter on the title opened the game the replay before had saved, so the agent
+// wrote test-only save paths into the game.
+it.runIf(process.env.PIXO_TEST_GODOT)('starts every Godot replay as a new player, and continues the one before on request', { timeout: 120_000 }, async () => {
+  await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n[application]\nconfig/name="Saves"\nrun/main_scene="res://main.tscn"\n');
+  await writeFile(path.join(projectDir, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n');
+  await writeFile(path.join(projectDir, 'main.gd'), `extends Node2D
+func _ready() -> void:
+\tvar past := FileAccess.get_file_as_string("user://runs.txt") if FileAccess.file_exists("user://runs.txt") else ""
+\tprint("PAST=[%s]" % past)
+\tvar file := FileAccess.open("user://runs.txt", FileAccess.WRITE)
+\tfile.store_string(past + "x")
+`);
+  const engine = profile(['godot', '--path', '.'], 'godot');
+  engine.commands.run!.timeoutMs = 60_000;
+  const past = async (request: object) => {
+    const result = await playtestGame({ profile: engine, projectDir, artifactDir, request: { durationMs: 200, ...request }, resolveTool: () => process.env.PIXO_TEST_GODOT! });
+    expect(result).toMatchObject({ status: 'passed' });
+    return /PAST=\[(x*)\]/.exec(await readFile(path.join(artifactDir, result.steps[0]!.logRef + '.log'), 'utf8'))?.[1];
+  };
+  expect(await past({})).toBe('');
+  expect(await past({ keepSaves: true })).toBe('x');
+  expect(await past({ keepSaves: true, script: [{ key: 'Enter', press: true }] })).toBe('xx');
+  expect(await past({})).toBe('');
+  expect((await readdir(artifactDir)).filter(name => name.startsWith(GODOT_SAVES_DIRNAME))).toEqual([GODOT_SAVES_DIRNAME]);
+});
+
+it('says that a web game has no saves to keep', async () => {
+  await expect(playtestGame({ profile: profile(['node', '-e', '']), projectDir, artifactDir, request: { durationMs: 100, keepSaves: true },
+    resolveTool: () => process.execPath, captureWeb: async () => captured() })).rejects.toThrow(/fresh browser/);
 });
 
 // 2026-12-23: a playtest ended after 30 real seconds, so an eight-minute game shipped that a player

@@ -12,6 +12,7 @@ import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
 import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
 import { godotMovieSamples, prepareGodotPlayback } from './playtest-godot-input.js';
 import { godotHomeEnv } from './godot-home.js';
+import { godotRunSaves } from './godot-saves.js';
 export { godotMovieArgs } from './playtest-godot.js';
 import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-diagnostics.js';
 import { checkedFastStates, checkedSnapshots } from './playtest-store.js';
@@ -55,6 +56,7 @@ export async function playtestGame(options: {
   if (!web && profile.engine !== 'godot') return unavailable('UNSUPPORTED_ENGINE');
   if (request.query && !web) throw new Error(`--query passes URL parameters to a web game; this project runs in ${profile.engine}`);
   if (request.fast && !web) throw new Error(`--fast runs the clock of a web game; this project runs in ${profile.engine}`);
+  if (request.keepSaves && web) throw new Error('--keep-saves continues a Godot game; a web game always starts in a fresh browser');
   const command = profile.commands.run;
   if (!command?.argv[0]) return unavailable('RUN_COMMAND_UNAVAILABLE');
   if (web && !options.captureWeb) return unavailable('SCREENSHOT_HOST_UNAVAILABLE');
@@ -113,12 +115,14 @@ export async function playtestGame(options: {
     }
     step.argv = argv;
     const timeoutMs = Math.min(web ? GAME_VISUAL_TIMEOUT_MS : 120_000, command.timeoutMs + request.durationMs + 5000);
-    const env = web ? {} : await godotHomeEnv(artifactDir);
+    const saves = web ? undefined : await godotRunSaves(artifactDir, movieDir!, { continued: request.keepSaves === true });
+    const env = web ? {} : { ...await godotHomeEnv(artifactDir), ...saves!.env };
     const outcome = await executeGameProcess<GameWebCaptureResult>({ projectDir: playback?.projectDir ?? options.projectDir, command: { ...command, cwd: playback ? '.' : command.cwd, timeoutMs }, argv, executable, output: append, env,
       ...(web ? { action: async ({ urlReady, remainingMs }) => {
         const url = gameUrlWithQuery(await urlReady, request.query); return options.captureWeb!({ url, timeoutMs: remainingMs(), waitMs: 0, playtest: played,
           ...(request.viewport ? { viewport: request.viewport } : {}) });
       } } : {}) });
+    await saves?.keep();
     if (web) {
       const capture = outcome.value;
       if (!capture || capture.status !== 'passed') {

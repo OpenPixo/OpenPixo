@@ -12,7 +12,7 @@ import { gameReportPathFromArgs, writeGameErrorReport, writeGameReport } from '.
 
 const starterGenres = GAME_ASSERTION_GENRES.filter(genre => gameStarterPlaytest(genre)).join(', ');
 export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project <id>] [--starter-inputs <genre> | --script <file|-> [--assert-genre <genre> | --assertions-file <file|->] | --preset <'
-  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30, up to 3600 with --fast>] [--fast [--player <project file>]] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--query <name=value&…>] [--frozen <id>] [--json] [--report <file>]\n'
+  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30, up to 3600 with --fast>] [--fast [--player <project file>]] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--query <name=value&…>] [--keep-saves] [--frozen <id>] [--json] [--report <file>]\n'
   + PRODUCT_CLI_NAME + ' game playtest --list-presets [--json]\n'
   + '    --starter-inputs runs the default Phaser controls and gameplay checks for ' + starterGenres + '.\n'
   + '    Use named capture steps in --script for gameplay checks. Supported genres include ' + GAME_ASSERTION_GENRES.join(', ') + '.\n'
@@ -20,6 +20,7 @@ export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project
   + '    --fast plays a web game on its own clock as fast as this PC can draw, so a whole round takes seconds. --duration is then game time.\n'
   + '    --player names a .js or .ts file in the project whose default export plays after the script: (state, ms) => ({ hold: ["D"], press: "Enter", click: [x, y], done: false }).\n'
   + '    --query opens a web game with these URL parameters, for example --query layout=example, instead of a switch built into the game.\n'
+  + '    --keep-saves continues a Godot game with what the replay before it saved. Without it every replay starts as a new player, with no saves and no changed settings.\n'
   + '    --frozen plays a copy made with `game freeze` instead of the game\'s own folder. A --player file is then read from that copy.';
 
 /** Expand --preset/--seed through the same pure preset functions the UI uses. A seeded preset without
@@ -86,7 +87,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       'assert-genre': { type: 'string' }, 'assertions-file': { type: 'string' }, 'starter-inputs': { type: 'string' },
       preset: { type: 'string' }, seed: { type: 'string' }, 'list-presets': { type: 'boolean' }, viewport: { type: 'string' },
       json: { type: 'boolean' }, report: { type: 'string' }, 'daemon-url': { type: 'string' }, query: { type: 'string' },
-      fast: { type: 'boolean' }, player: { type: 'string' }, frozen: { type: 'string' },
+      fast: { type: 'boolean' }, player: { type: 'string' }, frozen: { type: 'string' }, 'keep-saves': { type: 'boolean' },
     } });
     const starter = values['starter-inputs'];
     if (starter !== undefined && (values.script !== undefined || values.preset !== undefined || values.seed !== undefined
@@ -115,6 +116,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       ...(assertionsFile !== undefined ? { assertions: await readGamePlaytestScript(assertionsFile, 'assertions') } : {}),
       ...(values.duration !== undefined ? { durationMs: Number(values.duration) * 1000 } : {}),
       ...(values.query !== undefined ? { query: values.query } : {}),
+      ...(values['keep-saves'] ? { keepSaves: true } : {}),
       ...(values.fast ? { fast: true } : {}), ...(values.player !== undefined ? { player: values.player } : {}),
     });
     const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/, '');

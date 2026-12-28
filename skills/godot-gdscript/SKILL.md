@@ -36,7 +36,7 @@ The user's choices and existing project conventions, architecture and engine ver
 2. Make the requested change within the existing owner; use the pitfalls table for Godot 3 habits.
 3. Add only necessary actions and resources. Preserve tracked references and import metadata.
 4. Run `pixo game verify --steps check --json`; inspect parse, script and resource errors in logs even if the process exits zero.
-5. For visible changes, use `pixo game playtest --script - --duration 10 --json` with keyboard and pointer steps on stdin, or choose a matching preset from `pixo game playtest --list-presets --json`. Scripted runs use a temporary copy of the game.
+5. For visible changes, use `pixo game playtest --script - --duration 10 --json` with keyboard and pointer steps on stdin, or choose a matching preset from `pixo game playtest --list-presets --json`. Scripted runs use a temporary copy of the game and start as a new player. Add `--keep-saves` to continue with what the replay before it saved, so the game itself needs no test-only save path.
 
 Commands inherit `PIXO_PROJECT_ID`; otherwise add `--project <id>`. In a host that exposes executable paths, PowerShell invokes the CLI with `& $env:PIXO_NODE_BIN $env:PIXO_BIN` in place of `pixo`.
 

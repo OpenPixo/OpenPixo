@@ -470,6 +470,8 @@ export interface GamePlaytestRequest {
   fast?: boolean;
   /** With `fast`: a module in the project folder that plays after the script, such as `checks/player.js`. */
   player?: string;
+  /** Godot games: continue with what the replay before this one saved. Otherwise every replay starts as a new player. */
+  keepSaves?: boolean;
 }
 export interface ParsedGamePlaytestRequest extends GamePlaytestRequest {
   script: GamePlaytestStep[]; durationMs: number; captureIntervalMs: number;
@@ -589,9 +591,10 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   const fail = (why: string): never => { throw new Error(why); };
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('A playtest request is an object.');
   const value = input as Record<string, unknown>;
-  const unknown = Object.keys(value).find(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions', 'query', 'fast', 'player'].includes(key));
+  const unknown = Object.keys(value).find(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions', 'query', 'fast', 'player', 'keepSaves'].includes(key));
   if (unknown !== undefined) return fail(`A playtest does not know ${JSON.stringify(unknown.slice(0, 40))}.`);
   if (value.fast !== undefined && typeof value.fast !== 'boolean') return fail('fast is true or false.');
+  if (value.keepSaves !== undefined && typeof value.keepSaves !== 'boolean') return fail('keepSaves is true or false.');
   if (value.player !== undefined && value.fast !== true) throw new Error('A player needs the fast clock: add --fast');
   const longest = value.fast === true ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs;
   const viewport = parseGameViewport(value.viewport);
@@ -658,6 +661,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     ...(preset !== undefined ? { preset } : {}), ...(seeded ? { seed: seed as number } : {}),
     ...(value.viewport !== undefined ? { viewport } : {}),
     ...(value.query !== undefined ? { query: parseGameUrlQuery(value.query) } : {}),
+    ...(value.keepSaves === true ? { keepSaves: true } : {}),
     ...(value.fast === true ? { fast: true } : {}), ...(value.player !== undefined ? { player: parseGamePlayerPath(value.player) } : {}) };
 }
 

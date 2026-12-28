@@ -19,6 +19,7 @@ import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
 import { copyGodotGame } from './playtest-godot-input.js';
 import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
 import { godotHomeEnv } from './godot-home.js';
+import { godotRunSaves } from './godot-saves.js';
 import { rememberGodotImport } from './godot-import.js';
 import { findGameTool } from './engine-detect.js';
 import { godotInConfiguredFolder } from './godot-locate.js';
@@ -191,16 +192,17 @@ export async function verifyGame(options: {
         Object.assign(step, GAME_SCREENSHOT_HOST_UNAVAILABLE); unavailable = true; continue;
       }
       const tool = resolved.get(name)!;
-      let argv = [...tool.argv], game = { dir: options.projectDir, cwd: command.cwd };
+      let argv = [...tool.argv], game = { dir: options.projectDir, cwd: command.cwd }, env = engineEnv;
       if (name === 'run' && profile.engine === 'godot') {
         movieDir = path.join(artifactDir, randomUUID()); await mkdir(movieDir);
+        env = { ...engineEnv, ...(await godotRunSaves(artifactDir, movieDir)).env };
         argv = godotMovieArgs(argv, godotMovieFile(movieDir), Math.max(100, request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS), viewport);
         if (viewport && godotRunsAtRoot(argv)) game = { dir: (await copyGodotGame(options.projectDir, movieDir, command.cwd, viewport)).copy, cwd: '.' };
       }
       step.argv = argv; executed = true;
       const bounded = { ...command, cwd: game.cwd, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) };
       const outcome = await executeGameProcess<GameWebCaptureResult | undefined>({ projectDir: game.dir, command: bounded, argv,
-        executable: tool.executable, output: append, env: engineEnv,
+        executable: tool.executable, output: append, env,
         ...(name === 'run' && web ? { action: async ({ urlReady, remainingMs }) => {
           const url = gameUrlWithQuery(await urlReady, request.query);
           // The capture ends first, so a page that never got a canvas can still say why.
