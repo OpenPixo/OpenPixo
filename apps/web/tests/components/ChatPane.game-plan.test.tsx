@@ -332,6 +332,44 @@ describe('the next stage from the plan', () => {
     expect(changing.sent.map(([text]) => text)).toEqual([expect.stringContaining('Change stage 3 first')]);
   });
 
+  // The card is on screen some seconds before the turn that wrote it has ended.
+  const answerEarly = async () => {
+    const onSubmitQuestionForm = vi.fn(), onStartNextStageConversation = vi.fn(async (_note?: string) => true);
+    const { update } = show({ messages: reply(card, 'running'), streaming: true, onSubmitQuestionForm, onStartNextStageConversation });
+    const turn = within(screen.getByTestId('assistant-message'));
+    fireEvent.click(turn.getByRole('radio', { name: /Go on/ }));
+    fireEvent.click(turn.getByRole('button', { name: 'Next step' }));
+    fireEvent.click(turn.getByRole('button', { name: en['qf.submitDefault'] }));
+    await settle();
+    expect(onSubmitQuestionForm).not.toHaveBeenCalled();
+    expect(onStartNextStageConversation).not.toHaveBeenCalled();
+    return { sent: onSubmitQuestionForm.mock.calls, started: onStartNextStageConversation.mock.calls, update };
+  };
+  const ended = { messages: reply(card), streaming: false };
+
+  it('waits for the turn to end when the card is answered before that', async () => {
+    const { sent, started, update } = await answerEarly();
+    plan = ready();
+    update(ended);
+    await waitFor(() => expect(started).toEqual([['']]));
+    expect(sent).toEqual([]);
+  });
+
+  it('sends an early answer here after all when the turn did not finish the stage', async () => {
+    const { sent, started, update } = await answerEarly();
+    update(ended);
+    await waitFor(() => expect(sent.map(([text]) => text)).toEqual([expect.stringContaining('Go on to stage 4')]));
+    expect(started).toEqual([]);
+  });
+
+  it('leaves the card open when the user goes to another conversation before the turn has ended', async () => {
+    const { sent, started, update } = await answerEarly();
+    plan = ready();
+    update({ ...ended, activeConversationId: 'c2', messages: reply('It rains.') });
+    await settle();
+    expect([sent, started]).toEqual([[], []]);
+  });
+
   it('has the AI finish what a stage still lacks', async () => {
     const view = planView();
     plan = { ...view, stages: view.stages.map((stage) => (stage.id === 's3' ? { ...stage, missing: ['playtest'] as const } : stage)) } as GamePlanView;

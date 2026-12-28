@@ -96,17 +96,20 @@ function stageLocale(locale: string | null | undefined): 'zh-CN' | 'en' {
   return locale?.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
 }
 
+/** How every message written by `renderNextStageKickoff` starts. */
+export const NEXT_STAGE_KICKOFF_OPENINGS = ['在这个新对话里继续：', 'Continuing in this new conversation: '] as const;
+
 /** The new conversation's first message, word for word. */
 export function renderNextStageKickoff(next: NextGameStage): string {
   const { stage, total } = next;
   if (next.locale === 'zh-CN') {
     const label = total ? `阶段 ${stage} / 共 ${total}` : `阶段 ${stage}`;
     const done = stage > 1 ? `阶段 1${stage > 2 ? `–${stage - 1}` : ''} 已经做完并确认。` : '计划已经批准。';
-    return `在这个新对话里继续：${done}请按已批准的计划制作${label}。`;
+    return `${NEXT_STAGE_KICKOFF_OPENINGS[0]}${done}请按已批准的计划制作${label}。`;
   }
   const label = total ? `stage ${stage} of ${total}` : `stage ${stage}`;
   const done = stage > 1 ? `Stage${stage > 2 ? `s 1–${stage - 1} are` : ' 1 is'} built and confirmed.` : 'The plan is approved.';
-  return `Continuing in this new conversation: ${done} Build ${label} of the approved plan.`;
+  return `${NEXT_STAGE_KICKOFF_OPENINGS[1]}${done} Build ${label} of the approved plan.`;
 }
 
 /** The stage a message written by `renderNextStageKickoff` asks for, whatever the user added below it. */
@@ -125,25 +128,26 @@ const NEXT_IN_WORDS = /下一(?:个)?阶段|next stage/iu;
 const STAGE_NUMBERS = /(?:阶段|stage)\s*(\d{1,2})/giu;
 
 /** An agent that gave the option a value of its own still says which stage it goes on to (`继续做阶段 2：…`). */
-function labelGoesOn(label: string, stage: number): boolean {
+function labelGoesOn(label: string, stage: number | null): boolean {
   if (!GO_ON.test(label)) return false;
   const named = [...label.matchAll(STAGE_NUMBERS)].map((match) => Number(match[1]));
-  return named.length ? named.every((number) => number === stage) : NEXT_IN_WORDS.test(label);
+  return named.length ? named.every((number) => number === (stage ?? named[0])) : NEXT_IN_WORDS.test(label);
 }
 
 /**
  * Whether the answer to the question at the end of a stage goes on to `next`, with what the user
  * wrote beside that choice as text for the next stage's first message. Null for any other answer:
- * it is about the stage that was just built and stays in its conversation.
+ * it is about the stage that was just built and stays in its conversation. With `next` null the
+ * plan has not said yet which stage that is: any one the answer goes on to counts.
  */
-export function nextStageAnswer(form: Pick<QuestionForm, 'questions'>, answers: Record<string, string | string[]>, next: NextGameStage): { note: string } | null {
+export function nextStageAnswer(form: Pick<QuestionForm, 'questions'>, answers: Record<string, string | string[]>, next: NextGameStage | null): { note: string } | null {
   let goesOn = false;
   const beside: string[] = [];
   for (const question of form.questions) {
     const given = answers[question.id], values = (Array.isArray(given) ? given : [given ?? '']).map((value) => value.trim()).filter(Boolean);
     if (!values.length) continue;
     const chosen = values.map((value) => question.options?.find((option) => option.value === value || option.label === value));
-    if (values.length === 1 && chosen[0] && (chosen[0].value === NEXT_STAGE_ANSWER || labelGoesOn(chosen[0].label, next.stage))) goesOn = true;
+    if (values.length === 1 && chosen[0] && (chosen[0].value === NEXT_STAGE_ANSWER || labelGoesOn(chosen[0].label, next?.stage ?? null))) goesOn = true;
     else beside.push(`${question.label} ${values.map((value, index) => chosen[index]?.label ?? value).join(', ')}`);
   }
   return goesOn ? { note: beside.join('\n') } : null;

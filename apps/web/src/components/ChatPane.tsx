@@ -619,6 +619,11 @@ function latestAssistantRunId(messages: ChatMessage[]): string | undefined {
   return undefined;
 }
 
+/** How long an early "go on" waits, after its turn has ended, for the plan to say which stage is next. */
+const EARLY_GO_ON_WAIT_MS = 10_000;
+type QuestionAnswer = NonNullable<Parameters<QuestionFormSubmitHandler>[5]>;
+/** `done(true)`: the answer is dealt with. `false`: it still has to go to this conversation. */
+interface EarlyGoOn { conversationId: string | null; messageId: string | undefined; answered: QuestionAnswer; done: (handled: boolean | Promise<boolean>) => void }
 const TERMINAL_MEDIA_FILE_CONFIRMATION_INTERVAL_MS = 750;
 const TERMINAL_MEDIA_FILE_CONFIRMATION_MAX_POLLS = 8;
 
@@ -1078,7 +1083,7 @@ export function ChatPane({
     onOpenSettings,
   });
   // Set below, where the plan is known: takes "go on to the next stage" to a conversation of its own.
-  const goOnRef = useRef<((messageId: string | undefined, answered: Parameters<QuestionFormSubmitHandler>[5]) => Promise<boolean> | null) | null>(null);
+  const goOnRef = useRef<((messageId: string | undefined, answered: QuestionAnswer | undefined) => Promise<boolean> | null) | null>(null);
   assistantCallbacksRef.current = {
     onSubmitQuestionForm: onSubmitQuestionForm && ((...answer) => {
       const goingOn = goOnRef.current?.(answer[3], answer[5]);
@@ -3418,11 +3423,35 @@ export function ChatPane({
   // A whole game built in one conversation ran for five hours and was cut down to a summary four
   // times (长夜, 2026-12-28), because the card's "go on" kept the user in it. The daemon still
   // checks the stage: when it refuses, the answer goes to this conversation as before.
-  goOnRef.current = (messageId, answered) => {
+  const goOn = (messageId: string | undefined, answered: QuestionAnswer | undefined): Promise<boolean> | null => {
     if (!stageOffer || !answered || planHeld || !planKnown || messageId !== latestTurn?.id) return null;
     const step = nextStageAnswer(answered.form, answered.answers, stageOffer);
     return step && onStartNextStageConversation ? onStartNextStageConversation(step.note) : null;
   };
+  const goOnNowRef = useRef(goOn);
+  goOnNowRef.current = goOn;
+  // The card is on screen some seconds before its turn has ended, and until then nobody can say
+  // which stage is next. An early "go on" waits for that, then goes the same way as a later one.
+  const [earlyGoOn, setEarlyGoOn] = useState<EarlyGoOn | null>(null);
+  goOnRef.current = (messageId, answered) => {
+    const mayGoOn = planApproved && !viewerOnly && onStartNextStageConversation && answered && nextStageAnswer(answered.form, answered.answers, null);
+    if (!mayGoOn || (!streaming && planKnown)) return goOn(messageId, answered);
+    return new Promise((done) => setEarlyGoOn({ conversationId: activeConversationId, messageId, answered, done }));
+  };
+  const planSettled = !planHeld && planKnown;
+  useEffect(() => {
+    if (!earlyGoOn || streaming || earlyGoOn.conversationId !== activeConversationId) return undefined;
+    const release = () => {
+      earlyGoOn.done(goOnNowRef.current(earlyGoOn.messageId, earlyGoOn.answered) ?? false);
+      setEarlyGoOn(null);
+    };
+    // A turn in another conversation, or a plan that does not load, must not keep the answer for good.
+    const timer = window.setTimeout(release, planSettled ? 0 : EARLY_GO_ON_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [earlyGoOn, streaming, planSettled, activeConversationId]);
+  // Left behind with its conversation: nothing is sent, and the card is open again when the user comes back.
+  useEffect(() => () => earlyGoOn?.done(true), [earlyGoOn]);
+  useEffect(() => setEarlyGoOn(null), [activeConversationId]);
 
   const composerNode = (
     <>

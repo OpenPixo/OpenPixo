@@ -124,4 +124,10 @@ describe('nextStageAnswer', () => {
     expect(nextStageAnswer(form('继续做阶段 3'), { q: '先把商店修好', more: '' }, next)).toBeNull();
     expect(nextStageAnswer(form('继续做阶段 3'), {}, next)).toBeNull();
   });
+
+  it('knows an answer that goes on to some stage before the plan says which one is next', () => {
+    for (const label of ['继续做阶段 3', '继续做阶段 5', 'Go on to the next stage']) expect(nextStageAnswer(form(label), { q: 'proceed' }, null)).toEqual({ note: '' });
+    expect(nextStageAnswer(form('好，去森林', 'next-stage'), { q: 'next-stage' }, null)).toEqual({ note: '' });
+    expect(nextStageAnswer(form('继续做阶段 3'), { q: 'tweak' }, null)).toBeNull();
+  });
 });
