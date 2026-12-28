@@ -5,7 +5,9 @@ zh_name: 等角手绘素材套件
 
 # Isometric painted kit
 
-Part of the game-art-set skill; read its SKILL.md first. The game's style reference, its style sheet and the confirmed plan decide the look. This file decides how the pieces of an isometric (2:1) world are drawn so they fit together when the engine overlays them: the camera, the scale, ground blocks, wall runs, props, characters and the checks. Placing, sorting and lighting them in the engine is [isometric-world.md](isometric-world.md).
+Part of the game-art-set skill; read its SKILL.md first. The game's style reference, its style sheet and the confirmed plan decide the look. This file decides how the pieces of an isometric (2:1) world are drawn so they fit together when the engine overlays them: the camera, the scale, ground blocks, wall runs, props, characters and the checks. Where they stand in a place is [isometric-map.md](isometric-map.md): lay the place out first, because its map file already holds the size and parts of every piece this kit paints. Sorting and lighting them in the engine is [isometric-world.md](isometric-world.md).
+
+A building, wall or prop drawn on a plain sheet has a camera of its own, and no two of them stand on the same ground. When a brief or a list asks for such a sheet, make those pieces with this kit all the same and say so in the report.
 
 An isometric world is flat painted sprites overlaid back to front. A piece drawn at a slightly different angle, scale or foot point shows at once as a seam, a floating prop or a character who changes size. Every rule below keeps the pieces in agreement.
 
@@ -19,7 +21,7 @@ Write these into `art/style-sheet.md` (View and Heights rows) before the first i
 | World unit | One floor cell. Positions, heights and sizes are in cells. |
 | Tile width `W` | The floor diamond's width in pixels on screen; it is `W/2` tall. 128 px suits a 1280 × 720 game; 160 px for a closer view. |
 | Height on screen | One cell of height is `0.61 × W` pixels (128 px tiles: 78 px). |
-| Ground | Full blocks: the top diamond plus the two near side faces, all with one footprint and one top height. |
+| Ground | A place laid out by hand: one painted ground (`pixo game map <name> --ground`). Rooms and dungeons made at run time, and maps the player builds: full blocks, the top diamond plus the two near side faces, all with one footprint and one top height. |
 | Edges | Walls only on the far edges of the floor, 1.8 cells high, 0.35 thick; near edges stay open and show the blocks' sides. |
 | Heights | Player 1.0–1.1, a small monster 0.5, a crate 0.65–1.1, a pillar 1.7, a wall 1.8. |
 
@@ -65,8 +67,11 @@ Use `pixo asset iso layout` and `pixo asset iso cut`, never scripts of your own.
    - With automatic reuse, keep `--image <ref>` for the layout and omit `--image <style anchor>`. If adding approved painted pieces as extra images, identify each by its role (grey layout, painted piece, style reference) in the prompt.
 4. **Cut** with `pixo asset iso cut art/paint/<name>.png --layout <ref> --json`. The output in `derived/iso-cut/<name>/` contains a PNG for each detected piece and `sprites.json` with tile width `B` and each sprite's `w`, `h` and foot `anchor`. Use a fresh name for a revised sheet because the cutter preserves existing files.
 5. **Check.** A successful cut can still miss pieces. Compare the names in `sprites.json` with the scene, then review `results[0].detail.ok` and `results[0].detail.issues`. Open the `check` image directly or use `pixo look <check path>` (text-only runs on OpenPixo credits only). Check the green outlines, feet, openings and front faces. Inspect flagged slopes before spending credits on a repaint. If the entire painting shifted, fix the sheet alignment or layout first. For a turned building, use a stricter guide. Never crop or stretch individual pieces to force a fit.
+   Known habits of the cutter: it trims paint outside the guide, so give eaves, leaves and banners room in the parts. It can swap the names of small pieces that look alike and stand side by side, so keep those apart in the layout. A piece open at the front, such as a stall, can come back with its foot a little off: compare the foot with the guide.
 
 ## Ground blocks
+
+For floors that are put together at run time. The ground of a town, a camp or a road is painted as one picture instead: [isometric-map.md](isometric-map.md).
 
 - **Blocks, not textures.** Each walkable kind is a 1 × 1 block: a flat diamond top and the two near side faces below it, about 0.6 cells deep. The engine draws them far to near, so each block hides its neighbour's inner sides, and the floor's outer edges show solid sides. A seamless flat texture on a diamond reads as a printed map and was dropped in testing.
 - **One footprint, one top height** for every walkable kind; variants differ only in what is painted on them (cracks, moss, cobbles). A liquid such as lava or water is a block whose top sits about 0.25 cells lower, with its animated surface as a separate overlay.
@@ -112,6 +117,7 @@ Use `pixo asset iso layout` and `pixo asset iso cut`, never scripts of your own.
 | Copying a prop's angle from the style key image | The key image sets the look; the layout sets the geometry |
 | A plain box for a bookcase or cabinet | The box with its posts, boards, doors and drawers as parts |
 | Cutting painted pieces by rectangles, or with a script of your own | `asset iso cut --layout <ref>` |
+| Buildings and props ordered as a plain sheet | One layout for the batch, painted in place and cut |
 | Each batch's scene at its own `B` | One `B` for every batch, so every piece shares one scale |
 | A seamless flat texture on each floor diamond | Blocks with a top and two sides, overlaid far to near |
 | Floor kinds with different block heights | One footprint and one top height; only the paint differs |

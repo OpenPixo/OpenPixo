@@ -5,7 +5,9 @@ zh_name: 等角精灵世界：摆放、遮挡和光
 
 # Isometric sprite world
 
-Part of the game-art-set skill; read its SKILL.md and [isometric-kit.md](isometric-kit.md) first. The art and the confirmed plan decide what is drawn. This file decides how painted isometric sprites are placed, ordered and lit in the engine so the world reads as solid: the foot anchor, the draw order, walls built from the floor, light, and characters that move. It applies to Three.js, Phaser 3 and Godot 4 alike; engine notes are at the end.
+Part of the game-art-set skill; read its SKILL.md and [isometric-kit.md](isometric-kit.md) first. The art and the confirmed plan decide what is drawn. This file decides how painted isometric sprites are placed, ordered and lit in the engine so the world reads as solid: the foot anchor, what is solid, the draw order, walls built from the floor, light, and characters that move. It applies to Three.js, Phaser 3 and Godot 4 alike; engine notes are at the end.
+
+A place the player walks in is laid out as a map file and checked with `pixo game map`: [isometric-map.md](isometric-map.md). The reader it puts into the game does the solid cells, the ways and the draw order described here, so write your own only for an engine without one.
 
 ## Decide first
 
@@ -15,6 +17,7 @@ Part of the game-art-set skill; read its SKILL.md and [isometric-kit.md](isometr
 | Screen position | `sx = (x − z) · W/2`, `sy = (x + z) · W/4 − y · 0.61 W`, with `W` the tile width from the style sheet |
 | Sprite data | Per sprite: `w`, `h`, the foot pixel `anchor: [ax, ay]` and the pixels per cell of its sheet, in one JSON next to the images (`pixo asset iso cut` writes it as `sprites.json`, with the sheet's scale as `B`) |
 | Sorting box | Per object: a 3D box `x0..x1, z0..z1, y0..y1` that matches what is drawn |
+| Solid cells | Per object: the floor boxes nobody can walk through, in the map file's `covers` |
 | Passes | Ground, then contact shadows, then objects |
 
 You decide the data format, the boxes and the passes. Ask first before changing the camera, the tile width or the map's rules (what blocks movement, where walls go).
@@ -24,6 +27,18 @@ You decide the data format, the boxes and the passes. Ask first before changing 
 - The sprite's anchor pixel goes on the screen position of its foot point. A mirrored sprite uses `ax = w − ax`.
 - Keep one pixels-per-cell scale per kind of sheet, read from the JSON, never guessed per sprite.
 - Contact shadows are soft ellipses under feet and props, drawn after the ground and before every object.
+
+## Solid cells
+
+A world the hero can walk through looks like a backdrop. What is painted as solid is solid, and stops a body where its picture meets the ground.
+
+- **The base, not the picture.** Solid is what touches the floor: the walls of a house without its eaves, a trunk without its crown, the plinth of a statue. Sized to the picture, the hero stops a step before anything is there. Sized too small, their feet stand in the wall.
+- **Fractions of a cell.** A barrel fills a third of a cell. Whole blocked cells leave gaps that look open and are not. A round or bent thing takes several boxes.
+- **Ground counts too.** Water, a cliff and the strip behind the city wall are ground nobody walks on. The world never ends in open floor.
+- **One source.** Walking, path finding, arrows, enemies and the small map ask the same data. When two lists differ, enemies walk through walls that stop the hero.
+- **Glide.** A body that runs into a wall at an angle goes on along it. It moves by its own radius, about 0.28 cells for a person. A dash or a slow frame is walked in short steps, or it jumps a thin wall.
+- **Doors and barrels change it.** What opens or breaks lets bodies through from that moment, and ways that were planned before are planned again.
+- **Nobody starts inside something.** Spawn points, exits and the spot in front of a door are open floor that can be reached from the start. `pixo game map` checks this for the whole place.
 
 ## Draw order
 
@@ -43,7 +58,7 @@ Sorting by the foot's screen `y` alone (y-sort) works only while every object fi
 
 ## Walls from the floor
 
-- Build walls from the floor's shape, not by hand: a cell whose neighbour at `z − 1` is empty gets a wall along that far edge, a cell whose neighbour at `x − 1` is empty gets the other one. Add corner and end posts where runs meet or stop, de-duplicated.
+- For rooms and dungeons made from a floor plan, build walls from the floor's shape, not by hand: a cell whose neighbour at `z − 1` is empty gets a wall along that far edge, a cell whose neighbour at `x − 1` is empty gets the other one. Add corner and end posts where runs meet or stop, de-duplicated.
 - Near edges (`x + 1`, `z + 1` empty) get no wall; the blocks' sides show. The player is then never hidden by the room's own walls.
 - A wall with walkable floor two or three cells beyond it (a wall between two rooms) fades to about a third of its opacity, so it cannot hide the player standing there.
 - Regenerate walls whenever the floor changes, including in a map editor.
@@ -60,7 +75,7 @@ Sorting by the foot's screen `y` alone (y-sort) works only while every object fi
 - **Facing from the intended movement.** Choose the direction from the screen angle of where the character is going (the next path point or the held keys), not from its velocity: the overshoot on arrival turns it around. Use 45° sectors with about 8° of hysteresis so it does not flicker on a boundary. Left-hand directions can be mirrored right-hand ones.
 - **Walk frames from distance walked.** Advance the walk cycle by the distance covered (one cycle of two steps is about 0.75 cells for a one-cell-tall character), so the feet never slide at any speed.
 - **Snappy control** for an action game: accelerate at about 40 cells/s² and stop at 60, run full speed along the path, snap onto the last point, and let the camera follow at a factor of about 16 per second. Holding the button keeps walking toward the cursor, re-pathing every 0.12 s.
-- **Paths:** A* over cells in eight directions without cutting corners, then string-pull the path so it is straight lines.
+- **Paths:** A* in eight directions without cutting corners, over a grid finer than the cells (four a side) so that ways lead between small things, then string-pull the path so it is straight lines. Check the first line from where the body stands, not from the middle of its cell. The map reader's `way` does all this.
 
 ## Performance
 
@@ -85,6 +100,7 @@ After the parent's `pixo game verify` step, run a `pixo game playtest --script` 
 | One y-sort for everything | Ground pass by `x + z`, then a box sort for objects |
 | A static order with characters slotted in | Re-sort the on-screen sprites every frame |
 | A box taller or wider than the art | The box matches what is drawn |
+| Only the hero is stopped by walls, or nothing is | One set of solid boxes for everybody who moves |
 | Walls placed by hand on every side | Walls generated from the floor, far edges only |
 | Tints set as linear values in Three.js | sRGB values with `SRGBColorSpace` |
 | Clipping a channel when light adds up | Scale all channels together |

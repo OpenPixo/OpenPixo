@@ -4,6 +4,7 @@ import { LoaderCircle } from 'lucide-react';
 import { useT } from '../../i18n';
 import { Icon } from '../Icon';
 import { GameRunButton, GameRunNotice, useGameRunController } from '../game/GameRun';
+import { GameMapsSummary, useGameMaps } from '../game/GameMaps';
 import { GameVerifyNotice, GameVerifySummary, useGameVerify } from '../game/GameVerify';
 import { GamePlaytestEditor, GamePlaytestNotice, GamePlaytestSummary, useGamePlaytest } from '../game/GamePlaytest';
 import { GameViewportSelect } from '../game/GameViewportSelect';
@@ -87,6 +88,7 @@ export function GameView({
   // Playtests own the chosen screen size; Run + screenshot uses the same one.
   const playtest = useGamePlaytest({ projectId, enabled: verifyEnabled });
   const verify = useGameVerify({ projectId, replayAt: playtest.completedAt, watch: !!agentRunning && !hidden, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
+  const maps = useGameMaps(projectId, verifyEnabled && !hidden, refreshKey ?? 0);
   const [editorOpen, setEditorOpen] = useState(false);
   const shareAvailable = useShareAvailable(projectId, runEnabled && !viewerOnly, refreshKey ?? 0);
   const [shareOpen, setShareOpen] = useState(false);
@@ -176,6 +178,7 @@ export function GameView({
         <div className={styles.bottom} data-split={splitOpen ? 'true' : undefined} data-testid="panel-game-bottom">
           {verifyEnabled ? <GameVerifySummary verify={verify} now={now} /> : null}
           {verifyEnabled ? <GamePlaytestSummary playtest={playtest} now={now} /> : null}
+          {maps ? <GameMapsSummary found={maps} now={now} /> : null}
           {hasTuning ? (
             <Disclosure label={t('gameTuning.tab')} testId="panel-game-tuning-toggle" disabled={held} open={!held && tuningOpen} onToggle={() => setTuningOpen((value) => !value)}>
               {(open) => (

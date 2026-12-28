@@ -108,6 +108,7 @@ toolbar: [▶ 运行 | ■ 停止]  [验证]  [试玩 ▾preset]          status
 └───────────────────────────────────────────────┘
 上次验证  ✓ 检查  ✓ 构建  ✓ 运行   · 3 分钟前      (expand → step logs)
 上次试玩  preset · seed · ✓/✗ · frames            (expand → frames)
+场景      ✓/✗ · places laid out                    (only with map files; expand → drawings and problems)
 ▸ 调参     game data for editable projects, plus any parameters from /game/tuning
 ▸ 日志     run log tail, install log
 ```

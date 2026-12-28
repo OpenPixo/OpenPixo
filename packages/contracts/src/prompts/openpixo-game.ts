@@ -835,6 +835,22 @@ export function gameIs3d(game: GameFacts): boolean {
   return game.templateId === 'godot4-3d' || game.engineProfile?.engine === 'threejs';
 }
 
+/** How plans written in chat name the view. 堕天's only said 固定斜俯视, and no view was ever chosen in a setup. */
+const ISOMETRIC_IN_PLAN = /isometric|\b2\.5d\b|等角|等距|斜俯视|斜视角|斜\s*45/iu;
+
+/** Whether the player walks through painted isometric places. A board keeps its own grid. */
+export function gameIsIsometric(game: GameFacts): boolean {
+  const { gameSetup: setup, gamePlan } = game;
+  if (setup?.architecture?.world === 'board') return false;
+  if (setup?.perspective) return setup.perspective === 'isometric-2d';
+  return ISOMETRIC_IN_PLAN.test(gamePlan?.approvedPlan ?? '') && !gameIs3d(game);
+}
+
+// 堕天, 2026-12-28: places came from code with random positions. Nothing was solid, and buildings stood in rows.
+const ISOMETRIC_PLACES_BLOCK = `## Isometric places
+
+Lay out every place the player walks in as one map file, by hand from its picture, and let \`${PRODUCT_CLI_NAME} game map <name>\` check and draw it before its art is made. Drawing, solid walls, ways, enemies and the small map all read that file. Read \`references/isometric-map.md\` of the \`game-art-set\` skill before the first place.`;
+
 /** Keep installed engines without any starters, but drop starters that the setup rules out. */
 function compatibleEngineOptions(options: readonly GameEngineOption[], setup?: GameProjectSetup | null) {
   if (!setup) return options;
@@ -1426,10 +1442,11 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
   if (charactersBlock) parts.push(charactersBlock);
   const motionBlock = canBuild ? renderGameMotionBlock(input.motion) : '';
   if (motionBlock) parts.push(motionBlock);
+  if (canBuild && gameIsIsometric(input)) parts.push(ISOMETRIC_PLACES_BLOCK);
   if (canBuild) {
     parts.push(lean ? renderLeanVerificationBlock({ heading: GAME_VERIFICATION_BLOCK_HEADING, commands: GAME_VERIFY_COMMANDS,
       plainCommandRule: GAME_VERIFY_PLAIN_COMMAND_RULE, evidenceRule: GAME_VERIFY_EVIDENCE_RULE }) : renderGameVerificationBlock());
-    parts.push(...[renderGameWaitingBlock(input.waitNote), renderGameWorkersBlock(input.workers)].filter(Boolean));
+    parts.push(...[renderGameWaitingBlock(input.waitNote), renderGameWorkersBlock(input.workers, gameIsIsometric(input))].filter(Boolean));
   }
   const blocks: Array<[string, string | null | undefined]> = [
     ['Runtime planning tool', canRunTools ? input.planToolNote : null],

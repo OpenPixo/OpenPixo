@@ -1,0 +1,145 @@
+---
+en_name: Isometric places in map files
+zh_name: 等角场景：一处地方一个地图文件
+---
+
+# Isometric places in map files
+
+Part of the game-art-set skill. This file lays out the places of an isometric (2:1) game: towns, houses, dungeons, the wild between them. [isometric-kit.md](isometric-kit.md) paints their pieces, and [isometric-world.md](isometric-world.md) says how pieces are lit and how characters move.
+
+A place should feel built by somebody who lives there. The smithy has a yard, the road leads to a gate, a lamp stands where people walk at night. The hero goes around things and never through them, disappears behind a tall house and comes out on the other side, and finds the way back on the small map. Things placed at random, or in rows, never feel like that.
+
+So each place is **one file**, laid out by hand from its picture. The drawing, the walls nobody walks through, the ways, the small map and where enemies appear all come from it.
+
+## Order of work
+
+1. **List what the picture shows**: ground, roads and squares, every building and prop, what lies in front, who is there, where one can leave. Add what play needs and the picture leaves out: ways around things, room to fight, something to find.
+2. **Write `maps/<name>.json`**, in the folder the engine loads from (`res://maps` in Godot, `public/maps` in a web game with a build step).
+3. **Run `pixo game map <name>`.** It checks the file and draws the place in grey and flat colours, before any art is paid for. Open the drawing beside the picture and move things until both show the same place. Exit code 1 means a problem is left: something cannot be reached, a door or exit is blocked, two things stand in each other, an exit is hidden behind a roof. Each is named with its cell and numbered in the drawing.
+4. **Paint the pieces** with the kit, one for each kind in the file (below).
+5. **Paint the ground** with `pixo game map <name> --ground` (below).
+6. **Read the file in the game** with the reader the command has put there (below), then walk through it.
+
+Run the command again after every change of a map. `pixo game map` alone checks them all. The user sees the drawings in the app too.
+
+## The file
+
+Everything is measured in floor cells: `x` runs down-right on screen, `z` down-left, heights go up. A cell can hold fractions, and `[4.5, 7.5]` is the middle of a tile. Row `z` of `ground.rows` holds one character for each `x`.
+
+```json
+{
+  "map": 1,
+  "name": "旧磨坊",
+  "tile": 160,
+  "ground": {
+    "kinds": {
+      ".": { "name": "dirt road", "walk": true, "color": "#6b5a43" },
+      "s": { "name": "paved yard", "walk": true, "color": "#6b6f78", "straight": true },
+      "g": { "name": "deep grass", "walk": false, "color": "#33433a" }
+    },
+    "rows": ["gggggggggg", "gsssssgggg", "gsssssgggg", "gsssssgggg", "gsssssgggg", "g.........", "g.........", "g.........", "gggggggggg"]
+  },
+  "kinds": {
+    "mill": { "covers": [[-1.5, -1, 1.5, 1]], "height": 3.4, "use": [0.6, 1.5],
+      "parts": [{ "box": [-1.5, 1.5, 0, 1.8, -1, 1] }, { "roof": { "x": [-1.7, 1.7], "z": [-1.2, 1.2], "y": [1.7, 3.4], "ridge": "x" } }] },
+    "pine": { "covers": [[-0.3, -0.3, 0.3, 0.3]], "height": 3,
+      "parts": [{ "cylinder": { "at": [0, 0], "r": 0.15, "y": [0, 0.8] } }, { "cylinder": { "at": [0, 0], "r": 0.8, "y": [0.6, 3], "top": 0 } }] }
+  },
+  "objects": [
+    { "id": "mill", "kind": "mill", "at": [3, 2.1], "opens": "mill_inside" },
+    { "id": "pine_1", "kind": "pine", "at": [7.6, 3.2] }
+  ],
+  "people": [{ "id": "miller", "walk": [[2, 4.5], [5, 6.5]] }],
+  "start": [2.5, 6.5],
+  "spawns": [{ "id": "wolves", "at": [7.5, 6.5], "enemy": "wolf", "count": 3 }],
+  "exits": [{ "id": "road", "at": [9.5, 6.5], "to": "old_road", "arrive": [8, 6.5] }]
+}
+```
+
+- **`kinds`** describe a thing once, measured from its foot `[0, 0]`. An object only says which kind, where its foot stands, and `"flip": true` for the mirrored one. Whatever an object says itself goes before its kind.
+- **`covers`** is the floor the thing stands on, and nobody walks there. Give what touches the ground, not the roof or the leaves. A round or bent thing takes several boxes. `"solid": false` is for what a body walks through, such as grass or a banner overhead, and `"flat": true` for what lies on the ground.
+- **`"door": true`** marks what is solid until the game opens it: a gate, a barrel to break. The check goes through it, so what lies behind is no problem, and in the game it stays shut until `set_solid(id, false)`.
+- **`use`** is where the player stands to enter, open, buy or talk. It has to be reachable. The hero is put on `start` and on the `arrive` of an exit, so these spots need room for a body.
+- **`parts`** give the shape in the drawing, in the same parts as the kit's scene. Without them it is a box. A tree is a trunk and a cone: as a box it seems to hide far more than it does. The reader takes from them how far a picture reaches past its foot: without them, somebody under a wide crown or a long lamp arm can be drawn over it.
+- **`group`**: things built into each other, such as pieces of one wall, share a group name.
+- **`walk: false`** ground is what the player sees and never enters: a hillside, water, the strip under the city wall. Give a `color` to all ground a camera ever shows.
+- `tile` is the `W` of the style sheet. Keys of your own (`opens`, `enemy`, `count`) are kept and handed to the game.
+
+Notes in the report are worth a look and may stay. A house that hides a few cells is what makes a place feel deep. A road that is hidden for long, or an enemy the player cannot see, is not.
+
+## Pieces for the kinds
+
+Paint each kind once, with `pixo asset iso layout` and `cut` as the kit describes. Copy its `parts` into the scene and give the piece `"anchor": [0, 0, 0]`: the foot in `sprites.json` is then the thing's `at`, and nothing has to be moved by hand. Use `"guide": "exact"` for walls and buildings, `"axis"` for trees and statues. A mirrored thing gets its own painting only where the light on it would look wrong.
+
+Paint pieces in calm, even light. The game's lamps and the time of day come on top.
+
+## Ground
+
+One painted ground looks like a place. Loose tiles show their repeat. `pixo game map <name> --ground --json` writes a flat guide in the game's camera (`ground.guide`) and says where the painting goes (`ground.painting`) and what each colour stands for (`ground.colors`). A large place is painted in sections, one after the other, because each guide already holds the edge of the paintings beside it. `ground.sections.total` says how many images the art list needs.
+
+```text
+pixo media generate --surface image --model <image model> --image <guide> --image <style anchor> --size 1248x1248 --prompt-file - --output <painting>
+```
+
+"Image 1 is a flat colour plan of the ground of <place>, seen by a true isometric 2:1 game camera. Paint the ground in place, keeping the exact canvas and the outline of every colour. <colour> is <what it is and looks like>, … Where image 1 is painted already, keep it as it is and go on from it without a visible edge. Only ground: no buildings, trees, people or cast shadows, no grid lines, no text. Use image 2 only for rendering style and colours. <style line>"
+
+Then run the same command again, until it says `ready`. It joins the sections, writes `maps/<name>-ground-<n>.webp` and enters them in the map as `pictures`. A change inside the place asks only for the sections around it. A change of its outline can move all of them, and then every one is painted and paid for again, so settle how large the place is before the first painting.
+
+## In the game
+
+`pixo game map <name>` puts a reader into the game: `maps/pixo_map.gd` for Godot, `src/pixo-map.ts` (or `.js`) for Phaser, Three.js and plain web. Build on it instead of writing your own collision, path finding or sorting. For another engine the file is plain JSON, and the reader shows how it is read. Names below are Godot's, and in TypeScript they are the same in camelCase.
+
+| | |
+| --- | --- |
+| `PixoMap.new("res://maps/mill.json")`, `new PixoMap(json)` | Loads it. A place made at run time can be handed over as data of the same form. |
+| `things`, `find_thing(id)`, `data` | Every thing with all its kind says and your own keys, such as `opens`. `covers` and `use` are cells of the map here. `data` is the whole file: people, spawns, exits, pictures. |
+| `to_screen(cell, up)`, `to_cell(point)` | Between cells and pixels, a point being `Vector2` in Godot and `{ x, y }` in TypeScript. Sprites stand with their anchor on `to_screen(thing.at)`, ground pictures at their `left` and `top`. |
+| `slide(cell, step, radius)` | Where a body gets to. It never enters anything solid, glides along walls, and lets out whoever a closing door caught. |
+| `way(from, to, radius)` | The way around everything, as points to walk to in straight lines. When no way leads there it goes as near as it gets, so compare its last point with where you wanted to go. |
+| `set_solid(id, false)` | A door opens, a barrel breaks. `true` closes it again, or shuts what stood open. |
+| `order(bodies, view)` | Everything from far to near, with whoever moves in between. Call it every frame and set the depth from it. |
+| `small_map(width, height)` | The small map as an image. |
+| `exit_at(cell)` | The exit somebody stands on, or nothing. |
+
+```gdscript
+var map := PixoMap.new("res://maps/mill.json")
+# every frame
+hero.cell = map.slide(hero.cell, wanted * delta, 0.28)      # cells a second
+hero.position = map.to_screen(hero.cell)
+var row := map.order([{ "cell": hero.cell }], view)
+for i in row.size():
+	(sprites[row[i]] if row[i] is String else bodies[row[i]]).z_index = i
+```
+
+```ts
+const map = new PixoMap(await (await fetch('maps/mill.json')).json());
+hero.cell = map.slide(hero.cell, [vx * dt, vz * dt], 0.28);
+const at = map.toScreen(hero.cell);
+map.order([{ cell: hero.cell }], view).forEach((who, i) => (typeof who === 'number' ? bodies[who] : sprites[who]).setDepth(i));
+```
+
+- Keys and sticks point along the screen. Turn that direction into cells with `to_cell` before `slide`.
+- `z_index` in Godot ends at 4096, and `view` keeps the row short.
+- The player never loses the hero. What stands in front and hides them lets them show through, with a round window or a fade, and it closes again behind them.
+- Enemies walk with `way` and `slide` too, with a radius of their own size. Write that size into `body` when it is larger than 0.28, and the command checks that they fit through.
+- In Godot one picture is lit by at most 15 lamps. Cut a ground with many into smaller regions.
+
+## The wild
+
+A town stays as it is. The road between two towns should be new on every trip and still look designed. Lay several pieces by hand, each a map file of its own with something to remember in it: a bend with a broken cart, a camp, a ford. Each piece opens at one or more edges, with road on the open cells:
+
+```json
+"exits": [{ "id": "west", "at": [0.5, 6.5], "side": "-x", "width": 3 }, { "id": "south", "at": [6.5, 12.5], "side": "+z", "width": 3 }]
+```
+
+For an exit that leads nowhere on this trip, an object with `"shuts": "south"` closes it: a fallen tree, a rock slide. Then name the pieces in a file for the area:
+
+```json
+{ "map": 1, "name": "旧路", "pieces": ["road_bend", "road_camp", "road_ford"], "start": "road_gate", "end": "road_graves", "length": [3, 5], "trips": 12 }
+```
+
+`pixo game map old_road` joins them where their exits meet, checks every trip and writes `maps/old_road/1.json` to `12.json`, each a map like any other. The game picks one for each trip. When the pieces make fewer different trips than `trips` asks for, that is a problem in the report, because the game would pick one that is not there. Each piece has to pass its own check first. The pieces share their kinds and their art, and each has its ground painted once. A piece that opens to two opposite sides and one that turns make far more different trips than two of the same sort.
+
+## Before you call it done
+
+Walk the hero through in a playtest: along each wall, behind and in front of every tall thing, through each door and exit, and click at a spot behind a house. Then hold the running place beside its picture at the size the player sees. If it feels emptier than the picture, it is: put in what is missing.
