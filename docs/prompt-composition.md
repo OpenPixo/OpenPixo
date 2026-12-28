@@ -377,7 +377,8 @@ An approved plan with numbered stages is also [a file in the game's folder](game
 session began, without what waits for the user's yes. The daemon keeps that copy for each
 conversation and agent, so an edit of the plan does not change the cached prefix. The block adds
 `renderGamePlanFileRules`: edit the file first when the user asks for a change, ask before an idea
-of your own, and write the stage's `Built:` line before calling it complete. A Plan mode turn with
+of your own, and write the stage's `Built:` line and
+[what each screen still lacks](game-planning.md#what-a-screen-still-lacks) before calling it complete. A Plan mode turn with
 the planning tool gets only the part about editing (`renderGamePlanEditRules`). Without a plan file
 (a plan without numbered stages, a text-only provider) the block keeps its own words: the stage
 comes from the last label in the conversation, and later changes in chat win over the plan.
@@ -821,7 +822,7 @@ Add new know-how to a tool or a skill first. Put it into a rule only when an age
 | One playable screen first | The agent orders the work inside the stage. |
 | New art only for what no picture shows | Whatever the game needs, in the style of its pictures. |
 | Every piece of a picture matched before the stage can finish | Look and quality matched. The layout may change. A place may be cut from its picture; interface is always built from the picture's own pieces, never from boxes drawn in code. |
-| A stage waits for its first screen's comparison | The comparison is advice. A `Built:` line and a passing playtest are still required. |
+| A stage waits for its first screen's comparison | The comparison is advice. A `Built:` line, one on what each screen still lacks, and a passing playtest are still required. |
 | "Keep this turn compact" after a large run | Left out of a building turn. |
 | The checker plays for about ten minutes | It plays the whole stage with each character, a loss and a second start included, and never works out a result with a formula. |
 | Names the skill to read before a scene, an enemy, a turn-based rule or a big moment | One line: read a skill before writing the part it covers, also where you feel sure. The fight skills are named beside the goal for fights, `game-feel-review` beside "play it again". |
@@ -835,7 +836,8 @@ walked through" had stood only in the game's own `checks/README.md`.
 
 A picture is written down by what stands in it and what each of its panels says, line by line (`screen-breakdown.md` of
 `game-key-image`), and an art order passes the picture and names those things. 堕天 had listed "houses and gate" and "item
-values": the art worker made up a chapel, and the item box came out without its quality and its gain.
+values": the art worker made up a chapel, and the item box came out without its quality and its gain. What is still missing when
+the stage closes goes into the plan file by name, because "the town's details are simplified" told its user nothing to decide on.
 
 Lean adds a goal for the whole game (`LEAN_WHOLE_GAME_GOAL`), a "The whole game" list in
 the plan (every place with its size in screens and its connections, every story moment,

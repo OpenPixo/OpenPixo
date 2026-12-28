@@ -31,6 +31,8 @@ export interface PlanViewProps {
   onOpenItem?: (item: string) => void;
   /** Says "go on" in the chat for the user. `newStage`: that starts a stage, which gets a conversation of its own. */
   onGoOn?: ((newStage: boolean) => void | Promise<void>) | undefined;
+  /** Sends a message the app wrote in the chat for the user. */
+  onAsk?: ((message: string) => void | Promise<void>) | undefined;
 }
 
 /**
@@ -38,7 +40,7 @@ export interface PlanViewProps {
  * next, the stages, the changes with the message each came from, and what only the user
  * decides. The daemon keeps all of it (`GamePlanView`); nothing here is worked out twice.
  */
-export function PlanView({ projectId, hidden, plan, running, viewerOnly = false, files = EMPTY_FILES, resolvedDir, onOpenItem, onGoOn }: PlanViewProps) {
+export function PlanView({ projectId, hidden, plan, running, viewerOnly = false, files = EMPTY_FILES, resolvedDir, onOpenItem, onGoOn, onAsk }: PlanViewProps) {
   const t = useT();
   const nextId = useId();
   const [sending, setSending] = useState(false);
@@ -59,11 +61,12 @@ export function PlanView({ projectId, hidden, plan, running, viewerOnly = false,
   const shared = { view, plan, act, lock, scope, viewerOnly };
   const hasFile = fileNames.has(GAME_PLAN_FILE);
 
-  async function goOn() {
-    if (sending || !onGoOn || !view) return;
+  /** One message at a time, however often the user clicks. */
+  async function say(send: () => void | Promise<void>) {
+    if (sending) return;
     setSending(true);
     try {
-      await onGoOn(startsNextStage(view));
+      await send();
     } finally {
       setSending(false);
     }
@@ -79,7 +82,7 @@ export function PlanView({ projectId, hidden, plan, running, viewerOnly = false,
             {/* The next step is the user's: a viewer cannot chat or decide. */}
             {viewerOnly ? null : <p id={nextId} className={plans.next} data-testid="game-plan-next">{planNextStep(t, view, running)}</p>}
             {onGoOn && !viewerOnly && planCanGoOn(view, running) ? (
-              <Button size="sm" variant="primary" className={plans.goOn} disabled={sending || plan.behind} aria-describedby={nextId} data-testid="game-plan-go-on" onClick={() => { void goOn(); }}>
+              <Button size="sm" variant="primary" className={plans.goOn} disabled={sending || plan.behind} aria-describedby={nextId} data-testid="game-plan-go-on" onClick={() => { void say(() => onGoOn(startsNextStage(view))); }}>
                 {t('gamePlan.goOn')}
               </Button>
             ) : null}
@@ -90,7 +93,7 @@ export function PlanView({ projectId, hidden, plan, running, viewerOnly = false,
             <PlanDisclosure label={t('gamePlan.about')} testId="game-plan-about"><PlanText text={view.about} scope={scope} /></PlanDisclosure>
           ) : null}
           {/* One filled button on the page: what to do about the file comes before the first change. */}
-          <PlanStages {...shared} running={running} primaryChangeId={fileFirst ? null : view.stages.find((stage) => stage.waiting)?.waiting?.changeId ?? null} />
+          <PlanStages {...shared} running={running} onAsk={onAsk ? (message) => { void say(() => onAsk(message)); } : undefined} primaryChangeId={fileFirst ? null : view.stages.find((stage) => stage.waiting)?.waiting?.changeId ?? null} />
           {view.rest.trim() ? (
             <PlanDisclosure label={t('gamePlan.rest')} testId="game-plan-rest"><PlanText text={view.rest} scope={scope} /></PlanDisclosure>
           ) : null}

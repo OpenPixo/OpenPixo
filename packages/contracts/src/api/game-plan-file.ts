@@ -82,6 +82,8 @@ const BUILT_WORD = /(?:as\s+)?built|(?=做出来)/iu;
 const NOTE_LINE = /^\s*(?:>\s*)?(?:[-*]\s+|\d{1,2}[.)、]\s*|#{1,6}\s+)?[*_`]{0,3}(?:as\s+built|built|(?:实际)?做出来(?:的样子|了)?)[*_`]{0,3}\s*(?:[(（][^)）]*[)）][*_`]{0,3}\s*)?(?:[:：.。]|[-–—]+(?=\s)|——|$)[*_`]{0,3}\s*/iu;
 const PICTURES_LINE = labelled('pictures|图片');
 const SCREEN_LINE = labelled('screen\\s+target|界面目标');
+const LACKS_LINE = labelled('still\\s+missing|还缺少?|仍缺少?');
+const LACKS_NOTHING = /^(?:nothing(?:\s+is\s+missing)?|none|no|无|没有|不缺|没缺什么|什么都不缺)[.。]?$/iu;
 /** One plain number, with a unit and what it is made of: `10 张（雨 4，风 6）`. */
 const PLAIN_AMOUNT = /^(\d{1,3})\s*(?:[张幅](?:图片?)?|pictures?|images?)?\s*(?:\([^()]*\))?\s*[.。]?$/iu;
 const NO_PICTURES = /^(?:none|no|无|没有|不需要)[.。]?$/iu;
@@ -250,15 +252,67 @@ function screenOfLine(line: string): GameScreenTarget | null {
   return title && target ? { name: title, target } : null;
 }
 
-/** A stage's text for a page that shows its screens as pictures. A line that could not be read as one stays. */
-export function gameStageTextWithoutScreens(text: string): string {
-  return text.split('\n').filter(line => !screenOfLine(line)).join('\n').replace(/\n{3,}/gu, '\n\n').trim();
-}
-
 /** The screens a stage names, from its `Screen target: World map = concept/screen-map.png` or `界面目标：大地图 = …` lines. */
 export function gameStageScreens(stage: Pick<GamePlanStage, 'body'>): GameScreenTarget[] {
   const screens = stage.body.split('\n').flatMap(line => screenOfLine(line) ?? []);
   return screens.filter((screen, i) => !screens.slice(0, i).some(({ name, target }) => name === screen.name && target === screen.target)).slice(0, GAME_STAGE_MAX_SCREENS);
+}
+
+/** The most of one screen's line that is shown and sent. */
+const LACKS_MAX_CHARS = 400;
+
+/** What one `Still missing:` line says about one screen. `at`: the lines it stands on. */
+interface SaidLacks { at: number[]; name: string; lacks: string }
+
+/** What the `Still missing: Town = the wall, a cart` lines say, or the list below such a label that stands alone. */
+function lacksSaid(text: string): SaidLacks[] {
+  const lines = text.split('\n');
+  const read = (at: number[], said: string): SaidLacks[] => {
+    const [, name = '', rest = said] = /^([^=→]+?)\s*(?:=>?|→|->|[:：])\s*(.*)$/u.exec(said) ?? [];
+    const lacks = rest.replace(/\*\*/gu, '').trim();
+    return lacks ? [{ at, name: name.replace(/[*_`「」“”"]/gu, '').trim(), lacks: LACKS_NOTHING.test(lacks) ? '' : lacks.slice(0, LACKS_MAX_CHARS) }] : [];
+  };
+  return lines.flatMap((line, at) => {
+    if (!LACKS_LINE.test(line)) return [];
+    const said = line.replace(LACKS_LINE, '').trim();
+    // `Town = a wall; Shop = nothing` on one line.
+    if (said) return said.split(/[;；]\s*(?=[^;；=]+=)/u).flatMap(part => read([at], part.trim()));
+    const below: SaidLacks[] = [];
+    for (let i = at + 1; i < lines.length && (/^\s*[-*]\s/u.test(lines[i]!) || !lines[i]!.trim()); i += 1) below.push(...read([at, i], lines[i]!.replace(/^\s*[-*]\s+/u, '').trim()));
+    return below;
+  });
+}
+
+/** Which screen a line is about. An agent may shorten a name or give the picture's path; a name that is another screen's is only that one's. */
+function lacksOf({ name }: SaidLacks, screens: readonly GameScreenTarget[]): GameScreenTarget | undefined {
+  const said = gameStageTitleKey(name);
+  if (!said) return screens.length === 1 ? screens[0] : undefined;
+  const known = screens.map(screen => ({ screen, key: gameStageTitleKey(screen.name) }));
+  return (known.find(({ key }) => key === said) ?? known.find(({ screen }) => name.includes(screen.target))
+    ?? (said.length > 1 ? known.find(({ key }) => key.includes(said) || said.includes(key)) : undefined))?.screen;
+}
+
+/** A screen a stage adds, with what the stage says it still lacks beside its picture: null when it says nothing about it, empty when nothing is missing. */
+export interface GameScreenLacks extends GameScreenTarget { lacks: string | null }
+
+/** Each screen of a stage with what its `Still missing:` line says. The agent writes them with the note on how the stage came out. */
+export function gameStageScreenLacks(stage: Pick<GamePlanStage, 'body' | 'built'>): GameScreenLacks[] {
+  const screens = gameStageScreens(stage), names = new Set(screens.map(screen => gameStageTitleKey(screen.name)));
+  const lines = lacksSaid(`${stage.body}\n${stage.built ?? ''}`), exact = ({ name }: SaidLacks) => names.has(gameStageTitleKey(name));
+  // The last line about a screen counts, and one with its very name before any other.
+  const said = new Map([...lines.filter(line => !exact(line)), ...lines.filter(exact)].map(line => [lacksOf(line, screens), line.lacks]));
+  return screens.map(screen => ({ ...screen, lacks: said.get(screen) ?? null }));
+}
+
+/** A stage's text for a page that shows its `screens` as pictures, each with what it still lacks. A line that could not be read as one stays. */
+export function gameStageTextWithoutScreens(text: string, screens: readonly GameScreenTarget[] = []): string {
+  const said = new Set(lacksSaid(text).flatMap(line => lacksOf(line, screens) ? line.at : []));
+  return text.split('\n').filter((line, at) => !screenOfLine(line) && !said.has(at)).join('\n').replace(/\n{3,}/gu, '\n\n').trim();
+}
+
+/** Whether a stage says how it came out: its `Built:` note, and for each of its screens that has a picture what that one still lacks. */
+export function gameStageIsNoted(stage: Pick<GamePlanStage, 'body' | 'built'>): boolean {
+  return Boolean(stage.built) && gameStageScreenLacks(stage).every(screen => screen.lacks !== null);
 }
 
 /** What the app writes beside the plan's own text. All of it is ignored when the file is read back. */
@@ -369,8 +423,10 @@ function withoutNote(section: readonly string[], known?: GamePlanStage): Pick<Ga
     body.push('', ...pictures);
     note = note.filter(line => !pictures.includes(line));
   }
-  const built = tidyBody([first, ...note]);
-  return { body: tidyBody(body), ...(built ? { built } : {}) };
+  // What a screen still lacks is part of the note, also when it was written beside the line that names its picture.
+  const planned = linesOf(known?.body), lacks = (line: string) => LACKS_LINE.test(line) && line.replace(LACKS_LINE, '').trim() !== '' && !planned.includes(line.trim());
+  const built = tidyBody([first, ...note, ...body.filter(lacks)]);
+  return { body: tidyBody(body.filter(line => !lacks(line))), ...(built ? { built } : {}) };
 }
 
 /**

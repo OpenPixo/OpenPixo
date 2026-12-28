@@ -310,7 +310,7 @@ const REGISTRY: readonly Entry[] = [
   {
     file: 'packages/contracts/src/prompts/game-plan-progress.ts',
     match: 'Begun earlier and not finished:',
-    chars: [249],
+    chars: [216],
     verdict: 'self-report',
     why: 'Stages of the user\'s own plan that were begun and still miss a reply, a build or an approval.',
   },
@@ -324,7 +324,7 @@ const REGISTRY: readonly Entry[] = [
   {
     file: 'packages/contracts/src/prompts/lean-game.ts',
     match: 'hold it against the plan, item by item',
-    chars: [679],
+    chars: [658],
     verdict: 'self-report',
     why: 'The agent says which promised parts of its own stage are missing or smaller. No host state is involved.',
   },

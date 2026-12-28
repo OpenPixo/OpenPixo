@@ -281,6 +281,22 @@ describe('building a stage', () => {
     expect(plan.changes()).toEqual(['edit First flight: built']);
   });
 
+  // 堕天, 2026-12-29: the stage closed with "the town's details are simplified", and its wall, gate and trees were never named.
+  it('is not ready before it says what each screen still lacks beside its picture', () => {
+    const plan = openPlan();
+    const complete = 'Stage 1 of 4: First flight\nIt works.\nStage complete.';
+    plan.turn('Use my pictures', { plan: addTo('First flight', 'Screen target: Street = concept/street.png\nScreen target: Letter = concept/letter.png') });
+    plan.turn('Start building', { built: true, plan: addTo('First flight', 'Built: simpler than the picture.\nStill missing: Letter = nothing'), reply: complete });
+    expect(plan.stage('First flight')).toMatchObject({ state: 'doing', missing: ['built-note'], built: 'simpler than the picture.\nStill missing: Letter = nothing' });
+    expect(plan.stage('First flight').screens.map(screen => screen.lacks)).toEqual([undefined, '']);
+    const changes = plan.changes();
+    // Writing it takes no new play test, and is no change of the plan.
+    plan.turn('Write it down', { plan: swap('Still missing: Letter = nothing', 'Still missing: Letter = nothing\nStill missing: Street = the lamps, a cat'), reply: 'Written.', unchecked: ['playtest'] });
+    expect(plan.stage('First flight')).toMatchObject({ state: 'ready', missing: [] });
+    expect(plan.stage('First flight').screens.map(screen => screen.lacks)).toEqual(['the lamps, a cat', '']);
+    expect(plan.changes()).toEqual(['edit First flight: built']);
+  });
+
   it('stays as it was when the user only asks something', () => {
     const plan = openPlan();
     plan.turn('Start building', { built: true, reply: 'Stage 1 of 4: First flight\nIt works.\nStage complete.' });

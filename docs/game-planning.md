@@ -181,7 +181,7 @@ changed. Two things are kept apart:
 | A stage gets built | It is ready to try once the reply names the stage and says it is complete, the file says how it came out, an input replay passed in that run (on the game itself, not on [a worker's copy](prompt-composition.md#workers-and-waiting)) and any required [first-screen comparison](#reviewing-the-first-screen) holds. Otherwise it stays "being built", with what is missing. A later turn that adds the missing line or passes the missing replay is enough, also when its reply does not call the stage complete again. After a turn that was stopped, it has to have worked on the game as well. A later turn that changes the game and is stopped, or has no replay, takes it back to that. Notes (`.md`, `.txt`) at the root or in folders such as `docs/`, and pictures in `concept/` or `art/references/`, are not the game | The daemon, from its own checks |
 | The engine has no `pixo game playtest` (Unity and others) | The replay is not asked for. The agent says what to try, and the user's own try is the check | The user |
 | A stage is finished | The user goes on, in chat or in a fresh conversation: it counts when the run that builds the next stage ends. That run names the stage in its reply, or answers the message that opened the conversation for it. A reply that names the next stage without having made anything or asking for art is an answer and moves nothing. When a turn was stopped before it named a stage, the next turn is told that it may have been building the next one. Or they mark it finished, which they cannot do while the app asked for its `Built:` line and it is missing. The last stage only ends that way, so the agent tells them where. They can open it again, and then it comes before the stage they are trying | The user |
-| A stage came out differently from the plan | The agent writes a line starting `Built:` (`做出来：`) at the end of the stage. Without that line the stage does not count as built. An edit that leaves an earlier note out does not lose it. When the stage is built again, the turn is told to bring its line up to date | The agent writes it, the daemon looks for it |
+| A stage came out differently from the plan | The agent writes a line starting `Built:` (`做出来：`) at the end of the stage. Without that line, and one on [what each of its screens still lacks](#what-a-screen-still-lacks), the stage does not count as built. An edit that leaves an earlier note out does not lose it. When the stage is built again, the turn is told to bring its line up to date | The agent writes it, the daemon looks for it |
 | The user asks for a change in chat | The agent changes the file and builds it. The list shows the change with the user's words. It can be taken back until it is built. A change to the text around the stages counts as built once every stage is. A change to the stage they are trying is built first, under that stage's label, and the app does not offer the next stage before that. When only the words of the plan were wrong, the turn sent to build it plays the stage, finds it in place, and that counts. One that is taken back after a turn worked on it, or a built stage that is dropped, is named to the next turn that builds, which takes it out of the game | The user, by asking |
 | The change adds or drops a stage, or a stage needs more pictures than before | The daemon notices by comparing the plan before and after the run. An amount that is not one plain number ("about 10") cannot be compared, so it counts too. The change waits, and turns are told to build only what was approved. When the plan is full, the app asks about the stage to drop before the one to add | The user, in the app. A yes in chat is not enough |
 | Something small in a finished stage | It is simply fixed. Anything bigger becomes a new stage, which waits | The user, by asking |
@@ -237,6 +237,8 @@ Nine pictures in all.
 - `Built:` belongs to the note on how a stage came out. A line of the approved plan that starts
   that way becomes `To build:` (`要做出来：`), because nothing is built yet. Reading the file back
   also takes the note with a date, a dash, a full stop or as a heading (`NOTE_LINE`).
+- `Still missing: Town = the wall, a cart` (`还缺：城镇 = …`) belongs to that note too, one line for each screen of the
+  stage that has a picture. See [what a screen still lacks](#what-a-screen-still-lacks).
 - A stage line of more than 60 characters in the approved plan is split: its first sentence, or what
   stands before a colon, dash or bracket, is the title, and the rest opens the stage's text.
 - The file lists the newest 40 changes. The app has all of them.
@@ -402,6 +404,37 @@ pole, which fit almost anywhere. In 堕天 (2026-12-29) this named the portrait 
 shown at 259×324 where the design has about 184×230, and nothing that was not so. Its hero came out
 two thirds as wide as the one in the design, but as tall and in another pose, so that stayed for the
 eye.
+
+### What a screen still lacks
+
+A comparison measures sizes and frames. It cannot say that a town has no wall. So a stage that is
+called complete says it, in its section of the plan file under the `Built:` line, one line for each
+of its screens that has a picture:
+
+```md
+Built: The town can be walked through, and everyone in it talks.
+Still missing: Town = the wall, the wooden gate, two carts
+还缺：商会 = 没有
+```
+
+- `gameStageScreenLacks` reads the lines, also when several stand on one line, when they are a list
+  below the label, or when they name the picture instead of the screen. A line that names no screen
+  counts only in a stage with one screen. `nothing` or `没有` means that nothing is missing.
+- `gameStageIsNoted` needs the `Built:` line and one of these for every screen. Until then the stage is
+  not ready to try, as without a `Built:` line (`built-note`), and the next turn is told which screens it
+  left out. Writing the lines takes no new replay and is no change of the plan. A stage finished before
+  2026-12-29 is left alone. One that is finished again after that needs them.
+- Every building turn is told the names of the screens it has to say something about.
+- The Plan page shows each line under its picture, `pixo game plan` prints it, and the offer of the
+  next stage names them all. Both places have a button that asks the AI in the chat to add what is
+  missing. It approves no art: the AI first says which pictures that takes and how many.
+- The app cannot tell whether a line is true. The checker answers for every screen with a picture too.
+
+In 堕天 (2026-12-29) the town had come out without its wall, gate, trees and carts. The AI wrote "the
+details of the town are simplified", its project notes said that all approved art was made, and the
+user was never asked for more.
+
+### Pictures inside a design document
 
 An HTML or Markdown design attached to a new game often holds its screens as encoded text. The
 upload saves pictures of at least 200 px to `references/<document>/` with a `pictures.md` that

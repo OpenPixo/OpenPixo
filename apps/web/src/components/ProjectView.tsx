@@ -8639,6 +8639,12 @@ export function ProjectView({
     });
   }, [pendingStageKickoff, activeConversationId, messagesInitialized, streaming, messages.length, handleComposerSend]);
 
+  /** A message the 计划 page sends for the user. Seen where it is answered, also when it waits in the message box. */
+  const sendFromPlan = async (text: string): Promise<void> => {
+    setWorkspaceFocused(false);
+    if (await handleComposerSend(text, []) === 'restore-draft') setComposerDraftSignal({ text, nonce: Date.now(), onlyWhenEmpty: true });
+  };
+
   // PluginLoopHome auto-send: when the user submits on Home, app.tsx
   // sets `sessionStorage['pixo:auto-send-first:<projectId>']` and routes
   // through createProject. Once the conversation id resolves and the
@@ -9214,11 +9220,9 @@ export function ProjectView({
           {...(currentConversationActionDisabled || conversationWaitsFor(messages) === 'art_approval' ? {} : {
             onPlanGoOn: async (newStage: boolean) => {
               if (newStage && !projectReadsHeld && await handleStartNextStageConversation()) return setWorkspaceFocused(false);
-              const text = t('gamePlan.goOn');
-              // Seen where it is answered, also when it waits in the message box.
-              setWorkspaceFocused(false);
-              if (await handleComposerSend(text, []) === 'restore-draft') setComposerDraftSignal({ text, nonce: Date.now(), onlyWhenEmpty: true });
+              await sendFromPlan(t('gamePlan.goOn'));
             },
+            onPlanAsk: sendFromPlan,
           })}
           projectId={project.id}
           projectName={currentProject.name}

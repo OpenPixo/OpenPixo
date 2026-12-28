@@ -200,7 +200,7 @@ const file = (name: string, mtime: number): ProjectFile => ({
 });
 const PLAN = 'openpixo-plan.md';
 
-const workspace = () => fileWorkspaceSpy.mock.calls.at(-1)![0] as { files: ProjectFile[]; filesRefreshKey: number; gamePlanApproved: boolean; onPlanGoOn?: (newStage: boolean) => Promise<void> };
+const workspace = () => fileWorkspaceSpy.mock.calls.at(-1)![0] as { files: ProjectFile[]; filesRefreshKey: number; gamePlanApproved: boolean; onPlanGoOn?: (newStage: boolean) => Promise<void>; onPlanAsk?: (message: string) => void | Promise<void> };
 const chat = () => chatPaneSpy.mock.calls.at(-1)![0] as {
   messages: ChatMessage[]; composerDraftSignal?: unknown; activeConversationId: string | null; streaming: boolean;
   queuedItems: Array<{ id: string }>; queueHold: string | null; onStartNextStageConversation?: (note?: string) => Promise<boolean>;
@@ -245,6 +245,14 @@ describe('the plan and the game the user is playing', () => {
     await act(async () => { await workspace().onPlanGoOn!(false); });
     await waitFor(() => expect(chat().messages.filter((message) => message.role === 'user').map((message) => message.content)).toEqual(['gamePlan.goOn']));
     expect(chat().composerDraftSignal).toBeUndefined();
+  });
+
+  it('sends what the plan page asks for in the chat', async () => {
+    cleanup();
+    renderProjectView({ config: { ...config, mode: 'daemon', agentId: 'codex' }, agents: [{ id: 'codex', name: 'Codex', available: true } as AgentInfo] });
+    await waitFor(() => expect(workspace().onPlanAsk).toBeTypeOf('function'));
+    await act(async () => { await workspace().onPlanAsk!('Add the wall.'); });
+    await waitFor(() => expect(chat().messages.filter((message) => message.role === 'user').map((message) => message.content)).toEqual(['Add the wall.']));
   });
 
   it('builds a stage that has not begun in a conversation of its own, with what was written beside "go on"', async () => {
