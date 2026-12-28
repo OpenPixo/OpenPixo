@@ -61,6 +61,15 @@ describe('search', () => {
     expect(account.audioLibrary).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses a filter the library does not have and names the ones it does', async () => {
+    const library = service();
+    await expect(library.search({ kind: 'music', style: 'fantasy' })).rejects.toMatchObject({ status: 400,
+      message: 'The library has no music style "fantasy". Choose from: horror, menu. Or search by words, without filters.' });
+    await expect(library.search({ kind: 'music', feel: 'soft' })).rejects.toThrow('no music mood "soft". Choose from: calm, tense, dark.');
+    await expect(library.search({ feel: 'epic' })).rejects.toThrow('Choose from: calm, tense, dark, light, soft.');
+    await expect(library.search({ kind: 'sfx', genre: 'lofi' })).rejects.toThrow('Sound effects cannot be filtered by genre.');
+  });
+
   it('pages the matches and reports the total', async () => {
     const result = await service().search({ limit: 2, offset: 1 });
     expect(result.total).toBe(5);
