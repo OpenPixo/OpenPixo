@@ -1,6 +1,7 @@
 /**
- * The lean experiment (docs/prompt-composition.md, "The lean experiment"): the same games with fewer rules,
- * to see whether the normal ones hold a strong model back. Off unless whoever starts the daemon sets this.
+ * Which agents work by the lean rules (docs/prompt-composition.md, "The lean rules"): the same approvals and
+ * checks as the detailed ones, with the way there left to the model. `PIXO_LEAN_PROMPT=0` in the daemon's
+ * environment gives every agent the detailed rules.
  */
 export const LEAN_PROMPT_ENV_VAR = 'PIXO_LEAN_PROMPT';
 
@@ -8,5 +9,5 @@ export const LEAN_PROMPT_ENV_VAR = 'PIXO_LEAN_PROMPT';
 const LEAN_AGENTS: ReadonlySet<string> = new Set(['codex', 'claude', 'antigravity']);
 
 export function runUsesLeanPrompt(agentId: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[LEAN_PROMPT_ENV_VAR]?.trim() === '1' && LEAN_AGENTS.has(agentId ?? '');
+  return env[LEAN_PROMPT_ENV_VAR]?.trim() !== '0' && LEAN_AGENTS.has(agentId ?? '');
 }

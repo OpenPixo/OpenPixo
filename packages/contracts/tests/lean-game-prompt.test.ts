@@ -27,8 +27,8 @@ const LIMITS = {
   planning: ['Keep stage 1 to one playable screen', 'recommend starting with the small version', 'propose a small, recognizable interaction'],
 };
 
-describe('the lean experiment', () => {
-  it('stays out of the way unless it is switched on', () => {
+describe('the lean rules', () => {
+  it('leave the detailed ones as they are for every other agent', () => {
     for (const [input, limits] of [[building, LIMITS.building], [planning, LIMITS.planning]] as const) {
       const normal = compose(input);
       expect(compose({ ...input, lean: false })).toBe(normal);
@@ -96,9 +96,23 @@ Ready for approval.`);
   // 长夜, 2026-12-28: the hunters shrank by a fifth when they walked, and the shop was yellow boxes and system text.
   it('keeps a character one size in every state and builds interface from its picture', () => {
     const lean = compose({ ...building, lean: true });
-    for (const said of ['give every later sheet `--match <idle frames', 'asset frames align <frames...> --match', 'is built from the pieces in its picture', 'cut them out before you write the scene',
+    // The rule names the goal, the tool and the skill. The commands are in the skill.
+    expect(lean).toMatch(/A character keeps its size and its footing in every state[^\n]+`--match`[^\n]+asset frames[^\n]+`sprite-animation-pipeline` skill before the first sheet/u);
+    for (const said of ['is built from the pieces in its picture', 'cut them out before you write the scene',
       'Ship a font like the picture\'s']) expect(lean, said).toContain(said);
     expect(compose({ ...planning, lean: true })).toContain('Screens made of interface that have a picture are always built that way');
+  });
+
+  // 龙骨城, 2026-12-28: a 2D Godot game was told how to cut its interface in Phaser, and nothing said that menus move.
+  it('gives a 2D Godot game its own way to its interface, and asks for menus that feel alive', () => {
+    const godot = composeOpenPixoGamePrompt({ ...building, lean: true, baseDir: 'C:/game', templateId: 'godot4-2d', gameSetup: { perspective: 'side-2d' },
+      engineProfile: { ...PHASER, engine: 'godot', engineVersion: '4.7.1' } });
+    expect(godot).toContain('Make them as art from that picture, several in one sheet');
+    expect(godot).not.toContain('2D Phaser game cut them out');
+    for (const lean of [godot, compose({ ...building, lean: true })]) {
+      expect(lean).toMatch(/Menus are part of the play and should feel alive[^\n]+How is yours to design/u);
+      expect(lean).toContain('carry on and ask at the end');
+    }
   });
 
   it('leaves cutting to flat games and never points a 3D game at pose sheets', () => {

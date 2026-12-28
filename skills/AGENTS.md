@@ -6,6 +6,12 @@ Put reusable media renders in [design-templates](../design-templates/AGENTS.md).
 Keep the [game catalogue scope](../docs/coordination/PHASE1-CATALOG-REVIEW.md).
 Do not restore general design, website, marketing or office workflows by bulk import.
 
+## Rule, tool or skill
+
+A skill holds the way to do something, so that the prompt only has to name it. What can be
+measured or computed is a `pixo` command that the skill calls. See
+[prompt composition](../docs/prompt-composition.md#rule-tool-or-skill).
+
 ## Adding a skill
 
 1. Create `skills/<id>/SKILL.md`. Use a unique lowercase kebab-case `name`,

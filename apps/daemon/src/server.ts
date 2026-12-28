@@ -4126,7 +4126,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   const artBudgetFacts = !turn.workNotes || run?.mediaExecution?.mode === 'disabled' || (def?.streamFormat ?? 'plain') === 'plain'
       ? { budgetImages: false, budgetUnset: false, turnNote: '' }
       : await artBudgetRunFacts({ ledger: artBudgetLedger, hasSession: () => openPixoAccount.hasSession(), projectId, metadata: projectRecord?.metadata });
-  // The lean experiment, off unless the daemon was started with it. No picture has to be matched there, so a stale proof is no news.
+  // The lean rules, by agent. No picture has to be matched there, so a stale proof is no news.
   const lean = runUsesLeanPrompt(agentId);
   // Per turn, outside the cached prefix: a stale first-screen proof and why (`renderFirstScreenProofTurnNote`).
   const firstScreenNote = lean || !turn.workNotes || typeof projectId !== 'string' || !projectId ? ''

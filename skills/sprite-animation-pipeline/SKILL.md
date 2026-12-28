@@ -2,9 +2,9 @@
 name: sprite-animation-pipeline
 en_name: Sprite animation pipeline
 zh_name: 精灵动画流水线
-description: Import existing sprite sheets or ordered frames and fix slicing, atlas references, pivots or timing in Godot 4, Unity 6 or Phaser 3; not for skeletal rigs.
-en_description: Import existing sprite sheets or ordered frames and fix slicing, atlas references, pivots or timing in Godot 4, Unity 6 or Phaser 3; not for skeletal rigs.
-zh_description: 在 Godot 4、Unity 6 或 Phaser 3 中导入已有精灵表或有序帧，修复切图、图集引用、轴心与时长；不用于骨骼绑定。
+description: Give a character the same size and footing in every animation, and make, cut, align, export and time sprite frames in Godot 4, Unity 6 or Phaser 3; not for skeletal rigs.
+en_description: Give a character the same size and footing in every animation, and make, cut, align, export and time sprite frames in Godot 4, Unity 6 or Phaser 3; not for skeletal rigs.
+zh_description: 让角色在每个动作里大小一致、脚底不飘，并在 Godot 4、Unity 6 或 Phaser 3 中制作、切分、对齐、导出精灵帧和调整时长；不用于骨骼绑定。
 triggers:
   - sprite animation pipeline
   - spriteframes
@@ -13,6 +13,8 @@ triggers:
   - Unity sprite animation
   - 精灵动画流水线
   - 精灵图集动画
+  - character changes size
+  - 角色忽大忽小
 license: Apache-2.0
 pixo:
   mode: utility
@@ -42,6 +44,26 @@ This workflow wires ordered frames, sprite sheets, recipe outputs (`sprite-walk/
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 
+## One character, one size in every state
+
+An image model draws the same person at another size in every sheet, so the hero shrinks as it starts to walk and jumps when it hits. The host measures the drawing and copies the size; there is no need to scale by eye or in the engine.
+
+```sh
+# 1. The idle comes first. Its frames (hero-idle-1.png, hero-idle-2.png, …) are the measure for every other state.
+pixo media generate --project "$PIXO_PROJECT_ID" --surface image --model <model-id> --output public/assets/hero/hero-idle-sheet.png --sheet 2x2 --frames --size 128x128 --image public/assets/hero/hero.png --prompt "<idle, frame by frame>"
+# 2. A new state that already fits.
+pixo media generate … --output public/assets/hero/hero-walk-sheet.png --sheet 3x2 --frames --size 128x128 --image public/assets/hero/hero.png --match public/assets/hero/hero-idle-1.png,public/assets/hero/hero-idle-2.png --prompt "<walk, frame by frame>"
+# 3. Frames you already have, without a new picture.
+pixo asset frames align <walk frames in order...> --match <idle frames, comma-separated> --out derived/hero-walk --json
+# 4. Is it right? summary.issues says it in a sentence per problem.
+pixo asset frames check <walk frames in order...> --match <idle frames, comma-separated> --json
+```
+
+- The idle has to be right first: every other state takes its size.
+- When both sets show the same directions, give one idle frame per cell in the same order. They are then compared pair by pair.
+- The canvas becomes the idle's, or larger when a pose needs the room. Draw every frame at its own size from the bottom centre. Forcing one display size brings the fault back.
+- A crouch or a jump may be shorter than the idle. The painted surface is compared, not the height.
+
 ## Recipe & multi-direction rules (critical)
 
 - **8-direction recipes (`sprite-*-8dir`):** rows already contain distinct drawn directions (`south`, `south-east`, `east`, `north-east`, `north`, `north-west`, `west`, `south-west` — check the adopted `.json`/`.tres` clip names!). **Never set `flipX = true` when playing a `west` / `walk-left` clip** that already faces left—mirroring a left-facing row makes the character moonwalk backward! Map velocity `(vx, vy)` to 8 octants (`Math.round(Math.atan2(vy, vx) / (Math.PI / 4))`) only while speed `> 10` so stopping keeps the last `idle-<dir>`.
@@ -55,7 +77,8 @@ Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 | Working regular sheet, timing-only change | Existing SpriteFrames, Unity clip or Phaser sheet | Frame ranges, texture key, shared baseline |
 | Regular grid needs separate frames | `pixo asset slice --cell WxH` or `--grid CxR` with an input path | Margin, spacing and expected coverage |
 | Frames wobble, slide or differ in size | `pixo asset frames check`, then `frames align` | Input order, one scale for every frame |
-| Generated state frames to the sheet the engine loads | `export-spritesheet <frames...> --columns <n> --fps <n>`, as the media section says | Play order; `--no-loop` for a one-shot |
+| A character is another size in another state | `frames align --match <idle frames>`, as above | The idle's size |
+| Generated state frames to the sheet the engine loads | `export-spritesheet <frames...> --columns <n> --fps <n> --out <asset root>` | Play order; `--no-loop` for a one-shot |
 | Ordered PNGs for Godot | `pack --format godot-tres` | Input order; keep PNG and TRES together |
 | Ordered PNGs for Phaser | `pack --format texturepacker-json` | Input order, actual descriptor keys |
 | Sheet or frames for Unity | Import as Sprite and slice in Unity; `pack` has no Unity output | Pivot, Pixels Per Unit, existing `.meta` |
@@ -93,13 +116,13 @@ pixo asset frames align public/assets/hero/hero-run-*.png --canvas 64x64 --paddi
 ```
 
 Pass frames in play order (a shell glob sorts `-10` before `-2`; list them when there are ten or more).
-`frames check` writes no images. Per frame, `results[].detail` has the drawn `bounds`, `bottomGap` (rows under the feet), `feetX` (centre of the lowest rows, which a swung weapon does not move), `empty` and `touchesEdge`.
-`summary` judges the set: `baselineSpreadPx` (feet bobbing), `feetXSpreadPx` (sliding), `heightDriftPercent`, `emptyFrames`, `edgeFrames` and one plain sentence per problem in `issues`; `ok` is true when there are none.
+`frames check` writes no images. Per frame, `results[].detail` has the drawn `bounds`, `bottomGap` (rows under the feet), `feetX` (centre of the lowest rows), `empty` and `touchesEdge`.
+`summary` judges the set: `baselineSpreadPx` (feet bobbing), `feetXSpreadPx` (the body sliding sideways; steps and a swung weapon do not count), `heightDriftPercent`, `emptyFrames`, `edgeFrames` and one plain sentence per problem in `issues`; `ok` is true when there are none.
 A crouch, squash or jump changes height on purpose; the same pose at different heights is model drift.
 
-`frames align` writes each frame to `<out>/<input path>.png` on one canvas: feet on one line `padding` above the bottom, `feetX` on the centre line, one scale for all so a crouch stays shorter than a stand.
+`frames align` writes each frame to `<out>/<input path>.png` on one canvas: feet on one line `padding` above the bottom, the body held still over the centre line while legs and weapon move, one scale for all so a crouch stays shorter than a stand.
 `--canvas WxH` scales every frame by the same factor to fit; without it the canvas is the smallest that holds them all.
-`--match <finished frames, comma-separated>` draws the character as large as in another state of it, the idle for example. Give one frame per cell in the same order of directions: a model draws the same person at another size in every sheet, so without it the hero shrinks as it starts to walk. The canvas is then theirs, or larger when a pose needs it, so show frames at their own size from the bottom centre instead of forcing one display size. `frames check --match` reports the difference, and `media generate --sheet … --frames --match` makes a new sheet that already fits.
+`--match <finished frames, comma-separated>` draws the character as large as in another state of it: see "One character, one size in every state".
 `--match-height` first scales each drawing to the median height, for drift only. `--filter nearest` keeps pixel art crisp.
 Its `summary` re-checks the aligned frames. Existing outputs are skipped, as with every asset operation.
 

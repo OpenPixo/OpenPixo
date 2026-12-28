@@ -10,15 +10,17 @@ import { computeStableSectionHashes, diffStableSections } from '../../src/runtim
 import { startServer } from '../../src/server.js';
 
 describe('the switch', () => {
-  it('is off unless the daemon was started with it', () => {
-    for (const value of [undefined, '', '0', 'true']) expect(runUsesLeanPrompt('codex', { [LEAN_PROMPT_ENV_VAR]: value })).toBe(false);
-    expect(runUsesLeanPrompt('codex', { [LEAN_PROMPT_ENV_VAR]: '1' })).toBe(true);
+  it('gives the user\'s own coding agents the lean rules, unless the daemon was started without them', () => {
+    for (const agent of ['codex', 'claude', 'antigravity']) {
+      for (const value of [undefined, '', '1']) expect(runUsesLeanPrompt(agent, { [LEAN_PROMPT_ENV_VAR]: value }), agent).toBe(true);
+      expect(runUsesLeanPrompt(agent, { [LEAN_PROMPT_ENV_VAR]: '0' }), agent).toBe(false);
+    }
   });
 
-  it('leaves the hosted agent, OpenCode and an unknown agent on the full rules', () => {
-    const env = { [LEAN_PROMPT_ENV_VAR]: '1' };
-    expect(['claude', 'antigravity'].map(agent => runUsesLeanPrompt(agent, env))).toEqual([true, true]);
-    expect(['openpixo-agent', 'byok-opencode', 'opencode', 'new-agent', undefined, null].filter(agent => runUsesLeanPrompt(agent, env))).toEqual([]);
+  it('leaves the hosted agent, OpenCode and an unknown agent on the detailed rules', () => {
+    for (const value of [undefined, '1']) {
+      expect(['openpixo-agent', 'byok-opencode', 'opencode', 'new-agent', undefined, null].filter(agent => runUsesLeanPrompt(agent, { [LEAN_PROMPT_ENV_VAR]: value }))).toEqual([]);
+    }
   });
 
   it('is named as the cause when it changes the cached instructions', () => {
@@ -57,9 +59,9 @@ Pictures: 4
 The water rises and falls.
 Ready for approval.`;
 
-it('gives a building turn the lean rules and spares it the note to stay compact, and only with the switch', async () => {
+it('gives a building turn the lean rules and spares it the note to stay compact, unless the daemon turned them off', async () => {
   process.env.PIXO_CODEX_TRANSPORT = 'app-server';
-  delete process.env[LEAN_PROMPT_ENV_VAR];
+  process.env[LEAN_PROMPT_ENV_VAR] = '0';
   fixtureDir = await mkdtemp(path.join(os.tmpdir(), 'openpixo-lean-'));
   const receipts = path.join(fixtureDir, 'receipts.jsonl');
   const runner = path.join(fixtureDir, 'fake-codex.cjs');
@@ -119,7 +121,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
 
   const normal = await firstBuildPrompt();
-  process.env[LEAN_PROMPT_ENV_VAR] = '1';
+  delete process.env[LEAN_PROMPT_ENV_VAR];
   const lean = await firstBuildPrompt();
 
   for (const prompt of [normal, lean]) {

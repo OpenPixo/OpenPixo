@@ -75,7 +75,7 @@ export interface GameRecipePromptEntry {
 }
 
 export interface GameProjectPromptInput {
-  /** The lean experiment (`lean-game.ts`): fewer rules, for strong models only. Absent or false: the normal rules. */
+  /** The lean version (`lean-game.ts`): fewer rules, for the user's own coding agents. Absent or false: the detailed rules. */
   lean?: boolean | undefined;
   /** Resolved project art style; absent or null means no style guidance. */
   artStyle?: ProjectArtStylePromptInput | null | undefined;
@@ -1017,7 +1017,8 @@ export function renderGamePlanBlock(
   if (plan.status === 'approved') {
     const { starters, sure } = engineChosen ? plannedStarters({ gamePlan: plan, gameSetup: setup, engineProfile, templateId }) : { starters: options, sure: true };
     const now = engineChosen && !sure ? `${GAME_ENGINE_NAMES[engineProfile.engine] ?? engineProfile.engine} game now (starter \`${templateId}\`)` : null;
-    return renderApprovedPlanBlock(plan, engineChosen, starters, now, canRunTools, quick, engineChosen ? gameEngineHasPlaytest(engineProfile.engine) : null, !threeDimensional, lean);
+    return renderApprovedPlanBlock(plan, engineChosen, starters, now, canRunTools, quick, engineChosen ? gameEngineHasPlaytest(engineProfile.engine) : null, !threeDimensional,
+      !threeDimensional && (!engineChosen || engineProfile.engine === 'phaser'), lean);
   }
 
   const engineName = engineChosen ? GAME_ENGINE_NAMES[engineProfile.engine] ?? engineProfile.engine : '';
@@ -1165,6 +1166,8 @@ function renderApprovedPlanBlock(
   hasPlaytest: boolean | null,
   /** Whether it is drawn flat, so that a screen can be built from the parts of its picture. */
   flat: boolean,
+  /** Whether `game picture` can cut its screens: drawn flat, and in Phaser or not in an engine yet. */
+  cuts: boolean,
   lean: boolean,
 ): string {
   const recorded = plan.approvedPlan?.trim();
@@ -1176,7 +1179,8 @@ function renderApprovedPlanBlock(
   const samples = `- If the plan defers the style samples to stage 1 (its planning run could not make images) and \`${HOST_CLI} style get "$PIXO_PROJECT_ID" --json\` shows no style reference, open stage 1 with them, before any code: make them in the look the user picked as the \`game-key-image\` skill says, under \`${STYLE_SAMPLE_FOLDER}/style-<n>.png\`, show each by its path, and end the turn with a <question-form> asking the user to pick one or describe changes. The rule on listing art first applies to them. Once the user picks, record it with \`${HOST_CLI} style reference "$PIXO_PROJECT_ID" <path>\` and build the rest of stage 1 to match it. ${GAME_PICTURE_STYLE_REFERENCE}`;
   const todo = '- Your to-do or plan tool holds only this stage\'s own steps, never the later stages: the host shows anything left open there as unfinished work and offers to continue it, and the next stage waits for the user.';
   const form = '- End the turn with a <question-form>: go on to the next stage (name it), or what to change first. Never start the next stage until the user says so. Apply the changes they ask for before moving on, and ask again. Give the option that goes on the value "next-stage". The app then opens a new conversation for that stage, which gets the plan and the project notes and nothing that was said here, so write what the next stage has to know into the project notes first.';
-  const art = '- Before generating any art, list what you will make (what, how many, the animation states of each character that moves, and about how many credits when it is paid from the art budget) and wait for the user\'s OK, unless they already approved that exact list in this stage. When it is paid from the art budget and the project asks before spending, that list is the art card ("Asking before spending" in the media section); when the turn note says the project spends without asking, list it and go ahead. Keep new art matching the style reference the plan names.';
+  // 长夜 and 龙骨城, 2026-12-28: the plan's approval was taken for this OK, and drawing 18 of 293 pictures was reported as a saving.
+  const art = '- Before generating any art, list what you will make (what, how many, the animation states of each character that moves, and about how many credits when it is paid from the art budget) and wait for the user\'s OK. Approving the plan is not that OK. Its number of pictures is an estimate from before the work began, and no budget to save on: make everything the plan promises, every direction, state, place and item. One sheet can hold several, so compare the things and not the count. To make less, ask with this list, not in the report afterwards. One OK is enough for everything on the stage\'s list. When it is paid from the art budget and the project asks before spending, that list is the art card ("Asking before spending" in the media section); when the turn note says the project spends without asking, list it and go ahead. Keep new art matching the style reference the plan names.';
   const finishing = '- In the last stage, build the finishing parts the plan lists. When the plan names none, say which of these the game still lacks (title screen, controls on screen, pause with volume, endings, saving) and ask in this stage\'s form whether to add them.';
   const readme = '- In the last stage, also rewrite `README.md` for this game (its name, what it is, the controls, how to start it), keeping only the starter notes that still apply.';
   const untested = '- Before you call the last stage complete, trace the whole game in the code: from the title to an ending and into a second game, and whether a player who ignores the rule the game is about would lose or do clearly worse. Count how many minutes it holds and say that beside the length the plan names. When runs are meant to differ, check that every start takes a new random seed. Say that it has not been played.';
@@ -1198,7 +1202,7 @@ function renderApprovedPlanBlock(
     ...(plan.planFile ? ['', ...renderGamePlanFileRules()] : []),
     '',
     `Build it in stages (阶段), one stage per turn${quick ? ', keeping each one short' : ''}:`,
-    ...(lean ? renderLeanBuildRules({ cli: HOST_CLI, canRunTools, flat, planFile: Boolean(plan.planFile),
+    ...(lean ? renderLeanBuildRules({ cli: HOST_CLI, canRunTools, cuts, planFile: Boolean(plan.planFile),
       shared: { label, samples, todo, art, evidence, form, finishing, readme, length, seed, untested, change, after } }) : [
     label,
     '- When the project has a README.md at its root, read it before your first change. Reuse the systems that fit the approved plan. The confirmed camera and gameplay take priority over kit defaults.',

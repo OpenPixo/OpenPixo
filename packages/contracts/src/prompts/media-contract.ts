@@ -47,7 +47,7 @@ export interface GameMediaModelCatalog {
 }
 
 export interface GameMediaContractInput {
-  /** The lean experiment (`lean-game.ts`). Planning and a run without media keep the normal, short text. */
+  /** The lean rules (`lean-game.ts`). Planning and a run without media keep the normal, short text. */
   lean?: boolean | undefined;
   planning?: boolean | undefined;
   /** The game is played in 3D (`gameIs3d`), so its characters are not drawn as sprites. */

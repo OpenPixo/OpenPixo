@@ -26,7 +26,7 @@ export function renderGamePlanFileRules(): string[] {
 }
 
 export interface GamePlanProgressInput {
-  /** The lean experiment (`lean-game.ts`): a picture is there for the look, and a comparison holds no stage back. */
+  /** The lean rules (`lean-game.ts`): a picture is there for the look, and a comparison holds no stage back. */
   lean?: boolean;
   view: GamePlanView;
   /** The plan as it reads now, waiting changes included. */

@@ -1,5 +1,5 @@
 /**
- * The art, sound and failure rules of the lean experiment (`lean-game.ts`). `media-contract.ts` puts them
+ * The art, sound and failure rules of the lean version (`lean-game.ts`). `media-contract.ts` puts them
  * around the run's own facts: asset roots, models and what the art budget pays for.
  * Command details are left to `--help`, `recipe show` and the skills.
  */
@@ -50,8 +50,7 @@ A character or enemy the player watches move has real frames for every state the
 - First the design: one full-body image in the idle pose. Every sheet copies it with \`--image <design>\`, or repeats its description word for word.
 ${canLoop ? LEAN_LOOP_RECIPES : LEAN_SHEETS_ONLY}
 - ${canLoop ? 'Any other state is one sheet' : 'A state is one sheet'}, the price of one image: \`--sheet 3x2 --frames --size 128x128 --image <design>\` (4 frames as 2x2, 6 as 3x2, 8 as 4x2), with the motion described frame by frame.
-- The model draws the character at another size in every sheet, so it would grow and shrink as it starts to walk or attack. Make the idle first and give every later sheet \`--match <idle frames, comma-separated, in the same cell order>\`. For frames you already have, \`asset frames align <frames...> --match <idle frames>\` does the same without a new picture.
-- \`${CLI} asset frames check <frames in order...> --json\` says in \`summary.issues\` what slides, changes size or is empty, with \`--match <idle frames>\` also whether the character is another size than when it stands, \`asset frames align\` puts frames on one line, and \`asset export-spritesheet <frames...> --columns <n> --fps <n> --out <asset root>\` joins them (\`--no-loop\` for a one-shot). The \`sprite-animation-pipeline\` skill has the engine details.
+- A character keeps its size and its footing in every state, although the model draws it at another size in every sheet. Make the idle first: the host measures it and gives the other states its size (\`--match\`, \`${CLI} asset frames\`). Read the \`sprite-animation-pipeline\` skill before the first sheet. It has the commands for that, for checking and joining frames, and for each engine.
 - Switch clips from the character's state in code and watch them in a playtest: a still cannot show an animation.
 
 When you list art for the user, name each moving character's states and count the images ("hero: design, idle, run, jump, hurt: 5 images").`;

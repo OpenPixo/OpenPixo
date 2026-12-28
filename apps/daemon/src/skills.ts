@@ -150,7 +150,7 @@ export function composeProjectSkillContext({
   streamFormat: string;
   /** A read-only turn with the planning tool: `stagedSkillDirs` are paths that tool opens (`planSkillPaths`), not copies. */
   planTool?: boolean;
-  /** The lean experiment (`game/lean-prompt.ts`): one short line for each skill. */
+  /** The lean rules (`game/lean-prompt.ts`): one short line for each skill. */
   lean?: boolean;
   plainByteBudget?: number;
 }): { stablePrompt: string; loadedSkillIds: string[] } {

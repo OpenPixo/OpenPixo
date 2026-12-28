@@ -342,7 +342,7 @@ that opens on an intro captures that screen again with `--wait-for <state field>
 their existing workflow. The agent asks for visual acceptance before advancing in chat.
 The player decides whether the result matches the reference.
 
-[The lean experiment](prompt-composition.md#the-lean-experiment) does not wait for this comparison. It is off by default.
+Codex, Claude Code and Antigravity work by [the lean rules](prompt-composition.md#the-lean-rules), which do not wait for this comparison.
 
 ## Matching every screen with its picture
 

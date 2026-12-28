@@ -1,7 +1,8 @@
 /**
- * The lean rules: an experiment behind the daemon's `PIXO_LEAN_PROMPT` switch, off by default
- * (docs/prompt-composition.md, "The lean experiment"). They say what the game has to be, what needs
- * the user's yes and how the host works, and leave the way there to a strong model. Approvals, the
+ * The lean rules, which Codex, Claude Code and Antigravity work by (docs/prompt-composition.md,
+ * "The lean rules"). They say what the game has to be, what needs the user's yes and how the host
+ * works, and leave the way there to a strong model. How something is done belongs in a tool or a skill,
+ * which a rule only names. Approvals, the
  * stop after each stage, real playtests, readable text and the length check hold as in the normal rules.
  *
  * `openpixo-game.ts` puts these blocks in place of its own when `lean` is set. Nothing here is used otherwise.
@@ -69,15 +70,15 @@ export const LEAN_PLAN_ART = 'In a 2D Phaser game a screen can be cut from its p
 export interface LeanBuildRulesInput {
   cli: string;
   canRunTools: boolean;
-  /** Drawn flat, so a screen can be cut from its picture. */
-  flat: boolean;
+  /** A screen can be cut from its picture: drawn flat, in Phaser or in an engine nobody has chosen yet. */
+  cuts: boolean;
   planFile: boolean;
   /** Rules both versions share, word for word. */
   shared: { label: string; samples: string; todo: string; art: string; evidence: string; form: string; finishing: string; readme: string; length: string; seed: string; untested: string; change: string; after: string };
 }
 
 /** After approval: one stage per turn. The order inside a stage and how far to take it are the model's. */
-export function renderLeanBuildRules({ cli, canRunTools, flat, planFile, shared }: LeanBuildRulesInput): string[] {
+export function renderLeanBuildRules({ cli, canRunTools, cuts, planFile, shared }: LeanBuildRulesInput): string[] {
   return [
     shared.label,
     ...(canRunTools ? [shared.samples] : []),
@@ -85,11 +86,14 @@ export function renderLeanBuildRules({ cli, canRunTools, flat, planFile, shared 
     `- Choose the order of the work yourself.${canRunTools ? ' Play what you made, find its weakest part, make that better and play again, until you would be glad to hand it to a stranger. No rule limits how long you look or how often.' : ''}`,
     '- Build each place at the size the plan gives it, and play this stage\'s part of the story in the game where the plan says the player sees it. A place bigger than the window has a camera that follows, ground made for all of it (pictures made to join, tiles, or layers that scroll at different speeds) and something new to see or do along the way. Do not shrink it to one screen, stretch one picture over it, or use one picture in another tint for several places.',
     '- A screen with a picture matches its look and quality: materials, light, line, detail, lettering and characters. Its layout can change where the game plays better for it.'
-      + (canRunTools && flat ? ` In a 2D Phaser game \`${cli} game picture <screen>\` (拆图) can cut the picture into ready parts. For a place the player moves around in that is a choice: use it where the parts help. Its guide is \`references/picture-parts.md\` of the \`game-key-image\` skill.` : ''),
+      + (canRunTools && cuts ? ` In a 2D Phaser game \`${cli} game picture <screen>\` (拆图) can cut the picture into ready parts. For a place the player moves around in that is a choice: use it where the parts help. Its guide is \`references/picture-parts.md\` of the \`game-key-image\` skill.` : ''),
     // 长夜, 2026-12-28: the shop had a painted picture and came out as yellow boxes and system text.
     '- A screen made of interface (title, HUD, bag, shop, skills, map, dialogue, result) is built from the pieces in its picture: frames, name and price plates, tabs, buttons, key caps, icons, the glow around what is chosen. Rectangles, lines and plain text drawn in code in their place make it look like a web page.'
-      + (canRunTools ? (flat ? ' In a 2D Phaser game cut them out before you write the scene. Cut the richest screen first: the others reuse its pieces and need a cut only for what is new.' : ' Make them as art from that picture, several in one sheet.')
-        + ' Ship a font like the picture\'s and use it everywhere. Then put the screen beside its picture and go through it piece by piece, also with something chosen, something locked and nothing in it.' : ''),
+      + (canRunTools ? (cuts ? ' In a 2D Phaser game cut them out before you write the scene. Cut the richest screen first: the others reuse its pieces and need a cut only for what is new.' : ' Make them as art from that picture, several in one sheet.')
+        + ' Ship a font like the picture\'s and use it everywhere. If getting one needs the user\'s yes, carry on and ask at the end. Then put the screen beside its picture and go through it piece by piece, also with something chosen, something locked and nothing in it.' : ''),
+    // 龙骨城, 2026-12-28: game after game came out with menus that did not move. Goals only: how a menu answers is the game's own.
+    '- Menus are part of the play and should feel alive: what the player can press answers when it is reached and when it is pressed, and screens arrive and leave, in a way that suits this game. How is yours to design.',
+    '- The engine\'s own objects (in Godot, scenes with Control nodes and buttons) can be pointed at, animated and changed by the user later, which a screen painted by one draw function cannot. A starter\'s menus work already: dress, change or outgrow them.',
     '- Make whatever else the game needs, in the style of its pictures: other places, a character\'s other sides, frames for every state it shows, effects, interface pieces, won and lost screens.'
       + (canRunTools ? ' Before you build a new kind of screen that no picture shows, make its layout image from the style reference (the `game-key-image` skill, step 6) and build from that.' : '')
       + ' Plain shapes and panels drawn in code beside painted art look unfinished.',

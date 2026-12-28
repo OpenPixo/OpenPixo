@@ -37,7 +37,7 @@ function shortDescription(description: string): string {
 
 /**
  * `planTool`: a read-only turn has no copies, and opens the same paths through the host's planning tool.
- * `lean`: the lean experiment (`lean-game.ts`) names each skill in a line and leaves the choice to the model.
+ * `lean`: the lean version (`lean-game.ts`) names each skill in a line and leaves the choice to the model.
  */
 export function renderProjectSkillIndex(skills: readonly ProjectSkillIndexEntry[], { planTool = false, lean = false } = {}): string {
   if (skills.length === 0) return '';

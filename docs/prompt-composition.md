@@ -3,9 +3,8 @@
 OpenPixo has one prompt composer: `composeOpenPixoGamePrompt` in
 `packages/contracts/src/prompts/openpixo-game.ts`. The legacy designer charter,
 metadata-driven design workflows and slim/classic switches have been removed. A
-new game is planned in chat first; see [New game plan](#new-game-plan). One
-temporary switch exists for a comparison, off for everyone:
-[the lean experiment](#the-lean-experiment).
+new game is planned in chat first; see [New game plan](#new-game-plan). The user's
+own coding agents get shorter instructions: [the lean rules](#the-lean-rules).
 
 ## Project coverage and working directory
 
@@ -773,21 +772,34 @@ screen comparison, nor replaces the latest result in the game view.
 
 [Agent adapters](agent-adapters.md#waiting-and-workers) has each runtime's tools and limits.
 
-## The lean experiment
+## The lean rules
 
-The question: do the rules that keep an agent small and careful also hold a strong
-model back? With `PIXO_LEAN_PROMPT=1` in the daemon's environment, Codex, Claude
-Code and Antigravity get a shorter set of instructions. Without it, and always for the
-hosted agent, OpenCode and text-only providers, the composed text is exactly the
-normal one. Nothing in the app, the CLI or a project sets it. It is read at the start
-of each run (`runUsesLeanPrompt` in `apps/daemon/src/game/lean-prompt.ts`).
+Codex, Claude Code and Antigravity get a shorter set of instructions (owner decision,
+2026-12-28, after three games built with them). Rules that keep an agent small and
+careful also hold a strong model back. The hosted agent, OpenCode and text-only
+providers can run a smaller model and get the detailed rules. The agent decides, at the
+start of each run (`runUsesLeanPrompt` in `apps/daemon/src/game/lean-prompt.ts`). No
+game has been built with both for comparison. To do that, or to go back, start the daemon
+with the detailed rules for everyone:
 
 ```powershell
-$env:PIXO_LEAN_PROMPT = '1'
-pnpm tools-dev run web --namespace lean --daemon-port <port> --web-port <port>
+$env:PIXO_LEAN_PROMPT = '0'
+pnpm tools-dev run web --namespace detailed --daemon-port <port> --web-port <port>
 ```
 
-| Normal | Lean |
+### Rule, tool or skill
+
+- A **rule** says what the game needs or what waits for the user's yes, in a sentence, and names the tool or skill.
+- A **tool** (a `pixo` command) does what can be measured or computed, the same way for every agent and engine.
+- A **skill** holds the way to do it: the order, the commands, the engine traps. An agent opens it when the work needs it.
+
+A character's size is the example. The rule says it stays the same in every state. `pixo asset frames check|align --match`
+and `media generate --sheet --frames --match` measure and set it. The `sprite-animation-pipeline` skill says when to run which.
+Add new know-how to a tool or a skill first. Put it into a rule only when an agent has to know it before it could look it up.
+
+### What differs
+
+| Detailed | Lean |
 | --- | --- |
 | The smallest complete change, no effects or features nobody asked for | That holds for a fix. A stage is made as good as it can be within the plan. |
 | 60 to 90 seconds of looking at the result | No limit. Play, improve the weakest part, play again. |
@@ -811,9 +823,9 @@ stores it on the open run, so a stage is read by the same rules after a restart.
 [approved before there was a plan file](game-planning.md#games-approved-before-there-was-a-file)
 whose stages cannot be read keeps the normal comparison check.
 
-This is no second product mode. Once the comparison is decided, either move what helped into
-the normal text or drop it, and delete the switch, both files and every `lean` input.
-Contracts `lean-game-prompt.test.ts` and daemon `game/lean-prompt.test.ts` cover it.
+Do not let the two drift: a rule about approvals, evidence or the plan is one shared text
+(`shared` in `renderLeanBuildRules`). When the other agents can work by the lean rules as well,
+delete the detailed text, the switch and every `lean` input. Contracts `lean-game-prompt.test.ts` and daemon `game/lean-prompt.test.ts` cover it.
 
 ## Validation
 
