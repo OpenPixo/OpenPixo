@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { appendFile, lstat, open, realpath, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, open, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, isGameSnapshot,
   type GamePlaytestPoint, type GameSnapshot, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
@@ -111,6 +111,21 @@ async function readPlaybackFile(dir: string, name: string, maxBytes: number): Pr
   } finally { await reader.close(); }
 }
 
+const READS_REAL_MOUSE = /^[^#\n]*\bget_(?:global_|local_)?mouse_position\s*\(/m;
+/**
+ * Godot answers these calls with the mouse on the user's desk. A replay cannot set that without
+ * moving it, so the game aims somewhere else than the script says while every step "passes".
+ */
+async function realMouseNotes(copy: string): Promise<string[]> {
+  const scripts = (await readdir(copy, { recursive: true, withFileTypes: true }))
+    .filter(entry => entry.isFile() && entry.name.endsWith('.gd'))
+    .map(entry => path.relative(copy, path.join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
+    .filter(name => !name.startsWith('addons/') && !name.startsWith('.')).sort();
+  const reading: string[] = [];
+  for (const name of scripts) if (READS_REAL_MOUSE.test(await readFile(path.join(copy, name), 'utf8'))) reading.push(name);
+  return reading.length ? [`${reading.slice(0, 8).join(', ')} ${reading.length > 1 ? 'ask' : 'asks'} Godot where the mouse is. In a replay that is the real mouse of this computer, not the place this script points at. Keep the \`event.position\` of the last InputEventMouse instead; \`get_canvas_transform().affine_inverse() * position\` turns it into a place in the world.`] : [];
+}
+
 export async function prepareGodotPlayback(projectDir: string, movieDir: string, request: ParsedGamePlaytestRequest, cwd = '.') {
   const root = await realpath(projectDir);
   const source = await realpath(path.resolve(root, cwd));
@@ -125,11 +140,14 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
   const id = randomUUID().replaceAll('-', '');
   const name = 'pixo_input_' + id;
   const { captures, ...schedule } = godotInputTimeline(request);
+  const notes = schedule.events.some(event => 'kind' in event) ? await realMouseNotes(copy) : [];
   await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
   await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_DRIVER, { flag: 'wx' });
   await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n' + GODOT_MOVIE_SETTINGS);
   return {
     projectDir: copy,
+    /** What the reader of the report has to know about this replay. */
+    notes,
     completed: async () => (await readPlaybackFile(copy, name + '.done', 2)) === 'ok',
     snapshots: async (): Promise<GameSnapshot[]> => {
       const result: GameSnapshot[] = [];

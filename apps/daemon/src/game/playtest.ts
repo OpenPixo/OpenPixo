@@ -165,7 +165,8 @@ export async function playtestGame(options: {
       const played = !playback || await playback.completed();
       if (!played) step.message = 'Godot input playback did not complete. Check the movie log and the project autoloads.';
       const sampled = godotMovieSamples(files, request);
-      await saveFrames({ completed: outcome.exitCode === 0 && played, durationMs: request.durationMs, console: [], pageErrors: errors, fps: null,
+      await saveFrames({ completed: outcome.exitCode === 0 && played, durationMs: request.durationMs, pageErrors: errors, fps: null,
+        console: (playback?.notes ?? []).map(text => ({ level: 'warning' as const, text, atMs: 0 })),
         ...(playback && (request.assertGenre || request.assertions) ? { snapshots: await playback.snapshots() } : {}),
         frames: await Promise.all(sampled.map(async ({ file, atMs, label }) => ({
           imageBase64: (await readGodotMovieFrame(movieDir!, file)).toString('base64'), width: 0, height: 0,

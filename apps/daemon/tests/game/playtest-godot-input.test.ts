@@ -48,6 +48,31 @@ it('refuses a project-external working directory before copying any files', asyn
   }
 });
 
+// 堕天, 2026-12-29: a replayed click to the right sent the hero up and to the left. The script asked Godot
+// for the mouse, which is the one on the user's desk, and nothing in the report said so.
+it('says which scripts ask for the real mouse when the replay points and clicks', async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), 'pixo-input-mouse-'));
+  try {
+    const game = path.join(scratch, 'original');
+    await mkdir(path.join(game, 'game'), { recursive: true });
+    await mkdir(path.join(game, 'addons', 'tool'), { recursive: true });
+    await writeFile(path.join(game, 'project.godot'), 'config_version=5\n');
+    await writeFile(path.join(game, 'game', 'player.gd'), 'func aim():\n\treturn get_global_mouse_position()\n');
+    await writeFile(path.join(game, 'game', 'bag.gd'), 'func at(event):\n\treturn event.position\n# not get_global_mouse_position()\n');
+    await writeFile(path.join(game, 'addons', 'tool', 'dock.gd'), 'var at = get_viewport().get_mouse_position()\n');
+    const movies = await Promise.all(['click', 'keys'].map(async name => { const dir = path.join(scratch, name); await mkdir(dir); return dir; }));
+    const clicked = await prepareGodotPlayback(game, movies[0]!, parseGamePlaytestRequest({ script: [{ click: [10, 10] }] }));
+    expect(clicked.notes).toHaveLength(1);
+    expect(clicked.notes[0]).toContain('game/player.gd');
+    expect(clicked.notes[0]).toContain('event.position');
+    expect(clicked.notes[0]).not.toMatch(/bag\.gd|dock\.gd/);
+    const keyed = await prepareGodotPlayback(game, movies[1]!, parseGamePlaytestRequest({ script: [{ key: 'i', press: true }] }));
+    expect(keyed.notes).toEqual([]);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
 it('collects only requested captures and refuses damaged or excessive Godot state files', async () => {
   const scratch = await mkdtemp(path.join(tmpdir(), 'pixo-input-state-'));
   try {
