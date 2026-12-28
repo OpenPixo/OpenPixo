@@ -201,6 +201,13 @@ button.screenPicture:hover {
   aspect-ratio: 16 / 9;
   object-fit: cover;
 }
+.lacks {
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
 .screens li[data-check='faults'] .quiet {
   color: var(--text-strong);
 }

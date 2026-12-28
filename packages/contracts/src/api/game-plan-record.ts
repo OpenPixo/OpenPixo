@@ -14,7 +14,7 @@ import type { GameEngineId } from './game-project.js';
 
 /**
  * - `doing`: a turn began on it.
- * - `ready`: the turn that finished it wrote down how it came out, and its play test ran
+ * - `ready`: the turn that finished it wrote down how it came out (`gameStageIsNoted`), and its play test ran
  *   without errors. In an engine without a play test the user's own try is the check.
  * - `done`: the user went on to the next stage, or marked it finished.
  */
@@ -72,6 +72,8 @@ export interface GameScreenView extends GameScreenTarget {
   check: GameScreenCheck;
   /** How many things were measured as wrong. */
   faults: number;
+  /** What the agent wrote that it still lacks beside its picture. Empty: nothing. Left out while it has not said. */
+  lacks?: string;
 }
 
 export interface GameStageView {
@@ -202,6 +204,12 @@ export function gamePlanInForce(document: GamePlanDocument, changes: readonly Pi
 /** `阶段 2 / 共 4：标题`, the label a build reply opens with. */
 export function gameStageLabel(stage: Pick<GameStageView, 'number' | 'title'>, total: number, locale: GamePlanLocale): string {
   return locale === 'zh-CN' ? `阶段 ${stage.number} / 共 ${total}：${stage.title}` : `Stage ${stage.number} of ${total}: ${stage.title}`;
+}
+
+/** The screens of a stage that lack something, in one line: `Town: the wall, a cart. Shop: the sign.` Empty when none does. */
+export function gameStageLacksText(stage: Pick<GameStageView, 'screens'>, locale: GamePlanLocale): string {
+  const zh = locale === 'zh-CN';
+  return stage.screens.filter(screen => screen.lacks).map(({ name, lacks }) => `${name}${zh ? '：' : ': '}${lacks!.replace(/[.。]$/u, '')}${zh ? '。' : '.'}`).join(zh ? '' : ' ');
 }
 
 export const approvedGameStages = (view: Pick<GamePlanView, 'stages'>) => view.stages.filter(stage => stage.number !== null);

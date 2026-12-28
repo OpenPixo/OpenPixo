@@ -5,6 +5,8 @@ import {
   gamePlanDocument,
   gameStagePictures,
   gameStageScreens,
+  gameStageIsNoted,
+  gameStageScreenLacks,
   gameStageTextWithoutScreens,
   readGamePlanFile,
   renderGamePlanFile,
@@ -173,6 +175,46 @@ describe('gamePlanDocument', () => {
     expect(gameStageTextWithoutScreens(text)).toBe('Try the map.\n\nScreen target: Shop\n\nPictures: 4');
   });
 
+  // 堕天, 2026-12-29: the town lacked its wall, gate and carts, and the plan said "details simplified".
+  describe('what a screen still lacks beside its picture', () => {
+    const body = '界面目标：圣辉城 = references/town.png\n界面目标：商会购买 = references/shop.png\n界面目标：商会出售 = references/shop-sell.png';
+    const lacks = (built: string, screens = body) => gameStageScreenLacks({ body: screens, built }).map(screen => screen.lacks);
+
+    it.each([
+      ['a line each', '城里能走。\n还缺：圣辉城 = 城墙、木门、推车\n还缺：商会购买 = 没有\n- **还缺：** 商会出售 → 右侧分类栏'],
+      ['one line', '城里能走。\n还缺：圣辉城 = 城墙、木门、推车；商会购买 = 没有；商会出售 = 右侧分类栏'],
+      ['a list', '城里能走。\n\n还缺：\n\n- 圣辉城：城墙、木门、推车\n- 商会购买：没有\n- 商会出售：右侧分类栏'],
+      ['a path and a short name', 'Still missing: references/town.png = 城墙、木门、推车\nStill missing: 商会购买 = nothing.\nStill missing: 出售 = 右侧分类栏'],
+    ])('reads it from %s', (_name, built) => {
+      expect(lacks(built)).toEqual(['城墙、木门、推车', '', '右侧分类栏']);
+      expect(gameStageIsNoted({ body, built })).toBe(true);
+    });
+
+    it('takes no line for a screen it does not name', () => {
+      expect(lacks('还缺：没有')).toEqual([null, null, null]);
+      expect(lacks('还缺：商会购买 = 灯')).toEqual([null, '灯', null]);
+      expect(gameStageIsNoted({ body, built: '城镇细节简化。\n还缺：商会购买 = 灯' })).toBe(false);
+      // With one screen there is nothing to mix up.
+      expect(lacks('还缺：没有', '界面目标：圣辉城 = references/town.png')).toEqual(['']);
+    });
+
+    it('goes by the last line about a screen', () => {
+      expect(lacks('还缺：圣辉城 = 城墙\n还缺：圣辉城 = 没有')[0]).toBe('');
+      expect(lacks('还缺：圣辉城 = 城墙\n还缺：圣辉城战斗 = 没有')[0]).toBe('城墙');
+    });
+
+    it('asks nothing of a stage without pictures to match', () => {
+      expect(gameStageIsNoted({ body: 'Move.', built: 'As planned.' })).toBe(true);
+      expect(gameStageIsNoted({ body: 'Move.' })).toBe(false);
+    });
+
+    it('leaves out of the shown text only what stands beside a picture', () => {
+      const screens = gameStageScreens({ body });
+      expect(gameStageTextWithoutScreens('城里能走。\n还缺：圣辉城 = 城墙\n还缺：配乐 = 夜晚的曲子', screens)).toBe('城里能走。\n还缺：配乐 = 夜晚的曲子');
+      expect(gameStageTextWithoutScreens('城里能走。\n\n还缺：\n- 圣辉城：城墙', screens)).toBe('城里能走。');
+    });
+  });
+
   it('keeps an amount that is no plain number out of the count', () => {
     expect(gameStagePictures({ body: '**图片**：约 12 张' })).toBeNull();
     expect(gameStagePictures({ body: '- **图片：** 12 张' })).toBe(12);
@@ -210,6 +252,17 @@ describe('the plan file', () => {
     expect(after.stages[0]!.built).toBe('One dive works.\n- The lantern lasts 40 seconds, not 60.');
     expect(after.stages[0]!.body).toBe(document.stages[0]!.body);
     expect(compareGamePlans(document, after)).toEqual([]);
+  });
+
+  it('takes what a screen still lacks into the note, also from beside its picture', () => {
+    const document = plan();
+    document.stages[0]!.body += '\n\nScreen target: Reef = concept/reef.png';
+    const text = renderGamePlanFile(document).replace('concept/reef.png\n', 'concept/reef.png\nStill missing: Reef = the wreck, two eels\n\nBuilt: One dive works.\n');
+    const after = read(text, document);
+    expect(after.stages[0]).toMatchObject({ body: document.stages[0]!.body, built: 'One dive works.\n\nStill missing: Reef = the wreck, two eels' });
+    // It is how the stage came out, and no change of the plan.
+    expect(compareGamePlans(document, after)).toEqual([]);
+    expect(read(renderGamePlanFile(after), after)).toEqual(after);
   });
 
   it.each(['Built (2026-12-25): A raft', 'Built — A raft', '**Built.** A raft', '### Built\n\nA raft', 'Built\nA raft', '**Built (2026-12-25):** A raft', '> Built: A raft', '***Built:*** A raft', '1. Built: A raft', '`Built:` A raft',

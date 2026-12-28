@@ -4,7 +4,7 @@
  * database around it. The rules for users are in docs/game-planning.md.
  */
 import {
-  ART_REQUEST_TAG, compareGamePlans, finishedGameStage, firstGameStageLabel, GAME_STAGE_MAX, gamePlanChangeNeedsApproval, gamePlanDocument, gamePlanInForce, gameStagePictures, gameStageScreens, gameStageText,
+  ART_REQUEST_TAG, compareGamePlans, finishedGameStage, firstGameStageLabel, GAME_STAGE_MAX, gamePlanChangeNeedsApproval, gamePlanDocument, gamePlanInForce, gameStageIsNoted, gameStagePictures, gameStageScreenLacks, gameStageText,
   gameStageTitleKey, kickoffStage, moreGamePictures, parseGameStageLabel, sameGamePlanText, withoutHostMarkers,
   type GamePlanChange, type GamePlanChangeRequest, type GamePlanChangeView, type GamePlanDifference, type GamePlanDocument, type GamePlanFileProblem,
   type GamePlanFileState, type GamePlanStage, type GamePlanView, type GameScreenView, type GameStageLabel, type GameStageMissing, type GameStageView,
@@ -164,12 +164,17 @@ export function planEdit(record: GamePlanRecord, read: GamePlanDocument): { from
   return { from, document, differences: compareGamePlans(from, document) };
 }
 
+/** Whether the stage says how it came out, going by the screens the user said yes to. */
+function isNoted(record: GamePlanRecord, stage: GamePlanStage): boolean {
+  return gameStageIsNoted({ body: approvedStages(record).find(item => item.id === stage.id)?.body ?? stage.body, ...(stage.built ? { built: stage.built } : {}) });
+}
+
 /** The plan with how its stages came out. A note the file leaves out stays, and one that was missing is not missing any more. */
 export function withNotes(record: GamePlanRecord, notes: ReadonlyMap<string, string | undefined>): GamePlanRecord {
   const marks = { ...record.marks };
   const stages = record.document.stages.map(stage => {
     const built = notes.get(stage.id) ?? stage.built, mark = marks[stage.id];
-    if (built && mark?.missing) marks[stage.id] = { ...mark, missing: mark.missing.filter(item => item !== 'built-note') };
+    if (built && mark?.missing && isNoted(record, { ...stage, built })) marks[stage.id] = { ...mark, missing: mark.missing.filter(item => item !== 'built-note') };
     return built ? { ...stage, built } : stage;
   });
   return { ...record, marks, document: { ...record.document, stages } };
@@ -418,7 +423,7 @@ export function settlePlanRun(record: GamePlanRecord, end: PlanRunEnd): GamePlan
     if (finished && mark?.state !== 'done') {
       // A check that passed in an earlier turn still holds when this one left the game as it was.
       const stillMissing = end.changedGame || mark?.unproven ? undefined : mark?.state === 'ready' ? [] : mark?.missing;
-      const missing: GameStageMissing[] = [...(next.document.stages.find(item => item.id === stageId)!.built ? [] : ['built-note' as const]),
+      const missing: GameStageMissing[] = [...(isNoted(next, next.document.stages.find(item => item.id === stageId)!) ? [] : ['built-note' as const]),
         ...end.unchecked.filter(item => !stillMissing || stillMissing.includes(item))];
       marks[stageId] = missing.length ? { state: 'doing', runId: end.runId, missing, ...again } : { state: 'ready', runId: end.runId };
       if (!missing.length) completed = stageId;
@@ -666,7 +671,8 @@ export function planView(record: GamePlanRecord, facts: { file: GamePlanFileStat
       const waiting = waitingFor(record.changes, stage.id);
       const mark = record.marks[stage.id];
       return { id: stage.id, number: approved?.number ?? null, title: shown.title, text: shown.body, pictures: gameStagePictures(shown),
-        screens: gameStageScreens(shown).map(screen => ({ ...screen, ...(facts.screens?.get(screen.target) ?? { check: 'none' as const, faults: 0 }) })), built: stage.built ?? null,
+        screens: gameStageScreenLacks({ body: shown.body, ...(stage.built ? { built: stage.built } : {}) }).map(({ lacks, ...screen }) => ({ ...screen, ...(facts.screens?.get(screen.target) ?? { check: 'none' as const, faults: 0 }),
+          ...(lacks === null ? {} : { lacks }) })), built: stage.built ?? null,
         state: mark?.state ?? 'todo', missing: mark?.missing ?? [], ...(mark?.unproven ? { stopped: true as const } : {}),
         waiting: waiting ? { changeId: waiting.id, kind: waiting.kind as 'add' | 'drop' | 'edit' } : null };
     }),

@@ -1,4 +1,4 @@
-import { gamePlanDocument, gameStagePictures, gameStageScreens, type GamePlanDocument } from '../src/api/game-plan-file.js';
+import { gamePlanDocument, gameStagePictures, gameStageScreenLacks, type GamePlanDocument } from '../src/api/game-plan-file.js';
 import { gamePlanInForce, type GamePlanChange, type GamePlanChangeView, type GamePlanView, type GameScreenView, type GameStageMissing, type GameStageState } from '../src/api/game-plan-record.js';
 
 /** Two made-up games, taken apart the way an approval does it. */
@@ -76,7 +76,7 @@ export function planView(document: GamePlanDocument, { states = {}, missing = {}
       const waiting = changes.find(change => change.state === 'waiting' && change.stageId === stage.id);
       return {
         id: stage.id, number: at < 0 ? null : at + 1, title: shown.title, text: shown.body, pictures: gameStagePictures(shown),
-        screens: gameStageScreens(shown).map(screen => ({ ...screen, ...(screens[screen.target] ?? { check: 'none' as const, faults: 0 }) })), built: stage.built ?? null,
+        screens: gameStageScreenLacks({ ...stage, body: shown.body }).map(({ lacks, ...screen }) => ({ ...screen, ...(screens[screen.target] ?? { check: 'none' as const, faults: 0 }), ...(lacks === null ? {} : { lacks }) })), built: stage.built ?? null,
         state: states[stage.id] ?? 'todo', missing: missing[stage.id] ?? [],
         ...(stopped.includes(stage.id) ? { stopped: true as const } : {}),
         waiting: waiting ? { changeId: waiting.id, kind: waiting.kind as 'add' | 'drop' | 'edit' } : null,

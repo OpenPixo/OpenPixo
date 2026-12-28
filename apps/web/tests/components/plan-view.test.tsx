@@ -52,6 +52,24 @@ describe('the screens of a stage', () => {
     expect(within(screen.getByTestId('game-plan-screens')).getAllByRole('listitem').map((item) => item.textContent)).toEqual(lines);
   });
 
+  it('says what each still lacks, and has the AI add it on a click', async () => {
+    const onAsk = vi.fn();
+    const view = planView();
+    const lacking = [{ ...screens[2]!, lacks: '城墙、木门' }, { ...screens[1]!, lacks: '' }];
+    const noted = { ...view, locale: 'zh-CN' as const, stages: view.stages.map((item) => (item.id === 's3' ? { ...item, state: 'ready' as const, screens: lacking, built: '城里能走。\n还缺：Bag = 城墙、木门\n还缺：Shop = 没有' } : item)) };
+    const { update } = show(noted, { locale: 'zh-CN', onAsk });
+    expect(within(screen.getByTestId('game-plan-screens')).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Bag 对比过，没量出问题 还缺：城墙、木门', 'Shop 还没对比']);
+    // It stands beside the picture, so the note does not say it again.
+    expect(stage('The storm').textContent?.match(/城墙/gu)).toHaveLength(1);
+    expect(stage('The storm')).toHaveTextContent('城里能走。');
+    fireEvent.click(screen.getByTestId('game-plan-ask-lacks'));
+    await waitFor(() => expect(onAsk.mock.calls).toEqual([[zhCN['chat.nextStage.askLacks'].replace('{list}', 'Bag：城墙、木门。')]]));
+    update(noted, { running: true });
+    expect(screen.getByTestId('game-plan-ask-lacks')).toBeDisabled();
+    update({ ...noted, stages: noted.stages.map((item) => (item.id === 's3' ? { ...item, state: 'doing' as const } : item)) });
+    expect(screen.queryByTestId('game-plan-ask-lacks')).toBeNull();
+  });
+
   it('names the screens of a stage that was not begun without saying they were not compared', () => {
     const view = planView();
     show({ ...view, stages: view.stages.map((item) => (item.id === 's4' ? { ...item, screens } : item)) });

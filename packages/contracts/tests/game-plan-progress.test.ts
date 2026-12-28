@@ -37,12 +37,30 @@ describe('where the plan stands, as a turn is told', () => {
     const facts: PlanViewFacts = { states: { s1: 'done', s2: 'doing' }, screens: { 'concept/shop.png': { check: 'faults', faults: 3 }, 'concept/bag.png': { check: 'compared', faults: 0 } } };
     const text = note(facts, { document });
     expect(text).toContain('Screens to match with their picture: "Map" of stage 2 (`concept/map.png`): not compared yet; "Shop" of stage 2 (`concept/shop.png`): 3 problems in the last comparison. Before');
-    expect(text).not.toMatch(/"Bag"|"Ending"/u);
+    expect(text).not.toMatch(/match with their picture: [^\n]*"Bag"|"Ending"/u);
     // The turn that goes on builds the next stage.
     expect(note({ ...facts, states: { s1: 'done', s2: 'ready' } }, { document })).toContain('"Ending" of stage 3 (`concept/ending.png`): not compared yet');
     for (const quiet of [note(facts, { document, readOnly: 'none' }), note(facts, { document, anotherChatBuilds: true }), note({ ...facts, checkedByUser: true }, { document })]) {
       expect(quiet).not.toContain('Screens to match');
     }
+  });
+
+  // 堕天, 2026-12-29: the rule was read hours before the stage closed.
+  it('names the screens a stage has to say something about before it closes', () => {
+    const document = built('s1');
+    document.stages[1]!.body += '\n\nScreen target: Map = concept/map.png\nScreen target: Shop = concept/shop.png';
+    const doing: PlanViewFacts = { states: { s1: 'done', s2: 'doing' } };
+    expect(note(doing, { document })).toContain('a `Still missing:` line each: stage 2: "Map", "Shop".');
+    document.stages[1]!.built = 'Both open.\nStill missing: Map = the lighthouse';
+    expect(note(doing, { document })).toContain('a `Still missing:` line each: stage 2: "Shop".');
+    const text = note({ ...doing, missing: { s2: ['built-note'] } }, { document });
+    expect(text).toContain(`\`${GAME_PLAN_FILE}\` does not say what these screens still lack beside their picture (a \`Still missing:\` line each): "Shop"`);
+    expect(text).toContain('write those lines, with each picture open beside its screen, and the completion line again');
+    expect(text).not.toMatch(/how it came out|When you finish the stage/u);
+    document.stages[1]!.built += '\nStill missing: Shop = nothing';
+    for (const quiet of [note(doing, { document }), note(doing, { document, readOnly: 'none' })]) expect(quiet).not.toContain('still lacks beside');
+    // Asked for what is missing, it brings the lines up to date.
+    expect(note({ states: { s1: 'done', s2: 'ready' } }, { document })).toContain('check its `Built:` and `Still missing:` lines');
   });
 
   // The redo of that game's level select, 2026-12-27: its plan was older than the lines, so nothing was compared.
@@ -497,7 +515,7 @@ describe('the rules for keeping the plan true', () => {
 
   it('asks how each stage came out before it is called complete, in either language', () => {
     expect(rules).toMatch(/before the completion line in your reply: a line starting `Built:` \(`做出来：` in a Chinese plan\)/u);
-    expect(rules).toContain('The app does not count a stage as built without it.');
+    expect(rules).toMatch(/`Still missing: World map = [^`]+`[^\n]+does not count a stage as built without them and the `Built:` line/u);
     // The marks it names are the ones the file reader knows.
     expect(rules).toContain('`<!-- s2 -->`');
   });

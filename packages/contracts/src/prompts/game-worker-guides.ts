@@ -58,7 +58,7 @@ export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPr
       checkerWatch(input.reviewSkillPath),
       '- Report only what you saw happen in a run or a picture. Something you only suspect from the code goes under "not checked".',
       input.lean ? '- Fix nothing.' : '- Fix nothing. Stop after about ten minutes, or sooner when the brief is covered.',
-      '- End with a short report: at most eight problems, worst first, each in one or two lines with what you did, what happened, what should have happened, and the state value, picture path or file and line that shows it. Then one line on what worked and one on what you did not check. No other text.',
+      '- End with a short report: at most eight problems, worst first, each in one or two lines with what you did, what happened, what should have happened, and the state value, picture path or file and line that shows it. Then a line for each screen that has a picture: every thing of the picture the game lacks or shows something else for, or that it lacks nothing. Then one line on what worked and one on what you did not check. No other text.',
     ].join('\n'),
     GAME_HOST_CLI_RULE,
     renderGameWaitingBlock(input.waitNote),

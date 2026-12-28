@@ -220,6 +220,8 @@ interface Props {
   onOpenAccount?: () => void;
   /** 计划 says "go on" in the chat for the user. */
   onPlanGoOn?: (newStage: boolean) => void | Promise<void>;
+  /** 计划 sends a message the app wrote for the user. */
+  onPlanAsk?: (message: string) => void | Promise<void>;
   /**
    * Disable mutations while the local project is unavailable or pending.
    */
@@ -364,6 +366,7 @@ export function FileWorkspace({
   onOpenEngineSettings,
   onOpenAccount,
   onPlanGoOn,
+  onPlanAsk,
   viewerOnly = false,
   materializationPending = false,
   filesAuthoritative = true,
@@ -1559,6 +1562,7 @@ export function FileWorkspace({
                 resolvedDir={resolvedDir}
                 onOpenItem={stableOpenInPlan}
                 onGoOn={onPlanGoOn}
+                onAsk={onPlanAsk}
               />
             ) : null}
             {/* Even while hidden, ChangesView counts its badge. */}

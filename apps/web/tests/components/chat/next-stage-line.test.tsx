@@ -160,6 +160,23 @@ describe('for a plan the app keeps', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  // 堕天, 2026-12-29: the user could go on without ever hearing that the town had no wall, gate or trees.
+  it('names what the screens still lack, and has the AI add it on a click', async () => {
+    const pair = { check: 'compared' as const, faults: 0 };
+    const screens = [{ name: 'Town', target: 'concept/town.png', ...pair, lacks: 'the wall, a cart' }, { name: 'Bag', target: 'concept/bag.png', ...pair, lacks: '' }, { name: 'Shop', target: 'concept/shop.png', ...pair, lacks: 'the sign.' }];
+    const onAsk = vi.fn(async () => {});
+    renderLine({ view: at({ state: 'ready', screens }), onAsk });
+    expect(line().textContent).toContain('the game still lacks this from your pictures. Town: the wall, a cart. Shop: the sign.');
+    // The user may leave it as it is.
+    expect(start()).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: en['chat.nextStage.makeLacks'] }));
+    await waitFor(() => expect(onAsk.mock.calls).toEqual([[en['chat.nextStage.askLacks'].replace('{list}', 'Town: the wall, a cart. Shop: the sign.')]]));
+    cleanup();
+    renderLine({ view: at({ state: 'ready', screens: screens.slice(1, 2) }), onAsk });
+    expect(line().textContent).toContain(en['chat.nextStage.hint']);
+    expect(screen.queryByTestId('next-stage-finish')).toBeNull();
+  });
+
   it('asks only which screen has to be compared again', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stageReview: { messageId: 'turn', status: 'needs-comparison',
       firstScreen: { status: 'stale', screen: 'prepare', changed: ['inventory'] } } })));

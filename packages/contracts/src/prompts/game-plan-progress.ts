@@ -21,7 +21,9 @@ export function renderGamePlanFileRules(): string[] {
     `- When the user asks for something that makes the plan wrong, edit \`${GAME_PLAN_FILE}\` first, then build it unless it has to wait for their yes (below). Change only what they asked for and leave the rest word for word. Tell the user in a line what you changed in the plan. A question is not a request for a change: answer it and leave the plan alone.`,
     ...renderGamePlanEditRules(true),
     '- A screen that has a picture to match (a layout image, or one the user gave) has a line in the stage that builds it: `Screen target: World map = concept/screen-map.png` (`界面目标：大地图 = …`). Add the line when you make or get such a picture. When you change a screen that has one, compare it again before you call it done. The app then shows the user which screens were compared with their picture and what was found.',
-    `- When a stage is built, add how it came out at the end of its section in the file, before the completion line in your reply: a line starting \`Built:\` (\`做出来：\` in a Chinese plan), then what differs from the plan and why, and the names or numbers the next stage has to match. When nothing differs, say that in one line. The app does not count a stage as built without it.`,
+    `- When a stage is built, add how it came out at the end of its section in the file, before the completion line in your reply: a line starting \`Built:\` (\`做出来：\` in a Chinese plan), then what differs from the plan and why, and the names or numbers the next stage has to match. When nothing differs, say that in one line.`,
+    // 堕天, 2026-12-29: a town without its wall, gate, trees and carts was reported as "details simplified", and nobody was asked for the art.
+    '- Below it goes a line for each of its screens with a picture: `Still missing: World map = the lighthouse, two ships, the fog` (`还缺：大地图 = …`), or `= nothing`. Look at the picture again and name each thing the game lacks, has plainer or shows something else for. The app shows the user these lines, and does not count a stage as built without them and the `Built:` line. Offer in the closing form to make what is missing, with the number of pictures, also when the project notes call the art finished.',
   ];
 }
 
@@ -68,8 +70,19 @@ const asked = (change: GamePlanChange) => words(change.request?.text ?? '', 100)
 /** A change by what it is about and, since a stage can have several, by the words that asked for it. */
 const named = (what: string, change: GamePlanChange) => asked(change) ? `${what} ("${asked(change)}")` : what;
 
-const MISSING: Record<GameStageMissing, string> = {
-  'built-note': `\`${GAME_PLAN_FILE}\` does not say how it came out (the \`Built:\` line)`,
+/** Its screens with a picture that the plan does not say anything about yet, by name. */
+const unsaidScreens = (stage: GameStageView) => stage.screens.filter(screen => screen.lacks === undefined).map(screen => `"${screen.name}"`).join(', ');
+
+/** What the plan file does not say yet about a stage that was built. */
+function unsaidOf(stage: GameStageView): string {
+  const screens = unsaidScreens(stage);
+  return [...(stage.built ? [] : ['how it came out (the `Built:` line)']),
+    ...(screens ? [`what these screens still lack beside their picture (a \`Still missing:\` line each): ${screens}`] : [])].join(', or ') || 'how it came out (the `Built:` line)';
+}
+
+const missingText = (stage: GameStageView) => stage.missing.map(item => item === 'built-note' ? `\`${GAME_PLAN_FILE}\` does not say ${unsaidOf(stage)}` : MISSING[item]).join('; ');
+
+const MISSING: Record<Exclude<GameStageMissing, 'built-note'>, string> = {
   playtest: 'no passing playtest with input was recorded for the game as it is now',
   comparison: 'the first screen has no current comparison with its target picture',
 };
@@ -149,13 +162,13 @@ function currentStage({ view, readOnly }: GamePlanProgressInput, stage: GameStag
     if (!builds) return readOnly ? tried + agreed : tried;
     const last = stage.number === total ? ' It is the last stage.' : approved.every(item => item === stage || item.state === 'done') ? ' All other stages are finished.' : '';
     const finishing = last && !agreed && !toDrop(stage) ? ' When the user says they are happy with it, tell them they can mark it as finished on the Plan page (计划 in the Chinese app). You cannot mark it yourself.' : '';
-    const finish = `start your reply with ${label(stage)} and finish the stage again in the same turn (${replay}check its \`Built:\` line, write the completion line)`;
+    const finish = `start your reply with ${label(stage)} and finish the stage again in the same turn (${replay}check its \`Built:\`${stage.screens.length ? ' and `Still missing:` lines' : ' line'}, write the completion line)`;
     return tried + (toDrop(stage) ? askAboutDrop('it') : agreed ? `${agreed} Build that first: ${finish}.` : ` If they ask for a change to it, ${finish}. Otherwise the app no longer counts it as built.`)
       + (approved.some(item => item.state === 'done') ? ` A fix to a finished stage takes no stage label${view.checkedByUser ? '' : ', and the game still has to be played after it'}.` : '')
       + (!next ? last + finishing : toDrop(next) ? askAboutDrop(`the next stage, "${next.title}"`)
         : agreed ? ` Only then comes the next stage, ${label(next)}.` : ` If they say to go on, build the next stage and start with ${label(next)}.`);
   }
-  const missing = stage.missing.length ? ` You called it complete, but the app does not count it yet: ${stage.missing.map(item => MISSING[item]).join('; ')}.` : '';
+  const missing = stage.missing.length ? ` You called it complete, but the app does not count it yet: ${missingText(stage)}.` : '';
   if (!builds) return `${name}, is being built.${missing}${readOnly ? agreed : ''}`;
   if (toDrop(stage)) return `${name}, is being built.${askAboutDrop('it')}`;
   if (stage.stopped && !missing && next && !toDrop(next)) {
@@ -163,7 +176,7 @@ function currentStage({ view, readOnly }: GamePlanProgressInput, stage: GameStag
   }
   // The checks of the turn that called it complete still hold.
   if (stage.missing.every(item => item === 'built-note') && missing && !stage.stopped && !agreed) {
-    return `${name}, is being built. Start your reply with ${label(stage)}.${missing} Put that right in this turn: write its \`Built:\` line and the completion line again.${view.checkedByUser ? '' : ' The game does not have to be played again unless you change it.'}`;
+    return `${name}, is being built. Start your reply with ${label(stage)}.${missing} Put that right in this turn: write ${stage.built || unsaidScreens(stage) ? `those lines${unsaidScreens(stage) ? ', with each picture open beside its screen,' : ''}` : 'its `Built:` line'} and the completion line again.${view.checkedByUser ? '' : ' The game does not have to be played again unless you change it.'}`;
   }
   return `${name}, is being built. Start your reply with ${label(stage)}.${agreed}${agreed ? ' Build that too before you finish it.' : ''}` + (missing
     ? `${missing} Put that right and finish the stage again in this turn: ${replay}${stage.built ? 'bring its `Built:` line up to date' : 'write its `Built:` line'} and write the completion line again.`
@@ -192,9 +205,13 @@ export function renderGamePlanProgressNote(input: GamePlanProgressInput): string
   if (builds && !view.checkedByUser && input.loosePictures?.length) {
     lines.push(`No stage names the picture of a screen, so no screen is compared with one. The project has ${input.loosePictures.length === 1 ? 'a picture' : 'pictures'} that may show one: ${listed(input.loosePictures.map(file => `\`${file}\``), 16)}. Look at them. For each that shows a screen of this game, put its \`Screen target:\` line into the stage that builds the screen; a style sample or a cast sheet gets none. This is no change the user has to approve. ${input.lean ? 'Then compare the screens you work on with \`game verify --screenshot --compare <picture>\`, for their look and quality.' : 'Then run \`game verify --screenshot --compare <picture>\` on every screen you work on, and put right what it reports before you call it done.'}`);
   }
+  // Named with every turn that builds: what the rules say once is long gone when a stage of many hours closes.
+  const toSay = !builds ? [] : [current, ...(current?.state === 'ready' ? [approved.find(stage => stage.state === 'todo')] : [])]
+    .flatMap(stage => stage && !stage.missing.includes('built-note') && unsaidScreens(stage) ? [`stage ${stage.number}: ${unsaidScreens(stage)}`] : []);
+  if (toSay.length) lines.push(`When you finish the stage, write under its \`Built:\` line what each of these screens still lacks beside its picture, a \`Still missing:\` line each: ${toSay.join('; ')}.`);
   const unfinished = approved.filter(stage => stage.state !== 'todo' && stage.state !== 'done' && stage.id !== current?.id);
   if (unfinished.length) {
-    lines.push(`Begun earlier and not finished: ${unfinished.map(stage => `stage ${stage.number}, "${stage.title}"${stage.missing.length ? ` (${stage.missing.map(item => MISSING[item]).join('; ')})` : ''}`).join('; ')}. Tell the user when it matters.`);
+    lines.push(`Begun earlier and not finished: ${unfinished.map(stage => `stage ${stage.number}, "${stage.title}"${stage.missing.length ? ` (${missingText(stage)})` : ''}`).join('; ')}. Tell the user when it matters.`);
   }
   const unwritten = view.fromChats || !builds ? [] : approved.filter(stage => stage.state === 'done' && !stage.built).slice(-2);
   if (unwritten.length) {

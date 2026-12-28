@@ -36,6 +36,13 @@
   white-space: normal;
 }
 
+/* Fourteen screens can each lack something. The Plan page has the whole list. */
+.list {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+
 .line > button {
   flex: none;
 }

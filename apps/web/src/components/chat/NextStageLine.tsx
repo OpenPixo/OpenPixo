@@ -6,17 +6,18 @@
  *
  * Shown under a finished reply when a next stage waits (`nextStageOffer`); the click asks
  * the daemon to open the conversation and sends its first message there, which names the stage.
- * While a check is missing the line says which, and one more button has the agent do it.
+ * While a check is missing the line says which, and one more button has the agent do it. It also
+ * names what the stage's screens still lack beside their pictures, before the user leaves it behind.
  * Lives in `ChatPane`'s `composerNode` like `GamePlanBar`, so it is on the pane's
  * ResizeObserver list already. Always mounted so the collapse animates.
  */
 import { useEffect, useState } from 'react';
 import { fetchStageReview } from '../../state/game-plan';
 import { Button } from '@openpixo/components';
-import type { GameFirstScreenReview, GamePlanState, GamePlanView, GameStageReview } from '@openpixo/contracts';
+import { gameStageLacksText, type GameFirstScreenReview, type GamePlanState, type GamePlanView, type GameStageReview } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { firstScreenChangedText } from '../game/first-screen-text';
-import { nextStageOffer, planStageReview } from '../../runtime/chat/next-stage';
+import { currentGameStage, nextStageOffer, planStageReview } from '../../runtime/chat/next-stage';
 import styles from './NextStageLine.module.css';
 
 export function NextStageLine({
@@ -75,7 +76,10 @@ export function NextStageLine({
   // A stale first-screen proof says which screen and what changed, so the user knows what to ask the agent for.
   const stale = status === 'needs-comparison' && current?.firstScreen?.status === 'stale' ? current.firstScreen : null;
   const staleWords = stale ? { screen: stale.screen ? t('chat.nextStage.screenName', { screen: stale.screen }) : '', changed: firstScreenChangedText(t, stale.changed) } : undefined;
-  const hint = status === 'ready' ? t('chat.nextStage.hint')
+  const stage = view && status === 'ready' ? currentGameStage(view) : null;
+  const lacks = stage?.state === 'ready' ? gameStageLacksText(stage, view!.locale) : '';
+  const hint = lacks ? t('chat.nextStage.lacks', { list: lacks })
+    : status === 'ready' ? t('chat.nextStage.hint')
     : stale ? t('chat.nextStage.compareStale', staleWords)
     : status === 'needs-comparison' ? t('chat.nextStage.compare')
     : status === 'needs-record' ? t('chat.nextStage.record')
@@ -85,9 +89,11 @@ export function NextStageLine({
   const request = stale ? t('chat.nextStage.askCompareStale', staleWords)
     : status === 'needs-comparison' ? t('chat.nextStage.askCompare')
     : status === 'needs-record' ? t('chat.nextStage.askRecord')
-    : status === 'needs-replay' ? t('chat.nextStage.askReplay') : null;
+    : status === 'needs-replay' ? t('chat.nextStage.askReplay')
+    : lacks ? t('chat.nextStage.askLacks', { list: lacks }) : null;
 
   const asksAgent = Boolean(request && onAsk);
+  const whole = blocked || failed || lacks !== '';
 
   async function finish(message: string) {
     if (!onAsk || busy || !open) return;
@@ -114,12 +120,13 @@ export function NextStageLine({
     <div className={`${styles.collapsible} accordion-collapsible${open ? ' open' : ''}`} aria-hidden={!open} data-testid="next-stage-line">
       <div className="accordion-collapsible-inner">
         <div className={asksAgent || status === 'missing' ? `${styles.line} ${styles.stacked}` : styles.line}>
-          <p className={blocked || failed ? `${styles.hint} ${styles.full}` : styles.hint} title={blocked || failed ? undefined : hint}>
+          <p className={[styles.hint, whole ? styles.full : '', lacks && !failed ? styles.list : ''].filter(Boolean).join(' ')} title={whole && !lacks ? undefined : hint}>
             {failed ? <span role="alert">{t('chat.nextStage.failed')}</span> : hint}
           </p>
           {request && open && onAsk ? (
-            <Button size="sm" variant="primary" disabled={busy} data-testid="next-stage-finish" onClick={() => { void finish(request); }}>
-              {t('chat.nextStage.finish')}
+            // The user may well go on without what is missing, so that is no more urgent than the next stage.
+            <Button size="sm" variant={lacks ? 'secondary' : 'primary'} disabled={busy} data-testid="next-stage-finish" onClick={() => { void finish(request); }}>
+              {t(lacks ? 'chat.nextStage.makeLacks' : 'chat.nextStage.finish')}
             </Button>
           ) : status === 'missing' && open ? (
             <Button size="sm" variant="secondary" data-testid="next-stage-check-again" onClick={() => setChecks((count) => count + 1)}>
