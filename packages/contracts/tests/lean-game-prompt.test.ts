@@ -93,11 +93,20 @@ Ready for approval.`);
     expect(document?.about).toContain('Mill: 2 screens wide');
   });
 
+  // 长夜, 2026-12-28: the hunters shrank by a fifth when they walked, and the shop was yellow boxes and system text.
+  it('keeps a character one size in every state and builds interface from its picture', () => {
+    const lean = compose({ ...building, lean: true });
+    for (const said of ['give every later sheet `--match <idle frames', 'asset frames align <frames...> --match', 'is built from the pieces in its picture', 'cut them out before you write the scene',
+      'Ship a font like the picture\'s']) expect(lean, said).toContain(said);
+    expect(compose({ ...planning, lean: true })).toContain('Screens made of interface that have a picture are always built that way');
+  });
+
   it('leaves cutting to flat games and never points a 3D game at pose sheets', () => {
     const threeD = composeOpenPixoGamePrompt({ ...building, lean: true, gameSetup: { perspective: 'third-person-3d' }, engineProfile: PHASER,
       mediaContractBlock: renderGameMediaGenerationContract({ lean: true, threeDimensional: true }) });
     expect(threeD).not.toContain('game picture <screen>');
     expect(threeD).toContain('Draw no pose or walk sheets');
+    expect(threeD).toContain('Make them as art from that picture, several in one sheet');
   });
 
   it('keeps the full rules for a text-only provider, which cannot look anything up', () => {

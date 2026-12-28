@@ -664,7 +664,9 @@ animation frames are one `media generate --sheet <C>x<R> [--names …] [--frames
 the grid's shape before anything is priced (`media/sheet-request.ts`), the render carries no size so its
 cutout is not cropped to the subject, and `media/image-sheet.ts` cuts the grid from the size actually
 returned and writes each piece under its name; `--frames` puts them on one canvas, one scale, feet on one
-line. `pixo asset frames check|align` measure and fix frames deterministically and answer in numbers plus
+line. A model draws the same character at another size in every sheet, so `--match <finished frames>` (read
+before anything is priced) draws it as large as in another state, compared by the painted surface, pose by
+pose (`matchScale` in `assets/ops/frames.ts`); a pose that needs more room gets a larger canvas. `pixo asset frames check|align` measure and fix frames deterministically and answer in numbers plus
 one sentence per problem, so a model that cannot see images can judge them. Every image's `file.note` says
 what was rendered, what the file became and what it cost (sizes and credits only, never a vendor or link).
 The "Small art in one image" and "Characters that move" sections teach only these commands. The two-step
@@ -791,7 +793,7 @@ pnpm tools-dev run web --namespace lean --daemon-port <port> --web-port <port>
 | 60 to 90 seconds of looking at the result | No limit. Play, improve the weakest part, play again. |
 | One playable screen first | The agent orders the work inside the stage. |
 | New art only for what no picture shows | Whatever the game needs, in the style of its pictures. |
-| Every piece of a picture matched before the stage can finish | Look and quality matched. The layout may change. |
+| Every piece of a picture matched before the stage can finish | Look and quality matched. The layout may change. A place may be cut from its picture; interface is always built from the picture's own pieces, never from boxes drawn in code. |
 | A stage waits for its first screen's comparison | The comparison is advice. A `Built:` line and a passing playtest are still required. |
 | "Keep this turn compact" after a large run | Left out of a building turn. |
 | The checker plays for about ten minutes | It plays the whole stage with each character, a loss and a second start included, and never works out a result with a formula. |
