@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { finishedGameStage, firstGameStageLabel, kickoffStage, nextGameStage, parseGameStageLabel, renderNextStageKickoff } from '../src/api/game-stage.js';
+import { finishedGameStage, firstGameStageLabel, kickoffStage, nextGameStage, nextStageAnswer, parseGameStageLabel, renderNextStageKickoff } from '../src/api/game-stage.js';
 
 describe('a build reply\'s stage label', () => {
   it('reads the label the agent opens a build reply with, in either language', () => {
@@ -95,5 +95,33 @@ describe('a build reply\'s stage label', () => {
     expect(nextGameStage({ stage: 4, total: 4, locale: 'en' }, 'en')).toBeNull();
     expect(renderNextStageKickoff({ stage: 2, total: 3, locale: 'en' })).toBe('Continuing in this new conversation: Stage 1 is built and confirmed. Build stage 2 of 3 of the approved plan.');
     expect(renderNextStageKickoff({ stage: 4, total: 6, locale: 'zh-CN' })).toBe('在这个新对话里继续：阶段 1–3 已经做完并确认。请按已批准的计划制作阶段 4 / 共 6。');
+  });
+});
+
+describe('nextStageAnswer', () => {
+  const next = { stage: 3, total: 6, locale: 'zh-CN' as const };
+  const form = (label: string, value = 'proceed') => ({ questions: [
+    { id: 'q', label: '接下来？', type: 'radio' as const, options: [{ value, label }, { value: 'tweak', label: '阶段 2 还有细节想先调整' }] },
+    { id: 'more', label: '还想改什么（可选）', type: 'text' as const },
+  ] });
+
+  it('takes the option the agent marked, whatever its words are', () => {
+    expect(nextStageAnswer(form('好，去森林', 'next-stage'), { q: 'next-stage' }, next)).toEqual({ note: '' });
+    expect(nextStageAnswer(form('好，去森林', 'next-stage'), { q: 'tweak' }, next)).toBeNull();
+  });
+
+  // The labels of two real builds, whose agents gave these options values of their own.
+  it.each(['继续进入阶段 3：另三猎魔人与建角', '继续做阶段 3（推荐）', 'Continue with stage 3: the forest', 'Go on to the next stage', '进入下一阶段'])('knows "%s" by its words', (label) => {
+    expect(nextStageAnswer(form(label), { q: 'proceed' }, next)).toEqual({ note: '' });
+  });
+
+  it.each(['继续调整阶段 2', '继续完善阶段 2，再做阶段 3', '先调整阶段 3 的计划', 'Continue polishing', '跳过阶段 3'])('leaves "%s" in the conversation of the stage', (label) => {
+    expect(nextStageAnswer(form(label), { q: 'proceed' }, next)).toBeNull();
+  });
+
+  it('takes along what the user wrote beside the choice, and stays for words of their own', () => {
+    expect(nextStageAnswer(form('继续做阶段 3'), { q: 'proceed', more: '走路再快一点' }, next)).toEqual({ note: '还想改什么（可选） 走路再快一点' });
+    expect(nextStageAnswer(form('继续做阶段 3'), { q: '先把商店修好', more: '' }, next)).toBeNull();
+    expect(nextStageAnswer(form('继续做阶段 3'), {}, next)).toBeNull();
   });
 });

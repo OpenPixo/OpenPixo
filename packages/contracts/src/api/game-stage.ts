@@ -10,6 +10,7 @@
 // which reads the label and the completion line of each building turn's reply when the turn
 // ends. An approved plan without numbered stages has no record: there the newest label in
 // the conversation still says which stage comes next.
+import type { QuestionForm } from '../artifacts/question-form.js';
 import { withoutHostMarkers } from './game-plan-reply.js';
 import type { Conversation } from './projects.js';
 
@@ -114,6 +115,38 @@ export function kickoffStage(message: string | null | undefined, total: number):
     if ((['en', 'zh-CN'] as const).some(locale => message?.startsWith(renderNextStageKickoff({ stage, total, locale })))) return stage;
   }
   return null;
+}
+
+/** The option value that goes on to the next stage, in the question a stage ends with. */
+export const NEXT_STAGE_ANSWER = 'next-stage';
+
+const GO_ON = /^\s*(?:继续|开始|进入|直接|接着|go on|continue|start|proceed|move on|build|next)/iu;
+const NEXT_IN_WORDS = /下一(?:个)?阶段|next stage/iu;
+const STAGE_NUMBERS = /(?:阶段|stage)\s*(\d{1,2})/giu;
+
+/** An agent that gave the option a value of its own still says which stage it goes on to (`继续做阶段 2：…`). */
+function labelGoesOn(label: string, stage: number): boolean {
+  if (!GO_ON.test(label)) return false;
+  const named = [...label.matchAll(STAGE_NUMBERS)].map((match) => Number(match[1]));
+  return named.length ? named.every((number) => number === stage) : NEXT_IN_WORDS.test(label);
+}
+
+/**
+ * Whether the answer to the question at the end of a stage goes on to `next`, with what the user
+ * wrote beside that choice as text for the next stage's first message. Null for any other answer:
+ * it is about the stage that was just built and stays in its conversation.
+ */
+export function nextStageAnswer(form: Pick<QuestionForm, 'questions'>, answers: Record<string, string | string[]>, next: NextGameStage): { note: string } | null {
+  let goesOn = false;
+  const beside: string[] = [];
+  for (const question of form.questions) {
+    const given = answers[question.id], values = (Array.isArray(given) ? given : [given ?? '']).map((value) => value.trim()).filter(Boolean);
+    if (!values.length) continue;
+    const chosen = values.map((value) => question.options?.find((option) => option.value === value || option.label === value));
+    if (values.length === 1 && chosen[0] && (chosen[0].value === NEXT_STAGE_ANSWER || labelGoesOn(chosen[0].label, next.stage))) goesOn = true;
+    else beside.push(`${question.label} ${values.map((value, index) => chosen[index]?.label ?? value).join(', ')}`);
+  }
+  return goesOn ? { note: beside.join('\n') } : null;
 }
 
 /** The new conversation's title in the list. */

@@ -94,17 +94,17 @@ describe('where the game is', () => {
   });
 
   it.each([
-    ['not started', at('todo')],
-    ['not finished', at('doing')],
-    ['ready, with a change still to build', at('ready', { changes: [planChange('c1', { work: 'build' })] })],
-  ])('sends "go on" to the chat once when the stage is %s', async (_name, view) => {
+    ['not started', at('todo'), true],
+    ['not finished', at('doing'), false],
+    ['ready, with a change still to build', at('ready', { changes: [planChange('c1', { work: 'build' })] }), false],
+  ])('sends "go on" to the chat once when the stage is %s, and says whether it starts one', async (_name, view, newStage) => {
     let sent!: () => void;
-    const onGoOn = vi.fn(() => new Promise<void>((resolve) => { sent = resolve; }));
+    const onGoOn = vi.fn((_newStage: boolean) => new Promise<void>((resolve) => { sent = resolve; }));
     const { update } = show(view, { onGoOn });
     const button = screen.getByRole('button', { name: 'Go on' });
     fireEvent.click(button);
     fireEvent.click(button);
-    expect(onGoOn).toHaveBeenCalledTimes(1);
+    expect(onGoOn.mock.calls).toEqual([[newStage]]);
     await act(async () => { sent(); });
     update(view, { running: true });
     expect(screen.queryByRole('button', { name: 'Go on' })).toBeNull();

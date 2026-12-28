@@ -219,7 +219,7 @@ interface Props {
   /** The Share dialog's way to credits. */
   onOpenAccount?: () => void;
   /** 计划 says "go on" in the chat for the user. */
-  onPlanGoOn?: () => void | Promise<void>;
+  onPlanGoOn?: (newStage: boolean) => void | Promise<void>;
   /**
    * Disable mutations while the local project is unavailable or pending.
    */

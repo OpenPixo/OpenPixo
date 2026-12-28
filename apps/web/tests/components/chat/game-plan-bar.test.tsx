@@ -118,13 +118,18 @@ describe('the plan approval bar', () => {
     expect(screen.getByText('concept/hero.png')).toBeTruthy();
   });
 
-  it('can approve and start stage 1 in a new conversation instead', async () => {
+  it('starts stage 1 in a new conversation, or here when the user wants that', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ plan: approved.metadata!.gamePlan, project: approved }), { status: 200 })));
     const onApprovedInNewConversation = vi.fn();
     const { onApproved } = renderBar({ onApprovedInNewConversation });
     fireEvent.click(screen.getByTestId('game-plan-approve-new-conversation'));
     await waitFor(() => expect(onApprovedInNewConversation).toHaveBeenCalledWith(approved));
     expect(onApproved).not.toHaveBeenCalled();
+    expect(screen.getByTestId('game-plan-approve-new-conversation').textContent).toBe(GAME_PLAN_APPROVE_LABELS.en);
+    await waitFor(() => expect(button()!.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(button()!);
+    await waitFor(() => expect(onApproved).toHaveBeenCalledWith(approved));
+    expect(onApprovedInNewConversation).toHaveBeenCalledTimes(1);
   });
 
   it('offers no new-conversation start where the host cannot open one', () => {

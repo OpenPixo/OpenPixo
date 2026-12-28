@@ -416,9 +416,10 @@ priority over the kit defaults. The block also says to read a root
 `README.md` before the first change, because starters and kits map what they already have there. The status and the recorded plan are stable inputs attributed to
 the `project` section, so approval resends the instructions to a resumed session.
 
-A user can start in a fresh conversation of the same project using the plan approval
-button or the next-stage line (`components/chat/NextStageLine.tsx`, `runtime/chat/next-stage.ts`).
-Both call `POST /api/projects/:id/game-plan/next-stage-conversation`
+A stage starts in a fresh conversation of the same project from the plan approval button, from
+“go on” in the question that ends a stage (the prompt gives that option the value `next-stage`),
+from the next-stage line (`components/chat/NextStageLine.tsx`, `runtime/chat/next-stage.ts`) or
+from “Go on” in the Plan panel. All call `POST /api/projects/:id/game-plan/next-stage-conversation`
 (`pixo game plan next-stage --from <id>`). The daemon's record says which stage comes next. The
 current one has to be ready to try (its completion line, its `Built:` line in the plan file, a
 passing input replay where the engine has one and any required visual comparison) or marked finished

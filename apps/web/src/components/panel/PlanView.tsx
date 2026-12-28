@@ -2,6 +2,7 @@ import { useId, useMemo, useRef, useState } from 'react';
 import { Button, VisuallyHidden } from '@openpixo/components';
 import { GAME_PLAN_FILE } from '@openpixo/contracts';
 import { useT } from '../../i18n';
+import { startsNextStage } from '../../runtime/chat/next-stage';
 import { planFileNeedsUser } from '../../runtime/chat/plan-question';
 import type { ProjectFile } from '../../types';
 import { PlanChanges } from '../game-plan/PlanChanges';
@@ -28,8 +29,8 @@ export interface PlanViewProps {
   resolvedDir?: string | null;
   /** Push a file of the project onto 计划's stack. */
   onOpenItem?: (item: string) => void;
-  /** Says "go on" in the chat for the user. */
-  onGoOn?: (() => void | Promise<void>) | undefined;
+  /** Says "go on" in the chat for the user. `newStage`: that starts a stage, which gets a conversation of its own. */
+  onGoOn?: ((newStage: boolean) => void | Promise<void>) | undefined;
 }
 
 /**
@@ -59,10 +60,10 @@ export function PlanView({ projectId, hidden, plan, running, viewerOnly = false,
   const hasFile = fileNames.has(GAME_PLAN_FILE);
 
   async function goOn() {
-    if (sending || !onGoOn) return;
+    if (sending || !onGoOn || !view) return;
     setSending(true);
     try {
-      await onGoOn();
+      await onGoOn(startsNextStage(view));
     } finally {
       setSending(false);
     }

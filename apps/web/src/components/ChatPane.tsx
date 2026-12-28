@@ -1,4 +1,4 @@
-import { PRODUCT_NAME, gamePlanIsPending, pendingAgentReconnect } from '@openpixo/contracts';
+import { PRODUCT_NAME, gamePlanIsPending, nextStageAnswer, pendingAgentReconnect } from '@openpixo/contracts';
 import { Button, ConfirmDialog } from '@openpixo/components';
 import { composerDraftKey } from '../runtime/chat/composer-draft';
 import type { QueueHold } from '../runtime/chat/queue-hold';
@@ -397,7 +397,7 @@ interface Props {
   // Header "+" button — kicks off ProjectView's create-conversation flow.
   onNewConversation?: () => void;
   /** A new game's next build stage in a fresh conversation (`NextStageLine`); true once it is open. */
-  onStartNextStageConversation?: () => Promise<boolean>;
+  onStartNextStageConversation?: (note?: string) => Promise<boolean>;
   newConversationDisabled?: boolean;
   // Conversation list that used to live in the topbar. The chat tab now
   // owns the list so users can browse + switch conversations without
@@ -1077,8 +1077,15 @@ export function ChatPane({
     onForkFromMessage,
     onOpenSettings,
   });
+  // Set below, where the plan is known: takes "go on to the next stage" to a conversation of its own.
+  const goOnRef = useRef<((messageId: string | undefined, answered: Parameters<QuestionFormSubmitHandler>[5]) => Promise<boolean> | null) | null>(null);
   assistantCallbacksRef.current = {
-    onSubmitQuestionForm,
+    onSubmitQuestionForm: onSubmitQuestionForm && ((...answer) => {
+      const goingOn = goOnRef.current?.(answer[3], answer[5]);
+      if (!goingOn) return onSubmitQuestionForm(...answer);
+      // `false` leaves the card open: nothing was sent here, and the user may come back to it.
+      return goingOn.then((started) => (started ? false : onSubmitQuestionForm(...answer)));
+    }),
     onContinueRemainingTasks,
     onAssistantFeedback,
     onForkFromMessage,
@@ -3406,7 +3413,16 @@ export function ChatPane({
     () => (planApproved && planKnown && !viewerOnly && !artAsks ? planQuestion(gamePlan.view, planHeld) : null),
     [planApproved, planKnown, viewerOnly, artAsks, gamePlan.view, planHeld],
   );
-  const nextStageOffered = Boolean(onStartNextStageConversation) && nextStageOffer(projectMetadata?.gamePlan, latestAssistantText, gamePlan.view) !== null;
+  const stageOffer = onStartNextStageConversation && !viewerOnly ? nextStageOffer(projectMetadata?.gamePlan, latestAssistantText, gamePlan.view) : null;
+  const nextStageOffered = stageOffer !== null;
+  // A whole game built in one conversation ran for five hours and was cut down to a summary four
+  // times (长夜, 2026-12-28), because the card's "go on" kept the user in it. The daemon still
+  // checks the stage: when it refuses, the answer goes to this conversation as before.
+  goOnRef.current = (messageId, answered) => {
+    if (!stageOffer || !answered || planHeld || !planKnown || messageId !== latestTurn?.id) return null;
+    const step = nextStageAnswer(answered.form, answered.answers, stageOffer);
+    return step && onStartNextStageConversation ? onStartNextStageConversation(step.note) : null;
+  };
 
   const composerNode = (
     <>
@@ -4835,13 +4851,14 @@ function ChatRows({
         suppressDirectionForms={false}
         onSubmitQuestionForm={
           onSubmitQuestionForm
-            ? (text, attachments, context, _sourceAssistantMessageId, formId) =>
+            ? (text, attachments, context, _sourceAssistantMessageId, formId, answered) =>
                 assistantCallbacksRef.current.onSubmitQuestionForm?.(
                   text,
                   attachments,
                   context,
                   m.id,
                   formId,
+                  answered,
                 )
             : undefined
         }

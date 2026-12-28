@@ -136,6 +136,8 @@ export type QuestionFormSubmitHandler = (
   context?: RunContextSelection,
   sourceAssistantMessageId?: string,
   formId?: string,
+  /** The form and its answers as values, for a host that acts on a choice instead of sending its text. */
+  answered?: { form: QuestionForm; answers: Record<string, string | string[]> },
 ) => boolean | void | Promise<boolean | void>;
 
 const viewedInlineQuestionForms = new Set<string>();
@@ -3503,7 +3505,7 @@ function FormBlock({
         submitOutcome =
           attachments.length > 0 || context
             ? onSubmit?.(submittedText, attachments, context, undefined, form.id)
-            : onSubmit?.(submittedText, undefined, undefined, undefined, form.id);
+            : onSubmit?.(submittedText, undefined, undefined, undefined, form.id, { form, answers });
       } catch {
         void rejectSubmission();
         return;

@@ -7660,20 +7660,22 @@ export function ProjectView({
   // A new game's next stage in a fresh conversation of this project: the daemon creates it
   // (plan and notes reach it on their own) and returns the message naming the stage, which
   // is sent once that conversation is shown and empty (see the effect below).
-  const handleStartNextStageConversation = useCallback(async (): Promise<boolean> => {
+  const handleStartNextStageConversation = useCallback(async (note?: string): Promise<boolean> => {
     if (projectReadsHeld || creatingConversationRef.current || !activeConversationId) return false;
     creatingConversationRef.current = true;
     setCreatingConversation(true);
     try {
       const started = await startNextStageConversation(project.id, activeConversationId, locale);
+      // What the user wrote beside "go on" in the stage's card goes under the message that names the stage.
+      const firstMessage = note ? `${started.firstMessage}\n\n${note}` : started.firstMessage;
       if (!mountedRef.current) {
         // The user has left the game, and may have it open again with a queue that went on. Nothing is sent
         // or moved from here: the message waits in the box of the new conversation.
-        saveComposerDraft(composerDraftKey(project.id, started.conversation.id), started.firstMessage);
+        saveComposerDraft(composerDraftKey(project.id, started.conversation.id), firstMessage);
         window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED_EVENT, { detail: { projectId: project.id } }));
         return true;
       }
-      pendingStageKickoffRef.current = { conversationId: started.conversation.id, text: started.firstMessage };
+      pendingStageKickoffRef.current = { conversationId: started.conversation.id, text: firstMessage };
       setPendingStageKickoff(started.conversation.id);
       // The first message goes out by itself, so it goes to the agent of this conversation, not the one picked last in some other game.
       const { agentId } = config;
@@ -9210,7 +9212,8 @@ export function ProjectView({
           onOpenAccount={() => onOpenSettings('account', { modal: true })}
           // An art card in the chat waits for its own answer; "go on" would pass it over.
           {...(currentConversationActionDisabled || conversationWaitsFor(messages) === 'art_approval' ? {} : {
-            onPlanGoOn: async () => {
+            onPlanGoOn: async (newStage: boolean) => {
+              if (newStage && !projectReadsHeld && await handleStartNextStageConversation()) return setWorkspaceFocused(false);
               const text = t('gamePlan.goOn');
               // Seen where it is answered, also when it waits in the message box.
               setWorkspaceFocused(false);

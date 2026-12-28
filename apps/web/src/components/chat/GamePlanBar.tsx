@@ -128,11 +128,10 @@ export function GamePlanBar({
                   variant="secondary"
                   disabled={busy || !proposal}
                   tabIndex={proposal ? 0 : -1}
-                  aria-describedby={problems.length ? undefined : hintId}
-                  data-testid="game-plan-approve-new-conversation"
-                  onClick={() => { void approve(true); }}
+                  data-testid="game-plan-approve"
+                  onClick={() => { void approve(); }}
                 >
-                  {t('chat.nextStage.approve')}
+                  {t('chat.nextStage.approveHere')}
                 </Button>
               ) : null}
               <Button
@@ -140,8 +139,9 @@ export function GamePlanBar({
                 variant={problems.length ? 'secondary' : 'primary'}
                 disabled={busy || !proposal}
                 tabIndex={proposal ? 0 : -1}
-                data-testid="game-plan-approve"
-                onClick={() => { void approve(); }}
+                aria-describedby={onApprovedInNewConversation && !problems.length ? hintId : undefined}
+                data-testid={onApprovedInNewConversation ? 'game-plan-approve-new-conversation' : 'game-plan-approve'}
+                onClick={() => { void approve(true); }}
               >
                 {t('chat.gamePlan.approve')}
               </Button>
