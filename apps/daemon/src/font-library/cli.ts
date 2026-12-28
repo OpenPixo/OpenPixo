@@ -10,7 +10,7 @@ const USAGE = `${PRODUCT_CLI_NAME} font search [words...] [--style <key>] [--jso
 ${PRODUCT_CLI_NAME} font add <id or style> [<id or style> ...] [--text <text> | --text-file <path|->]
     [--project <id>] [--folder <project-relative folder>] [--json]
 
-OpenPixo's free Chinese fonts for games: sans, serif, brush, cartoon, pixel and more, with Latin letters.
+OpenPixo's free fonts for Simplified Chinese and Latin letters: sans, serif, brush, cartoon, pixel and more.
 \`search\` without words lists them all. \`add\` takes a font's id, or a style for its first font, and puts the
 font and its licence in the engine's usual font folder (or --folder), beside font-library.json, which records
 where it came from. --text or --text-file (a string table, for example; - reads stdin) names the characters the font lacks.

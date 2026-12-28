@@ -17,9 +17,10 @@ pixo font add brush --text "堕天" --json                  # a style takes its 
 pixo font add noto-sans-sc-regular --text-file i18n/strings.csv --json
 ```
 
-- The fonts are Chinese with Latin letters, under the SIL Open Font License. They cost nothing and nobody has to approve them. They need the user signed in to OpenPixo.
+- The fonts draw Simplified Chinese and Latin letters, under the SIL Open Font License. They cost nothing and nobody has to approve them. They need the user signed in to OpenPixo.
 - `add` puts the font, its licence and `font-library.json` in the engine's usual folder (`public/assets/fonts/`, `ui/fonts/` in Godot, `Assets/Fonts/` in Unity) unless `--folder` names another.
 - `missing` lists the characters of `--text` or `--text-file` the font cannot draw. Give it all the text the font will show. For a title font with a gap, try another of the style, or paint that title as art. Check again when the text changes: the font already there is kept and only checked.
+- Traditional Chinese is not covered. The title fonts also lack arrows, stars and accented letters, and most lack `·`: draw those as icons, or in the body font.
 - `body: false` means titles only. Pair such a font with a body font (`sans`, `serif`), and use two families at most. `pixelSize` is the size a pixel font is drawn for: use whole multiples of it.
 - `"notice": "signed-out"` means nothing was added. Tell the user once that signing in gives the game free fonts, and go on with the font the game has. Do not download one with `curl` or PowerShell: that stops the turn until the user approves a command they cannot judge.
 

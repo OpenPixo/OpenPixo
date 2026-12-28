@@ -71,7 +71,9 @@ Every font is under the SIL Open Font License 1.1. It may go into a free or sold
 long as its copyright and licence go with it, and may not be sold by itself.
 `FONT_LIBRARY_LICENSE_NOTE` says so in the CLI and the API answer.
 
-The fonts are trimmed to the characters Chinese games use. Under the licence that makes a
+The fonts are trimmed to the characters games in Simplified Chinese use: GB2312 and the
+official list of 8,105 common characters, with Latin letters, kana and punctuation as far as
+the font has them. Traditional Chinese is not covered. Under the licence that makes a
 modified version, which may not carry a name the licence reserves. The website's build
 script refuses such a font. Never add one whose licence was not read at its maker's own source.
 
