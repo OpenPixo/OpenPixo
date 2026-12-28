@@ -50,6 +50,7 @@ Everything is measured in floor cells: `x` runs down-right on screen, `z` down-l
     { "id": "pine_1", "kind": "pine", "at": [7.6, 3.2] }
   ],
   "people": [{ "id": "miller", "walk": [[2, 4.5], [5, 6.5]] }],
+  "camera": { "at": [5, 4.5], "size": [1920, 1080] },
   "start": [2.5, 6.5],
   "spawns": [{ "id": "wolves", "at": [7.5, 6.5], "enemy": "wolf", "count": 3 }],
   "exits": [{ "id": "road", "at": [9.5, 6.5], "to": "old_road", "arrive": [8, 6.5] }]
@@ -62,7 +63,8 @@ Everything is measured in floor cells: `x` runs down-right on screen, `z` down-l
 - **`use`** is where the player stands to enter, open, buy or talk. It has to be reachable. The hero is put on `start` and on the `arrive` of an exit, so these spots need room for a body.
 - **`parts`** give the shape in the drawing, in the same parts as the kit's scene. Without them it is a box. A tree is a trunk and a cone: as a box it seems to hide far more than it does. The reader takes from them how far a picture reaches past its foot: without them, somebody under a wide crown or a long lamp arm can be drawn over it.
 - **`group`**: things built into each other, such as pieces of one wall, share a group name.
-- **`walk: false`** ground is what the player sees and never enters: a hillside, water, the strip under the city wall. Give a `color` to all ground a camera ever shows.
+- **`walk: false`** ground is what the player sees and never enters: a hillside, water, the strip under the city wall. Give a `color` to all ground the camera ever shows.
+- **`camera`** is what the camera ever shows: the cell in its middle, and its size in pixels, at least one screen of the game. The drawing has a dashed frame around it. Exits and people have to lie inside, and only this much ground is painted and paid for. The town 圣辉城 is 1.6 screens each way and took two paintings with it, ten without. Past the last cell the ground goes on as it is there. Pieces of a wild area have none.
 - `tile` is the `W` of the style sheet. Keys of your own (`opens`, `enemy`, `count`) are kept and handed to the game.
 
 Notes in the report are worth a look and may stay. A house that hides a few cells is what makes a place feel deep. A road that is hidden for long, or an enemy the player cannot see, is not.
@@ -81,7 +83,11 @@ One painted ground looks like a place. Loose tiles show their repeat. `pixo game
 pixo media generate --surface image --model <image model> --image <guide> --image <style anchor> --size 1248x1248 --prompt-file - --output <painting>
 ```
 
-"Image 1 is a flat colour plan of the ground of <place>, seen by a true isometric 2:1 game camera. Paint the ground in place, keeping the exact canvas and the outline of every colour. <colour> is <what it is and looks like>, … Where image 1 is painted already, keep it as it is and go on from it without a visible edge. Only ground: no buildings, trees, people or cast shadows, no grid lines, no text. Use image 2 only for rendering style and colours. <style line>"
+"Image 1 is a flat colour plan of the ground of <place>, seen by a true isometric 2:1 game camera. Paint the ground in place, keeping the exact canvas and the outline of every colour. <colour> is <what it is, its real colour, how many stones or tufts lie across one plan square, how strong its joints are>, … The faint lines show scale and camera only. Even, neutral daylight, the same everywhere. Where image 1 is painted already, keep it as it is and go on from it without a visible edge. Only ground: no buildings, trees, people or cast shadows, no grid lines, no text. Use image 2 only for rendering style and colours. <style line>"
+
+The style anchor is a cut from the place's own picture that shows its ground. Compare the first painting with it at the size a player sees, before the next section: stones that are too large, too clean or outlined in black are what makes a painted town look drawn.
+
+Paint and `color` are the ground by day, in its own greys and browns. Night belongs to the game: ground that is painted blue and then lit as night turns navy. In the game the dark cools the ground only where no lamp reaches it, so that lamplight stays warm. In Godot that is a small shader on the ground: `fragment()` multiplies by the night's colour, and `light()` divides by it again.
 
 Then run the same command again, until it says `ready`. It joins the sections, writes `maps/<name>-ground-<n>.webp` and enters them in the map as `pictures`. A change inside the place asks only for the sections around it. A change of its outline can move all of them, and then every one is painted and paid for again, so settle how large the place is before the first painting.
 
@@ -99,6 +105,7 @@ Then run the same command again, until it says `ready`. It joins the sections, w
 | `set_solid(id, false)` | A door opens, a barrel breaks. `true` closes it again, or shuts what stood open. |
 | `order(bodies, view)` | Everything from far to near, with whoever moves in between. Call it every frame and set the depth from it. |
 | `small_map(width, height)` | The small map as an image. |
+| `camera` | What the camera ever shows, in pixels: a `Rect2`, in TypeScript `{ left, top, right, bottom }`. Stop the camera at this edge (`limit_left` and so on). |
 | `exit_at(cell)` | The exit somebody stands on, or nothing. |
 
 ```gdscript

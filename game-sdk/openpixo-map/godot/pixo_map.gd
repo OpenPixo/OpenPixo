@@ -13,6 +13,8 @@ var rise := 97.6
 var size := Vector2i.ZERO
 ## Every thing with all its kind says, `covers` as Rect2 in cells of the map and the game's own keys beside them.
 var things: Array[Dictionary] = []
+## What the camera ever shows, in pixels. Stop it at this edge. Empty when the map does not say.
+var camera := Rect2()
 
 var _rows: PackedStringArray
 var _walk := {}
@@ -42,6 +44,9 @@ func _init(source: Variant) -> void:
 	for person in data.get("people", []):
 		if person.get("solid", false) and person.has("at"):
 			_add_solid(person.id, Rect2(person.at[0] - 0.25, person.at[1] - 0.25, 0.5, 0.5))
+	if data.get("camera"):
+		var shown := Vector2(data.camera.size[0], data.camera.size[1])
+		camera = Rect2((to_screen(cell(data.camera.at)) - shown / 2 + Vector2(0.5, 0.5)).floor(), shown)
 	_pair_up()
 
 

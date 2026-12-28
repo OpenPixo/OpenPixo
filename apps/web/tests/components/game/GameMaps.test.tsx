@@ -9,6 +9,7 @@ vi.mock('../../../src/components/tuning/tuning-api', async (original) => ({ ...a
 
 const town: GameMapReport = { id: 'town', file: 'maps/town.json', name: '圣辉城', ok: false, faults: [], size: [40, 40], walkable: 217, version: 'a1', findings: [
   { level: 'problem', kind: 'hidden', what: 'exit', id: 'south', by: 'tree_7', at: [26, 33] },
+  { level: 'problem', kind: 'hidden', what: 'exit', id: 'north', at: [14, 5] },
   { level: 'note', kind: 'hidden-ground', cells: 9, by: 'statue', at: [16, 15] }] };
 const road: GameMapReport = { id: 'old_road', file: 'maps/old_road.json', name: '旧路', ok: true, faults: [], findings: [], trips: 12 };
 const short: GameMapReport = { ...road, id: 'pass', ok: false, trips: 3, findings: [{ level: 'problem', kind: 'few-trips', found: 3, wanted: 12, at: [0, 0] }] };
@@ -34,6 +35,7 @@ it('shows each place with its drawing and what to mend, in the user\'s language'
   // Asked for by its version, so that a changed place is drawn anew.
   expect(callsTo(vi.mocked(fetch), '/maps/town/drawing?v=a1')).toHaveLength(1);
   expect(row.textContent).toContain('tree_7 挡住了 south，玩家看不见。');
+  expect(row.textContent).toContain('镜头拍不到 north。');
   expect(row.textContent).toContain('12 条不同路线');
   expect(row.textContent).toContain('只能拼出 3 条不同路线，不够 12 条');
   expect(within(row).getByText('供参考（1）')).toBeTruthy();
