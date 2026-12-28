@@ -109,7 +109,7 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
       console.log(`${report.dryRun ? 'Planned: ' : ''}${report.counts.succeeded} succeeded, ${report.counts.skipped} skipped, ${report.counts.failed} failed; originals ${report.originalsPreserved ? 'preserved' : 'CHANGED'}`);
       if (report.summary) {
         const summary = report.summary;
-        console.log(`Frames: ${summary.frames}; feet move ${summary.baselineSpreadPx} px up/down and ${summary.feetXSpreadPx} px sideways; height drift ${summary.heightDriftPercent}%${summary.sizeAgainstMatchPercent === undefined ? '' : `; size against the matched frames ${summary.sizeAgainstMatchPercent > 0 ? '+' : ''}${summary.sizeAgainstMatchPercent}%`}`);
+        console.log(`Frames: ${summary.frames}; feet move ${summary.baselineSpreadPx} px up/down, body ${summary.feetXSpreadPx} px sideways; height drift ${summary.heightDriftPercent}%${summary.sizeAgainstMatchPercent === undefined ? '' : `; size against the matched frames ${summary.sizeAgainstMatchPercent > 0 ? '+' : ''}${summary.sizeAgainstMatchPercent}%`}`);
         for (const issue of summary.issues) console.log(`- ${issue}`);
         if (summary.ok) console.log('The frames hold steady.');
       }

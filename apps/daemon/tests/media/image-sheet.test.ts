@@ -69,7 +69,7 @@ describe('generate --sheet', () => {
     const requests = stubProvider(await sheetRender([
       { cell: 1, left: 156, top: 156, width: 200, height: 200 },
       { cell: 2, left: 100, top: 200, width: 300, height: 100 },
-      { cell: 3, left: 0, top: 156, width: 200, height: 200 },
+      { cell: 3, left: 312, top: 156, width: 200, height: 200 },
       null,
     ]));
     const resolved = resolveSheetRequest({ surface: 'image', model: 'custom-image', prompt: 'Farm pickups', output: 'assets/icons/pickups-sheet.png',
@@ -99,7 +99,7 @@ describe('generate --sheet', () => {
       { cell: 4, name: 'assets/icons/gem.png', width: 64, height: 64, empty: true },
     ]);
     expect(result.warnings).toEqual(expect.arrayContaining([
-      'cell 3 (key) touches its cell\'s edge; part of it may be in the next cell',
+      'cell 3 (key) runs into the drawing next to it or off the sheet, so part of it is missing or not its own',
       'cell 4 (gem) came out empty',
     ]));
     expect(result.note).toBe('rendered 1536x1024 as one sheet, cut into 4 pieces of 64x64.');
@@ -162,7 +162,7 @@ describe('generate --sheet', () => {
     expect(result.note).toMatch(/4 frames of 48x96\. The character is as large as in the 2 matched frames\.$/);
     // Too small a frame grows; the hero does not shrink into it.
     const grown = await make({ width: 48, height: 48 });
-    expect(grown.pieces![0]).toMatchObject({ width: 48, height: 60 });
+    expect(grown.pieces![0]).toMatchObject({ width: 48, height: 61 });
     expect(grown.note).toMatch(/These frames are larger than asked/);
   });
 

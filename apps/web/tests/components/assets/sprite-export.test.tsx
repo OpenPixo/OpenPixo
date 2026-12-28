@@ -47,7 +47,7 @@ it('checks animation frames in name order and shows the drift in plain words', a
   fireEvent.change(screen.getByRole('combobox', { name: 'Operation' }), { target: { value: 'frames-check' } });
   fireEvent.submit(screen.getByRole('combobox', { name: 'Operation' }).closest('form')!);
   await waitFor(() => expect(api.process).toHaveBeenCalledWith('game', { op: 'frames-check', inputs: ['run-1.png', 'run-2.png', 'run-10.png'], params: {} }));
-  expect(await screen.findByText('Feet move 6 px up and down and 2 px sideways; height changes 4%.')).toBeTruthy();
+  expect(await screen.findByText('The feet move 6 px up and down and the body 2 px sideways; height changes 4%.')).toBeTruthy();
   expect(screen.getByText('Empty frames: 3')).toBeTruthy();
   expect(screen.getByText('Frame 3 is empty.')).toBeTruthy();
 });

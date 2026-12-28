@@ -44,7 +44,7 @@ export interface MediaSheetPiece {
   height: number;
   /** Nothing visible was drawn in this cell. */
   empty?: boolean;
-  /** The drawing touches the cell's edge, so part of it may have spilled into a neighbour. */
+  /** The drawing runs into its neighbour or off the sheet, so part of it is missing or not its own. */
   touchesEdge?: boolean;
 }
 
