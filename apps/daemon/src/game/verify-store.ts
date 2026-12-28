@@ -139,6 +139,12 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
   return result;
 }
 
+/** What the game view shows of a game that was replayed but never verified: its newest picture, or null. */
+export async function onlyLatestPicture(dir: string): Promise<GameVerifyResult | null> {
+  const shown = await withLatestPicture(dir, { status: 'unavailable', steps: [], screenshots: [], missingTools: [] });
+  return shown.picture ? shown : null;
+}
+
 /** The result with the newest picture of the game, for the view that shows it. */
 export async function withLatestPicture(dir: string, result: GameVerifyResult): Promise<GameVerifyResult> {
   try {

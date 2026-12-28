@@ -171,28 +171,34 @@ func _input(event):
   }
 });
 
-// 2026-12-29: a game set to fullscreen covered the user's whole screen for every replay, also when its code asked for it.
-it.runIf(process.env.PIXO_TEST_GODOT)('keeps a fullscreen game off the user\'s screen', { timeout: 120_000 }, async () => {
+// 2026-12-29: a game set to fullscreen covered the user's whole screen for every replay, also when its code asked for it,
+// and each window took the keyboard. A minimised one records the same picture thirty times over.
+it.runIf(process.env.PIXO_TEST_GODOT).each(['gl_compatibility', 'forward_plus'])('records a fullscreen game off the user\'s screen (%s)', { timeout: 120_000 }, async (renderer) => {
   const scratch = await mkdtemp(path.join(tmpdir(), 'pixo-input-window-'));
   try {
     const game = path.join(scratch, 'original'), movie = path.join(scratch, 'recording');
     await Promise.all([mkdir(game), mkdir(movie)]);
-    await writeFile(path.join(game, 'project.godot'), 'config_version=5\n[application]\nrun/main_scene="res://main.tscn"\n[display]\nwindow/size/mode=3\n');
-    await writeFile(path.join(game, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node"]\nscript = ExtResource("1")\n');
-    await writeFile(path.join(game, 'main.gd'), `extends Node
+    await writeFile(path.join(game, 'project.godot'), `config_version=5\n[application]\nrun/main_scene="res://main.tscn"\n[rendering]\nrenderer/rendering_method="${renderer}"\n[display]\nwindow/size/mode=3\n`);
+    await writeFile(path.join(game, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n[node name="Box" type="ColorRect" parent="."]\noffset_right = 60.0\noffset_bottom = 60.0\n');
+    await writeFile(path.join(game, 'main.gd'), `extends Node2D
 var n := 0
 func _process(_delta):
     n += 1
+    $Box.position.x = n * 10
     if n == 10:
         get_window().mode = Window.MODE_FULLSCREEN
     elif n != 11:
-        print("mode ", DisplayServer.window_get_mode())
+        print("window ", DisplayServer.window_get_mode(), " ", DisplayServer.window_get_position())
 `);
     expect(await godotFillsScreen(game)).toBe(true);
-    const copy = await prepareGodotPlayback(game, movie, parseGamePlaytestRequest({ durationMs: 1000 }));
-    const { stdout } = await promisify(execFile)(process.env.PIXO_TEST_GODOT!, ['--path', copy.projectDir, '--minimized', '--audio-driver', 'Dummy', '--fixed-fps', '30', '--quit-after', '30'],
+    const { copy } = await copyGodotGame(game, movie);
+    const { stdout } = await promisify(execFile)(process.env.PIXO_TEST_GODOT!, godotMovieArgs(['--path', copy], godotMovieFile(movie), 1000),
       { env: { ...process.env, APPDATA: path.join(scratch, 'user') }, windowsHide: true });
-    expect(new Set(stdout.match(/mode \d/g))).toEqual(new Set(['mode 1']));
+    expect(new Set(stdout.match(/window .*/g)?.map(line => line.trim()))).toEqual(new Set(['window 0 (-20000, -20000)']));
+    const frames = await godotMovieFrames(movie);
+    const pictures = await Promise.all(frames.map(async frame => (await readGodotMovieFrame(movie, frame)).toString('base64')));
+    expect(pictures).toHaveLength(30);
+    expect(new Set(pictures).size).toBeGreaterThan(25);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -228,7 +234,7 @@ it('omits local secrets, editor state and unrelated output but preserves importe
       await writeFile(path.join(game, file), 'test');
     }
     const copy = await prepareGodotPlayback(game, scratch, parseGamePlaytestRequest({}));
-    expect((await readdir(copy.projectDir)).filter(name => !name.startsWith('pixo_input_')).sort())
+    expect((await readdir(copy.projectDir)).filter(name => !/^pixo_(?:input|window)_/.test(name)).sort())
       .toEqual(['.godot', 'level.json', 'override.cfg', 'project.godot']);
     expect((await readdir(path.join(copy.projectDir, '.godot'))).sort()).toEqual(['imported', 'uid_cache.bin']);
   } finally { await rm(scratch, { recursive: true, force: true }); }

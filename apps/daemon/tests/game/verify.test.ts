@@ -9,7 +9,7 @@ import type { EngineProfile, GameVerifyResult } from '@openpixo/contracts';
 import { gameToolResolver, verifyGame, VERIFY_LOG_LIMIT } from '../../src/game/verify.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
 import { godotNeedsImport } from '../../src/game/godot-import.js';
-import { firstScreenReview, firstScreenReviewStatus, gameScreenStates, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult, withLatestPicture } from '../../src/game/verify-store.js';
+import { onlyLatestPicture, firstScreenReview, firstScreenReviewStatus, gameScreenStates, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult, withLatestPicture } from '../../src/game/verify-store.js';
 import { pruneGameVerifyArtifacts, saveGameFrame } from '../../src/game/frame-store.js';
 import { playtestGame } from '../../src/game/playtest.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from '../../src/routes/game-verify.js';
@@ -748,7 +748,10 @@ it('keeps the newest picture of the game for the view, whichever check took it',
   await writeFile(path.join(artifactDir, `${logRef}.log`), 'ok');
   const step = (name: 'check' | 'run') => ({ name, status: 'passed' as const, argv: [], exitCode: 0, durationMs: 1, logRef, timedOut: false });
   const none = { status: 'passed' as const, missingTools: [], screenshots: [] };
+  expect(await onlyLatestPicture(artifactDir)).toBeNull();
   await registerGameVerifyResult(artifactDir, { ...none, steps: [step('run')], screenshots: [shot] });
+  // Replayed, and never verified: there is a picture to show and no result to report.
+  expect(await onlyLatestPicture(artifactDir)).toMatchObject({ status: 'unavailable', steps: [], screenshots: [], picture: { ref: shot.ref } });
   const check = await registerGameVerifyResult(artifactDir, { ...none, steps: [step('check')] });
   expect(check.screenshots).toEqual([]);
   expect((await withLatestPicture(artifactDir, check)).picture?.ref).toBe(shot.ref);

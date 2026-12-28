@@ -290,7 +290,7 @@ export async function verifyGame(options: {
       }
       step.durationMs = Date.now() - started; if (step.message) append('\n' + step.message + '\n');
       await writeFile(path.join(artifactDir, logRef + '.log'), log);
-      if (movieDir) await rm(movieDir, { recursive: true, force: true });
+      if (movieDir) await rm(movieDir, { recursive: true, force: true, maxRetries: 3 });
     }
     // With a screenshot there is still something to compare, whatever failed.
     if (step.status === 'failed' && !result.screenshots.length) { result.status = 'failed'; return result; }

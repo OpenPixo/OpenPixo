@@ -270,6 +270,15 @@ it('shows the last screenshot under the native-window note while Godot runs', as
   expect(screen.getByTestId('panel-game-shot').getAttribute('src')).toBe('/api/projects/game/game/verify/shot-2');
 });
 
+it('shows the picture of a game that was replayed but never verified, without a result to report', async () => {
+  vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest')
+    ? Response.json({ status: 'unavailable', steps: [], screenshots: [], missingTools: [], picture: { ref: 'replayed', width: 1, height: 1 } }) : undefined));
+  renderGameView();
+  await flush(); await flush();
+  expect(screen.getByTestId('panel-game-shot').getAttribute('src')).toBe('/api/projects/game/game/verify/replayed');
+  expect(screen.queryByTestId('game-verify-summary')).toBeNull();
+});
+
 it('captures a screenshot from the playtest menu and times the result', async () => {
   const fetchMock = verifyWith(() => Response.json(passed));
   vi.stubGlobal('fetch', fetchMock);

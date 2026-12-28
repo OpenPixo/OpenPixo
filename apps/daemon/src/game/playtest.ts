@@ -210,7 +210,7 @@ export async function playtestGame(options: {
     const unmet = result.playtest.assertions?.checks.find(check => !check.ok);
     if (unmet && !step.message) step.message = `Gameplay check failed at ${unmet.step} (${unmet.path}): ${unmet.message}`;
     const lost = request.script.flatMap(input => 'capture' in input && !result.playtest.frames.some(({ label }) => label === input.capture) ? [input.capture] : []);
-    if (web && lost.length && !step.message) step.message = `The report had no room for these named pictures: ${lost.join(', ')}. Ask for fewer at once or use a smaller --viewport.`;
+    if (lost.length && !step.message) step.message = `The report had no room for these named pictures: ${lost.join(', ')}. Ask for fewer at once${web ? ' or use a smaller --viewport' : ''}.`;
     const failed = !result.playtest.completed || result.playtest.assertions?.ok === false
       || result.playtest.pageErrors.length > 0 || result.playtest.console.some(message => message.level === 'error');
     step.status = result.status = failed ? 'failed' : 'passed';

@@ -184,7 +184,8 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
     shown.current = result;
     if (result.visual || result.visualReview || (fresh && result.status !== 'passed')) setExpanded(true);
   }, [result, fresh]);
-  if (!result) return null;
+  // A game that was only replayed has a picture and no verification to speak of.
+  if (!result || (result.status === 'unavailable' && result.picture && !result.steps.length)) return null;
   return <GameSummaryRow
     label={t('panel.game.lastVerify')}
     status={result.status === 'passed' && result.visualReview && result.visualReview !== 'reviewed' ? 'unavailable' : result.status}

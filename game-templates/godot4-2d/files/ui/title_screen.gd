@@ -9,7 +9,7 @@ const SETTINGS_SCREEN := preload("res://ui/settings_screen.tscn")
 func _ready() -> void:
 	# A plain recording starts in the game. One that replays a script starts here, like a player,
 	# and so does a later return to the title.
-	if OS.has_feature("movie") and not get_tree().has_meta("replays_script") and not get_tree().has_meta("movie_started"):
+	if (OS.has_feature("movie") or get_tree().has_meta("replays_preset")) and not get_tree().has_meta("replays_script") and not get_tree().has_meta("movie_started"):
 		get_tree().set_meta("movie_started", true)
 		_start_game.call_deferred()
 		return

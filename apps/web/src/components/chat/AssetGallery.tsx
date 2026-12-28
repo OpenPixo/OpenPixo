@@ -70,7 +70,7 @@ interface ImageSeries { first: TurnAsset; count: number }
 function imageSeries(images: readonly TurnAsset[]): ImageSeries[] {
   const series = new Map<string, ImageSeries>();
   for (const image of images) {
-    const key = image.path.replace(/(?:[-_ ]?\d+)+(?=\.[^./]+$)/, '');
+    const key = image.path.replace(/(?:[-_ ]?\d)+(?=\.[^./]+$)/, '');
     const known = series.get(key);
     if (known) known.count += 1;
     else series.set(key, { first: image, count: 1 });

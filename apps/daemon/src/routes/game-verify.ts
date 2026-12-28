@@ -9,7 +9,7 @@ import { getProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { gameDependenciesInstalled, resolveGameCommandDirectory } from '../game/install-deps.js';
 import { gameLocalUrl, gameToolResolver, verifyGame, type GameWebCapture } from '../game/verify.js';
-import { firstScreenReview, gameVerifyArtifact, gameVerifyArtifactDir, gameVerifyImage, registerGameVerifyResult, withLatestPicture } from '../game/verify-store.js';
+import { firstScreenReview, gameVerifyArtifact, gameVerifyArtifactDir, gameVerifyImage, onlyLatestPicture, registerGameVerifyResult, withLatestPicture } from '../game/verify-store.js';
 import { authorizeProjectCaller } from '../http/project-caller.js';
 import { isAgentToken } from '../http/tool-request-auth.js';
 import { recheckUserApproval } from '../http/user-approval.js';
@@ -160,7 +160,7 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
         if (target && req.get('X-OpenPixo-Live') !== '1') await withFirstScreen(result, dir, resolveProjectDir(ctx.paths.PROJECTS_DIR, id, meta), target);
         res.json(await withLatestPicture(dir, result));
       }
-      catch (caught) { if ((caught as NodeJS.ErrnoException).code === 'ENOENT') res.json(null); else throw caught; }
+      catch (caught) { if ((caught as NodeJS.ErrnoException).code === 'ENOENT') res.json(await onlyLatestPicture(dir)); else throw caught; }
     } catch (caught) { error(res, caught); }
   });
   app.get('/api/projects/:id/game/verify/:ref', requireLocalDaemonRequest, async (req, res) => {

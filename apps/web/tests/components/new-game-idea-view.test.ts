@@ -118,6 +118,11 @@ describe('which engine the idea names', () => {
     ['anything but not Godot please', null],
     ['Godot 或者 Phaser 都行', null],
     ['等待戈多：两个流浪汉的游戏', null],
+    ['A 3D space shooter where I fire phasers at raiders', null],
+    ['my ship has one phaser gun and two shields', null],
+    ['Port my old Godot game to the browser', null],
+    ['Port my game from Phaser to Godot', 'godot'],
+    ['make it from scratch in Godot', 'godot'],
     ['', null],
   ] as const)('%s → %s', (idea, engine) => expect(engineAskedFor(idea)).toBe(engine));
 });

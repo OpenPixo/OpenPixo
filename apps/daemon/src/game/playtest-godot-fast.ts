@@ -42,7 +42,7 @@ export function godotFastSchedule(request: ParsedGamePlaytestRequest, scriptEnd:
 export function godotFastArgs(argv: string[], durationMs: number, viewport?: { width: number; height: number }): string[] {
   if (argv.some(arg => ['--headless', '--no-window', '--write-movie', '--fixed-fps', '--quit-after'].includes(arg))) throw new Error('A Godot playtest cannot use headless or conflicting movie flags');
   // The driver ends the run. The frame limit is only for a game in which it never started.
-  return [...argv, '--minimized', ...(viewport ? ['--resolution', `${viewport.width}x${viewport.height}`] : []), '--audio-driver', 'Dummy', '--disable-vsync',
+  return [...argv, ...(viewport ? ['--resolution', `${viewport.width}x${viewport.height}`] : []), '--audio-driver', 'Dummy', '--disable-vsync',
     '--fixed-fps', String(GODOT_MOVIE_FPS), '--quit-after', String(Math.ceil(durationMs * GODOT_MOVIE_FPS / 1000) + 3 * GODOT_MOVIE_FPS)];
 }
 
@@ -65,7 +65,8 @@ export async function readGodotFastRound(copy: string, name: string, request: Pa
   const frames: GodotFastRound['frames'] = [];
   for (const [index, frame] of (value.shots as unknown[]).slice(0, GAME_PLAYTEST_LIMITS.frames).entries()) {
     const picture = await readPlaybackBytes(copy, `${name}.shot-${index}.jpg`, PICTURE_BYTES);
-    const label = planned.find(shot => shot.frame === frame && shot.label)?.label;
+    // The driver takes them in this order. Where a round stopped early is a picture nobody planned.
+    const label = planned[index]?.frame === frame ? planned[index]!.label : undefined;
     if (picture) frames.push({ atMs: atMs(frame), picture, ...(label ? { label } : {}) });
   }
   return {
@@ -90,7 +91,6 @@ var problem := ""
 func _process(_delta: float) -> void:
     if finished:
         return
-    _stay_down()
     # The frame before this one is complete now: show it.
     if shots.size() < schedule.shots.size():
         var next: int = schedule.shots[shots.size()].frame
@@ -212,6 +212,9 @@ func _ask_player() -> void:
         player = script.new()
         if not player.has_method("play"):
             return _stop("it has no function play(state: Dictionary, ms: int) -> Dictionary")
+        # What the script left down is the player's now, to keep or to let go.
+        for id in held:
+            wanted[id] = true
     var wish: Variant = player.call("play", _state(), int(tick * 1000.0 / ${GODOT_MOVIE_FPS}))
     if wish == null:
         wish = {}

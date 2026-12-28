@@ -5185,7 +5185,7 @@ export const zhCN: Dict = {
   'gameVerify.title': '游戏验证',
   'gameVerify.capture': '运行并截图',
   'gameViewport.label': '画面尺寸',
-  'gameViewport.hint': '试玩和运行并截图会按这个尺寸打开网页游戏，脚本里的坐标也按它算。Godot 游戏仍用项目自己的窗口尺寸。',
+  'gameViewport.hint': '试玩和运行并截图会按这个尺寸打开游戏，脚本里的坐标也按它算。选默认尺寸时，Godot 游戏用项目自己的窗口尺寸。',
   'gameViewport.option.1280x720': '1280×720（默认）',
   'gameViewport.option.1920x1080': '1920×1080 全高清',
   'gameViewport.option.1600x900': '1600×900 宽屏',

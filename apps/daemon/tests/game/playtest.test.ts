@@ -184,7 +184,7 @@ it('preflights unavailable hosts, tools and unsupported engines without spawning
 
 it('constructs Godot movie argv with a real renderer, bounded frames and a hidden window', () => {
   const argv = godotMovieArgs(['godot', '--path', '.'], '/artifacts/movie/frame.avi', 2000);
-  expect(argv).toEqual(expect.arrayContaining(['--write-movie', '/artifacts/movie/frame.avi', '--fixed-fps', '30', '--quit-after', '60', '--minimized']));
+  expect(argv).toEqual(expect.arrayContaining(['--write-movie', '/artifacts/movie/frame.avi', '--fixed-fps', '30', '--quit-after', '60']));
   expect(argv).not.toContain('--headless');
   expect(() => godotMovieArgs(['godot', '--headless'], '/frame.png', 100)).toThrow(/headless/i);
 });
@@ -414,6 +414,15 @@ func openpixo_state() -> Dictionary:
   expect((await play()).message).toMatch(/checks\/player\.gd stopped at 0:00: it pointed at \[9999, 10\], outside the 1280x720 window/);
   await player('return {"hold": ["Jump"]}');
   expect((await play()).message).toMatch(/asked for the key Jump/);
+
+  // The script's last pictures come before the player's first deed, each under its own name, and a key the script left down is let go.
+  await player('return {"click": [640, 360]} if state.clicks < 3 else {}');
+  const handed = await play({ durationMs: 20_000, script: [{ key: 'D', down: true }, { wait: 500 }, { capture: 'first' }, { capture: 'second' }],
+    assertions: [{ step: 'second', path: 'clicks', op: 'eq', value: 0 }] });
+  expect(handed.message).toBe('');
+  expect(handed.playtest.frames.flatMap(frame => frame.label ?? [])).toEqual(['first', 'second']);
+  expect(handed.last!.state).toMatchObject({ clicks: 3 });
+  expect(handed.last!.state.x).toBeLessThan(80);
 
   // A round nobody plays: what happens to a player who does nothing.
   const idle = await play({ player: undefined });

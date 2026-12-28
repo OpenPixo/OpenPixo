@@ -7,6 +7,7 @@ import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, isG
 import { copyGameFiles } from './project-copy.js';
 import { GODOT_FAST_CLOCK, godotFastSchedule, godotRealClockNotes, readGodotFastRound } from './playtest-godot-fast.js';
 import { GODOT_MOVIE_FPS, GODOT_MOVIE_SETTINGS } from './playtest-godot-movie.js';
+import { godotWindowKeeper, godotWindowSettings } from './playtest-godot-window.js';
 export { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
 
 const frameAt = (ms: number) => Math.round(ms * GODOT_MOVIE_FPS / 1000);
@@ -59,7 +60,8 @@ export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
       button('up', to);
     }
   }
-  return { events, captures, end, scriptEnd: Math.min(end, Math.max(frameAt(elapsed), lastInput)), viewport: request.viewport ?? GAME_VIEWPORT_DEFAULT };
+  // Whoever plays after the script starts behind its last picture.
+  return { events, captures, end, scriptEnd: Math.min(end, Math.max(frameAt(elapsed), lastInput, lastCapture + 1)), viewport: request.viewport ?? GAME_VIEWPORT_DEFAULT };
 }
 
 /** The frames to show out of `count`. Named shots take priority over sampling. Repeated labels at the same instant each get an artifact. */
@@ -137,8 +139,6 @@ async function realMouseNotes(copy: string): Promise<string[]> {
   return reading.length ? [`${reading.slice(0, 8).join(', ')} ${reading.length > 1 ? 'ask' : 'asks'} Godot where the mouse is. In a replay that is the real mouse of this computer, not the place this script points at. Keep the \`event.position\` of the last InputEventMouse instead; \`get_canvas_transform().affine_inverse() * position\` turns it into a place in the world.`] : [];
 }
 
-/** A project's own window mode wins over `--minimized`: a fullscreen game covered the user's whole screen in every replay. */
-const GODOT_MINIMIZED = '\n[display]\nwindow/size/mode=1\n';
 /** Whether the game opens maximised or fullscreen, so that only a private copy stays out of the user's way. */
 export async function godotFillsScreen(projectDir: string, cwd = '.'): Promise<boolean> {
   const config = await readFile(path.join(projectDir, cwd, 'project.godot'), 'utf8').catch(() => '');
@@ -149,7 +149,7 @@ export async function godotFillsScreen(projectDir: string, cwd = '.'): Promise<b
  * A private copy that records well. Godot crops its recording to the size in the project's settings,
  * whatever window it was given, so another window size goes into the copy's settings as well.
  */
-export async function copyGodotGame(projectDir: string, movieDir: string, cwd = '.', viewport?: GameViewport) {
+export async function copyGodotGame(projectDir: string, movieDir: string, cwd = '.', viewport?: GameViewport, recorded = true) {
   const root = await realpath(projectDir);
   const source = await realpath(path.resolve(root, cwd));
   const relative = path.relative(root, source);
@@ -160,20 +160,26 @@ export async function copyGodotGame(projectDir: string, movieDir: string, cwd = 
   await copyGameFiles(source, copy, { label: 'Godot recordings', skip: skipInGodotCopy });
   const config = path.join(copy, 'project.godot');
   if (!(await lstat(config)).isFile()) throw new Error('Missing project.godot in playtest copy');
-  await appendFile(config, GODOT_MOVIE_SETTINGS + GODOT_MINIMIZED + (viewport
-    ? `window/size/window_width_override=${viewport.width}\nwindow/size/window_height_override=${viewport.height}\n` : ''));
+  const keeper = 'pixo_window_' + randomUUID().replaceAll('-', '');
+  await writeFile(path.join(copy, keeper + '.gd'), godotWindowKeeper(recorded), { flag: 'wx' });
+  await appendFile(config, GODOT_MOVIE_SETTINGS + godotWindowSettings(recorded) + (viewport
+    ? `window/size/window_width_override=${viewport.width}\nwindow/size/window_height_override=${viewport.height}\n` : '')
+    + `\n[autoload]\n${keeper}="*res://${keeper}.gd"\n`);
   return { copy, config };
 }
 
 /** `realMs` ends a run on the fast clock before the whole command is cut off. */
 export async function prepareGodotPlayback(projectDir: string, movieDir: string, request: ParsedGamePlaytestRequest, cwd = '.', options: { realMs?: number } = {}) {
-  const { copy, config } = await copyGodotGame(projectDir, movieDir, cwd, request.viewport);
+  const { copy, config } = await copyGodotGame(projectDir, movieDir, cwd, request.viewport, !request.fast);
   const id = randomUUID().replaceAll('-', '');
   const name = 'pixo_input_' + id;
   const { captures, scriptEnd, ...schedule } = godotInputTimeline(request);
   const fast = request.fast ? godotFastSchedule(request, scriptEnd, options.realMs) : undefined;
   const notes = fast || schedule.events.some(event => 'kind' in event) ? await realMouseNotes(copy) : [];
   if (fast) notes.push(...await godotRealClockNotes(copy));
+  if (request.viewport && !fast && /^window\/stretch\/mode="viewport"\s*$/m.test(await readFile(config, 'utf8'))) {
+    notes.push('This game draws at its own size (window/stretch/mode="viewport"), so the recording has that size and not the one asked for.');
+  }
   await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, ownScript: (request.script.length > 0 || request.player !== undefined) && !request.preset, ...fast, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
   await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_HANDS + (fast ? GODOT_FAST_CLOCK : GODOT_RECORDED_CLOCK), { flag: 'wx' });
   await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n');
@@ -221,12 +227,8 @@ func _ready() -> void:
     # The starters' title screen skips itself in a recording. Someone's own script starts where a player does.
     if schedule.ownScript:
         get_tree().set_meta("replays_script", true)
-    _stay_down()
-
-# A game that sets its own window mode must not open on the user's screen.
-func _stay_down() -> void:
-    if DisplayServer.get_name() != "headless" and DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_MINIMIZED:
-        DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
+    else:
+        get_tree().set_meta("replays_preset", true)
 
 func _send(event: InputEventWithModifiers) -> void:
     event.shift_pressed = held.has("Shift")
@@ -316,7 +318,6 @@ func _let_go() -> void:
 /** Every frame goes into Godot's recording. */
 const GODOT_RECORDED_CLOCK = `
 func _process(_delta: float) -> void:
-    _stay_down()
     _follow_script()
     if tick >= schedule.end:
         set_process(false)

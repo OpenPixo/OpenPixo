@@ -10,7 +10,8 @@ export async function latestGamePicture(project: Pick<Project, 'id' | 'metadata'
   if (!project.metadata?.engineProfile) return null;
   const base = `/api/projects/${encodeURIComponent(project.id)}/game/verify`;
   try {
-    const response = await fetch(`${base}/latest`, { signal });
+    // Only the picture is wanted: this header spares the daemon a look at every required file of the game.
+    const response = await fetch(`${base}/latest`, { signal, headers: { 'X-OpenPixo-Live': '1' } });
     const result = response.ok ? await response.json() as GameVerifyResult | null : null;
     const ref = (result?.picture ?? result?.screenshots?.at(-1))?.ref;
     return typeof ref === 'string' ? `${base}/${encodeURIComponent(ref)}` : null;

@@ -5205,7 +5205,7 @@ export const en = {
   'gameVerify.title': 'Game verification',
   'gameVerify.capture': 'Run + screenshot',
   'gameViewport.label': 'Screen size',
-  'gameViewport.hint': 'Playtests and Run + screenshot open a web game at this size, and script points use it. Godot games keep their own window size.',
+  'gameViewport.hint': 'Playtests and Run + screenshot open the game at this size, and script points use it. At the default, a Godot game keeps the window size of its project.',
   'gameViewport.option.1280x720': '1280×720 (default)',
   'gameViewport.option.1920x1080': '1920×1080 full HD',
   'gameViewport.option.1600x900': '1600×900 wide',
