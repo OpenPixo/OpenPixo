@@ -165,7 +165,8 @@ it('constructs Godot movie argv with a real renderer, bounded frames and a hidde
 // 堕天, 2026-12-29: a game drawn for 1920x1080 was asked for at that size and always came back at 1280x720.
 it('opens a Godot game at the size the request names and says so', async () => {
   const size = (argv: string[]) => argv[argv.indexOf('--resolution') + 1];
-  expect(size(godotMovieArgs(['godot'], '/frame.avi', 100))).toBe('1280x720');
+  // In a window of another shape a portrait game was recorded without its sides.
+  expect(godotMovieArgs(['godot'], '/frame.avi', 100)).not.toContain('--resolution');
   expect(size(godotMovieArgs(['godot'], '/frame.avi', 100, { width: 1920, height: 1080 }))).toBe('1920x1080');
   const script = path.join(root, 'fixture.cts');
   await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n');

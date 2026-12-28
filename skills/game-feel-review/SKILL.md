@@ -63,7 +63,7 @@ Run it with `pixo game playtest --script <file> --duration 7 --json`. The durati
 - When captures come much further apart than you asked, record again in a window half that size and scale the click positions to it.
 - Read the real times from `atMs`. A named capture missing from the report means the limit was hit: record fewer at a time.
 - Record the routine and the peak with the same spacing, so they can be compared.
-- Godot replays at a fixed 30 fps in a 1280x720 window, whatever `--viewport` says. For Unity, Unreal and Bevy the command is unavailable: ask the user for a short recording, or give them the questions below to answer while playing.
+- Godot replays at a fixed 30 fps, in the project's own window size unless `--viewport` names another. For Unity, Unreal and Bevy the command is unavailable: ask the user for a short recording, or give them the questions below to answer while playing.
 
 ## 3. Watch it in order
 
