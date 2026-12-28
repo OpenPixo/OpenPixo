@@ -1,6 +1,8 @@
 import {
-  SOUND_LIBRARY_ID, type SoundLibraryGroupLabel, type SoundLibraryItem, type SoundLibraryKind, type SoundLibraryLabel, type SoundLibraryVocabulary,
+  SOUND_LIBRARY_ID, type SoundLibraryGroupLabel, type SoundLibraryItem, type SoundLibraryKind, type SoundLibraryVocabulary,
 } from '@openpixo/contracts';
+import { FreeLibraryWireError } from '../free-library/list.js';
+import { wireBaseUrl, wireChineseTitle as chineseTitle, wireKey as key, wireLabels, wireObject as object, wireText as text } from '../free-library/wire.js';
 
 /**
  * Reads the cloud's `audio-library` answer field by field. Only what the app shows or needs is kept:
@@ -9,7 +11,7 @@ import {
  * check is left out and the rest are kept; an answer that is not a library at all is refused.
  */
 
-export class SoundLibraryWireError extends Error {}
+export { FreeLibraryWireError as SoundLibraryWireError };
 
 export interface ParsedSoundLibrary {
   version: string;
@@ -18,24 +20,7 @@ export interface ParsedSoundLibrary {
 }
 
 const MAX_ITEMS = 10_000;
-const MAX_TEXT = 200;
-const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const FOLDER: Record<SoundLibraryKind, string> = { music: 'music', sfx: 'sfx' };
-
-function object(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
-function text(value: unknown, max = MAX_TEXT): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  // eslint-disable-next-line no-control-regex
-  return trimmed && trimmed.length <= max && !/[\u0000-\u001f\u007f]/u.test(trimmed) ? trimmed : null;
-}
-
-function key(value: unknown): string | null {
-  return typeof value === 'string' && value.length <= 64 && KEY.test(value) ? value : null;
-}
 
 function keys(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.length > 8) return null;
@@ -45,20 +30,6 @@ function keys(value: unknown): string[] | null {
 
 function seconds(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 3_600 ? value : null;
-}
-
-/** An https address with no credentials, query or fragment, ending in `/`. */
-function baseUrl(value: unknown): string {
-  let url: URL;
-  try { url = new URL(String(value)); } catch { throw new SoundLibraryWireError('The sound library answered with an invalid address.'); }
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/')) {
-    throw new SoundLibraryWireError('The sound library answered with an address the app does not download from.');
-  }
-  return url.href;
-}
-
-function chineseTitle(value: unknown): string | null {
-  return text(object(value)?.['zh-CN']);
 }
 
 function item(kind: SoundLibraryKind, value: unknown, base: string): SoundLibraryItem | null {
@@ -87,22 +58,6 @@ function item(kind: SoundLibraryKind, value: unknown, base: string): SoundLibrar
   return { ...common, category, group, feel, seconds: length, loop: entry.loop === true, url };
 }
 
-function labels(value: unknown): SoundLibraryLabel[] {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  const list: SoundLibraryLabel[] = [];
-  for (const entry of value.slice(0, 500)) {
-    const label = object(entry);
-    const k = key(label?.key);
-    const en = text(label?.en);
-    const zh = text(label?.zh);
-    if (!k || !en || !zh || seen.has(k)) continue;
-    seen.add(k);
-    list.push({ key: k, en, zh });
-  }
-  return list;
-}
-
 function groupLabels(value: unknown): SoundLibraryGroupLabel[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -124,19 +79,19 @@ function vocabulary(value: unknown): SoundLibraryVocabulary {
   const music = object(object(value)?.music);
   const sfx = object(object(value)?.sfx);
   return {
-    music: { styles: labels(music?.styles), genres: labels(music?.genres), moods: labels(music?.moods) },
-    sfx: { categories: labels(sfx?.categories), groups: groupLabels(sfx?.groups), styles: labels(sfx?.styles), feels: labels(sfx?.feels) },
+    music: { styles: wireLabels(music?.styles), genres: wireLabels(music?.genres), moods: wireLabels(music?.moods) },
+    sfx: { categories: wireLabels(sfx?.categories), groups: groupLabels(sfx?.groups), styles: wireLabels(sfx?.styles), feels: wireLabels(sfx?.feels) },
   };
 }
 
 export function parseSoundLibraryCatalog(value: unknown): ParsedSoundLibrary {
   const answer = object(value);
   if (!answer || !Array.isArray(answer.music) || !Array.isArray(answer.sounds)) {
-    throw new SoundLibraryWireError('The sound library answered with something that is not a list of sounds.');
+    throw new FreeLibraryWireError('The sound library answered with something that is not a list of sounds.');
   }
   const version = text(answer.version, 100);
-  if (!version) throw new SoundLibraryWireError('The sound library answered without a version.');
-  const base = baseUrl(answer.baseUrl);
+  if (!version) throw new FreeLibraryWireError('The sound library answered without a version.');
+  const base = wireBaseUrl(answer.baseUrl, 'sound library');
   const seen = new Set<string>();
   const items: SoundLibraryItem[] = [];
   for (const [kind, list] of [['music', answer.music], ['sfx', answer.sounds]] as const) {
