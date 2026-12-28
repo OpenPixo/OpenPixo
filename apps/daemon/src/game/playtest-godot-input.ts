@@ -5,6 +5,7 @@ import path from 'node:path';
 import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, isGameSnapshot,
   type GamePlaytestPoint, type GameSnapshot, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { copyGameFiles } from './project-copy.js';
+import { GODOT_MOVIE_SETTINGS } from './playtest-godot-movie.js';
 
 export const GODOT_MOVIE_FPS = 30;
 const frameAt = (ms: number) => Math.round(ms * GODOT_MOVIE_FPS / 1000);
@@ -17,8 +18,10 @@ type Capture = { frame: number; label?: string };
 export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
   const events: InputEvent[] = [], captures: Capture[] = [];
   const end = Math.ceil(request.durationMs * GODOT_MOVIE_FPS / 1000) - 1;
-  let elapsed = 0;
-  const frame = () => Math.min(end, frameAt(elapsed));
+  let elapsed = 0, lastInput = 0, lastCapture = -1;
+  // A recorded frame shows what its own input did, so input written after a capture waits for the next frame.
+  const frame = () => lastInput = Math.min(end, Math.max(frameAt(elapsed), lastCapture + 1));
+  const captureFrame = () => lastCapture = Math.min(end, Math.max(frameAt(elapsed), lastInput));
   const mouse = (kind: PointerKind, point: GamePlaytestPoint) => { events.push({ frame: frame(), kind, point }); };
   const button = (kind: 'down' | 'up', point: GamePlaytestPoint) => {
     mouse('move', point);
@@ -27,8 +30,9 @@ export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
   for (const step of request.script) {
     if ('wait' in step) elapsed += step.wait;
     else if ('capture' in step) {
-      if (request.assertGenre || request.assertions?.length) events.push({ frame: frame(), snapshot: captures.length });
-      captures.push({ frame: frame(), label: step.capture });
+      const at = captureFrame();
+      if (request.assertGenre || request.assertions?.length) events.push({ frame: at, snapshot: captures.length });
+      captures.push({ frame: at, label: step.capture });
     } else if ('key' in step) {
       events.push({ frame: frame(), key: step.key, down: 'down' in step ? step.down : true });
       if ('press' in step) {
@@ -58,7 +62,7 @@ export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
 }
 
 /** Named shots take priority over sampling. Repeated labels at the same instant each get an artifact. */
-export function godotMovieSamples(files: string[], request: ParsedGamePlaytestRequest) {
+export function godotMovieSamples<Frame>(files: readonly Frame[], request: ParsedGamePlaytestRequest) {
   const { captures } = godotInputTimeline(request);
   const last = files.length - 1;
   const shots = captures.filter(shot => shot.frame <= last);
@@ -123,7 +127,7 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
   const { captures, ...schedule } = godotInputTimeline(request);
   await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
   await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_DRIVER, { flag: 'wx' });
-  await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n');
+  await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n' + GODOT_MOVIE_SETTINGS);
   return {
     projectDir: copy,
     completed: async () => (await readPlaybackFile(copy, name + '.done', 2)) === 'ok',

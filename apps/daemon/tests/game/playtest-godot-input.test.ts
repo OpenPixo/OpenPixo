@@ -15,11 +15,25 @@ it('places holds, labels, drags and releases on simulation frames and retains ev
   const timeline = godotInputTimeline(request);
   expect(timeline.events).toContainEqual({ frame: 0, key: 'Enter', down: true });
   expect(timeline.events).toContainEqual({ frame: 3, key: 'Enter', down: false });
-  expect(timeline.events).toContainEqual({ frame: 4, kind: 'move', point: [11, 21] });
+  expect(timeline.events).toContainEqual({ frame: 5, kind: 'move', point: [16, 31] });
   expect(timeline.events.at(-1)).toEqual({ frame: 6, kind: 'up', point: [31, 61] });
   const frames = godotMovieSamples(Array.from({ length: 900 }, (_, i) => String(i)), request);
   expect(frames).toHaveLength(24);
   expect(frames.filter(row => row.label).map(row => [row.file, row.label])).toEqual([['3', 'entered'], ['6', 'dragged'], ['899', 'last']]);
+});
+
+// 龙骨城, 2026-12-28: a picture of the town, taken just before I was pressed, showed the open bag.
+it('shows the moment before a key in a picture taken before it, and its answer in one taken after', () => {
+  const { events, captures } = godotInputTimeline(parseGamePlaytestRequest({ durationMs: 2000, script: [
+    { wait: 500 }, { capture: 'town' }, { key: 'i', down: true }, { capture: 'bag' }, { key: 'i', down: false }, { wait: 500 }, { capture: 'later' },
+  ] }));
+  const [opened, released] = events as { frame: number }[];
+  const [town, bag, later] = captures as [{ frame: number }, { frame: number }, { frame: number }];
+  expect(town.frame).toBe(15);
+  expect(opened!.frame).toBe(16);
+  expect(bag.frame).toBe(16);
+  expect(released!.frame).toBe(17);
+  expect(later.frame).toBe(30);
 });
 
 it('refuses a project-external working directory before copying any files', async () => {

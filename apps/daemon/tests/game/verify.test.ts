@@ -19,6 +19,7 @@ import { toolTokenRegistry } from '../../src/tool-tokens.js';
 import { firstScreenLine, runGameCli } from '../../src/game/verify-cli.js';
 import { requireLocalDaemonRequest } from '../../src/http/local-daemon-request.js';
 import { closeDatabase, insertProject, openDatabase } from '../../src/db.js';
+import { godotMovieBytes } from './fixtures/godot-movie.js';
 
 let root: string, projectDir: string, artifactDir: string;
 // A PNG a real decoder accepts: frames are re-encoded, not stored byte for byte.
@@ -41,8 +42,9 @@ beforeEach(async () => {
       const movie = process.argv.indexOf('--write-movie');
       if (movie < 0) process.exit(3);
       const file = process.argv[movie + 1];
-      fs.writeFileSync(file.replace('.png', '00000001.png'), Buffer.from('${png}', 'base64'));
-      fs.writeFileSync(file.replace('.png', '00000030.png'), Buffer.from('${png}', 'base64'));
+      fs.writeFileSync(file, Buffer.from('${godotMovieBytes([Buffer.from('not the last picture'), Buffer.from(png, 'base64')]).toString('base64')}', 'base64'));
+      // Captured from a game stopped while its music played (龙骨城, 2026-12-28).
+      console.error('ERROR: 4 resources still in use at exit (run with --verbose for details).');
     } else if (mode === 'envdump') {
       const names = ['APPDATA', 'LOCALAPPDATA', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME'];
       console.log('ENV=' + JSON.stringify(Object.fromEntries(names.map(name => [name, process.env[name] ?? null]))));
@@ -52,9 +54,14 @@ beforeEach(async () => {
       console.error("ERROR: .NET Sdk not found. The required version is '9.0.7'.");
       console.error('   at: void GodotTools.GodotSharpEditor._EnablePlugin() (/root/godot/modules/mono/editor/GodotTools/GodotTools/GodotSharpEditor.cs:484)');
       if (process.env.PIXO_VERIFY_TEST_GAME_ERROR) console.error('SCRIPT ERROR: Parse Error: Identifier "speed" not declared in the current scope.');
+    } else if (mode === 'godotfont') {
+      // Captured from Godot 4.7.1 inside the Codex sandbox (龙骨城, 2026-12-28): the theme names a font that is imported a moment later.
+      console.error('ERROR: Failed to read the root certificate store.');
+      if (!fs.existsSync('imported')) console.error('ERROR: No loader found for resource: res://ui/fonts/Heavy.otf (expected type: FontFile)');
+      if (!process.env.PIXO_VERIFY_TEST_GAME_ERROR) fs.writeFileSync('imported', '');
     } else { process.stdout.write('x'.repeat(${VERIFY_LOG_LIMIT + 1024})); }
   `);
-  for (const mode of ['ok', 'fail', 'timeout', 'server', 'godot', 'godotnet', 'envdump']) {
+  for (const mode of ['ok', 'fail', 'timeout', 'server', 'godot', 'godotnet', 'godotfont', 'envdump']) {
     const file = path.join(bin, `${mode}${process.platform === 'win32' ? '.cmd' : ''}`);
     await writeFile(file, process.platform === 'win32'
       ? `@echo off\r\n"${process.execPath}" "${script}" ${mode} %*\r\n`
@@ -114,6 +121,18 @@ it("does not fail a GDScript project on the .NET build's missing-SDK message", a
   await writeFile(path.join(projectDir, 'Game.csproj'), '<Project Sdk="Godot.NET.Sdk/4.7.1" />');
   const csharp = await run(profile({ check: command('godotnet') }, 'godot'), { steps: ['check'] });
   expect(csharp).toMatchObject({ status: 'failed', steps: [{ status: 'failed' }] });
+});
+
+it('imports once more when Godot read the theme before its font, and ignores a closed certificate store', async () => {
+  await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n');
+  const check = () => run(profile({ check: command('godotfont') }, 'godot'), { steps: ['check'] });
+  expect(await check()).toMatchObject({ status: 'passed', steps: [{ exitCode: 0, status: 'passed' }] });
+  // A font that is still missing after the second import is the game's error.
+  await rm(path.join(projectDir, 'imported'));
+  vi.stubEnv('PIXO_VERIFY_TEST_GAME_ERROR', '1');
+  const missing = await check();
+  expect(missing).toMatchObject({ status: 'failed', steps: [{ status: 'failed', message: expect.stringContaining('No loader found for resource: res://ui/fonts/Heavy.otf') }] });
+  expect(missing.steps[0]!.message).not.toContain('certificate');
 });
 
 it('stops at exit 1 and preflights all missing tools without executing anything', async () => {

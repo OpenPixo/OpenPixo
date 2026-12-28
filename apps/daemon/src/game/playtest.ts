@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, evaluateGameAssertions, gameAssertionsFor, gamePlaytestPreset, gameUrlWithQuery, parseGamePlaytestRequest, type EngineProfile, type GamePlaytestReason,
   type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
@@ -9,6 +9,7 @@ import { resolveGameCommandTool } from './install-deps.js';
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
 import { saveGameFrame, saveGamePlaytestOverview } from './frame-store.js';
 import { godotMovieArgs } from './playtest-godot.js';
+import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
 import { godotMovieSamples, prepareGodotPlayback } from './playtest-godot-input.js';
 import { godotHomeEnv } from './godot-home.js';
 export { godotMovieArgs } from './playtest-godot.js';
@@ -103,7 +104,7 @@ export async function playtestGame(options: {
     if (!web) {
       movieDir = path.join(artifactDir, randomUUID());
       await mkdir(movieDir);
-      argv = godotMovieArgs(argv, path.join(movieDir, 'frame.png'), request.durationMs);
+      argv = godotMovieArgs(argv, godotMovieFile(movieDir), request.durationMs);
       if (request.script.length) {
         // The detected project may be in a subfolder. Run at the root of its private copy.
         if (argv.some((arg, i) => arg === '--path' && argv[i + 1] !== '.')) {
@@ -148,7 +149,7 @@ export async function playtestGame(options: {
       step.exitCode = 0;
     } else {
       step.exitCode = outcome.exitCode;
-      const files = (await readdir(movieDir!)).filter(file => /^frame\d*\.png$/i.test(file)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      const files = await godotMovieFrames(movieDir!);
       const errors = godotErrors.finish();
       result.playtest.pageErrors = errors;
       if (!files.length) {
@@ -167,7 +168,7 @@ export async function playtestGame(options: {
       await saveFrames({ completed: outcome.exitCode === 0 && played, durationMs: request.durationMs, console: [], pageErrors: errors, fps: null,
         ...(playback && (request.assertGenre || request.assertions) ? { snapshots: await playback.snapshots() } : {}),
         frames: await Promise.all(sampled.map(async ({ file, atMs, label }) => ({
-          imageBase64: (await readFile(path.join(movieDir!, file))).toString('base64'), width: 0, height: 0,
+          imageBase64: (await readGodotMovieFrame(movieDir!, file)).toString('base64'), width: 0, height: 0,
           atMs, ...(label ? { label } : {}) }))) });
     }
     if (inputSupported && result.playtest.completed && (scriptInput || fastInput)) result.playtest.inputReplayed = true;

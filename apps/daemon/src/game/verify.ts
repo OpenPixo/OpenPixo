@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
-import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_DRAWING_MAX_FAULTS, GAME_SCREENSHOT_HOST_UNAVAILABLE, gameDrawingFaults, gameDrawingFaultText, gameUrlWithQuery, parseGameCompareTarget, parseGameDrawing,
   type EngineProfile, type GameCaptureSettings, type GameDrawing,
@@ -16,13 +16,14 @@ import { auditVisualScreen } from './visual-check.js';
 import { gamePictureDifferences } from './picture-match.js';
 import { gameCompareViewport, saveGameCloseups, saveGameComparison, saveGameFrame } from './frame-store.js';
 import { godotMovieArgs } from './playtest-godot.js';
+import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
 import { godotHomeEnv } from './godot-home.js';
 import { rememberGodotImport } from './godot-import.js';
 import { findGameTool } from './engine-detect.js';
 import { godotInConfiguredFolder } from './godot-locate.js';
 import { findUnityEditor } from './unity-locate.js';
 import { nodeOfPackageManager } from './node-locate.js';
-import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-diagnostics.js';
+import { createGodotErrorCollector, godotProjectUsesCSharp, godotReadTooEarly } from './playtest-diagnostics.js';
 import { webProjectCwd } from '../publish/web-project.js';
 import { findOutsideProjectReferences, formatOutsideProjectReferences } from './project-boundary.js';
 export { gameLocalUrl, VERIFY_LOG_LIMIT } from './verify-process.js';
@@ -168,7 +169,7 @@ export async function verifyGame(options: {
     const step: GameVerifyStep = { name, argv: [...(command?.argv ?? [])], exitCode: null, durationMs: 0, logRef, timedOut: false, status: 'skipped' };
     result.steps.push(step);
     let log = Buffer.alloc(0), movieDir: string | undefined;
-    const godotErrors = createGodotErrorCollector({ projectUsesCSharp });
+    let godotErrors = createGodotErrorCollector({ projectUsesCSharp });
     const append = (chunk: Buffer | string) => {
       godotErrors.append(chunk);
       if (log.length < VERIFY_LOG_LIMIT) log = Buffer.concat([log, Buffer.from(chunk).subarray(0, VERIFY_LOG_LIMIT - log.length)]);
@@ -192,7 +193,7 @@ export async function verifyGame(options: {
       let argv = [...tool.argv];
       if (name === 'run' && profile.engine === 'godot') {
         movieDir = path.join(artifactDir, randomUUID()); await mkdir(movieDir);
-        argv = godotMovieArgs(argv, path.join(movieDir, 'frame.png'), Math.max(100, request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS));
+        argv = godotMovieArgs(argv, godotMovieFile(movieDir), Math.max(100, request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS));
       }
       step.argv = argv; executed = true;
       const bounded = { ...command, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) };
@@ -253,13 +254,21 @@ export async function verifyGame(options: {
         }
       }
       if (movieDir && request.screenshot && step.status === 'passed') {
-        const last = (await readdir(movieDir)).filter(file => /^frame\d*\.png$/i.test(file)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1);
+        const last = (await godotMovieFrames(movieDir)).at(-1);
         if (!last) throw new Error('Godot produced no movie frames; a working graphics/display driver is required, without --headless');
-        captured = await readFile(path.join(movieDir, last));
+        captured = await readGodotMovieFrame(movieDir, last);
         result.screenshots.push(await saveGameFrame(artifactDir, captured));
       }
       if (profile.engine === 'godot') {
-        const errors = godotErrors.finish();
+        let errors = godotErrors.finish();
+        if (name === 'check' && step.status === 'passed' && godotReadTooEarly(errors)) {
+          godotErrors = createGodotErrorCollector({ projectUsesCSharp });
+          append('\nThe first import read a file before it was imported. Importing once more.\n');
+          const again = await executeGameProcess({ projectDir: options.projectDir, command: { ...command, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) }, argv, executable: tool.executable, output: append, env: engineEnv });
+          step.exitCode = again.exitCode;
+          step.status = again.exitCode === 0 ? 'passed' : 'failed';
+          errors = godotErrors.finish();
+        }
         if (errors.length) {
           step.status = 'failed';
           step.message = errors.slice(0, 3).join('\n').slice(0, 1800) + '\nOpen the step log for the full Godot output.';
