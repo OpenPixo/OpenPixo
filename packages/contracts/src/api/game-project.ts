@@ -434,12 +434,14 @@ export const GAME_PLAYTEST_LIMITS = {
 } as const;
 /** Viewport pixel coordinates inside the capture surface (the request's viewport, default 1280x720). */
 export type GamePlaytestPoint = [number, number];
+/** Absent means the left button. */
+export type GamePlaytestButton = 'right';
 export type GamePlaytestStep = { wait: number } | { key: string; down: boolean }
-  | { key: string; press: true; holdMs?: number } | { click: GamePlaytestPoint } | { capture: string }
+  | { key: string; press: true; holdMs?: number } | { click: GamePlaytestPoint; button?: GamePlaytestButton } | { capture: string }
   /** Pointer movement with no button change (hover, aim). */
   | { move: GamePlaytestPoint }
-  /** Left-button press/release for hold gestures; the capture host releases a still-held button at the end. */
-  | { mouseDown: GamePlaytestPoint } | { mouseUp: GamePlaytestPoint }
+  /** Press/release for hold gestures; the capture host releases a still-held button at the end. */
+  | { mouseDown: GamePlaytestPoint; button?: GamePlaytestButton } | { mouseUp: GamePlaytestPoint; button?: GamePlaytestButton }
   /** Left-button drag: press at `from`, move smoothly for `durationMs`, release at `to`. */
   | { drag: { from: GamePlaytestPoint; to: GamePlaytestPoint; durationMs?: number } };
 /** One-click scripts shared by the UI picker, the CLI `--preset` flag and the JSON editor. */
@@ -586,7 +588,7 @@ function parsePlaytestAssertions(value: Record<string, unknown>, script: GamePla
 }
 
 /** Pure validation shared by CLI, HTTP and the privileged capture host.
- * The pointer is one left button: mouseDown/mouseUp alternate, and click/drag need it released. */
+ * The pointer has a left and a right button: for each, mouseDown/mouseUp alternate, and a click needs it released. A drag uses the left one. */
 export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequest {
   const fail = (why: string): never => { throw new Error(why); };
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('A playtest request is an object.');
@@ -618,30 +620,37 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   if (raw.length > GAME_PLAYTEST_LIMITS.steps || JSON.stringify(raw).length > GAME_PLAYTEST_LIMITS.scriptBytes) {
     return fail(`A playtest script has up to ${GAME_PLAYTEST_LIMITS.steps} steps and ${GAME_PLAYTEST_LIMITS.scriptBytes} characters.`);
   }
-  let elapsed = 0, captures = 0, pointerDown = false;
+  let elapsed = 0, captures = 0;
+  const pressed = new Set<'left' | 'right'>();
   const script = raw.map((item: unknown, index): GamePlaytestStep => {
     const wrong = (why: string): never => fail(`Step ${index + 1} of the playtest script, ${(JSON.stringify(item) ?? 'undefined').slice(0, 120)}: ${why}`);
-    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"}.';
+    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp; add "button":"right" for the right button), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"}.';
     const point = (at: unknown): GamePlaytestPoint => gamePlaytestPoint(at, viewport) ?? wrong(`a point is [x, y] inside the ${viewport.width}x${viewport.height} window.`);
     const gesture = (ms: unknown, fallback: number): number => {
       const value = ms ?? fallback;
       if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > GAME_PLAYTEST_LIMITS.gestureMs) return wrong(`holdMs and durationMs are whole milliseconds from 0 to ${GAME_PLAYTEST_LIMITS.gestureMs}.`);
       elapsed += value as number; return value as number;
     };
-    const released = () => { if (pointerDown) wrong('the left button is still down. Release it with mouseUp first.'); };
+    const released = (button: 'left' | 'right' = 'left') => { if (pressed.has(button)) wrong(`the ${button} button is still down. Release it with mouseUp first.`); };
     if (!item || typeof item !== 'object' || Array.isArray(item)) return wrong(shape);
-    const step = item as Record<string, unknown>, keys = Object.keys(step), only = keys.length === 1 ? keys[0] : undefined;
+    const step = item as Record<string, unknown>, keys = Object.keys(step).filter(key => key !== 'button'), only = keys.length === 1 ? keys[0] : undefined;
+    if ('button' in step && !(['click', 'mouseDown', 'mouseUp'].includes(only ?? '') && (step.button === 'left' || step.button === 'right'))) {
+      return wrong('"button" is "left" or "right" and goes with click, mouseDown or mouseUp.');
+    }
+    // One held button is the one a bare mouseUp lets go of.
+    const button = step.button === 'right' || only === 'mouseUp' && !('button' in step) && !pressed.has('left') && pressed.has('right') ? 'right' : 'left';
+    const which = button === 'right' ? { button } as const : {};
     if (only === 'wait' && Number.isInteger(step.wait) && (step.wait as number) >= 0) { elapsed += step.wait as number; return { wait: step.wait as number }; }
     if (only === 'capture') {
       if (typeof step.capture !== 'string' || !/^[\w-]{1,64}$/.test(step.capture)) return wrong('a capture name has 1 to 64 letters, digits, _ and -.');
       captures++; return { capture: step.capture };
     }
     if (only === 'move') return { move: point(step.move) };
-    if (only === 'click') { released(); return { click: point(step.click) }; }
-    if (only === 'mouseDown') { released(); pointerDown = true; return { mouseDown: point(step.mouseDown) }; }
+    if (only === 'click') { released(button); return { click: point(step.click), ...which }; }
+    if (only === 'mouseDown') { released(button); pressed.add(button); return { mouseDown: point(step.mouseDown), ...which }; }
     if (only === 'mouseUp') {
-      if (!pointerDown) return wrong('there is no mouseDown before it.');
-      pointerDown = false; return { mouseUp: point(step.mouseUp) };
+      if (!pressed.delete(button)) return wrong('there is no mouseDown before it.');
+      return { mouseUp: point(step.mouseUp), ...which };
     }
     if (only === 'drag') {
       released();

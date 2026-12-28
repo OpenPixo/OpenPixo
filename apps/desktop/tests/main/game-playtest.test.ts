@@ -64,7 +64,7 @@ it('drives mouse move, hold and smooth drag gestures with the left button state,
   mocks.create.mockImplementation(function () { return { webContents: contents, isDestroyed: () => false, destroy: vi.fn(), loadURL: async () => {} }; });
   const promise = captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 5000, waitMs: 0,
     playtest: { durationMs: 1000, script: [{ move: [5, 6] }, { drag: { from: [100, 100], to: [200, 300], durationMs: 160 } },
-      { mouseDown: [50, 50] }, { move: [60, 70] }, { mouseUp: [60, 70] }, { mouseDown: [7, 8] }] } });
+      { mouseDown: [50, 50] }, { move: [60, 70] }, { mouseUp: [60, 70] }, { click: [9, 9], button: 'right' }, { mouseDown: [7, 8] }] } });
   await vi.runAllTimersAsync();
   expect(await promise).toMatchObject({ status: 'passed' });
   const mouse = debuggerApi.sendCommand.mock.calls.filter(([method]) => method === 'Input.dispatchMouseEvent').map(([, params]) => params!);
@@ -77,6 +77,8 @@ it('drives mouse move, hold and smooth drag gestures with the left button state,
   expect(drag.at(-2)).toMatchObject({ x: 200, y: 300 });
   expect(drag.at(-1)).toMatchObject({ type: 'mouseReleased', x: 200, y: 300, buttons: 0 });
   expect(mouse).toContainEqual({ type: 'mouseMoved', x: 60, y: 70, button: 'left', buttons: 1 });
+  expect(mouse).toContainEqual({ type: 'mousePressed', x: 9, y: 9, button: 'right', buttons: 2, clickCount: 1 });
+  expect(mouse).toContainEqual({ type: 'mouseReleased', x: 9, y: 9, button: 'right', buttons: 0, clickCount: 1 });
   // The script ended with the button held; teardown must release it at the last pointer position.
   expect(mouse.at(-1)).toMatchObject({ type: 'mouseReleased', x: 7, y: 8 });
 });

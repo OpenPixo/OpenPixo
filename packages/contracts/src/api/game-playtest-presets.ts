@@ -62,8 +62,8 @@ function scaleGamePlaytestScript(script: GamePlaytestStep[], viewport: GameViewp
     Math.min(viewport.width - 1, Math.round(x * viewport.width / GAME_VIEWPORT_DEFAULT.width)),
     Math.min(viewport.height - 1, Math.round(y * viewport.height / GAME_VIEWPORT_DEFAULT.height)),
   ];
-  return script.map(step => 'click' in step ? { click: point(step.click) } : 'move' in step ? { move: point(step.move) }
-    : 'mouseDown' in step ? { mouseDown: point(step.mouseDown) } : 'mouseUp' in step ? { mouseUp: point(step.mouseUp) }
+  return script.map(step => 'click' in step ? { ...step, click: point(step.click) } : 'move' in step ? { move: point(step.move) }
+    : 'mouseDown' in step ? { ...step, mouseDown: point(step.mouseDown) } : 'mouseUp' in step ? { ...step, mouseUp: point(step.mouseUp) }
     : 'drag' in step ? { drag: { ...step.drag, from: point(step.drag.from), to: point(step.drag.to) } } : step);
 }
 

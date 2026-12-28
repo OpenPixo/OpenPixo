@@ -3,14 +3,14 @@ import { constants } from 'node:fs';
 import { appendFile, lstat, open, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, isGameSnapshot,
-  type GamePlaytestPoint, type GameSnapshot, type GameViewport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
+  type GamePlaytestButton, type GamePlaytestPoint, type GameSnapshot, type GameViewport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { copyGameFiles } from './project-copy.js';
 import { GODOT_MOVIE_SETTINGS } from './playtest-godot-movie.js';
 
 export const GODOT_MOVIE_FPS = 30;
 const frameAt = (ms: number) => Math.round(ms * GODOT_MOVIE_FPS / 1000);
 type PointerKind = 'move' | 'down' | 'up';
-type InputEvent = { frame: number; key: string; down: boolean } | { frame: number; kind: PointerKind; point: GamePlaytestPoint }
+type InputEvent = { frame: number; key: string; down: boolean } | { frame: number; kind: PointerKind; point: GamePlaytestPoint; button?: GamePlaytestButton }
   | { frame: number; snapshot: number };
 type Capture = { frame: number; label?: string };
 
@@ -22,10 +22,10 @@ export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
   // A recorded frame shows what its own input did, so input written after a capture waits for the next frame.
   const frame = () => lastInput = Math.min(end, Math.max(frameAt(elapsed), lastCapture + 1));
   const captureFrame = () => lastCapture = Math.min(end, Math.max(frameAt(elapsed), lastInput));
-  const mouse = (kind: PointerKind, point: GamePlaytestPoint) => { events.push({ frame: frame(), kind, point }); };
-  const button = (kind: 'down' | 'up', point: GamePlaytestPoint) => {
+  const mouse = (kind: PointerKind, point: GamePlaytestPoint, which?: GamePlaytestButton) => { events.push({ frame: frame(), kind, point, ...(which ? { button: which } : {}) }); };
+  const button = (kind: 'down' | 'up', point: GamePlaytestPoint, which?: GamePlaytestButton) => {
     mouse('move', point);
-    mouse(kind, point);
+    mouse(kind, point, which);
   };
   for (const step of request.script) {
     if ('wait' in step) elapsed += step.wait;
@@ -40,11 +40,11 @@ export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
         events.push({ frame: frame(), key: step.key, down: false });
       }
     } else if ('move' in step) mouse('move', step.move);
-    else if ('mouseDown' in step) button('down', step.mouseDown);
-    else if ('mouseUp' in step) button('up', step.mouseUp);
+    else if ('mouseDown' in step) button('down', step.mouseDown, step.button);
+    else if ('mouseUp' in step) button('up', step.mouseUp, step.button);
     else if ('click' in step) {
-      button('down', step.click);
-      mouse('up', step.click);
+      button('down', step.click, step.button);
+      mouse('up', step.click, step.button);
     } else {
       const { from, to, durationMs = 300 } = step.drag;
       const first = frame();
@@ -186,7 +186,7 @@ var tick := 0
 var cursor := 0
 var stem: String
 var held := {}
-var dragging := false
+var pressed := 0 # MOUSE_BUTTON_MASK_* of the buttons held
 var pointer := Vector2.ZERO
 
 func _ready() -> void:
@@ -221,22 +221,22 @@ func _key(id: String, down: bool) -> void:
         key.unicode = 32
     _send(key)
 
-func _mouse(kind: String, position: Vector2) -> void:
+func _mouse(kind: String, position: Vector2, index := MOUSE_BUTTON_LEFT) -> void:
     var event: InputEventMouse
     if kind == "move":
         var motion := InputEventMouseMotion.new()
         motion.relative = position - pointer
         event = motion
     else:
-        dragging = kind == "down"
         var button := InputEventMouseButton.new()
-        button.button_index = MOUSE_BUTTON_LEFT
-        button.pressed = dragging
+        button.button_index = index
+        button.pressed = kind == "down"
+        pressed = pressed | (1 << (index - 1)) if button.pressed else pressed & ~(1 << (index - 1))
         event = button
     pointer = position
     event.position = pointer
     event.global_position = pointer
-    event.button_mask = MOUSE_BUTTON_MASK_LEFT if dragging else 0
+    event.button_mask = pressed
     _send(event)
 
 # Optional project API: the current scene exposes openpixo_state() -> Dictionary.
@@ -269,13 +269,15 @@ func _process(_delta: float) -> void:
         else:
             var screen := Vector2(get_window().size)
             var source := Vector2(schedule.viewport.width, schedule.viewport.height)
-            _mouse(item.kind, Vector2(item.point[0], item.point[1]) * screen / source)
+            _mouse(item.kind, Vector2(item.point[0], item.point[1]) * screen / source,
+                MOUSE_BUTTON_RIGHT if item.get("button") == "right" else MOUSE_BUTTON_LEFT)
     if tick >= schedule.end:
         set_process(false)
         for id in held.keys():
             _key(id, false)
-        if dragging:
-            _mouse("up", pointer)
+        for index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+            if pressed & (1 << (index - 1)):
+                _mouse("up", pointer, index)
         var done := FileAccess.open(stem + ".done", FileAccess.WRITE)
         done.store_string("ok")
         done.close()

@@ -128,14 +128,16 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
       windowsVirtualKeyCode: KEY_CODES[name] ?? name.toUpperCase().charCodeAt(0),
       ...(down && value.length === 1 && !held.has('Control') && !held.has('Alt') ? { text: value } : {}) });
   };
-  // One left button, tracked so moves during a press report it held and a held button is always released.
-  let pointer: GamePlaytestPoint = [0, 0], buttonDown = false;
-  const mouse = async (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', [x, y]: GamePlaytestPoint) => {
+  // Tracked so moves during a press report the button held and a held button is always released.
+  let pointer: GamePlaytestPoint = [0, 0];
+  const pressed = new Set<'left' | 'right'>();
+  const mouse = async (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', [x, y]: GamePlaytestPoint, button: 'left' | 'right' = 'left') => {
     pointer = [x, y];
-    if (type === 'mousePressed') buttonDown = true; else if (type === 'mouseReleased') buttonDown = false;
+    if (type === 'mousePressed') pressed.add(button); else if (type === 'mouseReleased') pressed.delete(button);
+    const buttons = (pressed.has('left') ? 1 : 0) | (pressed.has('right') ? 2 : 0);
     await debuggerApi.sendCommand('Input.dispatchMouseEvent', type === 'mouseMoved'
-      ? { type, x, y, button: buttonDown ? 'left' : 'none', buttons: buttonDown ? 1 : 0 }
-      : { type, x, y, button: 'left', buttons: buttonDown ? 1 : 0, clickCount: 1 });
+      ? { type, x, y, button: pressed.has('left') ? 'left' : pressed.has('right') ? 'right' : 'none', buttons }
+      : { type, x, y, button, buttons, clickCount: 1 });
   };
   /** Press, move in ~16 ms segments (at most 60) across the gesture duration, release at the target. */
   const drag = async ({ from, to, durationMs = 300 }: { from: GamePlaytestPoint; to: GamePlaytestPoint; durationMs?: number }) => {
@@ -183,7 +185,7 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
           return reply.result?.value;
         },
         key, delay, remainingMs, at: ms => { gameTime = ms; },
-        mouse: (type, point) => mouse(type === 'move' ? 'mouseMoved' : type === 'down' ? 'mousePressed' : 'mouseReleased', point),
+        mouse: (type, point, button) => mouse(type === 'move' ? 'mouseMoved' : type === 'down' ? 'mousePressed' : 'mouseReleased', point, button),
         frame: (at, label) => { gameTime = at; return capture(label, label !== undefined); },
       }, { viewport: parseGameViewport(request.viewport), keyName: gamePlaytestKey });
       if (!frames.length) throw new Error('No playtest frames captured');
@@ -215,10 +217,10 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
           if ('down' in step) await key(step.key, step.down);
           else { await key(step.key, true); await delay(step.holdMs ?? 80); await key(step.key, false); }
         } else if ('click' in step) {
-          await mouse('mouseMoved', step.click); await mouse('mousePressed', step.click); await mouse('mouseReleased', step.click);
+          await mouse('mouseMoved', step.click); await mouse('mousePressed', step.click, step.button); await mouse('mouseReleased', step.click, step.button);
         } else if ('move' in step) await mouse('mouseMoved', step.move);
-        else if ('mouseDown' in step) { await mouse('mouseMoved', step.mouseDown); await mouse('mousePressed', step.mouseDown); }
-        else if ('mouseUp' in step) { await mouse('mouseMoved', step.mouseUp); await mouse('mouseReleased', step.mouseUp); }
+        else if ('mouseDown' in step) { await mouse('mouseMoved', step.mouseDown); await mouse('mousePressed', step.mouseDown, step.button); }
+        else if ('mouseUp' in step) { await mouse('mouseMoved', step.mouseUp); await mouse('mouseReleased', step.mouseUp, step.button); }
         else if ('drag' in step) await drag(step.drag);
         else {
           if (snapshots) {
@@ -248,7 +250,7 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
     // The fast run lets go of its keys itself. Asked again here, a page that hangs would never answer.
     if (!request.fast) {
       for (const name of [...held]) await key(name, false).catch(() => {});
-      if (buttonDown) await mouse('mouseReleased', pointer).catch(() => {});
+      for (const button of [...pressed]) await mouse('mouseReleased', pointer, button).catch(() => {});
     }
     page.stop();
   }

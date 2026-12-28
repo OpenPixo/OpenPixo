@@ -1,5 +1,5 @@
 import { GAME_ASSERTION_LIMITS, isGameSnapshot, type GameSnapshot } from './game-assertions.js';
-import type { GamePlaytestPoint, ParsedGamePlaytestRequest } from './game-project.js';
+import type { GamePlaytestButton, GamePlaytestPoint, ParsedGamePlaytestRequest } from './game-project.js';
 import type { GameViewport } from './game-viewport.js';
 
 /**
@@ -56,7 +56,7 @@ export interface GameFastRun {
 export interface GameFastHost {
   evaluate(code: string): Promise<unknown>;
   key(name: string, down: boolean): Promise<void>;
-  mouse(type: 'move' | 'down' | 'up', point: GamePlaytestPoint): Promise<void>;
+  mouse(type: 'move' | 'down' | 'up', point: GamePlaytestPoint, button?: GamePlaytestButton): Promise<void>;
   frame(atMs: number, label?: string): Promise<void>;
   delay(ms: number): Promise<void>;
   /** Game time moved on; the host stamps console messages with it. */
@@ -370,12 +370,12 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
     if (down) held.add(name); else held.delete(name);
     await host.key(name, down);
   };
-  const mouse = async (type: 'move' | 'down' | 'up', point: GamePlaytestPoint) => {
+  const mouse = async (type: 'move' | 'down' | 'up', point: GamePlaytestPoint, button?: GamePlaytestButton) => {
     played = true; pointer = point;
-    await host.mouse(type, point);
+    await host.mouse(type, point, button);
   };
-  const click = async (point: GamePlaytestPoint) => {
-    await mouse('move', point); await mouse('down', point); await advance(now + 50); await mouse('up', point);
+  const click = async (point: GamePlaytestPoint, button?: GamePlaytestButton) => {
+    await mouse('move', point); await mouse('down', point, button); await advance(now + 50); await mouse('up', point, button);
   };
   const act = async (wish: Wish) => {
     for (const name of [...held]) if (!wish.hold.includes(name)) await key(name, false);
@@ -424,10 +424,10 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
         if ('down' in step) await key(step.key, step.down);
         else { await key(step.key, true); await advance(now + (step.holdMs ?? 80)); await key(step.key, false); }
       } else if ('capture' in step) { await readState(step.capture); await picture(step.capture); }
-      else if ('click' in step) await click(step.click);
+      else if ('click' in step) await click(step.click, step.button);
       else if ('move' in step) await mouse('move', step.move);
-      else if ('mouseDown' in step) { await mouse('move', step.mouseDown); await mouse('down', step.mouseDown); }
-      else if ('mouseUp' in step) { await mouse('move', step.mouseUp); await mouse('up', step.mouseUp); }
+      else if ('mouseDown' in step) { await mouse('move', step.mouseDown); await mouse('down', step.mouseDown, step.button); }
+      else if ('mouseUp' in step) { await mouse('move', step.mouseUp); await mouse('up', step.mouseUp, step.button); }
       else {
         const { from, to, durationMs = 300 } = step.drag, count = Math.max(1, Math.min(30, Math.round(durationMs / 33)));
         await mouse('move', from); await mouse('down', from);

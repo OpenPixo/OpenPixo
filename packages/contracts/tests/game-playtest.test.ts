@@ -58,6 +58,17 @@ describe('bounded game playtest input', () => {
     expect(parsed.script).toEqual([{ move: [10, 20] }, { mouseDown: [10, 20] }, { move: [30, 40] }, { mouseUp: [30, 40] },
       { drag: { from: [0, 0], to: [1279, 719], durationMs: 300 } }, { drag: { from: [5, 5], to: [6, 6], durationMs: 0 } }]);
   });
+  // 堕天, 2026-12-29: a game that attacks with the right button could not be played by a replay.
+  it('takes the right mouse button for a click and a hold, beside a held left one', () => {
+    const script = [{ mouseDown: [1, 1] }, { click: [2, 2], button: 'right' }, { mouseUp: [1, 1] }, { mouseDown: [3, 3], button: 'right' }];
+    expect(parseGamePlaytestRequest({ script: [...script, { mouseUp: [3, 3] }, { click: [4, 4], button: 'left' }] }).script)
+      .toEqual([...script, { mouseUp: [3, 3], button: 'right' }, { click: [4, 4] }]);
+    expect(() => parseGamePlaytestRequest({ script: [...script, { click: [2, 2], button: 'right' }] })).toThrow(/right button is still down/);
+    expect(() => parseGamePlaytestRequest({ script: [{ mouseDown: [1, 1] }, { mouseUp: [1, 1], button: 'right' }] })).toThrow(/no mouseDown before it/);
+    for (const step of [{ move: [1, 1], button: 'right' }, { click: [1, 1], button: 'middle' }, { key: 'A', press: true, button: 'right' }]) {
+      expect(() => parseGamePlaytestRequest({ script: [step] })).toThrow(/goes with click, mouseDown or mouseUp/);
+    }
+  });
   it('counts drag durations against the playtest duration', () => {
     expect(() => parseGamePlaytestRequest({ durationMs: 1000, script: [{ drag: { from: [0, 0], to: [9, 9], durationMs: 600 } }, { wait: 400 }] })).not.toThrow();
     expect(() => parseGamePlaytestRequest({ durationMs: 1000, script: [{ drag: { from: [0, 0], to: [9, 9], durationMs: 600 } }, { wait: 401 }] })).toThrow();

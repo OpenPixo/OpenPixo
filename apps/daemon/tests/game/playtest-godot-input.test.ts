@@ -135,6 +135,7 @@ func _input(event):
         if event.pressed:
             clicks += 1
         print("mouse ", event.pressed)
+        print("button ", event.button_index, " mask ", event.button_mask)
     if event is InputEventMouseMotion and event.button_mask == MOUSE_BUTTON_MASK_LEFT:
         print("dragged")
 `);
@@ -143,6 +144,7 @@ func _input(event):
       { click: [20, 40] }, { move: [90, 60] }, { drag: { from: [10, 20], to: [30, 60] } },
       { key: 'Control', down: true }, { key: 'a', press: true }, { key: 'Control', down: false },
       { mouseDown: [75, 20] }, { wait: 50 }, { mouseUp: [95, 20] }, { capture: 'after' },
+      { mouseDown: [75, 20] }, { click: [60, 20], button: 'right' }, { mouseUp: [95, 20] }, { mouseDown: [75, 20], button: 'right' },
     ] });
     const copy = await prepareGodotPlayback(game, movie, { ...request, assertions: [{ step: 'after', path: 'clicks', op: 'eq', value: 3 }] });
     const run = await godotSmokeRunner(process.env.PIXO_TEST_GODOT!, scratch, copy.projectDir);
@@ -152,8 +154,10 @@ func _input(event):
     expect(stdout).toContain('left polled');
     expect(stdout).toContain('key 65 true');
     expect(stdout).toContain('key 65 false');
-    expect(stdout.match(/mouse true/g)).toHaveLength(3);
-    expect(stdout.match(/mouse false/g)).toHaveLength(3);
+    // The right button presses beside a held left one, and one still held at the end is let go.
+    expect(stdout.match(/button \d mask \d/g)?.slice(-6)).toEqual(['button 1 mask 1', 'button 2 mask 3', 'button 2 mask 1', 'button 1 mask 0', 'button 2 mask 2', 'button 2 mask 0']);
+    expect(stdout.match(/mouse true/g)).toHaveLength(6);
+    expect(stdout.match(/mouse false/g)).toHaveLength(6);
     expect(stdout).toContain('dragged');
     expect(await copy.completed()).toBe(true);
     expect(await copy.snapshots()).toEqual([
