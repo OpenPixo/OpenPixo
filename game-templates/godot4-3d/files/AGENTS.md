@@ -13,7 +13,7 @@ A 3D game made from OpenPixo's Godot 4 starter (`1280x720`, `canvas_items` stret
 ## Input & 3D rules
 
 - Defined `[input]` actions in `project.godot`: `ui_accept`, `ui_cancel`, `move_up`, `move_down`, `move_left`, `move_right`, `pause`. Use `Input.get_vector("move_left", "move_right", "move_up", "move_down")` for XZ movement, and add `jump` or `interact` to `project.godot` `[input]` before calling `Input.is_action_*`.
-- Build complex 3D meshes, `WorldEnvironment` and colliders in GDScript or imported `.glb` scenes rather than hand-writing large `.tscn` files.
+- Keep levels and screens in scenes (`.tscn`), so they can be opened and changed in Godot. Complex 3D meshes come from imported `.glb` scenes or GDScript. Let Godot write a large scene (a script that saves a `PackedScene`) instead of typing it by hand.
 
 ## Check and play
 

@@ -14,7 +14,7 @@ A 2D game made from OpenPixo's Godot 4 starter (`1280x720`, `canvas_items` stret
 
 - Defined `[input]` actions in `project.godot`: `ui_accept`, `ui_cancel`, `move_up`, `move_down`, `move_left`, `move_right`, `pause`. Add any new action (`jump`, `attack`, `dash`) to `project.godot` `[input]` (and `Settings.REBINDABLE` + `i18n/strings.csv` when rebindable) before calling `Input.is_action_*`.
 - Menus and Chinese, Japanese or Korean text should stay crisp in the player's window. The starter draws at `1280x720`: go bigger when the game's design or its pictures are (`1920x1080` is fine), never smaller. Zoom a pixel-art world with `Camera2D.zoom` instead of shrinking `viewport_width`.
-- Build complex node trees in GDScript or keep `.tscn` files small (`<= 30` lines); never hand-write giant `sub_resource` blocks.
+- Keep screens and places in scenes (`.tscn`), so they can be opened and changed in Godot, and what the game fills in while it runs in GDScript. Let Godot write a large scene (a script that saves a `PackedScene`) instead of typing it by hand.
 
 ## Check and play
 

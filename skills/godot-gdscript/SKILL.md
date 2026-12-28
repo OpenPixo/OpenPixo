@@ -70,7 +70,8 @@ An isometric game built from painted 2D sprites places, orders and lights them b
 - `queue_free()` schedules deletion safely; reserve immediate `free()` for contexts where no active callback needs the object.
 - Follow the project's pause owner. A menu that handles Resume needs `Node.PROCESS_MODE_ALWAYS` or the appropriate existing processing policy.
 - The editor owns generated `.godot/` content. Prefer editor-aware moves and renames; preserve tracked `.import` and version-specific UID companions and update affected `res://` references. Invented `uid://` values break resource identity.
-- Handwritten Godot 4 scenes and resources use `format=3` and string resource IDs (`ExtResource("1")`), never invented `uid://` hashes. Keep handwritten `.tscn` and `.tres` files minimal (`<= 30` lines) and construct complex UI layouts, tile setups, `SpriteFrames` or `Polygon2D` rigs in GDScript `_ready()` so a typo never corrupts scene loading.
+- Screens, places and parts that repeat are scenes the user can open in Godot and change. A screen built in `_ready()` opens there as an empty scene. Large scenes typed by hand break, so let Godot write them: [references/scenes.md](references/scenes.md) has a tested script that makes and changes a `.tscn`.
+- Scenes and resources typed by hand use `format=3` and string resource IDs (`ExtResource("1")`), never invented `uid://` hashes. Keep those small.
 - Inside physics signal callbacks (`body_entered`, `area_entered`), never toggle `monitoring`, `disabled` or `add_child` directly while physics is flushing queries: use `set_deferred("monitoring", false)` or `call_deferred(...)`.
 - OpenPixo's Godot starters (`godot4-2d`, `godot4-3d`) predefine `ui_accept`, `ui_cancel`, `move_up`, `move_down`, `move_left`, `move_right`, and `pause` in `project.godot`. Add any new action (`jump`, `attack`, `dash`) to `project.godot` `[input]` (and `Settings.REBINDABLE` + `i18n/strings.csv` if rebindable) before calling `Input.is_action_*`.
 
@@ -150,7 +151,7 @@ Compare the two frames in `playtest.overview.path`. A successful replay alone ca
 
 ## Pixel art display and readable text
 
-Keep `window/size/viewport_width=1280` and `viewport_height=720` with `window/stretch/mode="canvas_items"` in `project.godot` so the starter's `TitleScreen`, `SettingsMenu`, `PauseMenu`, and CJK fonts render sharply at full resolution. Never shrink `viewport_width` to `480x270` on the starter! Instead, zoom the 2D gameplay world with `Camera2D`:
+Menus and CJK fonts stay sharp when `project.godot` draws at the size the game is made for, with `window/stretch/mode="canvas_items"`: the starter's 1280x720, or more when the design or its pictures are bigger (1920x1080). Do not shrink `viewport_width` to `480x270` for pixel art. Zoom the 2D gameplay world with `Camera2D` instead:
 
 ```gdscript
 # On the gameplay root Node2D and Camera2D:
