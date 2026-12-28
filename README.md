@@ -51,7 +51,7 @@ General coding agents can write a game's code, but they can't see the game: they
 - Detects the engine and derives check, build and run commands for the project.
 - `pixo game verify` builds and runs the game and can capture a screenshot.
 - `pixo game picture` cuts a screen's picture into the parts a Phaser game is built from.
-- `pixo game playtest` plays the build with scripted keyboard and mouse input. Presets cover platformers, WASD, grid clicks, drags, and seeded random input that replays exactly. With `--fast`, a web or Godot game plays a whole round of up to an hour in seconds, optionally with a small player script of your own.
+- `pixo game playtest` plays the build with scripted keyboard and mouse input. Presets cover platformers, WASD, grid clicks, drags, and seeded random input that replays exactly. With `--fast`, a web or Godot game plays a whole round of up to an hour in seconds, optionally with a small player script of your own. A `burst` step films one moment as a sheet of close-together pictures, so an agent can see how a fight moves.
 - `pixo game tuning` exposes the numbers, flags and colors in Godot scenes and scripts and web JSON data as sliders, with file-hash guards and checkpoints.
 - `pixo game export` packs a web game into one HTML file that plays offline.
 

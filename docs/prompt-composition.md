@@ -309,7 +309,7 @@ and two steps never share a form. A step is never skipped because Game setup ans
   description offered it only for tuning existing events and no prompt named it.
 - Two more lines there name [turn-based-rules](../skills/turn-based-rules/SKILL.md) before the rules
   of a card, match, merge, tactics, puzzle or auto-battle game are written, and
-  [game-feel-review](../skills/game-feel-review/SKILL.md) before a stage with a big moment is called
+  [game-feel-review](../skills/game-feel-review/SKILL.md) before a stage with a fight or a big moment is called
   done. Both stay out of planning and text-only prompts. The review records bursts of frames
   because still screenshots passed a game whose merge vanished in a single frame (2026-12-22).
 - Art makes 2-3 small style samples of the confirmed game (`concept/style-<n>.png`) and the user
@@ -682,6 +682,15 @@ Both are stable text. Whether the user is signed in changes between turns, so ne
 commands answer `notice: "signed-out"`, and the rule says what to tell the user then. The rule also tells
 the agent to state no usage terms, because none are published yet.
 
+## Fonts
+
+Owner decision (2026-12-29, after three builds in a row stopped on a raw font download): the website serves
+a free [font library](font-library.md) and one line names `pixo font add` in the lean and the detailed prompt
+(`renderGameFontRule` in `prompts/game-fonts.ts`). It is there in every turn that can write to a game, since a
+font can be missing in any of them, and left out while planning, in a review and for a text-only provider.
+Loading a font in each engine is in the `game-ui-hud` skill. The line is stable text: whether the user is
+signed in comes from the command.
+
 ## Host contracts that remain
 
 | Contract | Single source and consumer |
@@ -721,6 +730,8 @@ Check that the running game uses the data. A simulation alone cannot establish p
 ## Scripted playtesting
 
 The verification block teaches `pixo game playtest --script <file|-> --duration <seconds> --json` for gameplay and interaction changes. The shared `GamePlaytestRequest` accepts bounded wait/key/click/move/mouseDown/mouseUp/drag/capture steps, a duration of at most 30 seconds, and a capture interval; at most 24 frames are retained. Web frames travel as JPEG, because the last named pictures of a painted game no longer fitted the 16 MiB reply as PNG; a named picture that still finds no room is named in the step's message. A capture step with `"compare":"<picture in the project>"` is put beside that picture, whole and close up, in `playtest.comparisons[]` (any engine, HTTP too). `game verify --compare` sees only the screen a game opens on, so in 堕天 (2026-12-29) a builder edited the game's entry 28 times to compare 14 screens, all as a new player sees them: empty bag, level 1, nobody to fight. The plan's screens count such a comparison. In a Godot game each one is measured as in a verification, and `comparisons[].drawing` lists what is wrong there for the agent to weigh, without failing the replay. A web replay measures nothing, so it never clears what was found before. Pointer coordinates use the chosen viewport (default 1280×720). `move` hovers or aims, paired `mouseDown`/`mouseUp` steps hold and release the left button, or the right one with `"button":"right"` (also for `click`), and `drag` specifies `from`, `to` and optional `durationMs` for a smooth left-button gesture.
+
+A `{"burst":"swing"}` step films what the steps after it do: `GAME_BURST.pictures` pictures close together, cut to where most moves and put on one sheet with their times, in `playtest.bursts[]` and in the game view's last playtest. `seconds`, `zoom` and `around` choose the time and the cut. A `--player` answers `burst: "crowd"` when the state says the moment is there, which is how the busiest fight of a long round is caught. The pictures do not count towards the 24 frames, and a playtest takes `GAME_BURST.perPlaytest` of them. All four hosts share the step (`packages/contracts/src/api/game-playtest-burst.ts`). An overview made from far-apart frames says so underneath and names the step. In 堕天 (2026-12-29) stage 1 passed every check and every counted win, and its owner found eight faults in three minutes: the builder had looked at overviews in which a fighter was 16 pixels tall and the pictures 25 to 60 s apart.
 
 `--viewport <WIDTHxHEIGHT>` (each side 320 to 3840, default 1280x720) sets the capture window of a web or Godot game for `pixo game playtest` and `pixo game verify --screenshot`; the UI offers the same choice as a screen-size picker in the game toolbar and the playtest editor. The block tells a portrait or mobile game to check its phone size and a desktop game with wide screens to check one wide size (2026-12-02: a portrait Phaser game's agent hand-rolled a headless-Chrome harness for 540x960 and 1600x900 shots because capture was fixed at 1280x720, about 37 minutes over 57 calls). Script points are validated against the chosen viewport, presets keep their place as a share of the screen at any size, and the report records a requested viewport so `--preset`/`--seed`/`--viewport` replays the same run. A Godot game opens at its project's own size, or at the requested one: its recording is cropped to the size in `project.godot`, so the private copy's settings carry the request (2026-12-29).
 
@@ -813,7 +824,18 @@ Add new know-how to a tool or a skill first. Put it into a rule only when an age
 | A stage waits for its first screen's comparison | The comparison is advice. A `Built:` line and a passing playtest are still required. |
 | "Keep this turn compact" after a large run | Left out of a building turn. |
 | The checker plays for about ten minutes | It plays the whole stage with each character, a loss and a second start included, and never works out a result with a formula. |
+| Names the skill to read before a scene, an enemy, a turn-based rule or a big moment | One line: read a skill before writing the part it covers, also where you feel sure. The fight skills are named beside the goal for fights, `game-feel-review` beside "play it again". |
 | Skill list with full descriptions and triggers | One line a skill. Error codes, recipes and command details are shortened too. |
+
+Both versions send the checker to `game-feel-review` by its path in this run, because a worker does not see
+the list of skills, and have it watch the busiest moment in a `burst`. Until 2026-12-29 the lean rules said to read a skill
+"you are unsure of". A strong model is never unsure of a fight, so 堕天 was built without opening one of the three skills about
+fights. The reply at the end of a stage now names everything the builder knows is missing or wrong: "some obstacles can be
+walked through" had stood only in the game's own `checks/README.md`.
+
+A picture is written down by what stands in it and what each of its panels says, line by line (`screen-breakdown.md` of
+`game-key-image`), and an art order passes the picture and names those things. 堕天 had listed "houses and gate" and "item
+values": the art worker made up a chapel, and the item box came out without its quality and its gain.
 
 Lean adds a goal for the whole game (`LEAN_WHOLE_GAME_GOAL`), a "The whole game" list in
 the plan (every place with its size in screens and its connections, every story moment,

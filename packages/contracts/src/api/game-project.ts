@@ -12,6 +12,7 @@ import type { GameModuleId } from './game-composition.js';
 import { parseGameViewport, type GameViewport } from './game-viewport.js';
 import { parseGameUrlQuery } from './game-capture.js';
 import { parseGamePlayerPath, type GameFastState } from './game-fast-playtest.js';
+import { GAME_BURST, GAME_BURST_FIELDS, gameBurstTimes, parseGameBurst, type GamePlaytestBurst } from './game-playtest-burst.js';
 
 export const GAME_ENGINE_IDS = [
   'godot',
@@ -426,6 +427,8 @@ export interface GameTemplateGitResult {
 // bounded input scripts and measured playtest evidence.
 export const GAME_PLAYTEST_LIMITS = {
   durationMs: 30_000, frames: 24, steps: 128, scriptBytes: 32_768,
+  /** What a capture host may hand back: the frames of the report and the pictures its bursts are made of. */
+  pictures: 24 + GAME_BURST.pictures * GAME_BURST.perPlaytest,
   /** Longest game time on the fast clock (`fast`): a whole round. */
   fastDurationMs: 3_600_000, fastStates: 40,
   consoleMessages: 200, pageErrors: 100, messageLength: 2000,
@@ -442,6 +445,8 @@ export type GamePlaytestStep = { wait: number } | { key: string; down: boolean }
   | { key: string; press: true; holdMs?: number } | { click: GamePlaytestPoint; button?: GamePlaytestButton }
   /** A named picture. `compare` puts it beside a picture of the project, so a screen is compared as the replay reached it. */
   | { capture: string; compare?: string }
+  /** A moment filmed close up while the steps after it go on (`game-playtest-burst.ts`). */
+  | GamePlaytestBurst
   /** Pointer movement with no button change (hover, aim). */
   | { move: GamePlaytestPoint }
   /** Press/release for hold gestures; the capture host releases a still-held button at the end. */
@@ -502,11 +507,15 @@ export interface GameWebPlaytestCapture {
   played?: boolean;
   /** Fast clock only: what ended the round early. The frames and states up to then are valid. */
   problem?: string;
+  /** Fast clock only: the moments the player asked to film. A script's own are in the request. */
+  bursts?: GamePlaytestBurst[];
 }
 export type GamePlaytestReason = 'UNSUPPORTED_ENGINE' | 'RUN_COMMAND_UNAVAILABLE' | 'SCRIPT_UNSUPPORTED'
   | 'SCREENSHOT_HOST_UNAVAILABLE' | 'CAPTURE_UNAVAILABLE' | 'GODOT_CAPTURE_UNAVAILABLE';
 export interface GamePlaytestFrame extends GameVerifyScreenshot { atMs: number; label?: string }
-export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames' | 'played' | 'problem'> {
+/** One filmed moment: `image` shows its pictures in order, cut to the action, each with its time. */
+export interface GamePlaytestFilm { name: string; atMs: number; durationMs: number; pictures: number; image: GameVerifyScreenshot }
+export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames' | 'played' | 'problem' | 'bursts'> {
   /** At least one interaction was sent and the script ran to completion. False while a script with input did not finish. */
   inputReplayed?: boolean;
   frames: GamePlaytestFrame[]; inputSupported: boolean; reasonCode?: GamePlaytestReason;
@@ -514,6 +523,8 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   assertions?: GameAssertionReport;
   /** One image with every frame as a numbered, labelled tile: what an agent opens first. */
   overview?: GameVerifyScreenshot;
+  /** The moments filmed close up, in the order they began. */
+  bursts?: GamePlaytestFilm[];
   /** Named pictures beside the pictures their capture steps asked for, in script order. */
   comparisons?: GamePlaytestComparison[];
   /** Provenance copied from the request: replaying `preset` with `seed` reproduces the exact input script. */
@@ -633,11 +644,11 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   if (raw.length > GAME_PLAYTEST_LIMITS.steps || JSON.stringify(raw).length > GAME_PLAYTEST_LIMITS.scriptBytes) {
     return fail(`A playtest script has up to ${GAME_PLAYTEST_LIMITS.steps} steps and ${GAME_PLAYTEST_LIMITS.scriptBytes} characters.`);
   }
-  let elapsed = 0, captures = 0;
-  const pressed = new Set<'left' | 'right'>();
+  let elapsed = 0, captures = 0, filmedUntil = 0;
+  const pressed = new Set<'left' | 'right'>(), bursts = new Set<string>();
   const script = raw.map((item: unknown, index): GamePlaytestStep => {
     const wrong = (why: string): never => fail(`Step ${index + 1} of the playtest script, ${(JSON.stringify(item) ?? 'undefined').slice(0, 120)}: ${why}`);
-    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp; add "button":"right" for the right button), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"} (add "compare":"concept/screen-bag.png" to put it beside a picture).';
+    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp; add "button":"right" for the right button), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"} (add "compare":"concept/screen-bag.png" to put it beside a picture) and {"burst":"swing"} (films the next moment close up; add "seconds", "around":[x,y] and "zoom").';
     const point = (at: unknown): GamePlaytestPoint => gamePlaytestPoint(at, viewport) ?? wrong(`a point is [x, y] inside the ${viewport.width}x${viewport.height} window.`);
     const gesture = (ms: unknown, fallback: number): number => {
       const value = ms ?? fallback;
@@ -646,7 +657,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     };
     const released = (button: 'left' | 'right' = 'left') => { if (pressed.has(button)) wrong(`the ${button} button is still down. Release it with mouseUp first.`); };
     if (!item || typeof item !== 'object' || Array.isArray(item)) return wrong(shape);
-    const step = item as Record<string, unknown>, keys = Object.keys(step).filter(key => key !== 'button' && !(key === 'compare' && 'capture' in step)), only = keys.length === 1 ? keys[0] : undefined;
+    const step = item as Record<string, unknown>, keys = Object.keys(step).filter(key => key !== 'button' && !(key === 'compare' && 'capture' in step) && !('burst' in step && GAME_BURST_FIELDS.includes(key))), only = keys.length === 1 ? keys[0] : undefined;
     if ('button' in step && !(['click', 'mouseDown', 'mouseUp'].includes(only ?? '') && (step.button === 'left' || step.button === 'right'))) {
       return wrong('"button" is "left" or "right" and goes with click, mouseDown or mouseUp.');
     }
@@ -657,6 +668,13 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     if (only === 'capture') {
       if (typeof step.capture !== 'string' || !/^[\w-]{1,64}$/.test(step.capture)) return wrong('a capture name has 1 to 64 letters, digits, _ and -.');
       captures++; return { capture: step.capture, ...('compare' in step ? { compare: compareTarget(step.compare, wrong) } : {}) };
+    }
+    if (only === 'burst') {
+      const burst = parseGameBurst(step, point, wrong);
+      if (bursts.has(burst.burst)) return wrong('another burst has this name.');
+      if (bursts.size >= GAME_BURST.perPlaytest) return wrong(`a playtest films up to ${GAME_BURST.perPlaytest} bursts.`);
+      bursts.add(burst.burst); filmedUntil = Math.max(filmedUntil, elapsed + gameBurstTimes(burst).at(-1)!);
+      return burst;
     }
     if (only === 'move') return { move: point(step.move) };
     if (only === 'click') { released(button); return { click: point(step.click), ...which }; }
@@ -677,6 +695,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     return hold ? { key, down: step.down as boolean } : { key, press: true, holdMs: gesture(step.holdMs, 80) };
   });
   if (elapsed > (durationMs as number)) return fail(`The script's waits and holds add up to ${elapsed / 1000} s, longer than the playtest (${(durationMs as number) / 1000} s).`);
+  if (filmedUntil > (durationMs as number)) return fail(`A burst of this script films until ${filmedUntil / 1000} s, longer than the playtest (${(durationMs as number) / 1000} s).`);
   if (captures >= GAME_PLAYTEST_LIMITS.frames) return fail(`A script takes up to ${GAME_PLAYTEST_LIMITS.frames - 1} named captures.`);
   return { durationMs: durationMs as number, captureIntervalMs: captureIntervalMs as number, script,
     ...parsePlaytestAssertions(value, script),
@@ -688,6 +707,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
 }
 
 export * from './game-playtest-presets.js';
+export * from './game-playtest-burst.js';
 export * from './game-viewport.js';
 export * from './game-compare.js';
 export * from './game-capture.js';

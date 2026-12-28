@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, evaluateGameAssertions, gameAssertionsFor, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, parseGamePlaytestRequest, type EngineProfile, type GameDrawing, type GamePlaytestReason,
+import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, parseGamePlaytestRequest, type EngineProfile, type GameDrawing, type GamePlaytestReason,
   type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
 import { resolveGameCompareTarget, type GameWebCapture } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
 import { resolveGameCommandTool } from './install-deps.js';
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
 import { gamePictureDifferences } from './picture-match.js';
-import { saveGameCloseups, saveGameComparison, saveGameFrame, saveGamePlaytestOverview } from './frame-store.js';
+import { saveGameBurst, saveGameCloseups, saveGameComparison, saveGameFrame, saveGamePlaytestOverview } from './frame-store.js';
 import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
 import { godotFastArgs } from './playtest-godot-fast.js';
 import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
@@ -42,6 +42,11 @@ async function servedPlayer(projectDir: string, cwd: string, player: string, web
 const GODOT_TIMEOUT_MS = 120_000;
 /** Real time kept for the last picture of a fast Godot round. */
 const GODOT_REPLY_MS = 10_000;
+/** Written under pictures that lie far apart, where an agent looks when it judges a replay by them. */
+const farApart = (frames: readonly { atMs: number }[]): string => {
+  const apart = frames.length > 1 ? (frames.at(-1)!.atMs - frames[0]!.atMs) / (frames.length - 1) / 1000 : 0;
+  return apart < 0.5 ? '' : `About ${apart < 10 ? apart.toFixed(1) : Math.round(apart)} s apart: this shows places, not how it plays. {"burst":"name"} in the script, or burst: "name" from the player, films a moment close up.`;
+};
 const reached = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 /** Why a round on the fast clock ended early. What was seen up to then stays in the report. */
 function assertFastRound(round: { completed: boolean; durationMs: number; problem?: string }, durationMs: number): void {
@@ -89,7 +94,7 @@ export async function playtestGame(options: {
   const godotErrors = createGodotErrorCollector({ projectUsesCSharp: web || await godotProjectUsesCSharp(options.projectDir) });
   const append = (chunk: Buffer | string) => { godotErrors.append(chunk); if (log.length < VERIFY_LOG_LIMIT) log = Buffer.concat([log, Buffer.from(chunk).subarray(0, VERIFY_LOG_LIMIT - log.length)]); };
   const saveFrames = async (capture: GameWebPlaytestCapture, drawings?: Map<string, GameDrawing>) => {
-    if (!capture.frames.length || capture.frames.length > GAME_PLAYTEST_LIMITS.frames || !Number.isFinite(capture.durationMs)
+    if (!capture.frames.length || capture.frames.length > GAME_PLAYTEST_LIMITS.pictures || !Number.isFinite(capture.durationMs)
       || capture.durationMs < 0 || capture.durationMs > (request.fast ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs) + 5000
       || capture.console.length > GAME_PLAYTEST_LIMITS.consoleMessages || capture.pageErrors.length > GAME_PLAYTEST_LIMITS.pageErrors) throw new Error('Invalid playtest capture');
     result.playtest = { completed: capture.completed, durationMs: capture.durationMs, console: capture.console,
@@ -107,13 +112,21 @@ export async function playtestGame(options: {
       result.playtest.snapshots = snapshots;
       result.playtest.assertions = evaluateGameAssertions(snapshots, request.assertions ?? gameAssertionsFor(request.assertGenre));
     }
+    const filmed = new Map<string, { atMs: number; image: Buffer }[]>();
     for (const frame of capture.frames) {
       if (typeof frame.imageBase64 !== 'string' || frame.imageBase64.length > 28 * 1024 * 1024) throw new Error('Playtest frame exceeds capture limit');
-      const shot = await saveGameFrame(artifactDir, Buffer.from(frame.imageBase64, 'base64'));
+      const image = Buffer.from(frame.imageBase64, 'base64'), film = gameBurstOf(frame.label);
+      if (film) { filmed.set(film, [...filmed.get(film) ?? [], { atMs: frame.atMs, image }]); continue; }
+      const shot = await saveGameFrame(artifactDir, image);
       result.screenshots.push(shot);
       result.playtest.frames.push({ ...shot, atMs: frame.atMs, ...(frame.label ? { label: frame.label } : {}) });
     }
-    const overview = await saveGamePlaytestOverview(artifactDir, result.playtest.frames);
+    for (const burst of [...request.script.flatMap(step => 'burst' in step ? [step] : []), ...capture.bursts ?? []]) {
+      const pictures = filmed.get(burst.burst);
+      const image = pictures && await saveGameBurst(artifactDir, burst, pictures, request.viewport ?? (web ? GAME_VIEWPORT_DEFAULT : undefined));
+      if (image) (result.playtest.bursts ??= []).push({ name: burst.burst, atMs: pictures[0]!.atMs, durationMs: pictures.at(-1)!.atMs - pictures[0]!.atMs, pictures: pictures.length, image });
+    }
+    const overview = await saveGamePlaytestOverview(artifactDir, result.playtest.frames, (scriptInput || request.player) && !filmed.size ? farApart(result.playtest.frames) : '');
     if (overview) result.playtest.overview = overview;
     for (const { step, target, file } of compared) {
       const shot = result.playtest.frames.find(({ label }) => label === step);
@@ -178,7 +191,7 @@ export async function playtestGame(options: {
       result.playtest.pageErrors = errors;
       if (!round?.frames.length) throw new Error(errors.length ? 'Godot stopped with errors before the first picture.' : 'The Godot round never started. Check the log and the project autoloads.');
       await saveFrames({ completed: round.completed && outcome.exitCode === 0, durationMs: round.durationMs, pageErrors: errors, fps: null,
-        console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states,
+        console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states, bursts: round.bursts,
         ...(request.assertGenre || request.assertions ? { snapshots: await playback!.snapshots() } : {}),
         frames: round.frames.map(({ picture, atMs, label }) => ({ imageBase64: picture.toString('base64'), width: 0, height: 0, atMs, ...(label ? { label } : {}) })) }, await playback!.drawings());
       fastInput = round.played;
@@ -212,7 +225,8 @@ export async function playtestGame(options: {
     if (inputSupported && result.playtest.completed && (scriptInput || fastInput)) result.playtest.inputReplayed = true;
     const unmet = result.playtest.assertions?.checks.find(check => !check.ok);
     if (unmet && !step.message) step.message = `Gameplay check failed at ${unmet.step} (${unmet.path}): ${unmet.message}`;
-    const lost = request.script.flatMap(input => 'capture' in input && !result.playtest.frames.some(({ label }) => label === input.capture) ? [input.capture] : []);
+    const lost = request.script.flatMap(input => 'capture' in input && !result.playtest.frames.some(({ label }) => label === input.capture) ? [input.capture]
+      : 'burst' in input && !result.playtest.bursts?.some(({ name }) => name === input.burst) ? [input.burst] : []);
     if (lost.length && !step.message) step.message = `The report had no room for these named pictures: ${lost.join(', ')}. Ask for fewer at once${web ? ' or use a smaller --viewport' : ''}.`;
     const failed = !result.playtest.completed || result.playtest.assertions?.ok === false
       || result.playtest.pageErrors.length > 0 || result.playtest.console.some(message => message.level === 'error');

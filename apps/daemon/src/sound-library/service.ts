@@ -1,15 +1,12 @@
-import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import {
   SOUND_LIBRARY_MAX_LIMIT, SOUND_LIBRARY_TERMS_NOTE, type EngineProfile, type SoundLibraryAddedFile, type SoundLibraryItem,
   type SoundLibraryKind, type SoundLibraryNotice, type SoundLibraryRecord, type SoundLibraryRecordEntry, type SoundLibrarySearchQuery,
   type SoundLibrarySearchResponse, type SoundLibraryVocabulary,
 } from '@openpixo/contracts';
-import { AccountError } from '../account/errors.js';
-import { validateProjectPath } from '../projects.js';
+import { downloadFile, fileExists, mergedRecordEntries, sourceFolder, writeAtomic, type FreeLibraryFetch } from '../free-library/files.js';
+import { FreeLibraryList, type FreeLibraryAccount } from '../free-library/list.js';
 import { soundLibraryFolder } from './folders.js';
-import { parseSoundLibraryCatalog, SoundLibraryWireError } from './wire.js';
+import { parseSoundLibraryCatalog, type ParsedSoundLibrary } from './wire.js';
 
 /**
  * OpenPixo's free sound library in the daemon (docs/sound-library.md). The list comes from the cloud
@@ -19,53 +16,24 @@ import { parseSoundLibraryCatalog, SoundLibraryWireError } from './wire.js';
  * the game's audio folder beside `sound-library.json`, which says where each one came from.
  */
 
-export interface SoundLibraryAccount {
-  /** False in a build without OpenPixo Cloud; absent means configured. */
-  configured?(): boolean;
-  /** True when a session exists locally; does not contact the cloud. */
-  hasSession(): Promise<boolean>;
+export interface SoundLibraryAccount extends FreeLibraryAccount {
   /** The cloud's `audio-library` answer, unparsed. Throws `AccountError` like every cloud call. */
   audioLibrary(): Promise<unknown>;
 }
-
-export type SoundLibraryFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export class SoundLibraryError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-interface Cache {
-  version: string;
-  syncedAt: string;
-  items: SoundLibraryItem[];
-  vocabulary: SoundLibraryVocabulary;
-}
-
-/** How old the list may be before a search asks the cloud again. */
-export const SOUND_LIBRARY_REFRESH_MS = 6 * 60 * 60 * 1000;
-/** After a failed read, how long before a search tries again. */
-const RETRY_AFTER_ERROR_MS = 5 * 60 * 1000;
 const DEFAULT_LIMIT = 50;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
-const DOWNLOAD_TIMEOUT_MS = 60_000;
-const CACHE_FILE = 'catalog.json';
 export const SOUND_LIBRARY_RECORD = 'sound-library.json';
-/** Build output and engine caches: never a place for source audio. */
-const BUILD_FOLDERS = new Set(['node_modules', 'dist', 'build', '.godot', 'library', 'temp', 'obj', 'intermediate', 'saved', 'binaries', '.git']);
 
 export const SOUND_LIBRARY_MESSAGES: Record<SoundLibraryNotice, string> = {
   'signed-out': 'Sign in to OpenPixo to use the free sound library: Settings → Account in the app, or `pixo account login`. Nothing was downloaded.',
   'not-configured': 'This build of OpenPixo has no cloud account, so the sound library is not available.',
   unavailable: 'The sound library could not be reached just now. Try again in a few minutes.',
 };
-
-function noticeFor(error: unknown): SoundLibraryNotice {
-  if (error instanceof AccountError) {
-    if (error.code === 'ACCOUNT_SIGNED_OUT') return 'signed-out';
-    if (error.code === 'ACCOUNT_NOT_CONFIGURED' || error.code === 'ACCOUNT_SECURE_STORAGE_UNAVAILABLE') return 'not-configured';
-  }
-  return 'unavailable';
-}
 
 /** Lowercase words, so "Rain  ROOF" and "rain roof" search alike. */
 function words(value: string): string[] {
@@ -78,32 +46,12 @@ function isMp3(bytes: Uint8Array): boolean {
     || (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0);
 }
 
-async function exists(file: string): Promise<boolean> {
-  return stat(file).then(info => info.isFile(), () => false);
-}
-
-async function writeAtomic(file: string, body: string | Uint8Array): Promise<void> {
-  await mkdir(path.dirname(file), { recursive: true });
-  const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
-  try {
-    await writeFile(temp, body);
-    await rename(temp, file);
-  } catch (error) {
-    await rm(temp, { force: true }).catch(() => {});
-    throw error;
-  }
-}
-
 /** A project-relative folder for added files: inside the game, and not build output. */
 export function soundLibraryTargetFolder(raw: string): string {
-  let folder: string;
-  try { folder = validateProjectPath(raw.replace(/[\\/]+$/u, '')); } catch {
-    throw new SoundLibraryError(400, `"${raw}" is not a folder inside the game.`);
-  }
-  if (folder.split('/').some(segment => BUILD_FOLDERS.has(segment.toLowerCase()) || segment === '..')) {
-    throw new SoundLibraryError(400, `"${raw}" is build output or an engine cache; choose the folder the game's source audio lives in.`);
-  }
-  return folder;
+  const target = sourceFolder(raw);
+  if ('folder' in target) return target.folder;
+  throw new SoundLibraryError(400, target.refused === 'outside' ? `"${raw}" is not a folder inside the game.`
+    : `"${raw}" is build output or an engine cache; choose the folder the game's source audio lives in.`);
 }
 
 /**
@@ -133,64 +81,27 @@ function requireKnownFilters(vocabulary: SoundLibraryVocabulary, query: SoundLib
 }
 
 export class SoundLibraryService {
-  private cache: Cache | null = null;
-  private loaded: Promise<void> | null = null;
-  private refreshing: Promise<SoundLibraryNotice | null> | null = null;
-  private lastFailure = 0;
-  private lastNotice: SoundLibraryNotice | null = null;
+  private readonly list: FreeLibraryList<ParsedSoundLibrary>;
 
   constructor(private readonly options: {
     dir: string;
     account: SoundLibraryAccount;
-    fetch?: SoundLibraryFetch;
+    fetch?: FreeLibraryFetch;
     now?: () => Date;
-  }) {}
+  }) {
+    this.list = new FreeLibraryList({
+      dir: options.dir, account: options.account, now: () => this.now(),
+      read: async () => parseSoundLibraryCatalog(await options.account.audioLibrary()),
+      usable: kept => Array.isArray(kept.items) && Boolean(kept.vocabulary),
+    });
+  }
 
   private now(): Date { return this.options.now?.() ?? new Date(); }
 
-  private load(): Promise<void> {
-    this.loaded ??= (async () => {
-      try {
-        const value = JSON.parse(await readFile(path.join(this.options.dir, CACHE_FILE), 'utf8')) as Partial<Cache>;
-        if (typeof value.version !== 'string' || typeof value.syncedAt !== 'string' || !Array.isArray(value.items) || !value.vocabulary) return;
-        this.cache = value as Cache;
-      } catch { this.cache = null; }
-    })();
-    return this.loaded;
-  }
-
-  /** Reads the list from the cloud when it is missing or old. Returns why there is nothing, if so. */
-  private async fresh(): Promise<SoundLibraryNotice | null> {
-    await this.load();
-    if (this.options.account.configured?.() === false) return 'not-configured';
-    const signedIn = await this.options.account.hasSession().catch(() => false);
-    if (!signedIn) return 'signed-out';
-    const age = this.cache ? this.now().getTime() - Date.parse(this.cache.syncedAt) : Number.POSITIVE_INFINITY;
-    if (age >= 0 && age < SOUND_LIBRARY_REFRESH_MS) return null;
-    if (this.lastNotice && this.now().getTime() - this.lastFailure < RETRY_AFTER_ERROR_MS) return this.cache ? null : this.lastNotice;
-    this.refreshing ??= this.refresh().finally(() => { this.refreshing = null; });
-    return this.refreshing;
-  }
-
-  private async refresh(): Promise<SoundLibraryNotice | null> {
-    try {
-      const parsed = parseSoundLibraryCatalog(await this.options.account.audioLibrary());
-      this.cache = { version: parsed.version, syncedAt: this.now().toISOString(), items: parsed.items, vocabulary: parsed.vocabulary };
-      this.lastNotice = null;
-      await writeAtomic(path.join(this.options.dir, CACHE_FILE), `${JSON.stringify(this.cache)}\n`).catch(() => {});
-      return null;
-    } catch (error) {
-      const notice = error instanceof SoundLibraryWireError ? 'unavailable' : noticeFor(error);
-      // A session the cloud refused is not retried later: the user has to sign in again.
-      if (notice !== 'signed-out') { this.lastNotice = notice; this.lastFailure = this.now().getTime(); }
-      return this.cache && notice === 'unavailable' ? null : notice;
-    }
-  }
-
   async search(query: SoundLibrarySearchQuery): Promise<SoundLibrarySearchResponse> {
-    const notice = await this.fresh();
+    const notice = await this.list.fresh();
     const signedIn = notice !== 'signed-out' && notice !== 'not-configured';
-    const cache = notice === 'not-configured' ? null : this.cache;
+    const cache = notice === 'not-configured' ? null : this.list.current;
     if (cache) requireKnownFilters(cache.vocabulary, query);
     const matches = cache ? this.match(cache, query) : [];
     const offset = Math.max(0, query.offset ?? 0);
@@ -206,7 +117,7 @@ export class SoundLibraryService {
     };
   }
 
-  private match(cache: Cache, query: SoundLibrarySearchQuery): SoundLibraryItem[] {
+  private match(cache: ParsedSoundLibrary, query: SoundLibrarySearchQuery): SoundLibraryItem[] {
     const labelText = this.labelIndex(cache.vocabulary);
     const terms = query.q ? words(query.q) : [];
     return cache.items.filter(item => {
@@ -256,12 +167,13 @@ export class SoundLibraryService {
     resolvePath: (projectRelative: string) => Promise<string>;
   }): Promise<{ signedIn: boolean; notice: SoundLibraryNotice | null; message: string | null; added: SoundLibraryAddedFile[] }> {
     const folder = input.folder === undefined ? undefined : soundLibraryTargetFolder(input.folder);
-    const notice = await this.fresh();
+    const notice = await this.list.fresh();
     if (notice === 'signed-out' || notice === 'not-configured') {
       return { signedIn: false, notice, message: SOUND_LIBRARY_MESSAGES[notice], added: [] };
     }
-    if (!this.cache) throw new SoundLibraryError(503, SOUND_LIBRARY_MESSAGES.unavailable);
-    const byId = new Map(this.cache.items.map(item => [item.id, item]));
+    const cache = this.list.current;
+    if (!cache) throw new SoundLibraryError(503, SOUND_LIBRARY_MESSAGES.unavailable);
+    const byId = new Map(cache.items.map(item => [item.id, item]));
     const items = [...new Set(input.ids)].map(id => {
       const item = byId.get(id);
       if (!item) throw new SoundLibraryError(404, `No sound with the id ${id} in the library. Search with \`pixo sound search\` for ids.`);
@@ -273,7 +185,7 @@ export class SoundLibraryService {
       const relative = `${target}/${item.id}.mp3`;
       const file = await input.resolvePath(relative).catch(() => { throw new SoundLibraryError(400, `${target} is not a folder inside the game.`); });
       const record = await input.resolvePath(`${target}/${SOUND_LIBRARY_RECORD}`).catch(() => { throw new SoundLibraryError(400, `${target} is not a folder inside the game.`); });
-      return { item, target, relative, file, record, present: await exists(file) };
+      return { item, target, relative, file, record, present: await fileExists(file) };
     }));
     const bodies = new Map<string, Uint8Array>();
     for (const entry of planned) if (!entry.present) bodies.set(entry.item.id, await this.download(entry.item));
@@ -297,33 +209,16 @@ export class SoundLibraryService {
 
   private async download(item: SoundLibraryItem): Promise<Uint8Array> {
     const fail = (message: string) => new SoundLibraryError(502, `${item.title} (${item.id}) could not be downloaded: ${message}`);
-    let response: Response;
-    try {
-      response = await (this.options.fetch ?? fetch)(item.url, {
-        redirect: 'error', signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), headers: { Accept: 'audio/mpeg' },
-      });
-    } catch { throw fail('the library did not answer.'); }
-    if (!response.ok) { await response.body?.cancel().catch(() => {}); throw fail(`the library answered ${response.status}.`); }
-    const declared = Number(response.headers.get('content-length') ?? '0');
-    if (declared > MAX_FILE_BYTES) { await response.body?.cancel().catch(() => {}); throw fail('the file is too large.'); }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > MAX_FILE_BYTES) throw fail('the file is too large.');
+    let bytes: Uint8Array;
+    try { bytes = await downloadFile(item.url, { fetch: this.options.fetch, accept: 'audio/mpeg', maxBytes: MAX_FILE_BYTES }); }
+    catch (error) { throw fail(error instanceof Error ? error.message : String(error)); }
     if (bytes.byteLength < 4 || !isMp3(bytes)) throw fail('the answer was not an MP3 file.');
     return bytes;
   }
 
   /** Merges into the folder's record: one entry per id, the newest kept, others left as they were. */
   private async writeRecord(file: string, entries: SoundLibraryRecordEntry[]): Promise<void> {
-    let files: SoundLibraryRecordEntry[] = [];
-    try {
-      const existing = JSON.parse(await readFile(file, 'utf8')) as Partial<SoundLibraryRecord>;
-      if (Array.isArray(existing.files)) files = existing.files.filter(entry => entry && typeof entry.id === 'string');
-    } catch { /* a missing or unreadable record is written anew */ }
-    for (const entry of entries) {
-      const index = files.findIndex(existing => existing.id === entry.id);
-      if (index >= 0) files[index] = { ...entry, addedAt: files[index]!.addedAt ?? entry.addedAt };
-      else files.push(entry);
-    }
+    const files = await mergedRecordEntries(file, entries);
     const record: SoundLibraryRecord = { schema: 1, library: 'OpenPixo sound library', terms: SOUND_LIBRARY_TERMS_NOTE, files };
     await writeAtomic(file, `${JSON.stringify(record, null, 2)}\n`);
   }

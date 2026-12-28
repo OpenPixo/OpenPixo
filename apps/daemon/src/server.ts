@@ -453,7 +453,7 @@ import { registerHostToolsRoutes } from './routes/host-tools.js';
 import { registerGamePictureRoutes } from './routes/game-picture.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from './routes/game-verify.js';
 import { removeRunFrozenGames } from './game/frozen-copy.js';
-import { createGameWorkerGuides } from './game/worker-guides.js';
+import { createGameWorkerGuides, reviewSkillPath } from './game/worker-guides.js';
 import { registerGameWorkerRoutes } from './routes/game-workers.js';
 import { gameVerifyArtifactDir } from './game/verify-store.js';
 import { captureWithBrowserFallback } from './game/browser-capture.js';
@@ -496,6 +496,8 @@ import {
 import { registerImageLookRoutes } from './routes/image-look.js';
 import { registerCloudSkillsRoutes } from './cloud-skills/routes.js';
 import { CloudSkillsService } from './cloud-skills/service.js';
+import { registerFontLibraryRoutes } from './font-library/routes.js';
+import { FontLibraryService } from './font-library/service.js';
 import { registerSoundLibraryRoutes } from './sound-library/routes.js';
 import { SoundLibraryService } from './sound-library/service.js';
 import { chooseOpenPixoAutoRunModel, openPixoAutoPlanFallback } from './openpixo-agent/auto-model.js';
@@ -770,6 +772,8 @@ const USER_SKILLS_DIR = path.join(RUNTIME_DATA_DIR, 'skills');
 const CLOUD_SKILLS_DIR = path.join(RUNTIME_DATA_DIR, 'cloud-skills');
 // The free sound library's list as the cloud last sent it (`sound-library/service.ts`).
 const SOUND_LIBRARY_DIR = path.join(RUNTIME_DATA_DIR, 'sound-library');
+// The free font library's list, kept the same way (`font-library/service.ts`).
+const FONT_LIBRARY_DIR = path.join(RUNTIME_DATA_DIR, 'font-library');
 const PLUGIN_REGISTRY_ROOTS = registryRootsForDataDir(RUNTIME_DATA_DIR);
 // Disk cache + same-origin proxy for external preview media (cross-border CDN
 // images/videos referenced by plugin example.html). See plugin-asset-cache.ts.
@@ -2092,13 +2096,15 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     localSkillIds: async () => (await listAllSkillLikeEntries()).map((skill) => skill.id),
   });
   cloudSkills.start();
+  const freeLibraryAccount = {
+    configured: () => { try { openPixoAccount.assertConfigured(); return true; } catch { return false; } },
+    hasSession: () => openPixoAccount.hasSession(),
+  };
   const soundLibrary = new SoundLibraryService({
-    dir: SOUND_LIBRARY_DIR,
-    account: {
-      configured: () => { try { openPixoAccount.assertConfigured(); return true; } catch { return false; } },
-      hasSession: () => openPixoAccount.hasSession(),
-      audioLibrary: () => openPixoAccount.audioLibrary(),
-    },
+    dir: SOUND_LIBRARY_DIR, account: { ...freeLibraryAccount, audioLibrary: () => openPixoAccount.audioLibrary() },
+  });
+  const fontLibrary = new FontLibraryService({
+    dir: FONT_LIBRARY_DIR, account: { ...freeLibraryAccount, fontLibrary: () => openPixoAccount.fontLibrary() },
   });
 
   // Chrome may strip the port from the Origin header on same-origin GET
@@ -3433,6 +3439,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   });
   registerCloudSkillsRoutes(app, { http: httpDeps, cloudSkills });
   registerSoundLibraryRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, soundLibrary });
+  registerFontLibraryRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, fontLibrary });
   registerStoreRoutes(app, {
     db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, account: openPixoAccount,
     builtInSkills: async () => builtInSkills(await listAllSkills(), (await readAppConfig(RUNTIME_DATA_DIR)).disabledSkills),
@@ -4169,10 +4176,6 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       promptTelemetryParts: selectedSkillTelemetryParts,
       stableSectionInputs: selectedSkillSectionInputs,
     } = promptContext;
-    if (run?.id && !turn.readOnly) {
-      gameWorkerGuides.keep(run.id, selectedSkillSectionInputs);
-      onRunFinalize(run, () => gameWorkerGuides.forget(run.id));
-    }
     const effectiveCwd = cwd ?? PROJECT_ROOT;
     // Default skills are copied like the rest, but stay out of `activeSkillDirs`:
     // that list also becomes each runtime's extra read access, one entry per skill.
@@ -4194,6 +4197,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         }
         if (result.stagedPath) stagedSkillDirs.set(skillDir, path.relative(effectiveCwd, result.stagedPath).replaceAll('\\', '/'));
       }
+    }
+    if (run?.id && !turn.readOnly) {
+      gameWorkerGuides.keep(run.id, { ...selectedSkillSectionInputs, reviewSkillPath: reviewSkillPath(stagedSkillDirs) });
+      onRunFinalize(run, () => gameWorkerGuides.forget(run.id));
     }
     const projectSkillContext = composeProjectSkillContext({
       skills: projectExtensions.skills, defaultSkills, stagedSkillDirs, selectedSkillDirs, selectedSkillIds,

@@ -1,5 +1,6 @@
 import { GAME_ASSERTION_LIMITS, isGameSnapshot, type GameSnapshot } from './game-assertions.js';
 import type { GamePlaytestButton, GamePlaytestPoint, ParsedGamePlaytestRequest } from './game-project.js';
+import { GAME_BURST, gameBurstLabel, gameBurstTimes, gamePlaytestHostSteps, parseGameBurst, type GamePlaytestBurst } from './game-playtest-burst.js';
 import type { GameViewport } from './game-viewport.js';
 
 /**
@@ -50,6 +51,8 @@ export interface GameFastRun {
   played: boolean;
   states: GameFastState[];
   snapshots: GameSnapshot[];
+  /** The moments the player asked to film. */
+  bursts: GamePlaytestBurst[];
 }
 
 /** What a capture host has to do for a fast run. */
@@ -199,8 +202,10 @@ export const GAME_FAST_CLOCK = `(() => {
     if (typeof wish !== 'object' || typeof wish.then === 'function') throw new Error('it must return a plain object at once, not a promise');
     const hold = Array.isArray(wish.hold) ? [...new Set(wish.hold)].sort() : [];
     const move = wish.move == null || String(wish.move) === String(hands.at) ? undefined : wish.move;
-    if (String(hold) === String(hands.hold) && wish.press == null && wish.click == null && move === undefined && wish.done !== true) return null;
-    return { hold, press: wish.press, click: wish.click, move, done: wish.done === true };
+    const film = wish.burst == null || !hands.filmed || hands.filmed.includes(wish.burst) ? undefined : wish.burst;
+    if (String(hold) === String(hands.hold) && wish.press == null && wish.click == null && move === undefined && film === undefined && wish.done !== true) return null;
+    return { hold, press: wish.press, click: wish.click, button: wish.button, move, done: wish.done === true,
+      ...(film === undefined ? {} : { burst: film, seconds: wish.seconds, around: wish.around, zoom: wish.zoom }) };
   };
   const channel = new MessageChannel(); let job = null;
   channel.port1.onmessage = () => { if (job) job(); };
@@ -268,7 +273,7 @@ export function parseGamePlayerPath(value: unknown): string {
   return path;
 }
 
-interface Wish { hold: string[]; press?: string; click?: GamePlaytestPoint; button?: GamePlaytestButton; move?: GamePlaytestPoint; done: boolean }
+interface Wish { hold: string[]; press?: string; click?: GamePlaytestPoint; button?: GamePlaytestButton; move?: GamePlaytestPoint; burst?: GamePlaytestBurst; done: boolean }
 
 /** The page answers for the project, so its wishes are checked like a script's steps. */
 function checkedWish(value: unknown, viewport: GameViewport, keyName: (key: unknown) => string | null): Wish {
@@ -285,7 +290,8 @@ function checkedWish(value: unknown, viewport: GameViewport, keyName: (key: unkn
   };
   const hold = Array.isArray(input.hold) ? input.hold.map(key) : [];
   if (hold.length > MAX_HELD_KEYS) throw new Error(`it holds more than ${MAX_HELD_KEYS} keys`);
-  return { hold, done: input.done === true, ...(input.button === 'right' ? { button: 'right' } : {}), ...(input.press != null ? { press: key(input.press) } : {}),
+  const wrong = (why: string): never => { throw new Error(why.replace(/\.$/, '')); };
+  return { hold, done: input.done === true, ...(input.burst != null ? { burst: parseGameBurst(input, point, wrong) } : {}), ...(input.button === 'right' ? { button: 'right' } : {}), ...(input.press != null ? { press: key(input.press) } : {}),
     ...(input.click != null ? { click: point(input.click) } : {}), ...(input.move != null ? { move: point(input.move) } : {}) };
 }
 
@@ -312,6 +318,9 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   const seconds = (ms: number) => (ms / 1000).toFixed(1) + ' s';
   let now = 0, base = 0, reloads = 0, played = false, done = false, outOfTime = false, silent = false, problem: string | undefined;
   let pointer: GamePlaytestPoint | null = null, nextFrame = request.captureIntervalMs, nextState = sampleMs;
+  /** What the player films: the pictures still to take, and every burst it asked for. */
+  const film: { at: number; label: string }[] = [], bursts: GamePlaytestBurst[] = [];
+  const filmed = request.script.flatMap(step => 'burst' in step ? [step.burst] : []);
   let scripted = true; // A picture may follow each step of the script. The player's round has only the regular ones.
   const playerError = (text: string) => new Error(`The player ${request.player} stopped at ${seconds(now)}: ${text}.`);
   /** A callback that never ends keeps the page silent. Waiting for it would lose everything seen before. */
@@ -365,6 +374,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
     await evaluate('window.__openpixoClock?.painted()').catch(error => { if (silent) throw error; });
     await host.frame(Math.round(now), label);
   };
+  const takeFilm = async () => { while (film.length && now >= film[0]!.at - 0.5) await picture(film.shift()!.label); };
   const key = async (name: string, down: boolean) => {
     played = true;
     if (down) held.add(name); else held.delete(name);
@@ -378,6 +388,15 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
     await mouse('move', point); await mouse('down', point, button); await advance(now + 50); await mouse('up', point, button);
   };
   const act = async (wish: Wish) => {
+    // Asked again and again while the moment lasts, so a name counts once.
+    if (wish.burst) {
+      const { burst } = wish.burst, began = now;
+      bursts.push(wish.burst); filmed.push(burst);
+      await readState();
+      film.push(...gameBurstTimes(wish.burst).map((ms, index) => ({ at: began + ms, label: gameBurstLabel(burst, index) })));
+      film.sort((a, b) => a.at - b.at);
+      await takeFilm();
+    }
     for (const name of [...held]) if (!wish.hold.includes(name)) await key(name, false);
     for (const name of wish.hold) if (!held.has(name)) await key(name, true);
     if (wish.move) await mouse('move', wish.move);
@@ -393,8 +412,10 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
       let reply: { now: number; wish?: unknown; error?: string };
       try {
         // At most a second at once: console messages get the time of the slice they arrive in.
-        const goal = Math.min(until, nextFrame, nextState, now + 1000) - base, hands = JSON.stringify({ hold: [...held].sort(), at: pointer });
-        reply = JSON.parse(String(await evaluate(`window.__openpixoClock.run(${goal}, ${SLICE_MS}, ${playing}, ${hands}, ${base}, ${(scripted ? Math.min(until, nextFrame) : nextFrame) - SEEN_MS - base})`)));
+        const shot = Math.min(nextFrame, film[0]?.at ?? Infinity), goal = Math.min(until, shot, nextState, now + 1000) - base;
+        // Null once it filmed all it may: a wish for another is no news then.
+        const hands = JSON.stringify({ hold: [...held].sort(), at: pointer, filmed: filmed.length < GAME_BURST.perPlaytest ? filmed : null });
+        reply = JSON.parse(String(await evaluate(`window.__openpixoClock.run(${goal}, ${SLICE_MS}, ${playing}, ${hands}, ${base}, ${(scripted ? Math.min(until, shot) : shot) - SEEN_MS - base})`)));
       } catch (error) {
         // A game may load its page again, for example to start over. Its clock starts over with it.
         if (silent || host.remainingMs() < RESERVE_MS) throw error;
@@ -409,6 +430,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
       const ending = now >= request.durationMs - 1;
       if (!ending && now >= nextState - 0.5) { nextState += sampleMs; await readState(); }
       if (!ending && now >= nextFrame - 0.5) { nextFrame += request.captureIntervalMs; await picture(); }
+      await takeFilm();
       if (reply.wish) {
         let wish: Wish;
         try { wish = checkedWish(reply.wish, options.viewport, options.keyName); } catch (error) { throw playerError((error as Error).message); }
@@ -418,8 +440,9 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   };
 
   const playScript = async () => {
-    for (const step of request.script) {
+    for (const step of gamePlaytestHostSteps(request.script)) {
       if ('wait' in step) await advance(now + step.wait);
+      else if ('picture' in step) await picture(step.picture);
       else if ('key' in step) {
         if ('down' in step) await key(step.key, step.down);
         else { await key(step.key, true); await advance(now + (step.holdMs ?? 80)); await key(step.key, false); }
@@ -452,5 +475,5 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
     await readState(); await picture('final');
   });
   return { durationMs: Math.round(now), completed: problem === undefined && (done || now >= request.durationMs - 1),
-    ...(problem === undefined ? {} : { problem }), played, states, snapshots };
+    ...(problem === undefined ? {} : { problem }), played, states, snapshots, bursts };
 }

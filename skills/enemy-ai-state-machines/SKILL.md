@@ -2,9 +2,9 @@
 name: enemy-ai-state-machines
 en_name: Enemy AI state machines
 zh_name: 敌人 AI 状态机
-description: "Implement or debug enemy behavior in Godot 4, Unity 6, Phaser 3 or Three.js. Cover transitions between patrol, chase, attack and flee, and attack timing. Not a general application state-machine or mandatory AI architecture replacement."
-en_description: "Implement or debug enemy behavior in Godot 4, Unity 6, Phaser 3 or Three.js. Cover transitions between patrol, chase, attack and flee, and attack timing. Not a general application state-machine or mandatory AI architecture replacement."
-zh_description: "在 Godot 4、Unity 6、Phaser 3 或 Three.js 中实现或调试敌人的巡逻、追击、攻击、逃跑转换与攻击时序；不用于通用应用状态机，也不强制替换既有 AI 架构。"
+description: "Make enemies that are good to fight in Godot 4, Unity 6, Phaser 3 or Three.js: how they approach, share the space, attack, take a hit and die. Use before writing the first fight as well as when debugging one. Covers patrol, chase, attack and flee transitions, attack timing, hit areas and crowds. Not a general application state-machine or mandatory AI architecture replacement."
+en_description: "Make enemies that are good to fight in Godot 4, Unity 6, Phaser 3 or Three.js: how they approach, share the space, attack, take a hit and die. Use before writing the first fight as well as when debugging one. Covers patrol, chase, attack and flee transitions, attack timing, hit areas and crowds. Not a general application state-machine or mandatory AI architecture replacement."
+zh_description: "在 Godot 4、Unity 6、Phaser 3 或 Three.js 中做出打起来舒服的敌人：怎样靠近、分开站位、攻击、受击和死亡。第一次写战斗之前和调试时都适用，涵盖巡逻、追击、攻击、逃跑转换、攻击时序、命中范围和成群的敌人；不用于通用应用状态机，也不强制替换既有 AI 架构。"
 triggers:
   - enemy AI state machine
   - patrol and chase
@@ -12,10 +12,14 @@ triggers:
   - enemy behavior
   - steering behaviors
   - hitbox and hurtbox
+  - enemies overlap
+  - enemy crowd
   - 敌人 AI
   - 敌人状态机
   - 巡逻追击
   - 受击判定框
+  - 敌人重叠
+  - 敌人受击反应
   - attack telegraph
   - boss intro
   - 攻击预警
@@ -45,7 +49,8 @@ Keep the user's behavior rules and the project's engine and version, combat and 
 2. For a new enemy, decide what it asks the player to do differently from the others, then choose states that create that. Patrol, chase and attack is one shape. An ambusher, a turret, a shield bearer, a healer, a thief or a swarm needs other states. Note each transition's condition, entry and exit effects and interruption rule.
 3. Give each enemy its own state, timers and one transition owner. Choose one authority for the strike instant.
 4. Add temporary state and timer logging where it resolves uncertainty; test one enemy, then two and a restart.
-5. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for Phaser. Inspect the logs. In Phaser or Godot 4, run `pixo game playtest --script - --json` and check the logged transitions. List the Unity cases to try in the Editor.
+5. Read [several enemies around one player](#several-enemies-around-one-player) before the fight has more than one, then watch the fullest fight move: a `burst` in `pixo game playtest`, as `game-feel-review` describes when it is listed.
+6. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for Phaser. Inspect the logs. In Phaser or Godot 4, run `pixo game playtest --script - --json` and check the logged transitions. List the Unity cases to try in the Editor.
 
 Add `--project <id>` to verify outside a run with `PIXO_PROJECT_ID`.
 
@@ -127,6 +132,36 @@ Use shaped volumes instead of the distance check above when attack reach depends
 | Per-swing record | Attacker clears a set of hit targets when the window opens | A target already in the set is skipped, so a long window hits it once |
 
 The combat owner still decides damage and invulnerability; the volume only reports contact. In Phaser, an attack `Zone` with an Arcade body and `physics.add.overlap(zone, hurtboxGroup, …)` plays the same role; enable the body only during the window.
+
+## Several enemies around one player
+
+One enemy tested alone can be right in every state, and ten of them still make a fight nobody can read. Decide these before the second enemy goes in, and judge them in motion with as many as the stage can bring:
+
+- **Room.** Bodies keep the distance their pictures need, not the width of a collision point: measure how wide the drawn body stands. Attackers take places around the player and come from different sides. The rest wait further out, circle or shoot, and move in when a place is free. How many may strike at once is a decision about difficulty, so tune it in play.
+- **The player stays visible.** Sort bodies by where their feet are. When the player's character can still be covered, let it show through or give it an outline or a light of its own.
+- **Solid is solid.** Player, enemies and shots use the same obstacles, each with the footprint its picture has on the ground. When the scenery is one painted picture, mark those footprints on it. Enemies need a way around them, or they push against a tree for ever.
+- **The hit area is the picture.** Take reach and angle from the drawn effect at the size it is shown, or scale the effect to the rule. Strike in the frame where the weapon passes. A sweep that crosses five enemies and hurts one tells the player the game is broken.
+- **A hit is answered.** Flash, a flinch pose, a short push along the blow. Decide which attacks interrupt a wind-up and which enemies stand firm, and show that they do. Do not push anyone into a wall or out of the place.
+- **Shots are read at a glance**: in proportion to who fires them, visible against the ground, slow enough to answer.
+
+One way to hand out the places in a view from above, as an example:
+
+```gdscript
+# Where attacker number `index` stands: as many around the target as fit side by side within reach, the others in rings behind them.
+# Hand out the numbers by each enemy's own angle to the target, or they cross each other's way.
+func place_around(target: Vector2, index: int, body_width: float, reach: float, view_squash: float = 1.0) -> Vector2:
+	var ring := 0
+	var before := 0
+	var radius := reach
+	var places := maxi(1, int(TAU * radius / body_width))
+	while index - before >= places:
+		before += places
+		ring += 1
+		radius = reach + ring * body_width
+		places = maxi(1, int(TAU * radius / body_width))
+	var offset := Vector2.from_angle(TAU * float(index - before) / float(places)) * radius
+	return target + offset * Vector2(1.0, view_squash) # Below 1 where the view tilts the ground.
+```
 
 ## Steering for top-down and flying enemies
 
@@ -264,6 +299,7 @@ public sealed class EnemyAttack : MonoBehaviour
 | Wrong | Right, and why |
 | --- | --- |
 | Deal damage on every overlap tick | Route through the one consumed strike event |
+| Test each enemy alone and count wins | Watch the fullest fight move: enemies on one spot, a lost hero and blows without an answer show only there |
 | Reuse the movement collider as the hurtbox | Keep a separate hurtbox; resizing one changes both damage and passable gaps |
 | Timer strike plus animation-event strike | Pick one authority; two sources duplicate hits |
 | Advance elapsed in both shared and state ticks | Advance once in simulation time; pause and hit-stop should preserve readable windup |
@@ -277,4 +313,5 @@ public sealed class EnemyAttack : MonoBehaviour
 - [ ] One strike attempt per attack; interruption, target destruction and respawn produce no delayed or stale hit.
 - [ ] Relevant wall, ledge, flee, death, pause and restart cases work with two independent enemies.
 - [ ] Where added: a long hitbox window hits each target once, and steering enemies arrive without overshoot or stacking.
+- [ ] Seen in frames close together, with as many enemies as the stage can bring: the player's character is always found, bodies keep their room, everything drawn under a blow is hit and reacts, and nothing walks through what looks solid.
 - [ ] Report observed transitions separately from build or screenshot success. Run `pixo game verify --steps check --json` for Godot, `--steps check,build` for Unity or `--steps build` for Phaser.

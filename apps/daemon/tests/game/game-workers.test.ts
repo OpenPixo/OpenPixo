@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EngineProfile } from '@openpixo/contracts';
 import { closeDatabase, insertProject, openDatabase } from '../../src/db.js';
-import { createGameWorkerGuides, gameWorkersForRun, type GameWorkerFacts, type GameWorkerGuides } from '../../src/game/worker-guides.js';
+import { createGameWorkerGuides, gameWorkersForRun, reviewSkillPath, type GameWorkerFacts, type GameWorkerGuides } from '../../src/game/worker-guides.js';
 import { runGameWorkerCli } from '../../src/game/worker-cli.js';
 import { registerGameWorkerRoutes, type RegisterGameWorkerRoutesDeps } from '../../src/routes/game-workers.js';
 import { requireLocalDaemonRequest } from '../../src/http/local-daemon-request.js';
@@ -36,6 +36,14 @@ it('writes a worker\'s instructions from the facts of its own run, and only whil
   expect(guides.guide('run-3', 'checker')).toBeNull();
   guides.forget('run-1');
   expect(guides.guide('run-1', 'art')).toBeNull();
+});
+
+it('sends the checker to the review skill this run was given, and nowhere when it is turned off', () => {
+  const staged = new Map([['C:\\app\\skills\\game-ui-hud', '.pixo-skills/game-ui-hud-1'], [path.join('skills', 'game-feel-review'), '.pixo-skills/game-feel-review-2']]);
+  const guides = createGameWorkerGuides();
+  guides.keep('run', facts({ reviewSkillPath: reviewSkillPath(staged) }));
+  expect(guides.guide('run', 'checker')).toContain('Read `.pixo-skills/game-feel-review-2/SKILL.md`');
+  expect(reviewSkillPath(new Map([['skills/game-ui-hud', 'x']]))).toBeUndefined();
 });
 
 let root: string, server: Server, base: string, guides: GameWorkerGuides;

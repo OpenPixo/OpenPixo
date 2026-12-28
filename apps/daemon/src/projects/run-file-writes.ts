@@ -6,7 +6,7 @@ import path from 'node:path';
  * apart, so a run's own changes start from what it reports:
  * - its agent's tool calls (Claude Write/Edit, Codex `fileChange`), folded into the run's side-effect
  *   ledger as they stream;
- * - what the daemon itself wrote into the project for it (`pixo sound add`, a finished media task),
+ * - what the daemon itself wrote into the project for it (`pixo sound add`, `pixo font add`, a finished media task),
  *   noted here, since the agent only ran a command for those.
  *
  * Kept in memory for the life of the daemon process, like the runs themselves.
