@@ -134,6 +134,8 @@ Ready for approval.`);
     const lean = compose({ ...building, lean: true });
     expect(lean).toMatch(/name each thing from the picture before you order art, since whatever an order leaves open gets invented/u);
     expect(lean).toMatch(/piece by piece and line by line[^\n]+no frame is pulled out of its shape/u);
+    // Its town stayed made up after a repair: the approved pictures were used up, and nobody asked for more.
+    expect(lean).toMatch(/If it takes art nobody has approved, ask for that art in the closing question/u);
   });
 
   it('leaves cutting to flat games and never points a 3D game at pose sheets', () => {

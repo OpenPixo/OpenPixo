@@ -4,7 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { GAME_CLOSEUP_SIZE } from '@openpixo/contracts';
-import { GAME_FRAME_MAX_WIDTH, gameCompareViewport, pruneGameVerifyArtifacts, saveGameBurst, saveGameCloseups, saveGameFrame, saveGamePlaytestOverview } from '../../src/game/frame-store.js';
+import { GAME_FRAME_MAX_WIDTH, gameCompareViewport, pruneGameVerifyArtifacts, saveGameBurst, saveGameCloseups, saveGameComparison, saveGameFrame, saveGamePlaytestOverview } from '../../src/game/frame-store.js';
 
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'pixo-frames-')); });
@@ -204,4 +204,21 @@ it('leaves files alone when it cannot read a record', async () => {
   await utimes(path.join(dir, `${uuid(2)}.jpg`), (now - 7 * 24 * 3600_000) / 1000, (now - 7 * 24 * 3600_000) / 1000);
   expect(await pruneGameVerifyArtifacts(dir, { keep: 10, now })).toBe(0);
   expect((await readdir(dir)).sort()).toEqual([`${uuid(1)}.json`, `${uuid(2)}.jpg`]);
+});
+
+// 堕天, 2026-12-29: builder and checker both looked at the pair with its item box and missed three lines of it.
+it('asks under a comparison for what the picture has before anyone judges the two', async () => {
+  const target = path.join(dir, 'target.png');
+  const flat = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: '#203040' } }).png().toBuffer();
+  await writeFile(target, await flat(1280, 720));
+  const wide = await saveGameComparison(dir, target, 'concept/bag.png', await saveGameFrame(dir, await flat(1280, 720)));
+  const footer = async (shot: { path?: string; width: number; height: number }) => {
+    const { data } = await sharp(shot.path!).extract({ left: 0, top: shot.height - 22, width: Math.min(700, shot.width), height: 20 }).raw().toBuffer({ resolveWithObject: true });
+    let yellow = 0; for (let i = 0; i < data.length; i += 3) if (data[i]! > 180 && data[i + 1]! > 140 && data[i + 2]! < 170) yellow++;
+    return yellow;
+  };
+  expect(await footer(wide)).toBeGreaterThan(200);
+  // A tiny pair has no room for the line.
+  await writeFile(target, await flat(160, 90));
+  expect(await footer(await saveGameComparison(dir, target, 'concept/icon.png', await saveGameFrame(dir, await flat(160, 90))))).toBe(0);
 });

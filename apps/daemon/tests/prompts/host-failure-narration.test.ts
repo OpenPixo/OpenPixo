@@ -324,7 +324,7 @@ const REGISTRY: readonly Entry[] = [
   {
     file: 'packages/contracts/src/prompts/lean-game.ts',
     match: 'hold it against the plan, item by item',
-    chars: [600],
+    chars: [679],
     verdict: 'self-report',
     why: 'The agent says which promised parts of its own stage are missing or smaller. No host state is involved.',
   },

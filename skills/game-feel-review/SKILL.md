@@ -87,6 +87,8 @@ What a player notices in the first minutes:
 - **Proportion.** Is an arrow, a flash or a number the size its cause deserves?
 - **Staying in the play.** Does a panel, label or tip open over the action when nobody asked for it?
 - **Holding on.** Does a held button or key go on working after a hit, a kill or a pickup?
+- **Being told.** Does each panel answer what the player asks of it: what is this, is it better than mine, what do I press? A panel that has a picture owes every line the picture shows.
+- **The place they were promised.** Does a place that has a picture hold what stands in it, or other things of the same kind?
 
 What makes a big moment:
 

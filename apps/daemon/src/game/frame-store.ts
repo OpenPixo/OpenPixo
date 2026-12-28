@@ -160,11 +160,14 @@ export async function saveGameBurst(artifactDir: string, burst: GamePlaytestBurs
 
 const COMPARISON_HEIGHT = 960;
 const COMPARISON_MAX_WIDTH = 2560;
+const COMPARISON_TASK = 'List each thing on the left, and each line in its panels. Then find each one on the right, wherever it stands.';
 
 /**
  * The screen's target image (left) and a capture (right) at one height in one JPEG,
  * each half captioned, so the composition is compared at the same size instead of
- * against a thumbnail. Throws when the target cannot be decoded.
+ * against a thumbnail. The line underneath asks for a list first: 堕天's item box lacked three of
+ * the lines its picture shows, and builder and checker both looked at this pair and passed it
+ * (2026-12-29). Throws when the target cannot be decoded.
  */
 export async function saveGameComparison(artifactDir: string, targetFile: string, targetLabel: string,
   shot: GameVerifyScreenshot): Promise<GameVerifyScreenshot> {
@@ -177,18 +180,19 @@ export async function saveGameComparison(artifactDir: string, targetFile: string
   if (widthAt(height) > COMPARISON_MAX_WIDTH) height = Math.floor(height * COMPARISON_MAX_WIDTH / widthAt(height));
   const leftWidth = Math.max(1, Math.round(targetMeta.width * height / targetMeta.height));
   const rightWidth = Math.max(1, Math.round(shotWidth * height / shotHeight));
-  const width = leftWidth + rightWidth + 3 * OVERVIEW_GAP, total = height + OVERVIEW_CAPTION + 2 * OVERVIEW_GAP;
+  const width = leftWidth + rightWidth + 3 * OVERVIEW_GAP, asks = width >= 720, total = height + (asks ? 2 : 1) * OVERVIEW_CAPTION + 2 * OVERVIEW_GAP;
   const left = await target.resize(leftWidth, height, { fit: 'fill' }).png().toBuffer();
   const right = await sharp(shot.path!).resize(rightWidth, height, { fit: 'fill' }).png().toBuffer()
     .catch(() => sharp({ create: { width: rightWidth, height, channels: 3, background: '#000' } }).png().toBuffer());
-  const label = (text: string, w: number) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${OVERVIEW_CAPTION}">`
-    + `<text x="4" y="16" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#ffffff">${escapeXml(text)}</text></svg>`);
+  const label = (text: string, w: number, fill = '#ffffff') => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${OVERVIEW_CAPTION}">`
+    + `<text x="4" y="16" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="${fill}">${escapeXml(text)}</text></svg>`);
   const top = OVERVIEW_GAP + OVERVIEW_CAPTION, rightLeft = 2 * OVERVIEW_GAP + leftWidth;
   const ref = randomUUID(), file = path.resolve(artifactDir, `${ref}.jpg`);
   const data = await sharp({ create: { width, height: total, channels: 3, background: '#1b1b22' } }).composite([
     { input: label(`target · ${targetLabel}`, leftWidth), left: OVERVIEW_GAP, top: OVERVIEW_GAP },
     { input: label(`capture · ${shot.width}x${shot.height}`, rightWidth), left: rightLeft, top: OVERVIEW_GAP },
     { input: left, left: OVERVIEW_GAP, top }, { input: right, left: rightLeft, top },
+    ...(asks ? [{ input: label(COMPARISON_TASK, width - 2 * OVERVIEW_GAP, '#ffd479'), left: OVERVIEW_GAP, top: top + height }] : []),
   ]).jpeg({ quality: OVERVIEW_QUALITY, mozjpeg: true }).toBuffer();
   await writeFile(file, data);
   return { ref, width, height: total, path: file };
