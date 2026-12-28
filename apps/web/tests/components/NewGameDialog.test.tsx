@@ -540,6 +540,23 @@ describe('NewGameDialog (1-screen launcher)', () => {
     });
   });
 
+  it('starts on the engine the idea names, and says so', async () => {
+    render(<NewGameDialog initialPrompt="照着附件的设计用 Godot 4 做这个游戏" onClose={vi.fn()} onCreated={vi.fn()} />);
+    await engineRow();
+    const line = () => screen.getByTestId('engine-now').textContent;
+    expect(line()).toBe(`Godot 4 · 2D${en['game.engine.autoNamed']}`);
+    fireEvent.click(screen.getByRole('button', { name: en['game.engine.change'] }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Phaser 3 · 2D' }));
+    expect(line()).toBe(`Phaser 3 · 2D${en['game.engine.yours']}`);
+  });
+
+  it('says that planning starts from the attached pictures instead of promising samples', async () => {
+    render(<NewGameDialog initialPrompt="照着附件做" initialFiles={[new File(['x'], 'combat.png', { type: 'image/png' })]} onClose={vi.fn()} onCreated={vi.fn()} />);
+    await engineRow();
+    expect(screen.getByTestId('look-picker').textContent).toContain(en['game.look.pictures']);
+    expect(screen.getByTestId('look-picker').textContent).not.toContain(en['game.look.none']);
+  });
+
   describe('an idea that says 3D', () => {
     const write = (idea: string) => fireEvent.change(screen.getByTestId('new-game-idea'), { target: { value: idea } });
     const line = () => screen.getByTestId('engine-now').textContent;

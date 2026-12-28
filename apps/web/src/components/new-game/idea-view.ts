@@ -65,3 +65,18 @@ export function asksFor3d(text: string): boolean {
   });
   return deep > flat;
 }
+
+const ENGINE_WORDS = /\bgodot|\bphaser|\bthree\.?js\b/giu;
+
+/** The engine `text` asks for by name ("用 Godot 4 做"), or null: none, more than one, or only one it rules out. */
+export function engineAskedFor(text: string): 'godot' | 'phaser' | 'threejs' | null {
+  const asked = new Set<'godot' | 'phaser' | 'threejs'>();
+  for (const word of text.matchAll(ENGINE_WORDS)) {
+    const end = word.index + word[0].length;
+    const before = text.slice(Math.max(0, word.index - 80), word.index).split(CLAUSE_END).at(-1)!;
+    if (NEGATED.test(before) || NEGATED_AFTER.test(text.slice(end, end + 60))) continue;
+    const said = word[0].toLowerCase();
+    asked.add(said === 'godot' || said === 'phaser' ? said : 'threejs');
+  }
+  return asked.size === 1 ? [...asked][0]! : null;
+}

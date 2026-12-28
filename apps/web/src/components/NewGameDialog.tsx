@@ -80,7 +80,7 @@ import { saveGameSetup, uploadReferences } from './new-game/game-setup-api';
 import { addPicked, pickedFile, referenceKind } from './new-game/design-picks';
 import { useReleaseReferenceUrls } from './new-game/reference-urls';
 import { closeSetupGate } from './new-game/setup-routing';
-import { asksFor3d } from './new-game/idea-view';
+import { asksFor3d, engineAskedFor } from './new-game/idea-view';
 import { SignInDialog } from './account/SignInDialog';
 import { StoreCover } from './store/StoreCover';
 import { useArtStyles } from './studio/useArtStyles';
@@ -487,7 +487,10 @@ export function NewGameDialog({
   }), [installedLooks, draft.perspective, draft.genre, draft.styleIds]);
   const starters = startersFor(draft, templates);
   const packStarters = starters.filter(item => item.id !== SAMPLE_TEMPLATE_ID && selectedPack?.engines.includes(item.engine));
-  const pool = packStarters.length ? packStarters : starters;
+  // An engine named in the idea is the one it starts on, also when it still has to be installed.
+  const named = useMemo(() => engineAskedFor([draft.pitch, draft.direction].join('\n')), [draft.pitch, draft.direction]);
+  const namedStarters = named ? (packStarters.length ? packStarters : starters).filter(item => item.engine === named && item.id !== SAMPLE_TEMPLATE_ID) : [];
+  const pool = namedStarters.length ? namedStarters : packStarters.length ? packStarters : starters;
   const genreName = genreValue(draft);
   const ideaIs3d = useMemo(() => asksFor3d([draft.pitch, draft.direction, genreName].join('\n')), [draft.pitch, draft.direction, genreName]);
   // With no view and no look to decide it, the user's own words choose 2D or 3D, and nothing more.
@@ -902,13 +905,14 @@ export function NewGameDialog({
                 <LookPicker looks={looks} loading={looksLoading} failed={looksFailed} onRetry={retryLooks} disabled={settled}
                   picked={draft.styleIds} onPick={styleIds => update({ styleIds })}
                   direction={draft.direction} onDirection={direction => update({ direction })}
+                  pictures={references.some(item => item.file.type.startsWith('image/'))}
                   startsIn={starter ? templateDimension(starter) : null} />
                 <ScopePicker value={draft.scope || 'crafted'} onChange={scope => update({ scope })} disabled={settled} />
               </>
             ) : null}
 
             <EnginePicker choices={engineChoices(draft, templates)} starter={starter} recommended={recommended}
-              chosen={Boolean(pickedStarter && starter && starter.engine === pickedStarter.engine)} for3d={for3d} engines={engines} loading={loading}
+              chosen={Boolean(pickedStarter && starter && starter.engine === pickedStarter.engine)} for3d={for3d} named={Boolean(namedStarters.length)} engines={engines} loading={loading}
               open={engineOpen} onOpen={setEngineOpen} onPick={pickStarter} disabled={settled}
               onAuto={() => { setRecheck('idle'); update({ templateId: '' }); }}>
               {replaced.length && pickedStarter && starter ? (
