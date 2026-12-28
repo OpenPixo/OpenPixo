@@ -78,6 +78,23 @@ describe('AssetGallery', () => {
     expect(shown()).toHaveLength(24);
   });
 
+  // 堕天, 2026-12-29: the user approved 180 pictures and the chat said 1841, over 24 frames of one archer.
+  it('counts a cut animation as one and shows something of every folder', () => {
+    const image = (path: string) => ({ path, source: 'checkpoint' as const, kind: 'image' as const });
+    const frames = ['archer', 'hakon'].flatMap(actor => Array.from({ length: 12 }, (_, move) =>
+      Array.from({ length: 16 }, (_, frame) => image(`art/${actor}/move${String.fromCharCode(97 + move)}-1-${frame + 1}.png`))).flat());
+    render(<AssetGallery assets={[...frames, image('art/ui/panel.png'), image('art/ui/button.png')]} projectId="p1" imageSrc={src} />);
+    const tiles = within(screen.getByTestId('chat-asset-gallery')).getAllByRole('button');
+    expect(tiles.slice(0, 4).map(tile => tile.dataset.contextPath)).toEqual(['art/archer/movea-1-1.png', 'art/hakon/movea-1-1.png', 'art/ui/panel.png', 'art/archer/moveb-1-1.png']);
+    expect(tiles[0]!.textContent).toBe('16 pictures');
+    expect(tiles[2]!.textContent).toBe('');
+    expect(screen.getByText('Assets from this turn · 26')).toBeTruthy();
+    expect(screen.getByText('2 more in Changes and Files')).toBeTruthy();
+    // The viewer still pages through every frame.
+    fireEvent.click(tiles[0]!);
+    expect(within(screen.getByRole('dialog')).getByText(/1 of 386/)).toBeTruthy();
+  });
+
   it('exposes full inspection tools and send-to-chat inside the AssetGallery lightbox', () => {
     const received: StageAttachmentEventDetail[] = [];
     const listener = (event: Event) => {

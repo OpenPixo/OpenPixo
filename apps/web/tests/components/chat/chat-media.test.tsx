@@ -123,7 +123,7 @@ describe('AssetGallery', () => {
   it('plays a sound saved in two formats once, and keeps a long list folded', () => {
     render(gallery([asset('art/a.png', 'image'), asset('music/town.ogg', 'audio'), asset('sfx/town.mp3', 'audio'),
       ...['hit', 'jump', 'coin', 'door'].map((name) => asset(`sfx/${name}.mp3`, 'audio'))]));
-    expect(screen.getByText('Generated this turn · 6')).toBeInTheDocument();
+    expect(screen.getByText('Assets from this turn · 6')).toBeInTheDocument();
     expect(screen.getAllByTestId('chat-audio-artifact')).toHaveLength(3);
     fireEvent.click(screen.getByRole('button', { name: '2 more sounds' }));
     expect(screen.getAllByTestId('chat-audio-artifact')).toHaveLength(5);
