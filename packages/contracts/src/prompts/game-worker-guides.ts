@@ -13,12 +13,20 @@ import {
   type GameProjectPromptInput,
 } from './openpixo-game.js';
 
+/** What a checker's playing alone does not show: 堕天 passed every check, and its owner saw eight faults in three minutes (2026-12-29). */
+const checkerWatch = (reviewSkillPath: string | undefined) => '- Then watch it move, because a still and a win count hide what a player notices first.'
+  + (reviewSkillPath ? ` Read \`${reviewSkillPath}\` and go by it.` : '')
+  + ' Take a `burst` in a playtest of the busiest moment, of what the player does most, and of their character close to others and to what stands in its way. Does what you see always match what happens, can you always find the character, and does anything get between the player and the play?';
+
 /**
  * What a worker reads first. Each runtime gives its sub-agents other instructions, and none
  * passes on OpenPixo's, so the worker fetches them itself with `game worker <role>`. That keeps
  * them out of the main agent's conversation, where a brief quoting them would stay for good.
  */
-export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPromptInput): string {
+export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPromptInput & {
+  /** The `game-feel-review` skill as this run can open it: a worker does not see the run's list of skills. */
+  reviewSkillPath?: string | undefined;
+}): string {
   const folder = `The game's folder is ${input.baseDir ? JSON.stringify(input.baseDir) : 'your working directory'}.`;
   const shared = [
     '- Do the job in your brief and nothing else. Start no agents of your own.',
@@ -29,9 +37,9 @@ export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPr
       ...shared,
       '- Make exactly the files your brief lists, at its paths and sizes. The user has approved that list and its cost, so skip the rules below about asking first. Make nothing beyond it.',
       '- Change no code, scene or settings. The main agent wires the files in, so skip "Wire it in" below.',
-      ...(gameIsIsometric(input) ? [`- Buildings, walls and props of the isometric world are painted over a grey guide with \`${PRODUCT_CLI_NAME} asset iso layout\` and \`cut\`, and a place's ground over the guide of \`${PRODUCT_CLI_NAME} game map <name> --ground\`. Do it that way also when the brief asks for a sheet of them, and say so in the report: drawn on a plain sheet, no two stand on the same ground. The guide is \`references/isometric-kit.md\` of the \`game-art-set\` skill, and the map files (\`maps/\`) hold each piece's size and parts.`] : []),
-      '- Read the skill files your brief names, then order every picture that does not depend on another, and wait for them together.',
-      '- Look at each finished picture once, beside the style reference. Make one again only when it is plainly wrong (another subject, cut off, a background where none belongs), and at most once.',
+      ...(gameIsIsometric(input) ? [`- Buildings, walls and props of the isometric world are painted over a grey guide with \`${PRODUCT_CLI_NAME} asset iso layout\` and \`cut\`, and a place's ground over the guide of \`${PRODUCT_CLI_NAME} game map <name> --ground\`. Do it that way also when the brief asks for a sheet of them: drawn on a plain sheet, no two stand on the same ground. The guide is \`references/isometric-kit.md\` of the \`game-art-set\` skill, and the map files (\`maps/\`) hold each piece's size and parts.`] : []),
+      '- Read the skill files your brief names, then order every picture that does not depend on another, and wait for them together. Where a file says to make a thing another way than your brief does, go by the file and say so in your report.',
+      '- Look at each finished picture once, beside the picture your brief takes it from, or the style reference. Make one again only when it is wrong (not the thing that stands there in the picture, cut off, a background where none belongs), and at most once.',
       '- When an order is refused for lack of credits, budget or approval, order nothing more and report it.',
       '- End with a short report: one line per file with its path, its real size and anything the main agent must know (frame count, a flaw you left in), then what is missing and why. No other text.',
     ].join('\n'),
@@ -47,6 +55,7 @@ export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPr
       '- Your brief names the copy by its id and its folder. Add `--frozen <id>` to every `game verify` and `game playtest`. A check without it plays the half-changed game and is worthless.',
       '- Change nothing in the game\'s folder. Read the code in the copy, and give scripts on stdin (`--script -`). A `--player` file goes into the copy.',
       ...(input.lean ? LEAN_CHECKER_PLAY : ['- First play what the brief says the stage promises, with the game\'s own controls: the way it should go, then a loss, then what a careless player does. Then look at the screens.']),
+      checkerWatch(input.reviewSkillPath),
       '- Report only what you saw happen in a run or a picture. Something you only suspect from the code goes under "not checked".',
       input.lean ? '- Fix nothing.' : '- Fix nothing. Stop after about ten minutes, or sooner when the brief is covered.',
       '- End with a short report: at most eight problems, worst first, each in one or two lines with what you did, what happened, what should have happened, and the state value, picture path or file and line that shows it. Then one line on what worked and one on what you did not check. No other text.',

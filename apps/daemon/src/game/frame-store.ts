@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { GAME_CLOSEUP_SIZE, gameCloseups, type GameCloseup, type GameDrawing, type GamePlaytestFrame, type GameVerifyScreenshot,
+import { GAME_BURST, GAME_CLOSEUP_SIZE, gameCloseups, type GameCloseup, type GameDrawing, type GamePlaytestBurst, type GamePlaytestFrame, type GameVerifyScreenshot,
   type GameViewport } from '@openpixo/contracts';
 import { GAME_IMAGE_BYTES, GAME_IMAGE_SIDE, gamePngSize } from './verify-process.js';
 
@@ -57,14 +57,16 @@ function caption(index: number, frame: GamePlaytestFrame): string {
  * Every frame of one playtest as numbered, labelled tiles in one JPEG, up to four
  * across. A playtest with one frame gets that frame at full width.
  */
-export async function saveGamePlaytestOverview(artifactDir: string, frames: GamePlaytestFrame[]): Promise<GameVerifyScreenshot | null> {
+export async function saveGamePlaytestOverview(artifactDir: string, frames: GamePlaytestFrame[], note = ''): Promise<GameVerifyScreenshot | null> {
   if (!frames.length) return null;
   const columns = Math.min(4, frames.length), rows = Math.ceil(frames.length / columns);
   const tileWidth = Math.floor((OVERVIEW_WIDTH - (columns - 1) * OVERVIEW_GAP) / columns);
   const first = frames[0]!;
   const tileHeight = Math.max(1, Math.round(tileWidth * (first.height || 9) / (first.width || 16)));
   const width = columns * tileWidth + (columns + 1) * OVERVIEW_GAP;
-  const height = rows * (tileHeight + OVERVIEW_CAPTION) + (rows + 1) * OVERVIEW_GAP;
+  const tiles = rows * (tileHeight + OVERVIEW_CAPTION) + (rows + 1) * OVERVIEW_GAP, height = tiles + (note ? OVERVIEW_CAPTION + OVERVIEW_GAP : 0);
+  const footer = note ? [{ left: OVERVIEW_GAP, top: tiles, input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width - 2 * OVERVIEW_GAP}" height="${OVERVIEW_CAPTION}">`
+    + `<text x="4" y="16" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#ffd479">${escapeXml(note)}</text></svg>`) }] : [];
   const layers = await Promise.all(frames.map(async (frame, index) => {
     const left = OVERVIEW_GAP + (index % columns) * (tileWidth + OVERVIEW_GAP);
     const top = OVERVIEW_GAP + Math.floor(index / columns) * (tileHeight + OVERVIEW_CAPTION + OVERVIEW_GAP);
@@ -77,18 +79,95 @@ export async function saveGamePlaytestOverview(artifactDir: string, frames: Game
   }));
   const ref = randomUUID(), file = path.resolve(artifactDir, `${ref}.jpg`);
   const data = await sharp({ create: { width, height, channels: 3, background: '#1b1b22' } })
-    .composite(layers.flat()).jpeg({ quality: OVERVIEW_QUALITY, mozjpeg: true }).toBuffer();
+    .composite([...layers.flat(), ...footer]).jpeg({ quality: OVERVIEW_QUALITY, mozjpeg: true }).toBuffer();
   await writeFile(file, data);
   return { ref, width, height, path: file };
 }
 
+const BURST_COLUMNS = 3;
+const BURST_WIDTH = 1560;
+/** The change between pictures is measured on this many cells across. */
+const MOTION_CELLS = 96;
+
+/**
+ * Where the most changes from picture to picture: the top left corner of a cut of `width` by
+ * `height`. A camera that follows the player moves everything, so the middle wins a tie. The change is
+ * brought to the middle of the cut, or whoever makes it stands half outside.
+ */
+async function liveliest(pictures: readonly Buffer[], page: { width: number; height: number }, width: number, height: number): Promise<{ left: number; top: number }> {
+  const across = MOTION_CELLS, down = Math.max(1, Math.round(across * page.height / page.width));
+  const grey = await Promise.all(pictures.map(picture => sharp(picture).flatten({ background: '#000' }).greyscale().resize(across, down, { fit: 'fill' }).raw().toBuffer()));
+  // Sums over every rectangle that starts at the corner, so that each cut is four look-ups.
+  const sums = new Float64Array((across + 1) * (down + 1));
+  for (let y = 0; y < down; y++) for (let x = 0; x < across; x++) {
+    let change = 0;
+    for (let i = 1; i < grey.length; i++) change += Math.abs(grey[i]![y * across + x]! - grey[i - 1]![y * across + x]!);
+    sums[(y + 1) * (across + 1) + x + 1] = change + sums[y * (across + 1) + x + 1]! + sums[(y + 1) * (across + 1) + x]! - sums[y * (across + 1) + x]!;
+  }
+  const w = Math.min(across, Math.round(across * width / page.width)), h = Math.min(down, Math.round(down * height / page.height));
+  const middle = { left: (across - w) / 2, top: (down - h) / 2 };
+  const inside = (left: number, top: number, wide = w, high = h) => {
+    const at = (x: number, y: number) => sums[y * (across + 1) + x]!;
+    return at(left + wide, top + high) - at(left, top + high) - at(left + wide, top) + at(left, top);
+  };
+  let best = { left: middle.left, top: middle.top, score: -1 };
+  for (let top = 0; top <= down - h; top++) for (let left = 0; left <= across - w; left++) {
+    const change = inside(left, top);
+    const off = Math.hypot((left - middle.left) / across, (top - middle.top) / down), score = (change + 1) * (1 - off);
+    if (score > best.score) best = { left, top, score };
+  }
+  const found = { left: Math.round(best.left), top: Math.round(best.top) }, all = inside(found.left, found.top) || 1;
+  let x = 0, y = 0;
+  for (let i = 0; i < w; i++) x += (i + 0.5) * inside(found.left + i, found.top, 1, h) / all;
+  for (let i = 0; i < h; i++) y += (i + 0.5) * inside(found.left, found.top + i, w, 1) / all;
+  const centred = { left: Math.max(0, Math.min(across - w, Math.round(found.left + x - w / 2))), top: Math.max(0, Math.min(down - h, Math.round(found.top + y - h / 2))) };
+  const place = inside(centred.left, centred.top) >= 0.8 * all && all > 1 ? centred : found;
+  return { left: Math.round(place.left * page.width / across), top: Math.round(place.top * page.height / down) };
+}
+
+/**
+ * One filmed moment as numbered tiles in one JPEG, three across, each cut to the action and
+ * captioned with its time since the first. `viewport` is the window the burst's `around` is given in; a
+ * Godot game without a chosen one opens at its own size, which is the size of the picture.
+ */
+export async function saveGameBurst(artifactDir: string, burst: GamePlaytestBurst, pictures: readonly { atMs: number; image: Buffer }[],
+  viewport?: GameViewport): Promise<GameVerifyScreenshot | null> {
+  const page = pictures.length ? await gameFrameSize(pictures[0]!.image) : null;
+  if (!page || Math.max(page.width, page.height) > GAME_IMAGE_SIDE) return null;
+  const window = viewport ?? page, zoom = burst.zoom ?? GAME_BURST.zoom, width = Math.max(1, Math.round(page.width / zoom)), height = Math.max(1, Math.round(page.height / zoom));
+  const inside = (at: number, size: number, whole: number) => Math.max(0, Math.min(whole - size, Math.round(at)));
+  const cut = zoom === 1 ? { left: 0, top: 0 } : burst.around
+    ? { left: inside(burst.around[0] * page.width / window.width - width / 2, width, page.width), top: inside(burst.around[1] * page.height / window.height - height / 2, height, page.height) }
+    : await liveliest(pictures.map(({ image }) => image), page, width, height).then(({ left, top }) => ({ left: inside(left, width, page.width), top: inside(top, height, page.height) }));
+  const tileWidth = Math.floor((BURST_WIDTH - (BURST_COLUMNS + 1) * OVERVIEW_GAP) / BURST_COLUMNS), tileHeight = Math.max(1, Math.round(tileWidth * height / width));
+  const total = { width: BURST_WIDTH, height: Math.ceil(pictures.length / BURST_COLUMNS) * (tileHeight + OVERVIEW_CAPTION + OVERVIEW_GAP) + OVERVIEW_GAP };
+  const layers = await Promise.all(pictures.map(async ({ atMs, image }, index) => {
+    const left = OVERVIEW_GAP + (index % BURST_COLUMNS) * (tileWidth + OVERVIEW_GAP), top = OVERVIEW_GAP + Math.floor(index / BURST_COLUMNS) * (tileHeight + OVERVIEW_CAPTION + OVERVIEW_GAP);
+    const size = await gameFrameSize(image);
+    // The window of a game that changes its size halfway no longer fits the cut.
+    const tile = size?.width === page.width && size.height === page.height
+      ? await sharp(image).flatten({ background: '#000' }).extract({ ...cut, width, height }).resize(tileWidth, tileHeight, { fit: 'fill' }).toBuffer()
+      : await sharp({ create: { width: tileWidth, height: tileHeight, channels: 3, background: '#000' } }).png().toBuffer();
+    const text = `${index + 1} · ${index ? `+${((atMs - pictures[0]!.atMs) / 1000).toFixed(2)} s` : `${burst.burst} at ${(atMs / 1000).toFixed(1)} s`}`;
+    const label = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${tileWidth}" height="${OVERVIEW_CAPTION}">`
+      + `<text x="4" y="16" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#ffffff">${escapeXml(text)}</text></svg>`);
+    return [{ input: tile, left, top }, { input: label, left, top: top + tileHeight }];
+  }));
+  const ref = randomUUID(), file = path.resolve(artifactDir, `${ref}.jpg`);
+  await writeFile(file, await sharp({ create: { ...total, channels: 3, background: '#1b1b22' } }).composite(layers.flat()).jpeg({ quality: 88, mozjpeg: true }).toBuffer());
+  return { ref, ...total, path: file };
+}
+
 const COMPARISON_HEIGHT = 960;
 const COMPARISON_MAX_WIDTH = 2560;
+const COMPARISON_TASK = 'List each thing on the left, and each line in its panels. Then find each one on the right, wherever it stands.';
 
 /**
  * The screen's target image (left) and a capture (right) at one height in one JPEG,
  * each half captioned, so the composition is compared at the same size instead of
- * against a thumbnail. Throws when the target cannot be decoded.
+ * against a thumbnail. The line underneath asks for a list first: 堕天's item box lacked three of
+ * the lines its picture shows, and builder and checker both looked at this pair and passed it
+ * (2026-12-29). Throws when the target cannot be decoded.
  */
 export async function saveGameComparison(artifactDir: string, targetFile: string, targetLabel: string,
   shot: GameVerifyScreenshot): Promise<GameVerifyScreenshot> {
@@ -101,18 +180,19 @@ export async function saveGameComparison(artifactDir: string, targetFile: string
   if (widthAt(height) > COMPARISON_MAX_WIDTH) height = Math.floor(height * COMPARISON_MAX_WIDTH / widthAt(height));
   const leftWidth = Math.max(1, Math.round(targetMeta.width * height / targetMeta.height));
   const rightWidth = Math.max(1, Math.round(shotWidth * height / shotHeight));
-  const width = leftWidth + rightWidth + 3 * OVERVIEW_GAP, total = height + OVERVIEW_CAPTION + 2 * OVERVIEW_GAP;
+  const width = leftWidth + rightWidth + 3 * OVERVIEW_GAP, asks = width >= 720, total = height + (asks ? 2 : 1) * OVERVIEW_CAPTION + 2 * OVERVIEW_GAP;
   const left = await target.resize(leftWidth, height, { fit: 'fill' }).png().toBuffer();
   const right = await sharp(shot.path!).resize(rightWidth, height, { fit: 'fill' }).png().toBuffer()
     .catch(() => sharp({ create: { width: rightWidth, height, channels: 3, background: '#000' } }).png().toBuffer());
-  const label = (text: string, w: number) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${OVERVIEW_CAPTION}">`
-    + `<text x="4" y="16" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#ffffff">${escapeXml(text)}</text></svg>`);
+  const label = (text: string, w: number, fill = '#ffffff') => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${OVERVIEW_CAPTION}">`
+    + `<text x="4" y="16" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="${fill}">${escapeXml(text)}</text></svg>`);
   const top = OVERVIEW_GAP + OVERVIEW_CAPTION, rightLeft = 2 * OVERVIEW_GAP + leftWidth;
   const ref = randomUUID(), file = path.resolve(artifactDir, `${ref}.jpg`);
   const data = await sharp({ create: { width, height: total, channels: 3, background: '#1b1b22' } }).composite([
     { input: label(`target · ${targetLabel}`, leftWidth), left: OVERVIEW_GAP, top: OVERVIEW_GAP },
     { input: label(`capture · ${shot.width}x${shot.height}`, rightWidth), left: rightLeft, top: OVERVIEW_GAP },
     { input: left, left: OVERVIEW_GAP, top }, { input: right, left: rightLeft, top },
+    ...(asks ? [{ input: label(COMPARISON_TASK, width - 2 * OVERVIEW_GAP, '#ffd479'), left: OVERVIEW_GAP, top: top + height }] : []),
   ]).jpeg({ quality: OVERVIEW_QUALITY, mozjpeg: true }).toBuffer();
   await writeFile(file, data);
   return { ref, width, height: total, path: file };
@@ -185,9 +265,9 @@ interface ComparisonRefs { image?: { ref?: unknown }; closeups?: { ref?: unknown
 
 function refsOf(result: unknown): string[] {
   const value = result as { steps?: Array<{ logRef?: unknown }>; screenshots?: Array<{ ref?: unknown }>;
-    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown }; comparisons?: ComparisonRefs[] }; comparison?: ComparisonRefs } | null;
+    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown }; bursts?: Array<{ image?: { ref?: unknown } }>; comparisons?: ComparisonRefs[] }; comparison?: ComparisonRefs } | null;
   const refs = [...(value?.steps ?? []).map(step => step?.logRef), ...(value?.screenshots ?? []).map(shot => shot?.ref),
-    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, ...[value?.comparison, ...(value?.playtest?.comparisons ?? [])].flatMap(pair => [pair?.image?.ref, pair?.closeups?.ref])];
+    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, ...(value?.playtest?.bursts ?? []).map(film => film?.image?.ref), ...[value?.comparison, ...(value?.playtest?.comparisons ?? [])].flatMap(pair => [pair?.image?.ref, pair?.closeups?.ref])];
   return refs.filter((ref): ref is string => typeof ref === 'string');
 }
 

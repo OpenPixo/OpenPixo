@@ -667,6 +667,12 @@ export class OpenPixoAccountService {
     return this.edge('audio-library', 'POST', {});
   }
 
+  /** The free font library's list, for any signed-in account. Unparsed too: `font-library/wire.ts` rebuilds it. */
+  async fontLibrary(): Promise<unknown> {
+    this.assertConfigured();
+    return this.edge('font-library', 'POST', {});
+  }
+
   // --- Animated characters. The cloud makes, prices and settles; `character/cloud.ts` reads the answers.
 
   /** Null in a build without a character service. */

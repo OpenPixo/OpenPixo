@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { appendFile, lstat, open, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, isGameSnapshot,
-  type GamePlaytestButton, type GamePlaytestPoint, type GameSnapshot, type GameViewport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
+import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, gameBurstOf, gamePlaytestHostSteps, isGameSnapshot,
+  type GameDrawing, type GamePlaytestButton, type GamePlaytestPoint, type GameSnapshot, type GameViewport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { copyGameFiles } from './project-copy.js';
+import { addGodotEye, GODOT_LOOK, readGodotDrawing } from './playtest-godot-drawing.js';
 import { GODOT_FAST_CLOCK, godotFastSchedule, godotRealClockNotes, readGodotFastRound } from './playtest-godot-fast.js';
 import { GODOT_MOVIE_FPS, GODOT_MOVIE_SETTINGS } from './playtest-godot-movie.js';
 import { godotWindowKeeper, godotWindowSettings } from './playtest-godot-window.js';
@@ -13,8 +14,8 @@ export { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
 const frameAt = (ms: number) => Math.round(ms * GODOT_MOVIE_FPS / 1000);
 type PointerKind = 'move' | 'down' | 'up';
 type InputEvent = { frame: number; key: string; down: boolean } | { frame: number; kind: PointerKind; point: GamePlaytestPoint; button?: GamePlaytestButton }
-  | { frame: number; snapshot: number };
-type Capture = { frame: number; label?: string };
+  | { frame: number; snapshot: number } | { frame: number; look: number };
+type Capture = { frame: number; label?: string; look?: number };
 
 /** Translate the shared, validated script onto MovieMaker's simulation clock. No wall-clock sleeps. */
 export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
@@ -29,12 +30,16 @@ export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
     mouse('move', point);
     mouse(kind, point, which);
   };
-  for (const step of request.script) {
+  for (const step of gamePlaytestHostSteps(request.script)) {
     if ('wait' in step) elapsed += step.wait;
+    else if ('picture' in step) captures.push({ frame: captureFrame(), label: step.picture });
     else if ('capture' in step) {
       const at = captureFrame();
       if (request.assertGenre || request.assertions?.length) events.push({ frame: at, snapshot: captures.length });
-      captures.push({ frame: at, label: step.capture });
+      // Seen beside a picture, a screen is measured too.
+      const look = step.compare ? { look: captures.length } : {};
+      if ('look' in look && !request.fast) events.push({ frame: at, look: look.look });
+      captures.push({ frame: at, label: step.capture, ...look });
     } else if ('key' in step) {
       events.push({ frame: frame(), key: step.key, down: 'down' in step ? step.down : true });
       if ('press' in step) {
@@ -69,10 +74,12 @@ export function godotFrameSamples(count: number, request: ParsedGamePlaytestRequ
   const { captures } = godotInputTimeline(request);
   const last = count - 1;
   const shots = captures.filter(shot => shot.frame <= last);
-  const occupied = new Set(shots.map(shot => shot.frame));
+  // The pictures of a burst become one image, so they take no room from the frames of the report.
+  const filmed = shots.filter(shot => gameBurstOf(shot.label)).length;
+  const occupied = new Set(shots.filter(shot => !gameBurstOf(shot.label)).map(shot => shot.frame));
   // Keep the last visible frame even if earlier periodic shots fill the limit.
   const add = (frame: number) => {
-    if (occupied.has(frame) || shots.length >= GAME_PLAYTEST_LIMITS.frames) return;
+    if (occupied.has(frame) || shots.length - filmed >= GAME_PLAYTEST_LIMITS.frames) return;
     occupied.add(frame);
     shots.push({ frame });
   };
@@ -181,13 +188,23 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
     notes.push('This game draws at its own size (window/stretch/mode="viewport"), so the recording has that size and not the one asked for.');
   }
   await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, ownScript: (request.script.length > 0 || request.player !== undefined) && !request.preset, ...fast, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
-  await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_HANDS + (fast ? GODOT_FAST_CLOCK : GODOT_RECORDED_CLOCK), { flag: 'wx' });
+  if (captures.some(({ look }) => look !== undefined)) await addGodotEye(copy, name);
+  await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_HANDS + GODOT_LOOK + (fast ? GODOT_FAST_CLOCK : GODOT_RECORDED_CLOCK), { flag: 'wx' });
   await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n');
   return {
     projectDir: copy,
     /** What the reader of the report has to know about this replay. */
     notes,
     completed: async () => (await readPlaybackFile(copy, name + '.done', 2)) === 'ok',
+    /** What each picture that is compared shows, by its name. A game that paints everything itself has none. */
+    drawings: async (): Promise<Map<string, GameDrawing>> => {
+      const seen = new Map<string, GameDrawing>();
+      for (const { label, look } of captures) {
+        const drawing = look === undefined ? null : await readGodotDrawing(copy, `${name}.look-${look}.json`);
+        if (label && drawing) seen.set(label, drawing);
+      }
+      return seen;
+    },
     /** What a run on the fast clock wrote down, also when it ended early. */
     round: () => readGodotFastRound(copy, name, request),
     snapshots: async (): Promise<GameSnapshot[]> => {
@@ -292,6 +309,10 @@ func _snapshot(index: int) -> void:
     output.store_string(text)
     output.close()
 
+# What the current frame shows, for a picture that is put beside its target.
+func _look(index: int) -> void:
+    _write_look(stem + "_eye.gd", stem + ".look-" + str(index) + ".json")
+
 func _follow_script() -> void:
     var events: Array = schedule.events
     while cursor < events.size() and events[cursor].frame <= tick:
@@ -299,6 +320,9 @@ func _follow_script() -> void:
         cursor += 1
         if item.has("snapshot"):
             _snapshot(int(item.snapshot))
+        elif item.has("look"):
+            # The game has yet to work out this frame.
+            RenderingServer.frame_pre_draw.connect(_look.bind(int(item.look)), CONNECT_ONE_SHOT)
         elif item.has("key"):
             _key(item.key, item.down)
         else:

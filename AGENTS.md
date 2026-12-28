@@ -62,6 +62,7 @@ and [Windows setup](docs/windows-troubleshooting.md).
 | Screens cut from their picture, `pixo game picture` | [Picture parts](docs/picture-parts.md) |
 | Places of isometric games, `pixo game map` | [Isometric maps](docs/isometric-maps.md) |
 | Free music and sound effects for games | [Sound library](docs/sound-library.md) |
+| Free Chinese and English fonts for games | [Font library](docs/font-library.md) |
 | Characters, moving characters or SDK players | [Characters](docs/characters.md) |
 | Agent launch, parsing, stdin, steering or starting a Run | [Runtimes](apps/daemon/AGENTS.md#agent-runtime-conventions), [Run creation](apps/daemon/AGENTS.md#starting-a-physical-run) |
 | Chat rendering, tool calls and execution records | [Chat UI](apps/web/AGENTS.md#chat-ui-conventions), [panel spec](specs/current/chat-panel-next.md) and [plan](specs/current/chat-panel-next-plan.md) |

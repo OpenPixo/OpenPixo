@@ -18,7 +18,9 @@ Hover, pressed, disabled and selected each differ from normal clearly enough to 
 
 ## Stretching
 
-Pieces that stretch have plain centres with their ornaments in the corners. Write each one's margins (left, top, right, bottom in px) in `art/ui-slices.md`; the engine reads them into Godot's `NinePatchRect` patch margins, Phaser's `NineSlice` or Unity's sprite borders. A painted piece with a fixed shape, such as a crest or an illustrated button, scales evenly instead.
+A frame pulled to another shape gives itself away at once: thick bars on one side, thin ones on the other, corners smeared. So a piece is drawn at its own shape, or its corners and edges keep their size and only the plain middle grows. The box around text takes its height from the text, so that it is never half empty.
+
+Pieces that stretch have plain centres with their ornaments in the corners. Write each one's margins (left, top, right, bottom in px) in `art/ui-slices.md`; the engine reads them into Godot's `StyleBoxTexture` or `NinePatchRect` margins (the starter's `ui/painted_frame.gd` does it in one call), Phaser's `NineSlice` or Unity's sprite borders. Showing the whole picture stretched over the box (Godot's `STRETCH_SCALE`, CSS `100% 100%`, one sprite with two scales) is right only when the box has the picture's shape. A painted piece with a fixed shape, such as a crest or an illustrated button, scales evenly instead, and a box of a very different shape gets a piece of its own.
 
 ## Paths
 

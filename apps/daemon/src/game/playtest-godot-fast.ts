@@ -1,4 +1,5 @@
-import { GAME_PLAYTEST_LIMITS, gameFastStateFields, type GameFastState, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
+import { GAME_BURST, GAME_PLAYTEST_LIMITS, gameBurstTimes, gameFastStateFields, parseGameBurst, type GameFastState, type GamePlaytestBurst,
+  type GamePlaytestPoint, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { godotFrameSamples, readPlaybackBytes, scriptsWith } from './playtest-godot-input.js';
 import { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
 
@@ -26,14 +27,20 @@ export interface GodotFastRound {
   problem?: string;
   states: GameFastState[];
   frames: { atMs: number; label?: string; picture: Buffer }[];
+  /** The moments the player asked to film. */
+  bursts: GamePlaytestBurst[];
 }
 
 const lastFrame = (request: ParsedGamePlaytestRequest) => Math.ceil(request.durationMs * GODOT_MOVIE_FPS / 1000);
 
 /** What the driver needs beside the input script. */
 export function godotFastSchedule(request: ParsedGamePlaytestRequest, scriptEnd: number, realMs = 100_000) {
+  const scripted = request.script.flatMap(step => 'burst' in step ? [step.burst] : []);
   return {
-    shots: godotFrameSamples(lastFrame(request), request).map(({ frame, label }) => ({ frame, ...(label ? { label } : {}) })),
+    shots: godotFrameSamples(lastFrame(request), request).map(({ frame, label, look }) => ({ frame, ...(label ? { label } : {}), ...(look === undefined ? {} : { look }) })),
+    // When the pictures of a player's burst are due, in thousandths of its length.
+    film: { shares: gameBurstTimes({ seconds: 1 }), seconds: GAME_BURST.seconds, shortest: GAME_BURST.minSeconds, longest: GAME_BURST.maxSeconds, zoom: GAME_BURST.maxZoom,
+      scripted, most: GAME_BURST.perPlaytest - scripted.length },
     seen: SEEN_FRAMES, think: THINK_FRAMES, scriptEnd, realMs, player: request.player ?? '',
     sample: Math.round(Math.max(1000, request.durationMs / 12) * GODOT_MOVIE_FPS / 1000),
   };
@@ -55,22 +62,24 @@ export async function godotRealClockNotes(copy: string): Promise<string[]> {
 export async function readGodotFastRound(copy: string, name: string, request: ParsedGamePlaytestRequest): Promise<GodotFastRound | null> {
   const text = await readPlaybackBytes(copy, name + '.round.json', ROUND_BYTES);
   if (!text) return null;
-  const value = JSON.parse(text.toString('utf8')) as { frame?: unknown; done?: unknown; played?: unknown; problem?: unknown; shots?: unknown; states?: unknown };
+  const value = JSON.parse(text.toString('utf8')) as { frame?: unknown; done?: unknown; played?: unknown; problem?: unknown; shots?: unknown; states?: unknown; bursts?: unknown };
   const atMs = (frame: unknown): number => {
     if (typeof frame !== 'number' || !Number.isFinite(frame) || frame < 0) throw new Error('Invalid Godot round');
     return Math.min(request.durationMs, Math.round(frame * 1000 / GODOT_MOVIE_FPS));
   };
   if (!Array.isArray(value.shots) || !Array.isArray(value.states) || value.states.length > GAME_PLAYTEST_LIMITS.fastStates) throw new Error('Invalid Godot round');
-  const planned = godotFrameSamples(lastFrame(request), request);
   const frames: GodotFastRound['frames'] = [];
-  for (const [index, frame] of (value.shots as unknown[]).slice(0, GAME_PLAYTEST_LIMITS.frames).entries()) {
+  for (const [index, shot] of (value.shots as { frame?: unknown; label?: unknown }[]).slice(0, GAME_PLAYTEST_LIMITS.pictures).entries()) {
     const picture = await readPlaybackBytes(copy, `${name}.shot-${index}.jpg`, PICTURE_BYTES);
-    // The driver takes them in this order. Where a round stopped early is a picture nobody planned.
-    const label = planned[index]?.frame === frame ? planned[index]!.label : undefined;
-    if (picture) frames.push({ atMs: atMs(frame), picture, ...(label ? { label } : {}) });
+    const label = typeof shot?.label === 'string' && /^[\w-]{1,64}(?:#\d{1,2})?$/.test(shot.label) ? shot.label : undefined;
+    if (picture) frames.push({ atMs: atMs(shot?.frame), picture, ...(label ? { label } : {}) });
   }
+  // The driver has checked them already. The file lies in the game's own folder, so they are checked again.
+  const wrong = (why: string): never => { throw new Error(`Invalid Godot round: ${why}`); };
+  const point = (at: unknown): GamePlaytestPoint => Array.isArray(at) && at.length === 2 && at.every(Number.isFinite) ? [Number(at[0]), Number(at[1])] : wrong('a burst has no place');
+  const bursts = Array.isArray(value.bursts) ? value.bursts.slice(0, GAME_BURST.perPlaytest).map(item => parseGameBurst(item as Record<string, unknown>, point, wrong)) : [];
   return {
-    durationMs: atMs(value.frame), completed: value.done === true, played: value.played === true, frames,
+    durationMs: atMs(value.frame), completed: value.done === true, played: value.played === true, frames, bursts,
     ...(typeof value.problem === 'string' && value.problem ? { problem: value.problem.slice(0, GAME_PLAYTEST_LIMITS.messageLength) } : {}),
     states: (value.states as { frame?: unknown; state?: unknown }[]).map(item => ({ atMs: atMs(item?.frame), state: gameFastStateFields(item?.state) })),
   };
@@ -80,6 +89,7 @@ export async function readGodotFastRound(copy: string, name: string, request: Pa
 export const GODOT_FAST_CLOCK = `
 const LONG_KEYS := ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "Enter", "Escape", "Tab", "Backspace", "Shift", "Control", "Alt"]
 var shots := []
+var filmed := []
 var states := []
 var releases := []
 var wanted := {}
@@ -97,7 +107,10 @@ func _process(_delta: float) -> void:
         if tick > next - schedule.seen:
             RenderingServer.force_draw(false, 1.0 / ${GODOT_MOVIE_FPS})
         while shots.size() < schedule.shots.size() and int(schedule.shots[shots.size()].frame) < tick:
-            _picture(tick - 1, schedule.shots[shots.size()].has("label"))
+            var shot: Dictionary = schedule.shots[shots.size()]
+            _picture(tick - 1, shot.get("label", ""))
+            if shot.has("look"):
+                _look(int(shot.look))
     if tick > schedule.end:
         return _finish(true)
     if Time.get_ticks_msec() > schedule.realMs:
@@ -134,14 +147,44 @@ func _note_state(frame: int) -> void:
         states.append({"frame": frame, "state": plain})
     _write(false)
 
-func _picture(frame: int, named: bool) -> void:
-    if named:
+func _picture(frame: int, label := "") -> void:
+    if label != "" and (not label.contains("#") or label.ends_with("#1")):
         _note_state(frame)
     var image := get_viewport().get_texture().get_image()
     if image == null or image.save_jpg(stem + ".shot-" + str(shots.size()) + ".jpg", 0.9) != OK:
         push_error("The picture at " + _clock(frame) + " could not be taken")
-    shots.append(frame)
+    shots.append({"frame": frame, "label": label} if label != "" else {"frame": frame})
     _write(false)
+
+# The player asks again and again while the moment lasts, so a name counts once.
+func _film(wish: Dictionary) -> void:
+    var id := str(wish.burst)
+    if filmed.size() >= int(schedule.film.most) or id in schedule.film.scripted or filmed.any(func(other): return other.burst == id):
+        return
+    var burst := {"burst": id}
+    if not RegEx.create_from_string("^[A-Za-z0-9_-]{1,64}$").search(id):
+        return _stop("it named a burst " + id + ". A name has letters, digits, _ and -")
+    for limits in [["seconds", schedule.film.shortest, schedule.film.longest], ["zoom", 1.0, schedule.film.zoom]]:
+        var value: Variant = wish.get(limits[0])
+        if value == null:
+            continue
+        if not (value is int or value is float) or value < limits[1] or value > limits[2]:
+            return _stop("%s of a burst goes from %s to %s" % limits)
+        burst[limits[0]] = value
+    if wish.get("around") != null:
+        var at: Variant = _place(wish.around)
+        if at == null:
+            return _stop("it films around " + str(wish.around) + ", outside the window")
+        burst["around"] = [wish.around[0], wish.around[1]]
+    filmed.append(burst)
+    var place := shots.size()
+    for index in schedule.film.shares.size():
+        var due := tick + roundi(float(schedule.film.shares[index]) * float(burst.get("seconds", schedule.film.seconds)) * ${GODOT_MOVIE_FPS} / 1000.0)
+        if due >= int(schedule.end):
+            return
+        while place < schedule.shots.size() and int(schedule.shots[place].frame) <= due:
+            place += 1
+        schedule.shots.insert(place, {"frame": due, "label": id + "#" + str(index + 1)})
 
 func _clock(frame: int) -> String:
     var seconds := frame / ${GODOT_MOVIE_FPS}
@@ -150,7 +193,7 @@ func _clock(frame: int) -> String:
 func _write(done: bool) -> void:
     var output := FileAccess.open(stem + ".round.json", FileAccess.WRITE)
     if output:
-        output.store_string(JSON.stringify({"frame": tick, "done": done, "played": played, "problem": problem, "shots": shots, "states": states}))
+        output.store_string(JSON.stringify({"frame": tick, "done": done, "played": played, "problem": problem, "shots": shots, "states": states, "bursts": filmed}))
         output.close()
 
 func _finish(done: bool) -> void:
@@ -158,9 +201,9 @@ func _finish(done: bool) -> void:
     # Where it stopped early is the picture that matters most.
     if tick <= schedule.end:
         RenderingServer.force_draw(false, 1.0 / ${GODOT_MOVIE_FPS})
-        if shots.size() >= ${GAME_PLAYTEST_LIMITS.frames}:
+        if shots.filter(func(shot): return not str(shot.get("label", "")).contains("#")).size() >= ${GAME_PLAYTEST_LIMITS.frames}:
             shots.pop_back()
-        _picture(tick, false)
+        _picture(tick)
     _note_state(tick)
     _let_go()
     _write(done)
@@ -220,6 +263,10 @@ func _ask_player() -> void:
         wish = {}
     if not wish is Dictionary:
         return _stop("play() has to return a Dictionary such as {\\"hold\\": [\\"D\\"], \\"click\\": [640, 360]}")
+    if wish.get("burst") != null:
+        _film(wish)
+        if finished:
+            return
     var hold := {}
     for value in wish.get("hold", []):
         var id := _key_name(value)

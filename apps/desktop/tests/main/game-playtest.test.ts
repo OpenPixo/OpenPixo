@@ -82,6 +82,33 @@ it('drives mouse move, hold and smooth drag gestures with the left button state,
   // The script ended with the button held; teardown must release it at the last pointer position.
   expect(mouse.at(-1)).toMatchObject({ type: 'mouseReleased', x: 7, y: 8 });
 });
+// A fight was judged from pictures 25 seconds apart, so nobody saw it move (堕天, 2026-12-29).
+it('films a burst while a button is held, beside the ordinary pictures and without stretching the script', async () => {
+  vi.useFakeTimers();
+  const sent: Array<[number, string]> = [];
+  const debuggerApi = { attach: vi.fn(), detach: vi.fn(), isAttached: () => true, removeListener: vi.fn(), on: vi.fn(),
+    sendCommand: vi.fn(async (method: string, params: Record<string, unknown> = {}) => { if (String(params.type).startsWith('mouse')) sent.push([Date.now(), String(params.type)]); return {}; }) };
+  // Each picture takes real time, as it does in a painted game.
+  const capturePage = vi.fn(async () => { await new Promise(done => setTimeout(done, 40)); return { getSize: () => ({ width: 1, height: 1 }), toJPEG: () => Buffer.from('jpeg') }; });
+  const contents = { debugger: debuggerApi, setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
+    session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn() },
+    executeJavaScript: vi.fn(async (script: string) => script.includes('.active = false') ? [0, 16, 33] : undefined), capturePage };
+  mocks.create.mockImplementation(function () { return { webContents: contents, isDestroyed: () => false, destroy: vi.fn(), loadURL: async () => {} }; });
+  const promise = captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 30_000, waitMs: 0,
+    playtest: { durationMs: 5000, script: [{ wait: 500 }, { burst: 'swing' }, { mouseDown: [10, 20] }, { wait: 2000 }, { mouseUp: [10, 20] }, { capture: 'after' }] } });
+  await vi.runAllTimersAsync();
+  const result = await promise as { playtest: { completed: boolean; frames: Array<{ label?: string; atMs: number }> } };
+  expect(result.playtest.completed).toBe(true);
+  const film = result.playtest.frames.filter(frame => frame.label?.startsWith('swing#'));
+  expect(film.map(frame => frame.label)).toEqual(Array.from({ length: 12 }, (_, index) => `swing#${index + 1}`));
+  expect(film.at(-1)!.atMs - film[0]!.atMs).toBeGreaterThanOrEqual(1100);
+  expect(film.at(-1)!.atMs - film[0]!.atMs).toBeLessThan(1400);
+  expect(result.playtest.frames.map(frame => frame.label)).toContain('after');
+  const down = sent.find(([, type]) => type === 'mousePressed')![0], up = sent.find(([, type]) => type === 'mouseReleased')![0];
+  expect(up - down).toBeGreaterThan(1900);
+  expect(up - down).toBeLessThan(2300);
+});
+
 it('finishes a script that fits its duration even when taking frames makes it run a little over', async () => {
   // A 30-second script ran 51 s and then threw everything away because its captures pushed it
   // past the duration by a moment (2026-11-16). Waits that fit on paper must not fail the playtest.

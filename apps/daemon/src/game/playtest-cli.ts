@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gamePlaytestPreset,
+import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gameDrawingFaultText, gamePlaytestPreset,
   gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
   randomGamePlaytestSeed, type GamePlaytestReport, type GameViewport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
@@ -16,9 +16,11 @@ export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project
   + PRODUCT_CLI_NAME + ' game playtest --list-presets [--json]\n'
   + '    --starter-inputs runs the default Phaser controls and gameplay checks for ' + starterGenres + '.\n'
   + '    Use named capture steps in --script for gameplay checks. {"capture":"bag","compare":"concept/screen-bag.png"} also puts that moment beside a picture of the project. Supported genres include ' + GAME_ASSERTION_GENRES.join(', ') + '.\n'
+  + '    {"burst":"swing"} films the next 1.2 seconds close up while the script goes on: ' + GAME_BURST.pictures + ' pictures in one image, cut to where most moves. Add "seconds" (up to ' + GAME_BURST.maxSeconds + '), "around":[x,y] and "zoom" (1 is the whole window, 2 half of it) to choose the time and the place. Up to ' + GAME_BURST.perPlaytest + ' in a playtest.\n'
   + '    --assertions-file accepts a JSON array such as [{"step":"harvest","path":"harvested","op":"gt","value":0}].\n'
   + '    --fast plays a web or Godot game on its own clock as fast as this PC can draw, so a whole round takes seconds. --duration is then game time.\n'
   + '    --player names a .js or .ts file in the project whose default export plays after the script: (state, ms) => ({ hold: ["D"], press: "Enter", click: [x, y], done: false }).\n'
+  + '    It may also answer burst: "crowd" (with seconds, around and zoom) when the state shows a moment worth seeing. The first answer with a name films it, later ones with the same name do nothing.\n'
   + '    For a Godot game it is a .gd file with func play(state: Dictionary, ms: int) -> Dictionary, and the same fields. "button": "right" beside click presses the right button.\n'
   + '    --query opens a web game with these URL parameters, for example --query layout=example, instead of a switch built into the game.\n'
   + '    --keep-saves continues a Godot game with what the replay before it saved. Without it every replay starts as a new player, with no saves and no changed settings.\n'
@@ -162,8 +164,12 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       for (const { atMs, state } of result.playtest.states ?? []) console.log((atMs / 1000).toFixed(0) + ' s: ' + JSON.stringify(state));
       if (result.playtest.fps) console.log('FPS avg/min: ' + result.playtest.fps.avg.toFixed(1) + '/' + result.playtest.fps.min.toFixed(1));
       if (result.playtest.overview) console.log('Overview (every frame in one image): ' + result.playtest.overview.path);
-      for (const { step, target, image, closeups } of result.playtest.comparisons ?? []) {
+      for (const { name, atMs, durationMs, pictures, image } of result.playtest.bursts ?? []) {
+        console.log('Burst ' + name + ' (' + pictures + ' pictures from ' + (atMs / 1000).toFixed(1) + ' s over ' + (durationMs / 1000).toFixed(1) + ' s, close up in one image): ' + image.path);
+      }
+      for (const { step, target, image, closeups, drawing } of result.playtest.comparisons ?? []) {
         console.log(step + ' beside ' + target + ': ' + image.path + (closeups ? ' (close up: ' + closeups.path + ')' : ''));
+        if (drawing?.length) console.log(['Measured there:', ...drawing.map(gameDrawingFaultText)].join('\n- '));
       }
       for (const frame of result.playtest.frames) console.log('Frame: ' + frame.path + ' (' + frame.atMs + ' ms)');
       for (const error of result.playtest.pageErrors) console.log(error);

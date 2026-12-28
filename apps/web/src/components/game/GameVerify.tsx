@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@openpixo/components';
-import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_VIEWPORT_DEFAULT, gameCaptureConditionText, type GameCaptureSettings, type GameDrawingFault, type GameVerifyRequest, type GameVerifyResult,
+import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_VIEWPORT_DEFAULT, gameCaptureConditionText, type GameCaptureSettings, type GameVerifyRequest, type GameVerifyResult,
   type GameVerifyStep, type GameViewport } from '@openpixo/contracts';
 
 import { useT } from '../../i18n';
 import { notifyStarterFactsChanged } from '../project-start/events';
 import styles from './GameVerify.module.css';
+import { DrawingFaults } from './DrawingFaults';
 import { GameFailure } from './GameFailure';
 import { gameRequestError, readGameResponse } from './GameRun.errors';
 import { GameStepPill, GameSummaryRow, stepStatus } from './GameSummaryRow';
@@ -204,10 +205,7 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
       {result.capture ? <p className={styles.muted} data-testid="game-verify-capture">{t('gameVerify.captureSettings', { settings: captureSettingsText(t, result.capture) })}</p> : null}
       {result.visual?.issues.length ? <ul>{result.visual.issues.map((issue, index) =>
         <li key={index}>{issue}</li>)}</ul> : null}
-      {result.drawing?.length ? <div data-testid="game-verify-drawing">
-        <p>{t('gameVerify.drawing')}</p>
-        <ul>{result.drawing.map((fault, index) => <li key={index}>{drawingFaultText(t, fault)}</li>)}</ul>
-      </div> : null}
+      <DrawingFaults faults={result.drawing} />
       {result.steps.map(step => <StepLog key={step.logRef} step={step} url={`${base}/${step.logRef}`} headers={headers} />)}
       {result.screenshots.length ? <div className={styles.screenshots}>{result.screenshots.map((shot, index) =>
         <Screenshot key={shot.ref} index={index} url={`${base}/${shot.ref}`} headers={headers} />)}</div> : null}
@@ -229,24 +227,6 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
       </div>
     </div>
   </GameSummaryRow>;
-}
-
-/** One thing measured on the screenshot, in the user's language. */
-function drawingFaultText(t: ReturnType<typeof useT>, fault: GameDrawingFault): string {
-  const { name } = fault;
-  switch (fault.kind) {
-    case 'enlarged': return t('gameVerify.drawing.enlarged', { name, times: Math.max(...fault.scale).toFixed(1) });
-    case 'stretched': return t('gameVerify.drawing.stretched', { name });
-    case 'small-text': return t('gameVerify.drawing.smallText', { name, size: fault.size, least: fault.least });
-    case 'font': return t('gameVerify.drawing.font', { name, font: fault.font });
-    case 'missing-picture': return t('gameVerify.drawing.missingPicture');
-    case 'too-sharp': return t('gameVerify.drawing.tooSharp', { name });
-    case 'too-soft': return t('gameVerify.drawing.tooSoft', { name });
-    case 'size': return t(fault.shown[0] < fault.wanted[0] ? 'gameVerify.drawing.smaller' : 'gameVerify.drawing.larger',
-      { name, percent: Math.round(Math.abs(fault.shown[0] / Math.max(1, fault.wanted[0]) - 1) * 100) });
-    case 'colour': return t('gameVerify.drawing.colour', { name, shown: fault.shown, wanted: fault.wanted });
-    case 'missing-part': return t('gameVerify.drawing.missingPart', { name });
-  }
 }
 
 /** How a screenshot was taken, as a short list: the state it waited for, the delay, the URL parameters. */

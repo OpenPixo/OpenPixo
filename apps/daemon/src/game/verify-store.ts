@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
-import { checkedGameDrawingFaults, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
+import { checkedGameDrawingFaults, GAME_BURST, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
   type GameVerifyScreenshot } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
 import { auditVisualScreen, checkedVisualReport } from './visual-check.js';
@@ -86,14 +86,22 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     const overviewRef = value.playtest.overview?.ref;
     if (overviewRef !== undefined && (typeof overviewRef !== 'string' || value.screenshots.some(shot => shot.ref === overviewRef))) throw new Error('Invalid playtest overview');
     const overview = overviewRef === undefined ? undefined : await gameVerifyImage(dir, overviewRef);
+    const bursts = value.playtest.bursts ?? [], films: GameVerifyScreenshot[] = [];
+    if (!Array.isArray(bursts) || bursts.length > GAME_BURST.perPlaytest) throw new Error('Invalid playtest bursts');
+    for (const burst of bursts) {
+      if (typeof burst?.image?.ref !== 'string' || value.screenshots.some(shot => shot.ref === burst.image.ref)) throw new Error('Invalid playtest burst');
+      films.push(await gameVerifyImage(dir, burst.image.ref));
+    }
     const pairs = value.playtest.comparisons ?? [];
     if (!Array.isArray(pairs) || pairs.length >= GAME_PLAYTEST_LIMITS.frames) throw new Error('Invalid playtest comparisons');
     const comparisons: GamePlaytestComparison[] = [];
     for (const pair of pairs) {
       if (!value.playtest.frames?.some(frame => frame.label !== undefined && frame.label === pair?.step)) throw new Error('Invalid playtest comparison');
-      comparisons.push({ step: pair.step, ...await storedComparison(dir, value, pair) });
+      const drawing = pair.drawing === undefined ? undefined : checkedGameDrawingFaults(pair.drawing);
+      if (drawing === null) throw new Error('Invalid drawing evidence');
+      comparisons.push({ step: pair.step, ...await storedComparison(dir, value, pair), ...(drawing ? { drawing } : {}) });
     }
-    result.playtest = normalizeGamePlaytestReport(value.playtest, result.screenshots, overview, comparisons);
+    result.playtest = normalizeGamePlaytestReport(value.playtest, result.screenshots, overview, comparisons, films);
     if (result.status === 'passed' && (!result.playtest.completed || !result.playtest.frames.length || result.playtest.assertions?.ok === false
       || result.playtest.pageErrors.length || result.playtest.console.some(message => message.level === 'error'))) throw new Error('Invalid passing playtest result');
   }
@@ -121,11 +129,11 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     await writePrivateFileAtomic(path.join(dir, result.playtest ? 'first-input.json' : 'first-visual.json'), data);
   }
   if (result.comparison) await writePrivateFileAtomic(path.join(dir, screenProofFile(result.comparison.target)), data);
-  for (const { step: _step, ...comparison } of result.playtest?.comparisons ?? []) {
-    // A replay measures nothing on the screen, so it never clears what a verification found there.
+  for (const { step: _step, drawing, ...comparison } of result.playtest?.comparisons ?? []) {
+    // A replay that measured nothing on the screen never clears what was found there before.
     const file = path.join(dir, screenProofFile(comparison.target));
-    const last = await readFile(file, 'utf8').then(text => JSON.parse(text) as GameVerifyResult).catch(() => null);
-    if (!last?.drawing?.length) await writePrivateFileAtomic(file, JSON.stringify({ ...result, playtest: undefined, comparison }));
+    const last = drawing ? null : await readFile(file, 'utf8').then(text => JSON.parse(text) as GameVerifyResult).catch(() => null);
+    if (!last?.drawing?.length) await writePrivateFileAtomic(file, JSON.stringify({ ...result, playtest: undefined, comparison, ...(drawing ? { drawing } : {}) }));
   }
   await writePrivateFileAtomic(path.join(dir, value.playtest ? 'latest-playtest.json' : 'latest.json'), data);
   if (result.screenshots.length) await writePrivateFileAtomic(path.join(dir, 'latest-picture.json'), data);

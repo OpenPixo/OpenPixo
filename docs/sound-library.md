@@ -26,6 +26,8 @@ The daemon keeps the last list in a `sound-library` folder under the daemon data
 root (see the [data directory contract](daemon-data-directory.md)). It reads the list
 again after six hours, or five minutes after a failed read. A signed-out user can still
 search a list read earlier, but cannot add files.
+The kept list, the downloads, the engine folders and the record file are shared with the
+[font library](font-library.md) in `apps/daemon/src/free-library/`.
 
 ## Surfaces
 

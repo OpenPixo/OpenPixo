@@ -5,6 +5,7 @@ import { GAME_ASSERTION_GENRES, gameAssertionsFor, gameStarterPlaytest, GAME_VIE
 import { useT } from '../../i18n';
 import { GAME_PLAYTEST_PRESETS, PLAYTEST_INPUT_COPY, PLAYTEST_PRESET_COPY, gamePlaytestPreset, gamePlaytestPresetInfo,
   randomGamePlaytestSeed } from './playtest-presets';
+import { DrawingFaults } from './DrawingFaults';
 import { GameFailure } from './GameFailure';
 import { gameRequestError, readGameResponse } from './GameRun.errors';
 import { GameSummaryRow } from './GameSummaryRow';
@@ -347,11 +348,18 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
           <span>{shot.label ?? (report.fast ? minutes(shot.atMs) : Math.round(shot.atMs) + ' ms')}</span>
         </Button>)}</div>
       </> : null}
-      {report.comparisons?.map(({ step, target, image, closeups }) => <div key={image.ref} className={styles.comparison} data-testid="game-playtest-comparison">
+      {report.bursts?.map(({ name, atMs, durationMs, image }) => <div key={image.ref} className={styles.comparison} data-testid="game-playtest-burst">
+        <p>{t('gamePlaytest.burst', { name, time: (atMs / 1000).toFixed(1), seconds: (durationMs / 1000).toFixed(1) })}</p>
+        <a href={artifactBase + image.ref} target="_blank" rel="noreferrer">
+          <img src={artifactBase + image.ref} alt={t('gamePlaytest.burst', { name, time: (atMs / 1000).toFixed(1), seconds: (durationMs / 1000).toFixed(1) })} />
+        </a>
+      </div>)}
+      {report.comparisons?.map(({ step, target, image, closeups, drawing }) => <div key={image.ref} className={styles.comparison} data-testid="game-playtest-comparison">
         <p>{t('gamePlaytest.comparison', { step, target })}</p>
         {[image, ...(closeups ? [closeups] : [])].map(shot => <a key={shot.ref} href={artifactBase + shot.ref} target="_blank" rel="noreferrer">
           <img src={artifactBase + shot.ref} alt={t('gameVerify.comparisonImage', { target })} />
         </a>)}
+        <DrawingFaults faults={drawing} />
       </div>)}
       {report.fps ? <p>{t('gamePlaytest.fps', { avg: report.fps.avg.toFixed(1), min: report.fps.min.toFixed(1), n: report.fps.samples })}</p>
         : report.completed && !report.fast ? <p>{t('gamePlaytest.fpsUnavailable')}</p> : null}

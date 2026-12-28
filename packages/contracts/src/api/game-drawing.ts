@@ -1,8 +1,9 @@
 /**
- * What a web game really draws on a screen, measured in its page while a screenshot is taken.
+ * What a game really draws on a screen, measured while a screenshot is taken: in the page of a Phaser
+ * game, in the scene tree of a Godot game's private copy.
  * Whole screens side by side hide a blurred panel edge, and the agent that built a screen called it
  * "consistent" with the user's picture while one 260×181 panel was stretched to 760×910 on most
- * screens (弹弓小巫师 run, 2026-12-26). The page only supplies numbers. The rules are here.
+ * screens (弹弓小巫师 run, 2026-12-26). The game only supplies numbers. The rules are here.
  */
 
 /** One picture or text the game shows, sizes in pixels of the game's own canvas. */
@@ -28,6 +29,17 @@ export interface GameDrawnItem {
   size?: number;
   font?: string;
   fontLoaded?: boolean;
+  /**
+   * Godot only: which cells of a 16×16 grid over the box the figure fills, a row to four hex digits.
+   * The search beside a picture then follows the figure and not what stands around it.
+   */
+  shape?: string;
+  /** Godot only: partly hidden, turned or outside of the screen, so it is not looked for in the picture. */
+  cut?: boolean;
+  /** Godot only: a node of the interface. Nothing there is cut to length as the planks of a level are. */
+  control?: boolean;
+  /** Godot only: a picture the game also repeats as its ground. A small map shows that flat on purpose. */
+  ground?: boolean;
 }
 
 /**
@@ -180,7 +192,7 @@ const pair = (value: unknown, max: number): value is [number, number] => Array.i
 const colour = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/u.test(value);
 const name = (value: unknown): value is string => typeof value === 'string' && value.length <= 80;
 
-/** The probe's answer, or null when the page gave none or not this. A game can put anything into its page. */
+/** The answer of a probe, or null when the game gave none or not this. A game can put anything into its page or its files. */
 export function parseGameDrawing(text: unknown): GameDrawing | null {
   if (typeof text !== 'string' || text.length > GAME_DRAWING_MAX_CHARS) return null;
   let value: GameDrawing;
@@ -189,7 +201,8 @@ export function parseGameDrawing(text: unknown): GameDrawing | null {
     || !Array.isArray(value.items) || value.items.length > GAME_DRAWING_MAX_ITEMS) return null;
   const items = value.items.filter(item => item && ['picture', 'text'].includes(item.kind) && name(item.name)
     && Array.isArray(item.box) && item.box.length === 4 && item.box.every(part => number(Math.abs(part), 4)) && pair(item.scale, 10_000)
-    && (item.kind === 'text' ? number(item.size, 10_000) : pair(item.source, 65_536)) && (item.font === undefined || name(item.font)));
+    && (item.kind === 'text' ? number(item.size, 10_000) : pair(item.source, 65_536)) && (item.font === undefined || name(item.font))
+    && (item.shape === undefined || (typeof item.shape === 'string' && /^[0-9a-f]{64}$/u.test(item.shape))));
   const covered = typeof value.covered === 'string' && value.covered.length === GAME_DRAWING_COVER.long * GAME_DRAWING_COVER.short && /^[01]+$/u.test(value.covered) ? { covered: value.covered } : {};
   return { width: value.width, height: value.height, items, ...covered };
 }
@@ -200,15 +213,19 @@ const DEVICE_FONT = /^(?:|serif|sans-serif|monospace|cursive|fantasy|system-ui|u
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/u;
 /** The least part of the screen a picture covers before it is judged: planks and stones of a level are cut to length on purpose. */
 const LEAST_ENLARGED = 0.003, LEAST_STRETCHED = 0.006;
+/** The same for the interface, 30×30 on a 1280×720 screen: in 堕天 the wings on every panel were pulled to 2.7 times their width. */
+const LEAST_STRETCHED_CONTROL = 0.001;
+/** One picture is named again where it is shown this many times larger or smaller: the frame of a small map and a whole panel. */
+const OTHER_SIZE = 2;
 /** A picture that fills the screen, or nearly. */
 export const isGameBackdrop = (item: GameDrawnItem): boolean => item.kind === 'picture' && area(item) >= BACKDROP;
 
-/** What a player would see as wrong, the worst first and each thing once. */
+/** What a player would see as wrong, the worst first and each thing once at about the same size. */
 export function gameDrawingFaults(drawing: GameDrawing): GameDrawingFault[] {
   const { width, height } = drawing;
   // The sizes hold for a 1280×720 screen, or 720×1280 for a game held upright.
   const toReference = width >= height ? Math.min(1280 / width, 720 / height) : Math.min(720 / width, 1280 / height);
-  const found: Array<{ fault: GameDrawingFault; weight: number }> = [], seen = new Set<string>();
+  const found: Array<{ fault: GameDrawingFault; weight: number }> = [], seen = new Map<string, number[]>();
   const add = (fault: GameDrawingFault, weight: number) => { found.push({ fault, weight }); };
   for (const item of drawing.items) {
     if (item.kind === 'picture') {
@@ -216,7 +233,7 @@ export function gameDrawingFaults(drawing: GameDrawing): GameDrawingFault[] {
       const [across, down] = item.scale, most = Math.max(across, down), uneven = most / Math.max(0.0001, Math.min(across, down));
       if (item.soft) continue;
       const enlarged = !item.pixelated && area(item) >= LEAST_ENLARGED && most > (area(item) >= BACKDROP ? GAME_DRAWING_MAX_BACKDROP_SCALE : GAME_DRAWING_MAX_SCALE);
-      const stretched = area(item) >= LEAST_STRETCHED && uneven > GAME_DRAWING_MAX_STRETCH;
+      const stretched = !item.ground && area(item) >= (item.control ? LEAST_STRETCHED_CONTROL : LEAST_STRETCHED) && uneven > GAME_DRAWING_MAX_STRETCH;
       if (!enlarged && !stretched) continue;
       const source = item.source ?? [0, 0];
       add({ kind: enlarged ? 'enlarged' : 'stretched', name: item.name, source,
@@ -229,7 +246,10 @@ export function gameDrawingFaults(drawing: GameDrawing): GameDrawingFault[] {
   }
   return found.sort((a, b) => b.weight - a.weight).map(({ fault }) => fault).filter(fault => {
     const key = fault.kind === 'font' ? `font/${fault.font}` : fault.kind === 'small-text' ? `text/${fault.name}` : fault.name;
-    return !seen.has(key) && Boolean(seen.add(key));
+    const size = 'shown' in fault && Array.isArray(fault.shown) ? Math.max(1, fault.shown[0] * fault.shown[1]) : 1, named = seen.get(key) ?? [];
+    if (named.some(other => Math.max(size, other) / Math.min(size, other) < OTHER_SIZE)) return false;
+    seen.set(key, [...named, size]);
+    return true;
   }).slice(0, GAME_DRAWING_MAX_FAULTS);
 }
 

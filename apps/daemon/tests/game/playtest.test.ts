@@ -66,11 +66,20 @@ it('puts a named picture beside the picture its step names, and the plan counts 
   const registered = await registerGameVerifyResult(artifactDir, result, 'agent');
   expect(registered.playtest?.comparisons).toEqual(result.playtest.comparisons);
   expect(await gameScreenStates(artifactDir, projectDir, [target])).toEqual(new Map([[target, { check: 'compared', faults: 0 }]]));
-  // A replay measures nothing, so it does not clear what a verification measured on that screen.
+  // A replay that measured nothing does not clear what a verification measured on that screen.
   const { playtest, ...verified } = result, [{ step: _step, ...comparison }] = playtest.comparisons as [NonNullable<typeof playtest.comparisons>[number]];
   await registerGameVerifyResult(artifactDir, { ...verified, status: 'failed', comparison, drawing: [{ kind: 'missing-picture', name: 'frame' }] }, 'agent');
   await registerGameVerifyResult(artifactDir, result, 'agent');
   expect(await gameScreenStates(artifactDir, projectDir, [target])).toEqual(new Map([[target, { check: 'faults', faults: 1 }]]));
+  // One that measured the screen speaks for it, whatever stood there before, and never fails for it.
+  const states = async (drawing: object[]) => {
+    const measured = { ...result, playtest: { ...playtest, comparisons: [{ ...playtest.comparisons![0]!, drawing }] } } as typeof result;
+    expect((await registerGameVerifyResult(artifactDir, measured, 'agent')).playtest?.comparisons).toEqual(measured.playtest.comparisons);
+    return (await gameScreenStates(artifactDir, projectDir, [target])).get(target);
+  };
+  expect(await states([])).toEqual({ check: 'compared', faults: 0 });
+  expect(await states([{ kind: 'size', name: 'hero', shown: [100, 160], wanted: [150, 240] }, { kind: 'missing-picture', name: 'frame' }])).toEqual({ check: 'faults', faults: 2 });
+  await expect(states([{ kind: 'other', name: 'x' }])).rejects.toThrow('Invalid drawing evidence');
   const wrong = [{ ...playtest.comparisons![0]!, step: 'other' }];
   await expect(registerGameVerifyResult(artifactDir, { ...result, playtest: { ...playtest, comparisons: wrong } } as typeof result)).rejects.toThrow('Invalid playtest comparison');
 });
@@ -402,6 +411,18 @@ func openpixo_state() -> Dictionary:
   expect(round.playtest.frames.at(-1)!.atMs).toBeGreaterThan(299_000);
   expect(round.steps[0]!.durationMs).toBeLessThan(60_000);
 
+  // The player films the moment it picks; asking again under the same name does nothing.
+  await player('var wish := {"hold": ["D"]}\nif state.x > 1000.0:\n    wish["burst"] = "far"\n    wish["seconds"] = 2\nif state.x > 2000.0:\n    wish["burst"] = "farther"\n    wish["around"] = [640, 360]\nreturn wish');
+  const watched = await play({ durationMs: 60_000, script: [{ burst: 'start' }, { click: [20, 20] }] });
+  expect(watched.message).toBe('');
+  expect(watched.playtest.bursts).toMatchObject([{ name: 'start', atMs: expect.any(Number), pictures: 12 }, { name: 'far', durationMs: 2000, pictures: 12 }, { name: 'farther', pictures: 12 }]);
+  expect(watched.playtest.bursts![1]!.atMs).toBeGreaterThan(10_000);
+  expect(watched.playtest.bursts![1]!.atMs).toBeLessThan(12_000);
+  expect(watched.playtest.frames.some(frame => frame.label?.includes('#'))).toBe(false);
+  expect((await registerGameVerifyResult(artifactDir, watched, 'agent')).playtest).toEqual(watched.playtest);
+  await player('return {"burst": "far", "zoom": 50}');
+  expect((await play()).message).toMatch(/checks\/player\.gd stopped at 0:00: zoom of a burst goes from 1/);
+
   await player('return {"done": true} if ms > 60000 else {"hold": ["D"]}');
   expect(await play()).toMatchObject({ status: 'passed', playtest: { completed: true, durationMs: 60_100 } });
 
@@ -498,6 +519,19 @@ it('names the pictures a report had no room for', async () => {
   expect(result).toMatchObject({ status: 'passed', steps: [{ status: 'passed', message: expect.stringMatching(/no room.*title, end, fresh/i) }] });
   const all = await fastRun(async () => fastCapture({ frames: ['title', 'end', 'fresh', 'final'].map(label => ({ imageBase64: png, width: 1, height: 1, atMs: 5, label })) }), { script });
   expect(all.steps[0]).not.toHaveProperty('message');
+});
+
+// 堕天, 2026-12-29: eight faults of a fight that every still and every counted win had passed.
+it('puts the pictures of a burst on a sheet of their own and keeps it through registration', async () => {
+  const still = (label: string, atMs: number) => ({ imageBase64: png, width: 1, height: 1, atMs, label });
+  const film = (name: string) => Array.from({ length: 12 }, (_, index) => still(`${name}#${index + 1}`, 1000 + index * 100));
+  const result = await fastRun(async () => fastCapture({ frames: [...film('swing'), ...film('crowd'), still('final', 480_000)], bursts: [{ burst: 'crowd', zoom: 3 }] }), { script: [{ burst: 'swing' }] });
+  expect(result).toMatchObject({ status: 'passed', playtest: { frames: [{ label: 'final' }], bursts: [
+    { name: 'swing', atMs: 1000, durationMs: 1100, pictures: 12, image: { width: 1560 } }, { name: 'crowd', pictures: 12 }] } });
+  expect(result.steps[0]).not.toHaveProperty('message');
+  expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
+  const lost = await fastRun(async () => fastCapture(), { script: [{ burst: 'swing' }] });
+  expect(lost.steps[0]!.message).toMatch(/no room.*swing/i);
 });
 
 // The dev server of a game in a subfolder serves that folder, while --player names a file in the project.

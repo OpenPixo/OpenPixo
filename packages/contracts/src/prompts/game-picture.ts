@@ -15,7 +15,7 @@ export const GAME_PICTURE_STYLE_REFERENCE = 'When the look is a picture the user
 
 /** For a building turn. `flat` is false for a 3D game, which has no use for cut parts. */
 export function renderGamePictureBuildRules(cli: string, flat: boolean): string[] {
-  const layers = 'break the target into layers first (拆图, the `game-key-image` screen breakdown), list its pieces, their places, sizes and states, and lay out real pieces before writing more scenes. Each look in the target gets its own piece.';
+  const layers = 'break the target into layers first (拆图, the `game-key-image` screen breakdown), list each thing that stands in it and each line its panels say, with places, sizes and states, and lay out real pieces before writing more scenes. Each look in the target gets its own piece.';
   if (!flat) return [`- After scaffolding and before a screen's code, ${layers}`, `- ${VISUAL_REVIEW}`];
   return [
     `- A screen with a picture is built from that picture, never repainted to resemble it. In a 2D Phaser game, after scaffolding and before scene code, read the \`game-key-image\` skill's \`references/picture-parts.md\`, list what is in the picture in \`art/picture/<screen>.json\` and run \`${cli} game picture <screen>\` (拆图). `

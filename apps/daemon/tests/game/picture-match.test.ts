@@ -69,3 +69,70 @@ it('judges nothing without a measured drawing, or beside a picture of another sh
   expect(await gamePictureDifferences(await picture({ blur: 4 }), await screen(), null)).toEqual([]);
   expect(await gamePictureDifferences(await picture({ blur: 4, height: 853 }), await screen(), drawing())).toEqual([]);
 });
+
+// 堕天, 2026-12-29: the hero of a Godot game may be far from the size in the design, and it is no tile with a rim.
+const FIGURE = 'M60 296 L48 190 L10 206 L20 120 L70 96 L64 44 L104 8 L150 30 L158 92 L214 60 L232 74 L176 150 L190 296 Z';
+/** Which cells of a 16×16 grid the figure fills, as the game writes it down. */
+async function figureShape(): Promise<string> {
+  const { data, info } = await sharp(svg(`<path d="${FIGURE}" fill="#fff"/>`, 240, 300)).extract({ left: 10, top: 8, width: 222, height: 288 }).resize(16, 16, { fit: 'fill' }).raw().toBuffer({ resolveWithObject: true });
+  return Array.from({ length: 16 }, (_, y) => Array.from({ length: 16 }, (_, x) => data[(y * 16 + x) * info.channels + 3]! > 127 ? '1' : '0').join('')).map(row => parseInt(row, 2).toString(16).padStart(4, '0')).join('');
+}
+async function camp(scale: number, look: Look = {}, stones: number[] = []): Promise<Buffer> {
+  const figure = (cx: number, cy: number, size: number) => `<g transform="translate(${cx} ${cy}) scale(${size}) translate(-121 -152)"><path d="${FIGURE}" fill="#3d5a8c" stroke="#0e1420" stroke-width="7"/>
+    <circle cx="108" cy="58" r="30" fill="#e8b48a"/><path d="M72 120 L166 112 L172 176 L66 184 Z" fill="#b33a2e"/><path d="M78 200 L112 290 M150 196 L146 290" stroke="#e6d27a" stroke-width="9"/></g>`;
+  return sharp(await screen(look)).composite([{ input: svg((scale ? figure(700, 330, scale) : '') + stones.map((size, i) => figure(120 + i * 60, 600, size)).join(''), 1280, 720) }]).png().toBuffer();
+}
+const figureAt = (cx: number, cy: number, scale: number, over: Partial<GameDrawnItem> = {}): GameDrawnItem => ({ kind: 'picture', name: 'hero', source: [240, 300], scale: [scale, scale],
+  box: [(cx - 111 * scale) / 1280, (cy - 144 * scale) / 720, 222 * scale / 1280, 288 * scale / 720], ...over });
+const campFaults = async (target: Buffer, game: Buffer, ...items: GameDrawnItem[]) => {
+  const file = path.join(dir, 'camp.png');
+  await writeFile(file, target);
+  return gamePictureDifferences(file, game, { width: 1280, height: 720, items });
+};
+
+it('names a figure at two thirds or one and a half times of its size, and leaves one alone that matches', async () => {
+  const shape = await figureShape();
+  for (const [shown, wanted] of [[0.667, 1], [1, 0.667]] as const) {
+    const [fault, ...others] = await campFaults(await camp(wanted), await camp(shown), figureAt(700, 330, shown, { shape }));
+    expect(others).toEqual([]);
+    expect(fault).toMatchObject({ kind: 'size', name: 'hero' });
+    const size = fault as { shown: [number, number]; wanted: [number, number] };
+    expect(size.wanted[0] / size.shown[0] / (wanted / shown)).toBeCloseTo(1, 1);
+  }
+  expect(await campFaults(await camp(1), await camp(1, { words: '9' }), figureAt(700, 330, 1, { shape }))).toEqual([]);
+});
+
+it('says nothing about a figure the picture does not have, one that is partly hidden, or one the game shows at that size elsewhere', async () => {
+  const shape = await figureShape();
+  expect(await campFaults(await camp(0), await camp(0.667), figureAt(700, 330, 0.667, { shape }))).toEqual([]);
+  expect(await campFaults(await camp(1), await camp(0.667), figureAt(700, 330, 0.667, { cut: true }))).toEqual([]);
+  expect(await campFaults(await camp(1, {}, [0.4, 1]), await camp(0.667, {}, [0.4, 1]), figureAt(700, 330, 0.667, { shape }), figureAt(120, 600, 0.4, { cut: true }), figureAt(180, 600, 1, { cut: true }))).toEqual([]);
+});
+
+// The shop of 堕天: its grey tab stood nearly where the picture has the gold one, which the game shows beside it.
+it('does not take the next tab in another state for a tab of another colour', async () => {
+  const [grey, gold, dark] = [['#0c1626', '#5c6672'], ['#352814', '#f0b040'], ['#1a1510', '#f0b040']] as const;
+  const tabs = (...drawn: Array<readonly [number, readonly [string, string]]>) => sharp(svg(`<rect width="1280" height="720" fill="#05080f"/>` + drawn.map(([x, [face, rim]]) =>
+    `<path d="M${x + 14} 80 H${x + 162} L${x + 174} 92 V122 H${x + 2} V92 Z" fill="${face}" stroke="${rim}" stroke-width="4"/>`).join(''), 1280, 720)).png().toBuffer();
+  const tab = (name: string, x: number): GameDrawnItem => ({ kind: 'picture', name, source: [176, 44], scale: [1, 1], shape: 'f'.repeat(64), box: [x / 1280, 78 / 720, 176 / 1280, 46 / 720] });
+  const wanted = await tabs([114, gold]);
+  expect(await campFaults(wanted, await tabs([83, grey], [267, gold]), tab('tabs-1', 83), tab('tabs-2', 267))).toEqual([]);
+  // The game's own gold is darker inside, but still the nearer one.
+  expect(await campFaults(wanted, await tabs([83, grey], [267, dark]), tab('tabs-1', 83), tab('tabs-2', 267))).toEqual([]);
+  // With no such tab in the game the colour is the news.
+  expect(await campFaults(wanted, await tabs([83, grey]), tab('tabs-1', 83))).toMatchObject([{ kind: 'colour', name: 'tabs-1', shown: '#0c1626', wanted: '#352814' }]);
+});
+
+// The experience bar of 堕天, 770×32 on a 1920 screen, "fitted" its picture at two thirds, and a lamp fitted another lantern.
+it('says nothing about the size of a strip or a pole, which fits along itself anywhere', async () => {
+  // A frame with rivets of three colours around it.
+  const part = (width: number, height: number, size = 1) => sharp(svg(`<rect width="1280" height="720" fill="#131a26"/><g transform="translate(640 360) scale(${size}) translate(${-width / 2} ${-height / 2})">
+    <rect width="${width}" height="${height}" fill="#10182a" stroke="#d8b45a" stroke-width="6"/>${Array.from({ length: 13 }, (_, i) => [0.1, 0.9].map((y, row) =>
+    `<rect x="${width * (0.02 + i * 0.075) + (i * 7 % 5) * width / 200}" y="${height * y - height * 0.07}" width="${width * (0.03 + (i * 5 + row) % 3 * 0.01)}" height="${height * 0.14}" fill="${['#b33a2e', '#4d9f4c', '#e6e2d0'][(i * 2 + row) % 3]}"/>`).join('')).join('')}</g>`, 1280, 720)).png().toBuffer();
+  const item = (width: number, height: number): GameDrawnItem => ({ kind: 'picture', name: 'part', source: [width, height], scale: [1, 1], shape: 'f'.repeat(64),
+    box: [(640 - width / 2) / 1280, (360 - height / 2) / 720, width / 1280, height / 720] });
+  for (const [width, height] of [[513, 21], [600, 60]] as const) expect(await campFaults(await part(width, height, 2 / 3), await part(width, height), item(width, height))).toEqual([]);
+  const pole = (size: number) => sharp(svg(`<rect width="1280" height="720" fill="#131a26"/><rect x="${640 - 15 * size}" y="${360 - 55 * size}" width="${30 * size}" height="${110 * size}" fill="#05080f" stroke="#8a93a0" stroke-width="3"/>`, 1280, 720)).png().toBuffer();
+  expect(await campFaults(await pole(2 / 3), await pole(1), item(30, 110))).toEqual([]);
+  expect(await campFaults(await part(300, 150, 2 / 3), await part(300, 150), item(300, 150))).toMatchObject([{ kind: 'size', name: 'part' }]);
+});
