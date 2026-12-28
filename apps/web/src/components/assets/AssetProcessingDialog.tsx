@@ -49,10 +49,11 @@ const fields: Record<PanelAssetOpName, Field[]> = {
     { name: 'softness', label: 'gameAssets.param.softness', min: 0, max: 255 },
     { name: 'despill', label: 'gameAssets.param.despill', boolean: true },
   ],
-  'frames-check': [],
+  'frames-check': [{ name: 'match', label: 'gameAssets.param.match' }],
   'frames-align': [
     { name: 'canvas', label: 'gameAssets.param.canvas' },
     { name: 'padding', label: 'gameAssets.param.padding', value: '0', min: 0 },
+    { name: 'match', label: 'gameAssets.param.match' },
     { name: 'matchHeight', label: 'gameAssets.param.matchHeight', boolean: true },
     { name: 'filter', label: 'gameAssets.param.filter', options: ['lanczos', 'nearest'] },
   ],

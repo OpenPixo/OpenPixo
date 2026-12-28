@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { measureFrame, readRgba, summarizeFrames } from '../../src/assets/ops/frames.js';
 import { imageGenerationNote } from '../../src/media/image-sheet.js';
 import { generateMedia } from '../../src/media/index.js';
-import { resolveSheetRequest } from '../../src/media/sheet-request.js';
+import { imageSheetCliRequestOptions } from '../../src/media/image-size-cli.js';
+import { resolveSheetRequest, withSheetMatch } from '../../src/media/sheet-request.js';
 
 // One render cut into pieces: a mocked OpenAI-compatible endpoint stands in for any
 // image provider, so nothing reaches the network and nothing is spent.
@@ -132,7 +133,46 @@ describe('generate --sheet', () => {
     const frames = await Promise.all(result.pieces!.map(async (piece) => measureFrame(await readRgba(await readFile(path.join(projectsRoot, 'game', piece.name))))));
     expect(frames.every((frame) => frame.width === 48 && frame.height === 96)).toBe(true);
     expect(summarizeFrames(frames)).toMatchObject({ baselineSpreadPx: 0, sameCanvas: true });
-    expect(result.note).toMatch(/cut into 4 frames of 48x96/);
+    expect(result.note).toMatch(/cut into 4 frames of 48x96\. Another sheet of this character comes out at another size unless it is made with --match/);
+  });
+
+  it('draws the next sheet of a character at the size of its finished frames', async () => {
+    const game = path.join(projectsRoot, 'game');
+    await mkdir(path.join(game, 'assets/hero'), { recursive: true });
+    // 100x300 in the sheet, 20x60 in the game.
+    for (const name of ['idle-1', 'idle-2']) {
+      const body = await sharp({ create: { width: 20, height: 60, channels: 4, background: '#1ea03c' } }).png().toBuffer();
+      await writeFile(path.join(game, `assets/hero/${name}.png`), await sharp({ create: { width: 48, height: 96, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+        .composite([{ input: body, left: 14, top: 36 }]).png().toBuffer());
+    }
+    const cells = [[1, 200], [2, 300], [4, 200], [5, 300]].map(([cell, left]) => ({ cell: cell!, left: left!, top: 100, width: 100, height: 300 }));
+    const make = async (size: { width: number; height: number }) => {
+      stubProvider(await sheetRender(cells));
+      const sheet = { columns: 2, rows: 2, frames: true, match: ['assets/hero/idle-1.png', 'assets/hero/idle-2.png'] };
+      const resolved = resolveSheetRequest({ surface: 'image', model: 'custom-image', prompt: 'Hero swinging an axe', output: 'assets/hero/swing-sheet.png', ...size, sheet }, 'openai');
+      if (!resolved.ok) throw new Error(resolved.message);
+      const matched = await withSheetMatch(resolved.plan, sheet, game);
+      if (!matched.ok) throw new Error(matched.message);
+      return generateMedia({ projectRoot, projectsRoot, projectId: 'game', surface: 'image', model: 'custom-image',
+        prompt: resolved.body.prompt as string, output: 'assets/hero/swing-sheet.png', background: 'transparent', sheet: matched.plan });
+    };
+    const result = await make({ width: 48, height: 96 });
+    const swing = measureFrame(await readRgba(await readFile(path.join(game, 'assets/hero/swing-1.png'))));
+    expect(swing).toMatchObject({ width: 48, height: 96, bounds: { width: 20, height: 60 }, bottomGap: 0 });
+    expect(result.note).toMatch(/4 frames of 48x96\. The character is as large as in the 2 matched frames\.$/);
+    // Too small a frame grows; the hero does not shrink into it.
+    const grown = await make({ width: 48, height: 48 });
+    expect(grown.pieces![0]).toMatchObject({ width: 48, height: 60 });
+    expect(grown.note).toMatch(/These frames are larger than asked/);
+  });
+
+  it('names a frame it cannot match before anything is generated', async () => {
+    const sheet = { columns: 2, rows: 1, frames: true, match: ['assets/hero/none.png'] };
+    const resolved = resolveSheetRequest({ surface: 'image', model: 'custom-image', prompt: 'Hero', output: 'hero-sheet.png', sheet }, 'openai');
+    if (!resolved.ok) throw new Error(resolved.message);
+    expect(await withSheetMatch(resolved.plan, sheet, projectsRoot)).toEqual({ ok: false, message: 'match: "assets/hero/none.png" is not a readable image in the project' });
+    expect(resolveSheetRequest({ surface: 'image', prompt: 'Icons', output: 'a-sheet.png', sheet: { columns: 2, rows: 1, match: ['a.png'] } }, 'openai')).toMatchObject({ ok: false, message: expect.stringMatching(/match goes with frames/) });
+    expect(imageSheetCliRequestOptions({ sheet: '4x2', frames: true, match: 'a-1.png, a-2.png' })).toEqual({ sheet: { columns: 4, rows: 2, frames: true, match: ['a-1.png', 'a-2.png'] } });
   });
 
   it('refuses a sheet it cannot make, before anything is generated', () => {

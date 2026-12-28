@@ -25,6 +25,13 @@ export interface MediaImageSheetRequest {
    * fitted on its own. Implies a transparent background.
    */
   frames?: boolean;
+  /**
+   * With `frames`: project-relative files of finished frames of the same character, in the same
+   * cell order (the same directions). The new frames are drawn at that size instead of filling
+   * theirs, because a model draws the character at another size in every render. The files are
+   * read before anything is generated.
+   */
+  match?: string[];
 }
 
 /** One piece the daemon cut from a sheet, on the task file (`file.pieces`). */
@@ -49,6 +56,8 @@ export interface MediaSheetResult {
   /** Size of one cell in the render. */
   cellWidth: number;
   cellHeight: number;
+  /** The frames were drawn at the size of other frames. `grown`: their canvas had to be larger than asked. */
+  matched?: { frames: number; grown: boolean };
 }
 
 const SAFE_PIECE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u;
@@ -60,13 +69,13 @@ export function parseMediaSheetGrid(value: string): { columns: number; rows: num
 }
 
 export type MediaSheetValidation =
-  | { ok: true; sheet: { columns: number; rows: number; names: string[] | undefined; frames: boolean } }
+  | { ok: true; sheet: { columns: number; rows: number; names: string[] | undefined; frames: boolean; match?: string[] } }
   | { ok: false; message: string };
 
 /** The one validation rule for a sheet, shared by the CLI and the daemon. */
 export function validateMediaImageSheet(sheet: unknown): MediaSheetValidation {
   if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) return { ok: false, message: 'sheet must be an object with columns and rows' };
-  const { columns, rows, names, frames } = sheet as Record<string, unknown>;
+  const { columns, rows, names, frames, match: matchFiles } = sheet as Record<string, unknown>;
   for (const [key, value] of [['columns', columns], ['rows', rows]] as const) {
     if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MEDIA_SHEET_MAX_SIDE) {
       return { ok: false, message: `sheet ${key} must be a whole number from 1 to ${MEDIA_SHEET_MAX_SIDE}` };
@@ -77,6 +86,12 @@ export function validateMediaImageSheet(sheet: unknown): MediaSheetValidation {
     return { ok: false, message: `a sheet has 2 to ${MEDIA_SHEET_MAX_CELLS} cells; use more sheets for more pieces` };
   }
   if (frames !== undefined && typeof frames !== 'boolean') return { ok: false, message: 'sheet frames must be true or false' };
+  if (matchFiles !== undefined && (!Array.isArray(matchFiles) || matchFiles.length < 1 || matchFiles.length > MEDIA_SHEET_MAX_CELLS
+    || matchFiles.some((file) => typeof file !== 'string' || !file.trim()))) {
+    return { ok: false, message: `sheet match must list 1 to ${MEDIA_SHEET_MAX_CELLS} frame files` };
+  }
+  if (matchFiles !== undefined && frames !== true) return { ok: false, message: 'match goes with frames: it keeps a character the same size in every state' };
+  const match = matchFiles === undefined ? {} : { match: (matchFiles as string[]).map((file) => file.trim()) };
   if (names !== undefined) {
     if (!Array.isArray(names) || names.length < 1 || names.some((name) => typeof name !== 'string')) {
       return { ok: false, message: 'sheet names must be a list of file names' };
@@ -86,9 +101,9 @@ export function validateMediaImageSheet(sheet: unknown): MediaSheetValidation {
     const bad = trimmed.find((name) => !SAFE_PIECE_NAME.test(name));
     if (bad !== undefined) return { ok: false, message: `piece name "${bad}" must be a plain file name: letters, digits, ".", "_" or "-", no folder` };
     if (new Set(trimmed.map((name) => name.toLowerCase())).size !== trimmed.length) return { ok: false, message: 'piece names must be different' };
-    return { ok: true, sheet: { columns: columns as number, rows: rows as number, names: trimmed, frames: frames === true } };
+    return { ok: true, sheet: { columns: columns as number, rows: rows as number, names: trimmed, frames: frames === true, ...match } };
   }
-  return { ok: true, sheet: { columns: columns as number, rows: rows as number, names: undefined, frames: frames === true } };
+  return { ok: true, sheet: { columns: columns as number, rows: rows as number, names: undefined, frames: frames === true, ...match } };
 }
 
 /** Piece names for every used cell: the given names, or the sheet's name numbered. */

@@ -9,6 +9,7 @@ import {
   resolveImageOutputSize,
   validateMediaImageSheet,
 } from '@openpixo/contracts';
+import { readFrameMatch } from '../assets/ops/frame-match.js';
 import type { ImageSheetPlan } from './image-sheet.js';
 
 /** The shapes a provider renders; the sheet's grid picks the closest. */
@@ -19,6 +20,17 @@ export function sheetAspectsFor(provider: string | undefined): readonly string[]
 export type SheetRequestResolution =
   | { ok: true; plan: ImageSheetPlan; body: Record<string, unknown> }
   | { ok: false; message: string };
+
+/**
+ * The size the new frames take over, read from the project before anything is priced or
+ * generated: a file that is not there must not cost a picture.
+ */
+export async function withSheetMatch(plan: ImageSheetPlan, sheet: unknown, projectDir: string): Promise<{ ok: true; plan: ImageSheetPlan } | { ok: false; message: string }> {
+  const files = (sheet as { match?: unknown } | null)?.match;
+  if (files === undefined) return { ok: true, plan };
+  try { return { ok: true, plan: { ...plan, match: await readFrameMatch(projectDir, files) } }; }
+  catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) }; }
+}
 
 /**
  * Turns a generate request with a `sheet` into the request for the render: the

@@ -817,6 +817,7 @@ export const en = {
   'gameAssets.param.softness': "Soft edge (green or blue screen)",
   'gameAssets.param.despill': "Remove screen tint from edges",
   'gameAssets.param.canvas': "Canvas, WxH (optional)",
+  'gameAssets.param.match': "Same size as these frames (files, separated by commas)",
   'gameAssets.param.matchHeight': "Even out height drift",
   'gameAssets.frames.hint': "Frames are taken in name order (walk-1, walk-2, …).",
   'gameAssets.frames.summary': "Feet move {baseline} px up and down and {feetX} px sideways; height changes {height}%.",

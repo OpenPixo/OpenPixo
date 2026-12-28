@@ -816,6 +816,7 @@ export const zhCN: Dict = {
   'gameAssets.param.softness': "边缘柔化（绿幕或蓝幕）",
   'gameAssets.param.despill': "去除边缘的背景色残留",
   'gameAssets.param.canvas': "画布，宽x高（可选）",
+  'gameAssets.param.match': "和这些帧里的角色一样大（文件名，用逗号分隔）",
   'gameAssets.param.matchHeight': "统一角色高度",
   'gameAssets.frames.hint': "按文件名顺序当作帧（walk-1、walk-2……）。",
   'gameAssets.frames.summary': "脚底上下浮动 {baseline} px，左右偏移 {feetX} px，高度变化 {height}%。",

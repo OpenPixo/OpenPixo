@@ -99,6 +99,7 @@ A crouch, squash or jump changes height on purpose; the same pose at different h
 
 `frames align` writes each frame to `<out>/<input path>.png` on one canvas: feet on one line `padding` above the bottom, `feetX` on the centre line, one scale for all so a crouch stays shorter than a stand.
 `--canvas WxH` scales every frame by the same factor to fit; without it the canvas is the smallest that holds them all.
+`--match <finished frames, comma-separated>` draws the character as large as in another state of it, the idle for example. Give one frame per cell in the same order of directions: a model draws the same person at another size in every sheet, so without it the hero shrinks as it starts to walk. The canvas is then theirs, or larger when a pose needs it, so show frames at their own size from the bottom centre instead of forcing one display size. `frames check --match` reports the difference, and `media generate --sheet … --frames --match` makes a new sheet that already fits.
 `--match-height` first scales each drawing to the median height, for drift only. `--filter nearest` keeps pixel art crisp.
 Its `summary` re-checks the aligned frames. Existing outputs are skipped, as with every asset operation.
 
@@ -226,7 +227,7 @@ Key times are seconds, so a hold is a wider gap between keys. Set `stopTime` so 
 ## Done when
 
 - [ ] Actual frame count, frame order, clip timing, looping and one-shot behavior match the request.
-- [ ] Feet and pivots remain stable through transitions between idle and run, mirroring and restart; `pixo asset frames check` reports `ok` for each state, or its remaining issues are deliberate.
+- [ ] Feet, pivots and the character's size remain stable through transitions between idle and run, mirroring and restart; `pixo asset frames check --match <idle frames>` reports `ok` for each state, or its remaining issues are deliberate.
 - [ ] Atlas references and load paths are real; visual changes preserve collision behavior.
 - [ ] Watch complete loops and one-shot completion in a `pixo game playtest` that triggers them (or the Editor on Unity); a still image cannot prove timing. Report tested timings and unresolved issues.
 - [ ] Inspect `pixo game verify --steps check,build,run --screenshot --json`, including resource errors and skipped steps.

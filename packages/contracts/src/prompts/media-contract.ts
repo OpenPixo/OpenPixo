@@ -280,12 +280,17 @@ const GAME_ANIMATION_SHEET_STEPS = `1. Design: one full-body image of the charac
    \`--image\` when the model takes reference images, so every state shows the
    same character; otherwise repeat the design's description word for word.
    For example: \`--sheet 3x2 --frames --size 128x128 --image assets/hero/hero.png --output assets/hero/hero-run-sheet.png\`.
+   The model draws the character at another size in every sheet, so it would grow
+   and shrink between states. Make the idle first and give every later sheet
+   \`--match <idle frames, comma-separated, in the same cell order>\`.
 3. Check each state with \`"$PIXO_NODE_BIN" "$PIXO_BIN" asset frames check <frames in order...> --json\`.
    Its \`summary\` measures whether the feet move, the character slides or changes
    size, or a frame is empty, and \`summary.issues\` says each problem in a
    sentence, so you can judge frames without seeing them. \`asset frames align
    <frames...> --canvas <W>x<H>\` puts loose frames on one canvas and one line
-   (\`--match-height\` when the same pose came out at different sizes). Remake a
+   (\`--match-height\` when the same pose came out at different sizes), and with
+   \`--match <idle frames>\` both commands compare or copy the character's size in
+   another state. Remake a
    sheet once when a frame is empty or shows a different character.
 4. Join each state into the sheet the engine loads with
    \`asset export-spritesheet <frames...> --columns <n> --fps <n>\` (\`--no-loop\`

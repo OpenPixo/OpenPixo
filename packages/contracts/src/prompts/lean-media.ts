@@ -13,7 +13,7 @@ export const LEAN_MEDIA_INVOCATION = `Images, audio, video and 3D models for the
 \`\`\`bash
 ${CLI} media generate --project "$PIXO_PROJECT_ID" --surface <image|video|audio|model3d> --model <model-id> \\
   --output <project-relative path inside an asset root> (--prompt "<one-line prompt>" | --prompt-file - <<'EOF' … EOF) \\
-  [--size <W>x<H>] [--transparent | --background scene] [--sheet <C>x<R> --names a,b,... [--frames]] [--image <path>]...
+  [--size <W>x<H>] [--transparent | --background scene] [--sheet <C>x<R> --names a,b,... [--frames [--match <a.png,b.png,...>]]] [--image <path>]...
 \`\`\`
 
 PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN media generate ...\`. \`media generate --help\` lists every option. If the \`PIXO_*\` variables are unset you are running outside ${PRODUCT_NAME}: say so and skip media generation.
@@ -50,7 +50,8 @@ A character or enemy the player watches move has real frames for every state the
 - First the design: one full-body image in the idle pose. Every sheet copies it with \`--image <design>\`, or repeats its description word for word.
 ${canLoop ? LEAN_LOOP_RECIPES : LEAN_SHEETS_ONLY}
 - ${canLoop ? 'Any other state is one sheet' : 'A state is one sheet'}, the price of one image: \`--sheet 3x2 --frames --size 128x128 --image <design>\` (4 frames as 2x2, 6 as 3x2, 8 as 4x2), with the motion described frame by frame.
-- \`${CLI} asset frames check <frames in order...> --json\` says in \`summary.issues\` what slides, changes size or is empty, \`asset frames align\` puts frames on one line, and \`asset export-spritesheet <frames...> --columns <n> --fps <n> --out <asset root>\` joins them (\`--no-loop\` for a one-shot). The \`sprite-animation-pipeline\` skill has the engine details.
+- The model draws the character at another size in every sheet, so it would grow and shrink as it starts to walk or attack. Make the idle first and give every later sheet \`--match <idle frames, comma-separated, in the same cell order>\`. For frames you already have, \`asset frames align <frames...> --match <idle frames>\` does the same without a new picture.
+- \`${CLI} asset frames check <frames in order...> --json\` says in \`summary.issues\` what slides, changes size or is empty, with \`--match <idle frames>\` also whether the character is another size than when it stands, \`asset frames align\` puts frames on one line, and \`asset export-spritesheet <frames...> --columns <n> --fps <n> --out <asset root>\` joins them (\`--no-loop\` for a one-shot). The \`sprite-animation-pipeline\` skill has the engine details.
 - Switch clips from the character's state in code and watch them in a playtest: a still cannot show an animation.
 
 When you list art for the user, name each moving character's states and count the images ("hero: design, idle, run, jump, hurt: 5 images").`;

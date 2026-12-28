@@ -4,7 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runAssetOp } from '../src/assets/ops/index.js';
-import { alignFrames, blankRgba, measureFrame, readRgba, sheetCells, summarizeFrames, type Rgba } from '../src/assets/ops/frames.js';
+import { alignFrames, blankRgba, frameMatch, matchScale, measureFrame, readRgba, sheetCells, summarizeFrames, type Rgba } from '../src/assets/ops/frames.js';
 
 /** A transparent frame with an opaque "character": a body box standing on its feet at `bottom`. */
 function figure(width: number, height: number, box: { left: number; top: number; width: number; height: number }): Rgba {
@@ -84,6 +84,40 @@ describe('frame geometry', () => {
   });
 });
 
+// 长夜, 2026-12-28: every state came from its own sheet, each scaled to fill its canvas, so the hero
+// stood 83 px tall, walked at 65 and swung an axe at 57.
+describe('a character drawn at another size in every sheet', () => {
+  // The same person standing, and striding: wider and lower, with as much painted.
+  const stand = [0, 1].map(() => figure(80, 80, { left: 30, top: 20, width: 20, height: 50 }));
+  const stride = [0, 1].map(() => figure(400, 400, { left: 100, top: 100, width: 100, height: 160 }));
+
+  it('comes out as large as in the frames it is matched with, whatever the pose', async () => {
+    const match = frameMatch(stand.map(measureFrame));
+    const apart = (await alignFrames(stride, { canvas: { width: 80, height: 60 } })).frames.map(measureFrame);
+    expect(summarizeFrames(apart, match).issues.join()).toMatch(/drawn 5\d(\.\d)?% larger than in the frames to match/);
+    const aligned = await alignFrames(stride, { match });
+    expect(aligned).toMatchObject({ canvas: { width: 80, height: 80 }, grown: false, scale: 0.25 });
+    expect(aligned.frames.map((frame) => measureFrame(frame).bounds)).toEqual([0, 1].map(() => ({ left: 28, top: 40, width: 25, height: 40 })));
+    expect(summarizeFrames(aligned.frames.map(measureFrame), match)).toMatchObject({ ok: true, sizeAgainstMatchPercent: 0 });
+  });
+
+  it('goes by the middle of the poses, and leaves a see-through trail out', () => {
+    const match = frameMatch([...stand, ...stand, stand[0]!].map(measureFrame));
+    const glowing = figure(400, 400, { left: 100, top: 100, width: 100, height: 160 });
+    for (let pixel = 0; pixel < 400 * 90; pixel++) glowing.data[pixel * 4 + 3] = 90;
+    const armed = figure(400, 400, { left: 50, top: 50, width: 200, height: 210 });
+    expect(matchScale([...stride, ...stride, armed].map(measureFrame), match)).toBeCloseTo(0.25, 3);
+    expect(matchScale([glowing].map(measureFrame), match)).toBeCloseTo(0.25, 3);
+  });
+
+  it('gets a larger canvas when a pose does not fit, on the same feet, and never shrinks', async () => {
+    const match = frameMatch(stand.map(measureFrame));
+    const aligned = await alignFrames([figure(400, 400, { left: 20, top: 260, width: 360, height: 45 })], { canvas: { width: 80, height: 80 }, match });
+    expect(aligned).toMatchObject({ grown: true, canvas: { width: 90, height: 80 } });
+    expect(measureFrame(aligned.frames[0]!)).toMatchObject({ bottomGap: 0, feetX: 44.5 });
+  });
+});
+
 describe('pixo asset frames check | align', () => {
   let root: string;
   beforeEach(async () => {
@@ -106,6 +140,18 @@ describe('pixo asset frames check | align', () => {
     expect(report.originalsPreserved).toBe(true);
     // The written report carries the summary too, for a caller that reads the file.
     expect(JSON.parse(await readFile(path.join(root, report.reportPath!), 'utf8')).summary.frames).toBe(2);
+  });
+
+  it('compares and copies the size of finished frames, and names one it cannot read', async () => {
+    await writeFile(path.join(root, 'hero/idle-1.png'), await png(figure(64, 64, { left: 26, top: 34, width: 6, height: 25 })));
+    const inputs = ['hero/run-1.png', 'hero/run-2.png'], params = { match: 'hero/idle-1.png' };
+    const check = await runAssetOp({ projectRoot: root }, { op: 'frames-check', inputs, params });
+    expect(check.summary).toMatchObject({ ok: false, sizeAgainstMatchPercent: 100 });
+    const aligned = await runAssetOp({ projectRoot: root }, { op: 'frames-align', inputs, params, out: 'sized' });
+    expect(aligned.summary).toMatchObject({ ok: true, sizeAgainstMatchPercent: 0 });
+    expect(measureFrame(await readRgba(path.join(root, 'sized/hero/run-1.png')))).toMatchObject({ width: 64, height: 64, bounds: { width: 6, height: 25 } });
+    const missing = await runAssetOp({ projectRoot: root }, { op: 'frames-align', inputs, params: { match: 'hero/idle-1.png,../idle-2.png' }, out: 'never' });
+    expect(missing.results.map((result) => result.error)).toEqual([0, 1].map(() => 'match: "../idle-2.png" is not a readable image in the project'));
   });
 
   it('aligns frames into new files and leaves the originals alone', async () => {

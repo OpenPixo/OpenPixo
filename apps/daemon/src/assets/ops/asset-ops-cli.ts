@@ -28,10 +28,13 @@ const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--ou
   frames check    <frame files in order...>   Measures each frame (drawn box, feet line and centre, empty,
                   touching the edge) and reports the set in "summary": feet moving, sliding, size drift,
                   empty frames, plus one plain sentence per problem in summary.issues. Writes no images.
-  frames align    <frame files in order...> [--canvas WxH] [--padding <px>] [--match-height] [--filter nearest|lanczos]
+                  --match <a.png,b.png,...>: also says when the character is larger or smaller than in these frames.
+  frames align    <frame files in order...> [--canvas WxH] [--padding <px>] [--match <a.png,b.png,...> | --match-height] [--filter nearest|lanczos]
                   Writes every frame on one canvas with one scale, feet on one line at the bottom centre.
                   --canvas scales them all by the same factor to fit; --match-height first evens out
-                  drawings a model made taller or shorter (not for a crouch or jump).
+                  drawings a model made taller or shorter (not for a crouch or jump). --match draws the character
+                  as large as in finished frames of another state (its idle, in the same order of directions); the
+                  canvas is theirs, or larger when a pose needs it.
   video-frames    <video.mp4> [--count N] [--fps N] [--drop-repeated-end]
                   One PNG per frame in time order. --count keeps N spread evenly; --drop-repeated-end drops a last
                   frame that repeats the first (a clip that loops back to its start image).
@@ -47,7 +50,7 @@ Outputs default to derived/<op>/<original-relative-path> (PNG/WAV unless specifi
 Dry runs plan outputs without writing. Existing outputs are skipped.`;
 
 const NUMERIC_FLAGS = new Set(['width', 'height', 'scale', 'padding', 'margin', 'spacing', 'max-size', 'size', 'pixel-size', 'frame-columns', 'colors', 'tolerance', 'lufs', 'crossfade-ms', 'sample-rate', 'columns', 'fps', 'count', 'softness', 'loop-seconds', 'grow']);
-const STRING_FLAGS = ['filter', 'grid', 'cell', 'format', 'palette', 'dither', 'mode', 'color', 'model', 'silence-threshold', 'name', 'animations', 'canvas', 'order', 'sample', 'layout', 'background', 'scene-file'];
+const STRING_FLAGS = ['filter', 'grid', 'cell', 'format', 'palette', 'dither', 'mode', 'color', 'model', 'silence-threshold', 'name', 'animations', 'canvas', 'match', 'order', 'sample', 'layout', 'background', 'scene-file'];
 
 export async function runAssetOpCli(args: string[]): Promise<void> {
   let json = args.includes('--json');
@@ -106,7 +109,7 @@ export async function runAssetOpCli(args: string[]): Promise<void> {
       console.log(`${report.dryRun ? 'Planned: ' : ''}${report.counts.succeeded} succeeded, ${report.counts.skipped} skipped, ${report.counts.failed} failed; originals ${report.originalsPreserved ? 'preserved' : 'CHANGED'}`);
       if (report.summary) {
         const summary = report.summary;
-        console.log(`Frames: ${summary.frames}; feet move ${summary.baselineSpreadPx} px up/down and ${summary.feetXSpreadPx} px sideways; height drift ${summary.heightDriftPercent}%`);
+        console.log(`Frames: ${summary.frames}; feet move ${summary.baselineSpreadPx} px up/down and ${summary.feetXSpreadPx} px sideways; height drift ${summary.heightDriftPercent}%${summary.sizeAgainstMatchPercent === undefined ? '' : `; size against the matched frames ${summary.sizeAgainstMatchPercent > 0 ? '+' : ''}${summary.sizeAgainstMatchPercent}%`}`);
         for (const issue of summary.issues) console.log(`- ${issue}`);
         if (summary.ok) console.log('The frames hold steady.');
       }

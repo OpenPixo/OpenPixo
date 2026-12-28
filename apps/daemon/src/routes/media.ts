@@ -62,7 +62,7 @@ import { associateLateRunProducedFile } from '../runtimes/run-produced-files.js'
 import { scaffoldHyperFramesComposition } from '../media/hyperframes-scaffold.js';
 import { assignMediaTaskBatches } from '../media/task-batches.js';
 import { mediaTaskErrorFromFailure } from '../media/task-error.js';
-import { resolveSheetRequest } from '../media/sheet-request.js';
+import { resolveSheetRequest, withSheetMatch } from '../media/sheet-request.js';
 import { cancelEndsMedia, mediaOutputKey, type LiveMediaTask } from '../media/task-store.js';
 import { sanitizePath } from '../projects.js';
 import type { ImageSheetPlan } from '../media/image-sheet.js';
@@ -441,7 +441,9 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     if (body.sheet !== undefined) {
       const resolved = resolveSheetRequest(body, findMediaModel(requestedModel)?.provider);
       if (!resolved.ok) return sendApiError(res, 400, 'BAD_REQUEST', resolved.message);
-      sheetPlan = resolved.plan;
+      const matched = await withSheetMatch(resolved.plan, body.sheet, resolveProjectDir(PROJECTS_DIR, projectId, project.metadata));
+      if (!matched.ok) return sendApiError(res, 400, 'BAD_REQUEST', matched.message);
+      sheetPlan = matched.plan;
       body = resolved.body;
     }
 
@@ -1424,7 +1426,9 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
       if (body.sheet !== undefined) {
         const resolved = resolveSheetRequest({ ...body, surface }, OPENPIXO_MEDIA_PROVIDER_ID);
         if (!resolved.ok) return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', resolved.message);
-        sheetPlan = resolved.plan;
+        const matched = await withSheetMatch(resolved.plan, body.sheet, resolveProjectDir(PROJECTS_DIR, project.id, project.metadata));
+        if (!matched.ok) return sendApiError(res, 400, 'GENERATION_PARAMS_INVALID', matched.message);
+        sheetPlan = matched.plan;
         body = resolved.body;
       }
       const projectDir = resolveProjectDir(PROJECTS_DIR, project.id, project.metadata);

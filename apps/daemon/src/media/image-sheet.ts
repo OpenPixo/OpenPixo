@@ -2,7 +2,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ImageOutputSize, MediaSheetPiece, MediaSheetResult, ProjectMetadata } from '@openpixo/contracts';
 import { resolveProjectWritePath } from '../projects.js';
-import { alignFrames, cropRgba, encodePng, fitPiece, measureFrame, readRgba, sheetCells, type Rgba } from '../assets/ops/frames.js';
+import { alignFrames, cropRgba, encodePng, fitPiece, measureFrame, readRgba, sheetCells, type FrameMatch, type Rgba } from '../assets/ops/frames.js';
 import { coverCropTrim } from './image-output.js';
 
 /** What the route resolved for a sheet before generation; the render itself carries no size. */
@@ -16,6 +16,8 @@ export interface ImageSheetPlan {
   pieceSize: ImageOutputSize | null;
   transparent: boolean;
   pixelArt: boolean;
+  /** Finished frames whose size these take over, read before generation. */
+  match?: FrameMatch;
 }
 
 export interface CutSheet {
@@ -35,9 +37,11 @@ export async function cutImageSheet(bytes: Buffer, plan: ImageSheetPlan): Promis
   const cells = sheetCells(sheetImage.width, sheetImage.height, plan.columns, plan.rows).slice(0, plan.names.length);
   const cut: Rgba[] = cells.map((cell) => cropRgba(sheetImage, cell));
   const measures = cut.map(measureFrame);
-  let shaped: Rgba[];
+  let shaped: Rgba[], matched: MediaSheetResult['matched'];
   if (plan.frames) {
-    shaped = (await alignFrames(cut, { canvas: plan.pieceSize ? { width: plan.pieceSize.width, height: plan.pieceSize.height } : undefined, pixelArt: plan.pixelArt })).frames;
+    const aligned = await alignFrames(cut, { canvas: plan.pieceSize ? { width: plan.pieceSize.width, height: plan.pieceSize.height } : undefined, match: plan.match, pixelArt: plan.pixelArt });
+    shaped = aligned.frames;
+    if (plan.match) matched = { frames: plan.match.areas.length, grown: aligned.grown };
   } else {
     shaped = [];
     for (const cell of cut) shaped.push(await fitPiece(cell, plan.pieceSize, plan.transparent, plan.pixelArt));
@@ -54,7 +58,7 @@ export async function cutImageSheet(bytes: Buffer, plan: ImageSheetPlan): Promis
     pieces.push({ cell: index + 1, name: plan.names[index]!, bytes: await encodePng(shaped[index]!), width: shaped[index]!.width, height: shaped[index]!.height, empty, touchesEdge });
   }
   return {
-    sheet: { columns: plan.columns, rows: plan.rows, frames: plan.frames, cellWidth: cells[0]?.width ?? 0, cellHeight: cells[0]?.height ?? 0 },
+    sheet: { columns: plan.columns, rows: plan.rows, frames: plan.frames, cellWidth: cells[0]?.width ?? 0, cellHeight: cells[0]?.height ?? 0, ...(matched ? { matched } : {}) },
     pieces,
     warnings,
   };
@@ -107,7 +111,10 @@ export function imageGenerationNote(file: {
       `cut into ${file.pieces.length} ${file.sheet.frames ? 'frames' : 'pieces'} of ${sizes.join(' / ')}`,
       ...(cost ? [`${cost} for all ${file.pieces.length}`] : []),
     ];
-    return `${parts.join(', ')}.`;
+    const size = !file.sheet.frames ? ''
+      : !file.sheet.matched ? ' Another sheet of this character comes out at another size unless it is made with --match and these frames.'
+      : ` The character is as large as in the ${file.sheet.matched.frames} matched frames.${file.sheet.matched.grown ? ' These frames are larger than asked, because the pose needs more room at that size: show them at their own size, with the feet (bottom centre) on the same spot.' : ''}`;
+    return `${parts.join(', ')}.${size}`;
   }
   if (!rendered && !cost) return undefined;
   // An opaque image of another shape lost edges to the crop; the agent should know which.

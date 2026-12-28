@@ -27,10 +27,14 @@ export interface FrameMeasure {
   feetX: number | null;
   /** The subject touches any edge of the frame, the bottom included. */
   touchesEdge: boolean;
+  /** Solid pixels of the subject; a see-through glow or trail is left out. */
+  area: number;
 }
 
 /** Alpha above this counts as drawn; below it is keyed-out fringe. */
 const ALPHA_DRAWN = 8;
+/** Alpha above this is the body itself, for comparing how large two drawings are. */
+const ALPHA_SOLID = 128;
 /** The bottom share of the subject that counts as its feet. */
 const FEET_SHARE = 0.15;
 
@@ -78,15 +82,17 @@ export async function resizeRgba(image: Rgba, width: number, height: number, pix
 
 export function measureFrame(image: Rgba): FrameMeasure {
   const { data, width, height } = image;
-  let left = width, top = height, right = -1, bottom = -1, drawn = 0;
+  let left = width, top = height, right = -1, bottom = -1, drawn = 0, area = 0;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    if (data[(y * width + x) * 4 + 3]! > ALPHA_DRAWN) {
+    const alpha = data[(y * width + x) * 4 + 3]!;
+    if (alpha > ALPHA_DRAWN) {
       drawn++;
+      if (alpha > ALPHA_SOLID) area++;
       if (x < left) left = x; if (x > right) right = x; if (y < top) top = y; if (y > bottom) bottom = y;
     }
   }
   if (right < 0 || drawn < Math.max(4, width * height * 0.0005)) {
-    return { width, height, empty: true, bounds: null, bottomGap: null, feetX: null, touchesEdge: false };
+    return { width, height, empty: true, bounds: null, bottomGap: null, feetX: null, touchesEdge: false, area: 0 };
   }
   const bounds = { left, top, width: right - left + 1, height: bottom - top + 1 };
   const feetTop = bottom - Math.max(0, Math.ceil(bounds.height * FEET_SHARE) - 1);
@@ -98,7 +104,37 @@ export function measureFrame(image: Rgba): FrameMeasure {
     width, height, empty: false, bounds, bottomGap: height - 1 - bottom,
     feetX: Math.round((count ? sum / count : left + bounds.width / 2) * 10) / 10,
     touchesEdge: left === 0 || top === 0 || right === width - 1 || bottom === height - 1,
+    area,
   };
+}
+
+/** The finished frames of the same character that a new set has to be the same size as. */
+export interface FrameMatch {
+  /** Solid pixels of each frame, in order; 0 for an empty one. */
+  areas: number[];
+  canvas: { width: number; height: number };
+}
+
+export function frameMatch(measures: FrameMeasure[]): FrameMatch {
+  if (!measures.some((measure) => measure.area > 0)) throw new Error('the frames to match are empty');
+  return { areas: measures.map((measure) => measure.area), canvas: { width: Math.max(...measures.map((measure) => measure.width)), height: Math.max(...measures.map((measure) => measure.height)) } };
+}
+
+/**
+ * How much larger the matched frames' character is than the one in `measures`. An image model
+ * draws the same person at another size in every render, and the height of a pose says little about
+ * it: a stride is lower than a stand and a raised axe is taller. The painted surface stays close to
+ * the same, so its square root is compared, pose by pose when both sets have the same number of
+ * frames (the same directions), and the middle of those is the answer.
+ */
+export function matchScale(measures: FrameMeasure[], match: FrameMatch): number {
+  const size = (area: number) => Math.sqrt(area);
+  if (measures.length === match.areas.length) {
+    const pairs = measures.flatMap((measure, index) => (measure.area > 0 && match.areas[index]! > 0 ? [size(match.areas[index]!) / size(measure.area)] : []));
+    if (pairs.length) return median(pairs);
+  }
+  const own = measures.filter((measure) => measure.area > 0).map((measure) => size(measure.area));
+  return own.length ? median(match.areas.filter((area) => area > 0).map(size)) / median(own) : 1;
 }
 
 /**
@@ -128,14 +164,21 @@ export interface AlignFramesOptions {
   padding?: number | undefined;
   /** Scale each frame's drawing to the frames' median height first, for a sheet whose character grows and shrinks. */
   matchHeight?: boolean | undefined;
+  /**
+   * Draw the character as large as in these frames instead of filling the canvas. The canvas then
+   * defaults to theirs and grows, never the character shrinks, when a pose does not fit in it.
+   */
+  match?: FrameMatch | undefined;
   pixelArt?: boolean | undefined;
 }
 
 export interface AlignedFrames {
   frames: Rgba[];
   canvas: { width: number; height: number };
-  /** The one scale applied to every frame to fit the canvas (1 when no canvas was given). */
+  /** The one scale applied to every frame to fit the canvas (1 when no canvas was given) or to match other frames. */
   scale: number;
+  /** The canvas is larger than asked, because a matched pose did not fit in it. */
+  grown: boolean;
   measures: FrameMeasure[];
 }
 
@@ -157,7 +200,8 @@ export async function alignFrames(frames: Rgba[], options: AlignFramesOptions = 
   const measures = frames.map(measureFrame);
   const drawn = measures.filter((measure) => !measure.empty);
   const heightTarget = options.matchHeight && drawn.length ? median(drawn.map((measure) => measure.bounds!.height)) : null;
-  const own = measures.map((measure) => (heightTarget && measure.bounds ? heightTarget / measure.bounds.height : 1));
+  const matched = options.match ? matchScale(measures, options.match) : 1;
+  const own = measures.map((measure) => matched * (heightTarget && measure.bounds ? heightTarget / measure.bounds.height : 1));
   let halfWidth = 0, subjectHeight = 0;
   measures.forEach((measure, index) => {
     if (!measure.bounds) return;
@@ -165,11 +209,16 @@ export async function alignFrames(frames: Rgba[], options: AlignFramesOptions = 
     halfWidth = Math.max(halfWidth, k * (measure.feetX! - measure.bounds.left), k * (measure.bounds.left + measure.bounds.width - measure.feetX!));
     subjectHeight = Math.max(subjectHeight, k * measure.bounds.height);
   });
-  const canvas = options.canvas ?? {
+  const needed = {
     width: Math.max(1, Math.ceil(2 * halfWidth) + 2 * padding),
     height: Math.max(1, Math.ceil(subjectHeight) + 2 * padding),
   };
-  const scale = options.canvas && drawn.length
+  const asked = options.canvas ?? options.match?.canvas;
+  const canvas = options.match && asked
+    // The same number of pixels added on both sides keeps the feet on the centre line.
+    ? { width: Math.max(asked.width, needed.width + ((needed.width - asked.width) & 1)), height: Math.max(asked.height, needed.height) }
+    : asked ?? needed;
+  const scale = options.canvas && !options.match && drawn.length
     ? Math.min((canvas.width - 2 * padding) / Math.max(1, 2 * halfWidth), (canvas.height - 2 * padding) / Math.max(1, subjectHeight))
     : 1;
   if (!(scale > 0)) throw new Error('padding leaves no room for the frames on this canvas');
@@ -185,7 +234,8 @@ export async function alignFrames(frames: Rgba[], options: AlignFramesOptions = 
     }
     out.push(target);
   }
-  return { frames: out, canvas, scale: Math.round(scale * 10000) / 10000, measures };
+  return { frames: out, canvas, scale: Math.round(scale * matched * 10000) / 10000, measures,
+    grown: Boolean(options.match && asked && (canvas.width > asked.width || canvas.height > asked.height)) };
 }
 
 export interface FramesSummary {
@@ -203,6 +253,8 @@ export interface FramesSummary {
   /** Tallest drawing against the shortest, as a percentage of the median height. */
   heightDriftPercent: number;
   widthDriftPercent: number;
+  /** With frames to match: how much larger (or, below zero, smaller) this character is drawn than in them. */
+  sizeAgainstMatchPercent?: number;
   /** Plain sentences, one per problem found; empty when the frames hold steady. */
   issues: string[];
   ok: boolean;
@@ -214,8 +266,11 @@ function spread(values: { frame: number; value: number }[]): { size: number; low
   return { size: Math.round((high.value - low.value) * 10) / 10, low: low.frame, high: high.frame };
 }
 
+/** Two poses of one drawing differ by a few percent in surface; from here on the eye sees a jump. */
+const MATCH_TOLERANCE_PERCENT = 6;
+
 /** Whether a set of frames will play as one steady animation, in numbers and in sentences. */
-export function summarizeFrames(measures: FrameMeasure[]): FramesSummary {
+export function summarizeFrames(measures: FrameMeasure[], match?: FrameMatch): FramesSummary {
   const issues: string[] = [];
   const sizes = [...new Set(measures.map((measure) => `${measure.width}x${measure.height}`))];
   const sameCanvas = sizes.length === 1;
@@ -252,7 +307,11 @@ export function summarizeFrames(measures: FrameMeasure[]): FramesSummary {
       issues.push(`The drawing's height changes by ${heightDriftPercent}% (frame ${heights.low} shortest, frame ${heights.high} tallest). Fine for a crouch, squash or jump; otherwise the model drifted: remake the sheet, or align with match-height.`);
     }
   }
-  return { frames: measures.length, sameCanvas, emptyFrames, edgeFrames, baselineSpreadPx, feetXSpreadPx, heightDriftPercent, widthDriftPercent, issues, ok: issues.length === 0 };
+  const sizeAgainstMatchPercent = match && drawn.length ? Math.round((1 / matchScale(measures, match) - 1) * 1000) / 10 : null;
+  if (sizeAgainstMatchPercent !== null && Math.abs(sizeAgainstMatchPercent) > MATCH_TOLERANCE_PERCENT) {
+    issues.push(`The character is drawn ${Math.abs(sizeAgainstMatchPercent)}% ${sizeAgainstMatchPercent > 0 ? 'larger' : 'smaller'} than in the frames to match, so it changes size when the game switches between them; align these frames with --match.`);
+  }
+  return { ...(sizeAgainstMatchPercent === null ? {} : { sizeAgainstMatchPercent }), frames: measures.length, sameCanvas, emptyFrames, edgeFrames, baselineSpreadPx, feetXSpreadPx, heightDriftPercent, widthDriftPercent, issues, ok: issues.length === 0 };
 }
 
 /** Even cell boundaries for a grid over a render of any size. */

@@ -101,6 +101,8 @@ export interface FramesCheckSummary {
   feetXSpreadPx: number;
   heightDriftPercent: number;
   widthDriftPercent: number;
+  /** With `match`: how much larger (below zero: smaller) the character is than in those frames. */
+  sizeAgainstMatchPercent?: number;
   issues: string[];
   ok: boolean;
 }
