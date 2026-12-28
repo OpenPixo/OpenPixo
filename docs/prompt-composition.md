@@ -682,6 +682,15 @@ Both are stable text. Whether the user is signed in changes between turns, so ne
 commands answer `notice: "signed-out"`, and the rule says what to tell the user then. The rule also tells
 the agent to state no usage terms, because none are published yet.
 
+## Fonts
+
+Owner decision (2026-12-29, after three builds in a row stopped on a raw font download): the website serves
+a free [font library](font-library.md) and one line names `pixo font add` in the lean and the detailed prompt
+(`renderGameFontRule` in `prompts/game-fonts.ts`). It is there in every turn that can write to a game, since a
+font can be missing in any of them, and left out while planning, in a review and for a text-only provider.
+Loading a font in each engine is in the `game-ui-hud` skill. The line is stable text: whether the user is
+signed in comes from the command.
+
 ## Host contracts that remain
 
 | Contract | Single source and consumer |

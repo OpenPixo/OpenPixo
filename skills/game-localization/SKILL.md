@@ -53,7 +53,7 @@ Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Include only screens in s
 
 ## Godot 4.3: OpenPixo starter `Strings` & dynamic refresh
 
-OpenPixo's Godot starters (`godot4-2d`, `godot4-3d`, `godot4-story`) ship `i18n/strings.csv` (`importer="keep"`, with a `LANGUAGE_NAME` row) loaded directly at startup by `autoload/strings.gd`, plus `Settings.set_language(locale)` and a bundled CJK fallback font in `ui/theme.tres`. Simply add rows to `i18n/strings.csv` in every column (`en`, `zh_CN`, …)—do **not** switch `strings.csv` to Godot's `.translation` binary importer when `autoload/strings.gd` is present! (For Story Kits, story dialogue lives in `story/<locale>/*.story` and is verified for label/command parity by `checks/story_check.gd` or `pnpm run check:story`.)
+OpenPixo's Godot starters (`godot4-2d`, `godot4-3d`, `godot4-story`) ship `i18n/strings.csv` (`importer="keep"`, with a `LANGUAGE_NAME` row) loaded directly at startup by `autoload/strings.gd`, plus `Settings.set_language(locale)` and a theme in `ui/theme.tres` that names no font yet: without one, Chinese text relies on the player's computer. `pixo font add sans --text-file i18n/strings.csv --json` puts a free Chinese font with its licence in `ui/fonts/` (the `game-ui-hud` skill's `references/fonts.md` shows how to name it in the theme). Simply add rows to `i18n/strings.csv` in every column (`en`, `zh_CN`, …)—do **not** switch `strings.csv` to Godot's `.translation` binary importer when `autoload/strings.gd` is present! (For Story Kits, story dialogue lives in `story/<locale>/*.story` and is verified for label/command parity by `checks/story_check.gd` or `pnpm run check:story`.)
 
 ```csv
 keys,en,zh_CN
@@ -88,7 +88,7 @@ These two count keys demonstrate English and Chinese only. Reuse the project's p
 - Load the saved supported locale before constructing localized scenes; apply changes via `TranslationServer.set_locale(locale)`.
 - `NOTIFICATION_TRANSLATION_CHANGED` can arrive before children are ready, which is why the guard matters. See [Godot 4.3 Node](https://docs.godotengine.org/en/4.3/classes/class_node.html) and [localization setup](https://docs.godotengine.org/en/4.3/tutorials/i18n/internationalizing_games.html).
 - With `ConfigFile`, load and preserve other sections before saving the preference. If loading fails for a reason other than a missing file, keep the session usable rather than overwriting possibly recoverable settings.
-- Use the existing Theme font, fallback fonts and containers; bundle the font resource so editor system fonts cannot hide missing export glyphs.
+- Use the existing Theme font, fallback fonts and containers; bundle the font resource (`pixo font add` has free Chinese ones) so editor system fonts cannot hide missing export glyphs.
 
 ## Phaser 3, Three.js & Web: safe lookup and refresh
 
@@ -110,7 +110,7 @@ Validate this during development; production lookup should use the project's fal
 - Report missing locale keys during development and fall back at runtime. Compare each locale's key set and each message's placeholder-name set before shipping.
 - On locale change, refresh existing Text objects with `setText(...)`. Subscribe once to the settings event and remove shared listeners on `Phaser.Scenes.Events.SHUTDOWN`.
 - Use `setWordWrapWidth(measuredWidth, true)` when appropriate; advanced wrapping trims or collapses spaces. Inspect real CJK breaks rather than treating that option as complete language-aware typography.
-- Wait for local web fonts with `document.fonts.load(...)` before creating Text, or refresh after loading. The family must match `@font-face` and Text style. Include redistribution licenses.
+- Wait for local web fonts with `document.fonts.load(...)` before creating Text, or refresh after loading. The family must match `@font-face` and Text style. `pixo font add` puts a free Chinese font and its licence into the game.
 - BitmapText needs every requested glyph in its atlas. Ordinary Text with a suitable local font is usually simpler for broad CJK coverage.
 - Read installed Phaser 3 types or [tagged 3.90 Text source](https://github.com/phaserjs/phaser/blob/v3.90.0/src/gameobjects/text/Text.js); current-major documentation may describe Phaser 4.
 
