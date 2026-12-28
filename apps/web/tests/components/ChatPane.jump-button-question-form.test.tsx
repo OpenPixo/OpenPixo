@@ -269,4 +269,28 @@ describe('jump-to-latest button after landing on a question form (recvqajMdAnfmd
     expect(geom.scrollTop).toBe(900);
     expect(message.getBoundingClientRect().top).toBe(80);
   });
+
+  // 堕天, 2026-12-29: the user answered, and the new work started 1,500 px below what they were looking at.
+  it('goes along to the new work once the user answers, like any message they send', async () => {
+    geom = { scrollHeight: 2000, clientHeight: 400, scrollTop: 900 };
+    const asked = questionFormMessages();
+    const { rerender } = render(chatPaneEl(asked, { interactiveQuestionForm: true }));
+    await flushFrames();
+    geom.scrollTop = 900;
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'A dungeon' } });
+    await flushFrames();
+    expect(geom.scrollTop).toBe(900);
+    fireEvent.click(document.querySelector('.qf-primary-action')!);
+    await flushFrames();
+
+    geom.scrollHeight = 2300;
+    rerender(chatPaneEl([
+      ...asked,
+      { id: 'answer-1', role: 'user', content: '[form answers — discovery]\n- What are we building?: A dungeon', createdAt: 1_700_000_004_000 },
+      { id: 'assistant-2', role: 'assistant', content: 'On it.', createdAt: 1_700_000_005_000, startedAt: 1_700_000_005_000, runStatus: 'running' },
+    ], { interactiveQuestionForm: true }));
+    await flushFrames();
+    expect(geom.scrollTop).toBe(2300);
+  });
 });

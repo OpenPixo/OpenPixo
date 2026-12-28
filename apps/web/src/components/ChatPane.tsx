@@ -1086,10 +1086,13 @@ export function ChatPane({
   const goOnRef = useRef<((messageId: string | undefined, answered: QuestionAnswer | undefined) => Promise<boolean> | null) | null>(null);
   assistantCallbacksRef.current = {
     onSubmitQuestionForm: onSubmitQuestionForm && ((...answer) => {
+      // An answer is a message the user sent: the chat goes along to what comes of it. Pressing the card's
+      // button held the view on the card, and its summary draws no bubble the new turn could be pinned to.
+      const send = () => { armFollow(); return onSubmitQuestionForm(...answer); };
       const goingOn = goOnRef.current?.(answer[3], answer[5]);
-      if (!goingOn) return onSubmitQuestionForm(...answer);
+      if (!goingOn) return send();
       // `false` leaves the card open: nothing was sent here, and the user may come back to it.
-      return goingOn.then((started) => (started ? false : onSubmitQuestionForm(...answer)));
+      return goingOn.then((started) => (started ? false : send()));
     }),
     onContinueRemainingTasks,
     onAssistantFeedback,
