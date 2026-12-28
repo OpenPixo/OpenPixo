@@ -1355,7 +1355,7 @@ export function projectCover(
   if (override) {
     return {
       kind: override.kind,
-      src: projectCoverUrl(
+      src: override.url ?? projectCoverUrl(
         project.id,
         override.name,
         override.mtime

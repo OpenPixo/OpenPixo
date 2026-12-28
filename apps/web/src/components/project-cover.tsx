@@ -19,6 +19,8 @@ export interface ProjectCoverOverride {
   kind: ProjectCoverKind;
   name: string;
   mtime?: number;
+  /** A picture that is not a file of the project: what a check or a replay took of the game. */
+  url?: string;
 }
 
 export function coverFromProjectFile(
