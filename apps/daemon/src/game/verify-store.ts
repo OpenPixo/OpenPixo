@@ -97,7 +97,9 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     const comparisons: GamePlaytestComparison[] = [];
     for (const pair of pairs) {
       if (!value.playtest.frames?.some(frame => frame.label !== undefined && frame.label === pair?.step)) throw new Error('Invalid playtest comparison');
-      comparisons.push({ step: pair.step, ...await storedComparison(dir, value, pair) });
+      const drawing = pair.drawing === undefined ? undefined : checkedGameDrawingFaults(pair.drawing);
+      if (drawing === null) throw new Error('Invalid drawing evidence');
+      comparisons.push({ step: pair.step, ...await storedComparison(dir, value, pair), ...(drawing ? { drawing } : {}) });
     }
     result.playtest = normalizeGamePlaytestReport(value.playtest, result.screenshots, overview, comparisons, films);
     if (result.status === 'passed' && (!result.playtest.completed || !result.playtest.frames.length || result.playtest.assertions?.ok === false
@@ -127,11 +129,11 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     await writePrivateFileAtomic(path.join(dir, result.playtest ? 'first-input.json' : 'first-visual.json'), data);
   }
   if (result.comparison) await writePrivateFileAtomic(path.join(dir, screenProofFile(result.comparison.target)), data);
-  for (const { step: _step, ...comparison } of result.playtest?.comparisons ?? []) {
-    // A replay measures nothing on the screen, so it never clears what a verification found there.
+  for (const { step: _step, drawing, ...comparison } of result.playtest?.comparisons ?? []) {
+    // A replay that measured nothing on the screen never clears what was found there before.
     const file = path.join(dir, screenProofFile(comparison.target));
-    const last = await readFile(file, 'utf8').then(text => JSON.parse(text) as GameVerifyResult).catch(() => null);
-    if (!last?.drawing?.length) await writePrivateFileAtomic(file, JSON.stringify({ ...result, playtest: undefined, comparison }));
+    const last = drawing ? null : await readFile(file, 'utf8').then(text => JSON.parse(text) as GameVerifyResult).catch(() => null);
+    if (!last?.drawing?.length) await writePrivateFileAtomic(file, JSON.stringify({ ...result, playtest: undefined, comparison, ...(drawing ? { drawing } : {}) }));
   }
   await writePrivateFileAtomic(path.join(dir, value.playtest ? 'latest-playtest.json' : 'latest.json'), data);
   if (result.screenshots.length) await writePrivateFileAtomic(path.join(dir, 'latest-picture.json'), data);

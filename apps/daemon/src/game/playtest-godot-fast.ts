@@ -37,7 +37,7 @@ const lastFrame = (request: ParsedGamePlaytestRequest) => Math.ceil(request.dura
 export function godotFastSchedule(request: ParsedGamePlaytestRequest, scriptEnd: number, realMs = 100_000) {
   const scripted = request.script.flatMap(step => 'burst' in step ? [step.burst] : []);
   return {
-    shots: godotFrameSamples(lastFrame(request), request).map(({ frame, label }) => ({ frame, ...(label ? { label } : {}) })),
+    shots: godotFrameSamples(lastFrame(request), request).map(({ frame, label, look }) => ({ frame, ...(label ? { label } : {}), ...(look === undefined ? {} : { look }) })),
     // When the pictures of a player's burst are due, in thousandths of its length.
     film: { shares: gameBurstTimes({ seconds: 1 }), seconds: GAME_BURST.seconds, shortest: GAME_BURST.minSeconds, longest: GAME_BURST.maxSeconds, zoom: GAME_BURST.maxZoom,
       scripted, most: GAME_BURST.perPlaytest - scripted.length },
@@ -107,7 +107,10 @@ func _process(_delta: float) -> void:
         if tick > next - schedule.seen:
             RenderingServer.force_draw(false, 1.0 / ${GODOT_MOVIE_FPS})
         while shots.size() < schedule.shots.size() and int(schedule.shots[shots.size()].frame) < tick:
-            _picture(tick - 1, schedule.shots[shots.size()].get("label", ""))
+            var shot: Dictionary = schedule.shots[shots.size()]
+            _picture(tick - 1, shot.get("label", ""))
+            if shot.has("look"):
+                _look(int(shot.look))
     if tick > schedule.end:
         return _finish(true)
     if Time.get_ticks_msec() > schedule.realMs:

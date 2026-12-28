@@ -194,7 +194,8 @@ export interface GameVerifyResult {
   visual?: import('./game-visual.js').GameVisualReport;
   /**
    * What was measured as wrong on the screenshot, the worst first. Empty: measured, and nothing found.
-   * Absent: this engine cannot be measured. Beside a target picture these fail the check.
+   * Absent: nothing there can be measured, as in a game that paints everything itself. Beside a target
+   * picture these fail the check.
    */
   drawing?: import('./game-drawing.js').GameDrawingFault[];
   status: 'passed' | 'failed' | 'unavailable';
@@ -537,8 +538,8 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   /** URL parameters the web game opened with; replaying needs the same ones. */
   query?: string;
 }
-/** `step` is the capture's name. */
-export interface GamePlaytestComparison extends GameVerifyComparison { step: string }
+/** `step` is the capture's name. `drawing` is what was measured as wrong there, absent as in a verification. It never fails a replay. */
+export interface GamePlaytestComparison extends GameVerifyComparison { step: string; drawing?: import('./game-drawing.js').GameDrawingFault[] }
 export interface GamePlaytestResult extends GameVerifyResult { playtest: GamePlaytestReport }
 
 const PLAYTEST_KEYS = 'a letter, a digit, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Space, Enter, Escape, Tab, Backspace, Shift, Control or Alt';

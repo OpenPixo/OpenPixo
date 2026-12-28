@@ -66,11 +66,20 @@ it('puts a named picture beside the picture its step names, and the plan counts 
   const registered = await registerGameVerifyResult(artifactDir, result, 'agent');
   expect(registered.playtest?.comparisons).toEqual(result.playtest.comparisons);
   expect(await gameScreenStates(artifactDir, projectDir, [target])).toEqual(new Map([[target, { check: 'compared', faults: 0 }]]));
-  // A replay measures nothing, so it does not clear what a verification measured on that screen.
+  // A replay that measured nothing does not clear what a verification measured on that screen.
   const { playtest, ...verified } = result, [{ step: _step, ...comparison }] = playtest.comparisons as [NonNullable<typeof playtest.comparisons>[number]];
   await registerGameVerifyResult(artifactDir, { ...verified, status: 'failed', comparison, drawing: [{ kind: 'missing-picture', name: 'frame' }] }, 'agent');
   await registerGameVerifyResult(artifactDir, result, 'agent');
   expect(await gameScreenStates(artifactDir, projectDir, [target])).toEqual(new Map([[target, { check: 'faults', faults: 1 }]]));
+  // One that measured the screen speaks for it, whatever stood there before, and never fails for it.
+  const states = async (drawing: object[]) => {
+    const measured = { ...result, playtest: { ...playtest, comparisons: [{ ...playtest.comparisons![0]!, drawing }] } } as typeof result;
+    expect((await registerGameVerifyResult(artifactDir, measured, 'agent')).playtest?.comparisons).toEqual(measured.playtest.comparisons);
+    return (await gameScreenStates(artifactDir, projectDir, [target])).get(target);
+  };
+  expect(await states([])).toEqual({ check: 'compared', faults: 0 });
+  expect(await states([{ kind: 'size', name: 'hero', shown: [100, 160], wanted: [150, 240] }, { kind: 'missing-picture', name: 'frame' }])).toEqual({ check: 'faults', faults: 2 });
+  await expect(states([{ kind: 'other', name: 'x' }])).rejects.toThrow('Invalid drawing evidence');
   const wrong = [{ ...playtest.comparisons![0]!, step: 'other' }];
   await expect(registerGameVerifyResult(artifactDir, { ...result, playtest: { ...playtest, comparisons: wrong } } as typeof result)).rejects.toThrow('Invalid playtest comparison');
 });

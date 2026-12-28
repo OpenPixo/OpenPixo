@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gamePlaytestPreset, gameUrlWithQuery, parseGamePlaytestRequest, type EngineProfile, type GamePlaytestReason,
+import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, parseGamePlaytestRequest, type EngineProfile, type GameDrawing, type GamePlaytestReason,
   type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
 import { resolveGameCompareTarget, type GameWebCapture } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
 import { resolveGameCommandTool } from './install-deps.js';
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
+import { gamePictureDifferences } from './picture-match.js';
 import { saveGameBurst, saveGameCloseups, saveGameComparison, saveGameFrame, saveGamePlaytestOverview } from './frame-store.js';
 import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
 import { godotFastArgs } from './playtest-godot-fast.js';
@@ -92,7 +93,7 @@ export async function playtestGame(options: {
   let log = Buffer.alloc(0), movieDir: string | undefined, fastInput = false;
   const godotErrors = createGodotErrorCollector({ projectUsesCSharp: web || await godotProjectUsesCSharp(options.projectDir) });
   const append = (chunk: Buffer | string) => { godotErrors.append(chunk); if (log.length < VERIFY_LOG_LIMIT) log = Buffer.concat([log, Buffer.from(chunk).subarray(0, VERIFY_LOG_LIMIT - log.length)]); };
-  const saveFrames = async (capture: GameWebPlaytestCapture) => {
+  const saveFrames = async (capture: GameWebPlaytestCapture, drawings?: Map<string, GameDrawing>) => {
     if (!capture.frames.length || capture.frames.length > GAME_PLAYTEST_LIMITS.pictures || !Number.isFinite(capture.durationMs)
       || capture.durationMs < 0 || capture.durationMs > (request.fast ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs) + 5000
       || capture.console.length > GAME_PLAYTEST_LIMITS.consoleMessages || capture.pageErrors.length > GAME_PLAYTEST_LIMITS.pageErrors) throw new Error('Invalid playtest capture');
@@ -130,8 +131,10 @@ export async function playtestGame(options: {
     for (const { step, target, file } of compared) {
       const shot = result.playtest.frames.find(({ label }) => label === step);
       if (!shot) continue;
-      const closeups = await saveGameCloseups(artifactDir, file, await readFile(shot.path!), null);
-      (result.playtest.comparisons ??= []).push({ step, target, image: await saveGameComparison(artifactDir, file, target, shot), ...(closeups ? { closeups } : {}) });
+      const picture = await readFile(shot.path!), drawn = drawings?.get(step) ?? null;
+      const closeups = await saveGameCloseups(artifactDir, file, picture, drawn);
+      (result.playtest.comparisons ??= []).push({ step, target, image: await saveGameComparison(artifactDir, file, target, shot), ...(closeups ? { closeups } : {}),
+        ...(drawn ? { drawing: [...await gamePictureDifferences(file, picture, drawn), ...gameDrawingFaults(drawn)].slice(0, GAME_DRAWING_MAX_FAULTS) } : {}) });
     }
   };
   try {
@@ -190,7 +193,7 @@ export async function playtestGame(options: {
       await saveFrames({ completed: round.completed && outcome.exitCode === 0, durationMs: round.durationMs, pageErrors: errors, fps: null,
         console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states, bursts: round.bursts,
         ...(request.assertGenre || request.assertions ? { snapshots: await playback!.snapshots() } : {}),
-        frames: round.frames.map(({ picture, atMs, label }) => ({ imageBase64: picture.toString('base64'), width: 0, height: 0, atMs, ...(label ? { label } : {}) })) });
+        frames: round.frames.map(({ picture, atMs, label }) => ({ imageBase64: picture.toString('base64'), width: 0, height: 0, atMs, ...(label ? { label } : {}) })) }, await playback!.drawings());
       fastInput = round.played;
       if (!scriptInput && !fastInput) delete result.playtest.inputReplayed;
       assertFastRound(round, request.durationMs);
@@ -217,7 +220,7 @@ export async function playtestGame(options: {
         ...(playback && (request.assertGenre || request.assertions) ? { snapshots: await playback.snapshots() } : {}),
         frames: await Promise.all(sampled.map(async ({ file, atMs, label }) => ({
           imageBase64: (await readGodotMovieFrame(movieDir!, file)).toString('base64'), width: 0, height: 0,
-          atMs, ...(label ? { label } : {}) }))) });
+          atMs, ...(label ? { label } : {}) }))) }, await playback?.drawings());
     }
     if (inputSupported && result.playtest.completed && (scriptInput || fastInput)) result.playtest.inputReplayed = true;
     const unmet = result.playtest.assertions?.checks.find(check => !check.ok);

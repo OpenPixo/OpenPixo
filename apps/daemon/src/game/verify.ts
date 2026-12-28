@@ -17,7 +17,8 @@ import { gamePictureDifferences } from './picture-match.js';
 import { gameCompareViewport, saveGameCloseups, saveGameComparison, saveGameFrame } from './frame-store.js';
 import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
 import { copyGodotGame, godotFillsScreen } from './playtest-godot-input.js';
-import { godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
+import { watchGodotScreen } from './playtest-godot-drawing.js';
+import { GODOT_MOVIE_FPS, godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
 import { godotHomeEnv } from './godot-home.js';
 import { godotRunSaves } from './godot-saves.js';
 import { rememberGodotImport } from './godot-import.js';
@@ -166,11 +167,28 @@ export async function verifyGame(options: {
   const viewport = request.viewport ?? (web && compareFile ? await gameCompareViewport(compareFile) : undefined);
   const projectUsesCSharp = profile.engine === 'godot' ? await godotProjectUsesCSharp(options.projectDir) : true;
   const engineEnv = profile.engine === 'godot' ? await godotHomeEnv(artifactDir) : {};
+  /** `cutsIn` is the folder of a game that can be built from a cut picture. */
+  const judgeDrawing = async (step: GameVerifyStep, picture: Buffer, cutsIn?: string) => {
+    if (!drawing) return;
+    result.drawing = gameDrawingFaults(drawing);
+    const target = request.compare ?? result.visual?.target;
+    const beside = compareFile ?? (result.visual?.target ? (await gameCompareFile(options.projectDir, result.visual.target, 'skip')).file : undefined);
+    if (beside && target) {
+      // A screen built from its cut picture is looked at part by part, any other piece by piece.
+      const cut = cutsIn === undefined ? null : await findCutScreen(cutsIn, target);
+      result.drawing = [...cut ? await missingPictureParts(cut, beside, picture) : await gamePictureDifferences(beside, picture, drawing), ...result.drawing].slice(0, GAME_DRAWING_MAX_FAULTS);
+    }
+    // Without a picture to match they are for the agent to weigh. Beside one, the material is what is checked.
+    if (result.drawing.length && (compareFile || result.visual?.target)) {
+      step.status = 'failed';
+      step.message = [step.message, ...result.drawing.map(gameDrawingFaultText)].filter(Boolean).join('\n');
+    }
+  };
   for (const name of names) {
     const command = profile.commands[name], logRef = randomUUID(), started = Date.now();
     const step: GameVerifyStep = { name, argv: [...(command?.argv ?? [])], exitCode: null, durationMs: 0, logRef, timedOut: false, status: 'skipped' };
     result.steps.push(step);
-    let log = Buffer.alloc(0), movieDir: string | undefined;
+    let log = Buffer.alloc(0), movieDir: string | undefined, drawnInGodot: (() => Promise<GameDrawing | null>) | undefined;
     let godotErrors = createGodotErrorCollector({ projectUsesCSharp });
     const append = (chunk: Buffer | string) => {
       godotErrors.append(chunk);
@@ -196,8 +214,15 @@ export async function verifyGame(options: {
       if (name === 'run' && profile.engine === 'godot') {
         movieDir = path.join(artifactDir, randomUUID()); await mkdir(movieDir);
         env = { ...engineEnv, ...(await godotRunSaves(artifactDir, movieDir)).env };
-        argv = godotMovieArgs(argv, godotMovieFile(movieDir), Math.max(100, request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS), viewport);
-        if (godotRunsAtRoot(argv) && (viewport || await godotFillsScreen(options.projectDir, command.cwd))) game = { dir: (await copyGodotGame(options.projectDir, movieDir, command.cwd, viewport)).copy, cwd: '.' };
+        const recordedMs = Math.max(100, request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS);
+        argv = godotMovieArgs(argv, godotMovieFile(movieDir), recordedMs, viewport);
+        const needsCopy = Boolean(viewport) || await godotFillsScreen(options.projectDir, command.cwd);
+        // Beside its picture a screen is measured too, which also takes a copy. A game that cannot be copied is still compared.
+        if (godotRunsAtRoot(argv) && (needsCopy || compareFile)) {
+          const made = await copyGodotGame(options.projectDir, movieDir, command.cwd, viewport).catch(error => { if (needsCopy) throw error; return null; });
+          if (made) game = { dir: made.copy, cwd: '.' };
+          if (made && compareFile) drawnInGodot = await watchGodotScreen(made.copy, made.config, Math.ceil(recordedMs * GODOT_MOVIE_FPS / 1000) - 1);
+        }
       }
       step.argv = argv; executed = true;
       const bounded = { ...command, cwd: game.cwd, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) };
@@ -235,21 +260,7 @@ export async function verifyGame(options: {
             }
           }
           drawing = parseGameDrawing(outcome.value.drawing);
-          if (drawing) {
-            result.drawing = gameDrawingFaults(drawing);
-            const target = request.compare ?? result.visual?.target;
-            const beside = compareFile ?? (result.visual?.target ? (await gameCompareFile(options.projectDir, result.visual.target, 'skip')).file : undefined);
-            if (beside && target) {
-              // A screen built from its cut picture is looked at part by part, any other piece by piece.
-              const cut = await findCutScreen(path.join(options.projectDir, ...webProjectCwd(profile).split('/')), target);
-              result.drawing = [...cut ? await missingPictureParts(cut, beside, captured) : await gamePictureDifferences(beside, captured, drawing), ...result.drawing].slice(0, GAME_DRAWING_MAX_FAULTS);
-            }
-            // Without a picture to match they are for the agent to weigh. Beside one, the material is what is checked.
-            if (result.drawing.length && (compareFile || result.visual?.target)) {
-              step.status = 'failed';
-              step.message = [step.message, ...result.drawing.map(gameDrawingFaultText)].filter(Boolean).join('\n');
-            }
-          }
+          await judgeDrawing(step, captured, path.join(options.projectDir, ...webProjectCwd(profile).split('/')));
           // The picture stays: it shows how far the game got.
           if (outcome.value.errorText) {
             step.status = 'failed';
@@ -276,6 +287,10 @@ export async function verifyGame(options: {
         if (errors.length) {
           step.status = 'failed';
           step.message = errors.slice(0, 3).join('\n').slice(0, 1800) + '\nOpen the step log for the full Godot output.';
+        }
+        if (captured && drawnInGodot) {
+          drawing = await drawnInGodot();
+          await judgeDrawing(step, captured);
         }
         // Godot's check is its import, so the next Run need not repeat it.
         if (name === 'check' && step.status === 'passed') await rememberGodotImport(path.resolve(options.projectDir, command.cwd), started);
