@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
 import { Button, VisuallyHidden } from '@openpixo/components';
-import type { GamePlanChange, GamePlanView, GameStageView } from '@openpixo/contracts';
+import { gameStageTextWithoutScreens, type GamePlanChange, type GamePlanView, type GameStageView } from '@openpixo/contracts';
 import { useT } from '../../i18n';
+import { chatImageSrc } from '../../runtime/chat/chat-image-src';
 import { Icon } from '../Icon';
 import { PlanCollapse } from './PlanDisclosure';
 import { PlanQuote } from './PlanDifference';
@@ -55,6 +56,7 @@ function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewe
   const state = t(stage.waiting ? 'gamePlan.change.waiting'
     : current && stage.state === 'todo' ? 'gamePlan.state.next'
       : stage.state === 'doing' && !(running && current) ? 'gamePlan.state.paused' : STAGE_STATE_KEYS[stage.state]);
+  const text = stage.screens.length ? gameStageTextWithoutScreens(stage.text) : stage.text.trim();
   const stateShown = Boolean(stage.waiting) || current || stage.state === 'ready' || stage.state === 'doing';
 
   return (
@@ -74,21 +76,23 @@ function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewe
       <PlanCollapse id={id} open={open}>
         <div className={styles.stageBody}>
           {/* The number of pictures is one of the lines of the text. */}
-          {stage.text.trim() ? <PlanText text={stage.text} scope={scope} /> : <p className={styles.quiet}>{t('gamePlan.noText')}</p>}
+          {text ? <PlanText text={text} scope={scope} /> : <p className={styles.quiet}>{t('gamePlan.noText')}</p>}
           {stage.built?.trim() ? (
             <>
               <p className={styles.label}>{t('gamePlan.builtTitle')}</p>
               <PlanText text={stage.built} scope={scope} />
             </>
           ) : null}
-          {/* What is still open is only news once the stage was begun. */}
-          {stage.screens.length && stage.state !== 'todo' ? (
+          {stage.screens.length ? (
             <div data-testid="game-plan-screens">
               <p className={styles.label}>{t('gamePlan.screens')}</p>
               <ul className={styles.screens}>
                 {stage.screens.map((screen) => (
                   <li key={`${screen.name} ${screen.target}`} data-check={screen.check}>
-                    <span>{screen.name}</span>{' '}<span className={styles.quiet}>{planScreenText(t, screen)}</span>
+                    {screen.check === 'no-picture' ? null : <PlanScreenPicture name={screen.name} target={screen.target} scope={scope} />}
+                    <span>{screen.name}</span>
+                    {/* What is still open is only news once the stage was begun. */}
+                    {stage.state !== 'todo' ? <>{' '}<span className={styles.quiet}>{planScreenText(t, screen)}</span></> : null}
                   </li>
                 ))}
               </ul>
@@ -122,6 +126,18 @@ function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewe
       ) : null}
     </li>
   );
+}
+
+/** The picture a screen is built after. Its name stands under it. */
+function PlanScreenPicture({ name, target, scope }: { name: string; target: string; scope: PlanTextScope }) {
+  const t = useT();
+  const [gone, setGone] = useState(false);
+  const src = chatImageSrc(target, { projectId: scope.projectId, projectFileNames: scope.fileNames, projectResolvedDir: scope.resolvedDir });
+  if (!src || gone) return null;
+  const picture = <img src={src} alt="" loading="lazy" onError={() => setGone(true)} />;
+  return scope.onOpenItem
+    ? <button type="button" className={styles.screenPicture} aria-label={t('chat.assets.open', { name })} onClick={() => scope.onOpenItem?.(target)}>{picture}</button>
+    : <span className={styles.screenPicture}>{picture}</span>;
 }
 
 const DECISION_KEYS = {
