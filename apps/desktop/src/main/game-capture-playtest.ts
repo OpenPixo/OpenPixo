@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron';
 import { GAME_ASSERTION_LIMITS, GAME_POINTER_LOCK, gameLoadFailure, isGameSnapshot, type GameSnapshot } from '@openpixo/contracts';
-import { GAME_FAST_CLOCK, GAME_PLAYTEST_FRAME_QUALITY, GAME_PLAYTEST_LIMITS, gamePlaytestFps, gamePlaytestKey, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
+import { GAME_FAST_CLOCK, GAME_PLAYTEST_FRAME_QUALITY, GAME_PLAYTEST_LIMITS, gameBurstOf, gamePlaytestFps, gamePlaytestHostSteps, gamePlaytestKey, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
   type GameWebCaptureResult, type GameWebPlaytestFrame } from '@openpixo/contracts';
 
 export const PLAYTEST_FRAME_PROBE = 'window.__openpixoPlaytest = {active:false,times:[]}; requestAnimationFrame(function tick(t) { const s=window.__openpixoPlaytest; if(s.active && s.times.length<10000)s.times.push(t); requestAnimationFrame(tick); });';
@@ -150,15 +150,19 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
     await mouse('mouseReleased', to);
   };
   let remainingExplicit = request.script.filter(step => 'capture' in step).length + 1;
+  let shown = 0, filming = 0;
   let queue: Promise<void> = Promise.resolve();
   const capture = (label?: string, explicit = false) => {
     queue = queue.then(async () => {
-      if (explicit) remainingExplicit--;
-      if (frames.length >= GAME_PLAYTEST_LIMITS.frames - (explicit ? 0 : remainingExplicit)) return;
+      // The pictures of a burst become one image, so they take no room from the frames of the report.
+      const film = gameBurstOf(label) !== null;
+      if (explicit && !film) remainingExplicit--;
+      if (!film && shown >= GAME_PLAYTEST_LIMITS.frames - (explicit ? 0 : remainingExplicit)) return;
       const image = await contents.capturePage(undefined, { stayHidden: true, stayAwake: true });
       const imageBase64 = image.toJPEG(GAME_PLAYTEST_FRAME_QUALITY).toString('base64');
-      if (!playtestFrameFits(encodedBytes, imageBase64.length, explicit, remainingExplicit)) return;
+      if (!playtestFrameFits(encodedBytes, imageBase64.length, explicit && !film, remainingExplicit)) return;
       encodedBytes += imageBase64.length;
+      if (!film) shown++;
       frames.push({ ...image.getSize(), imageBase64, atMs: atMs(), ...(label ? { label } : {}) });
     });
     return queue;
@@ -191,7 +195,7 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
       if (!frames.length) throw new Error('No playtest frames captured');
       return { status: 'passed',
         playtest: { completed: run.completed, durationMs: run.durationMs, frames, console: page.console, pageErrors: page.pageErrors, fps: null, states: run.states,
-          ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(snapshots ? { snapshots: run.snapshots } : {}) } };
+          ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(snapshots ? { snapshots: run.snapshots } : {}) } };
     }
     await load();
     await contents.executeJavaScript('window.__openpixoPlaytest.times = []; window.__openpixoPlaytest.active = true;');
@@ -211,8 +215,17 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
     // cut to the time left and every step still runs; the outer capture timeout bounds the whole run.
     // Throwing here once discarded a whole 50-second playtest that overran by under a second.
     const replay = async () => {
-      for (const step of request.script) {
-        if ('wait' in step) await delay(Math.min(step.wait, Math.max(0, request.durationMs - (Date.now() - started))));
+      for (const step of gamePlaytestHostSteps(request.script)) {
+        if ('wait' in step) {
+          // Taking the pictures of a burst uses up the wait between them, or they would lie further apart than asked.
+          const rest = Math.max(0, step.wait - filming);
+          filming = Math.max(0, filming - step.wait);
+          await delay(Math.min(rest, Math.max(0, request.durationMs - (Date.now() - started))));
+        } else if ('picture' in step) {
+          const began = Date.now();
+          await capture(step.picture, true);
+          filming += Date.now() - began;
+        }
         else if ('key' in step) {
           if ('down' in step) await key(step.key, step.down);
           else { await key(step.key, true); await delay(step.holdMs ?? 80); await key(step.key, false); }

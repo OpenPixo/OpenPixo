@@ -11,12 +11,20 @@ import {
   type GameProjectPromptInput,
 } from './openpixo-game.js';
 
+/** What a checker's playing alone does not show: 堕天 passed every check, and its owner saw eight faults in three minutes (2026-12-29). */
+const checkerWatch = (reviewSkillPath: string | undefined) => '- Then watch it move, because a still and a win count hide what a player notices first.'
+  + (reviewSkillPath ? ` Read \`${reviewSkillPath}\` and go by it.` : '')
+  + ' Take a `burst` in a playtest of the busiest moment, of what the player does most, and of their character close to others and to what stands in its way. Does what you see always match what happens, can you always find the character, and does anything get between the player and the play?';
+
 /**
  * What a worker reads first. Each runtime gives its sub-agents other instructions, and none
  * passes on OpenPixo's, so the worker fetches them itself with `game worker <role>`. That keeps
  * them out of the main agent's conversation, where a brief quoting them would stay for good.
  */
-export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPromptInput): string {
+export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPromptInput & {
+  /** The `game-feel-review` skill as this run can open it: a worker does not see the run's list of skills. */
+  reviewSkillPath?: string | undefined;
+}): string {
   const folder = `The game's folder is ${input.baseDir ? JSON.stringify(input.baseDir) : 'your working directory'}.`;
   const shared = [
     '- Do the job in your brief and nothing else. Start no agents of your own.',
@@ -44,6 +52,7 @@ export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPr
       '- Your brief names the copy by its id and its folder. Add `--frozen <id>` to every `game verify` and `game playtest`. A check without it plays the half-changed game and is worthless.',
       '- Change nothing in the game\'s folder. Read the code in the copy, and give scripts on stdin (`--script -`). A `--player` file goes into the copy.',
       ...(input.lean ? LEAN_CHECKER_PLAY : ['- First play what the brief says the stage promises, with the game\'s own controls: the way it should go, then a loss, then what a careless player does. Then look at the screens.']),
+      checkerWatch(input.reviewSkillPath),
       '- Report only what you saw happen in a run or a picture. Something you only suspect from the code goes under "not checked".',
       input.lean ? '- Fix nothing.' : '- Fix nothing. Stop after about ten minutes, or sooner when the brief is covered.',
       '- End with a short report: at most eight problems, worst first, each in one or two lines with what you did, what happened, what should have happened, and the state value, picture path or file and line that shows it. Then one line on what worked and one on what you did not check. No other text.',

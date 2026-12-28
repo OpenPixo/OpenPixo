@@ -958,10 +958,10 @@ describe('a game is a game, not a webpage', () => {
       const rule = composeOpenPixoGamePrompt({ gamePlan }).split('\n').find(line => line.includes('`game-feel-review`'));
       expect(rule).toContain('if listed in Project skills');
       expect(rule).toMatch(/flat/);
-      expect(rule).toMatch(/before you call a stage with such a moment done/);
+      expect(rule).toMatch(/before you call a stage with a fight or such a moment done/);
       // The verification rules allow one replay and an unopened overview; without this the two disagree.
       expect(rule).toMatch(/own small budget/);
-      expect(rule).toMatch(/overview images opened/);
+      expect(rule).toMatch(/one `burst` of a routine action[^.]+their sheets opened/);
     }
   });
 

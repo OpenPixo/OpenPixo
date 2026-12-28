@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { gameMediaContractInput } from './media-contract.js';
 import { gameIs3d, renderGameMediaGenerationContract, renderGameWorkerGuide, type EngineProfile, type GameProjectPromptInput, type GameWorkerRole,
   type GameWorkersPromptInput, type MediaExecutionPolicy } from '@openpixo/contracts';
@@ -11,7 +12,14 @@ export type GameWorkerFacts = GameProjectPromptInput & {
   mediaExecution?: MediaExecutionPolicy | undefined;
   byokMediaDefaults?: Parameters<typeof gameMediaContractInput>[1];
   agentImageModel?: string | null | undefined;
+  reviewSkillPath?: string | undefined;
 };
+
+/** Where this run's copy of the skill on watching a game move is; undefined when the user turned it off. */
+export function reviewSkillPath(stagedSkillDirs: ReadonlyMap<string, string>): string | undefined {
+  const staged = [...stagedSkillDirs].find(([dir]) => path.basename(dir) === 'game-feel-review')?.[1];
+  return staged && `${staged}/SKILL.md`;
+}
 
 /** The workers a run's prompt offers; null when its runtime has none. The prompt itself leaves them out of a read-only turn. */
 export function gameWorkersForRun(input: GameWorkerFacts): GameWorkersPromptInput | null {

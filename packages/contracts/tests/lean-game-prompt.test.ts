@@ -115,6 +115,20 @@ Ready for approval.`);
     }
   });
 
+  // 堕天, 2026-12-29: "read one when you are unsure" left every fight skill unopened, the pictures were stills, and
+  // "some obstacles can be walked through" stood only in a file of the game.
+  it('has a fight read about before it is written, watched in motion, and its known faults told to the user', () => {
+    const lean = compose({ ...building, lean: true });
+    expect(lean).toMatch(/read its SKILL\.md, also where you feel sure/u);
+    expect(lean).toMatch(/A blow lands where it is drawn[^\n]+Before you write a fight, read the `enemy-ai-state-machines` and `game-feel-juice` skills/u);
+    expect(lean).toMatch(/watch it move[^\n]+`game-feel-review` skill says how to watch[^\n]+when the user says it doesn't feel right/u);
+    expect(lean).toContain('{"burst":"swing","seconds":1.2}');
+    expect(lean).toContain("`burst: 'crowd'`");
+    expect(lean).toMatch(/The user reads your reply, not your files: say there plainly everything you know is still missing[^\n]+also what the plan never mentioned/u);
+    // The skills are files a text-only or read-only turn cannot open.
+    expect(compose({ ...planning, lean: true })).not.toContain('game-feel-review');
+  });
+
   it('leaves cutting to flat games and never points a 3D game at pose sheets', () => {
     const threeD = composeOpenPixoGamePrompt({ ...building, lean: true, gameSetup: { perspective: 'third-person-3d' }, engineProfile: PHASER,
       mediaContractBlock: renderGameMediaGenerationContract({ lean: true, threeDimensional: true }) });

@@ -296,7 +296,7 @@ const REGISTRY: readonly Entry[] = [
   {
     file: 'packages/contracts/src/prompts/openpixo-game.ts',
     match: 'Difficulty, balance, pacing and win rates',
-    chars: [767],
+    chars: [776],
     verdict: 'self-report',
     why: 'The agent explains which gameplay behavior it measured with its own script to support the reported verification.',
   },
@@ -324,7 +324,7 @@ const REGISTRY: readonly Entry[] = [
   {
     file: 'packages/contracts/src/prompts/lean-game.ts',
     match: 'hold it against the plan, item by item',
-    chars: [475],
+    chars: [600],
     verdict: 'self-report',
     why: 'The agent says which promised parts of its own stage are missing or smaller. No host state is involved.',
   },

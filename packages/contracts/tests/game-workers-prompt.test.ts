@@ -63,6 +63,14 @@ describe('what a worker is told', () => {
     expect(guide).not.toContain('# Art worker');
   });
 
+  // 堕天, 2026-12-29: three checkers played a stage to its end and none looked at how it moved. A worker sees no list of skills.
+  it.each([true, false])('has the checker watch the game move, by the skill where this run has it (lean: %s)', (lean) => {
+    const guide = renderGameWorkerGuide('checker', { lean, reviewSkillPath: '.pixo-skills/game-feel-review-1/SKILL.md' });
+    expect(guide).toMatch(/watch it move[^\n]+Read `\.pixo-skills\/game-feel-review-1\/SKILL\.md` and go by it\.[^\n]+`burst`[^\n]+busiest moment/u);
+    expect(renderGameWorkerGuide('checker', { lean })).not.toContain('SKILL.md');
+    expect(renderGameWorkerGuide('art', { lean, reviewSkillPath: 'x/SKILL.md' })).not.toContain('x/SKILL.md');
+  });
+
   it.each(['art', 'checker'] as const)('tells the %s worker nothing about workers, plans or the user\'s approvals of its own', (role) => {
     const guide = renderGameWorkerGuide(role, { workers, waitNote: WAIT });
     expect(guide).not.toContain(GAME_WORKERS_BLOCK_HEADING);

@@ -5288,6 +5288,7 @@ export const zhCN: Dict = {
   "gamePlaytest.fastResult": "用加速时钟玩了 {time}（游戏内时间）",
   "gamePlaytest.frames": "画面记录（{n} 帧）",
   "gamePlaytest.frame": "试玩画面 {n}",
+  "gamePlaytest.burst": "{name}：从第 {time} 秒起 {seconds} 秒的连续画面。",
   "gamePlaytest.comparison": "{step}：左边是目标图 {target}，右边是游戏。",
   "gamePlaytest.fps": "平均帧率 {avg} · 最低帧率 {min} · 实测 {n} 个帧间隔",
   "gamePlaytest.fpsUnavailable": "本次没有可用的实测帧率。",

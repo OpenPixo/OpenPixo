@@ -4,7 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { GAME_CLOSEUP_SIZE } from '@openpixo/contracts';
-import { GAME_FRAME_MAX_WIDTH, gameCompareViewport, pruneGameVerifyArtifacts, saveGameCloseups, saveGameFrame, saveGamePlaytestOverview } from '../../src/game/frame-store.js';
+import { GAME_FRAME_MAX_WIDTH, gameCompareViewport, pruneGameVerifyArtifacts, saveGameBurst, saveGameCloseups, saveGameFrame, saveGamePlaytestOverview } from '../../src/game/frame-store.js';
 
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'pixo-frames-')); });
@@ -74,6 +74,51 @@ it('makes a lone frame fill the overview instead of shrinking it to a tile', asy
   const overview = await saveGamePlaytestOverview(dir, [frame]);
   expect(overview!.width).toBeGreaterThanOrEqual(1280);
   expect(await saveGamePlaytestOverview(dir, [])).toBeNull();
+});
+
+it('writes a note under the overview without shrinking its tiles', async () => {
+  const frame = { ...await saveGameFrame(dir, await paintedPng()), atMs: 0 };
+  const plain = await saveGamePlaytestOverview(dir, [frame, frame]), noted = await saveGamePlaytestOverview(dir, [frame, frame], 'About 25 s apart');
+  expect(noted!.width).toBe(plain!.width);
+  expect(noted!.height).toBeGreaterThan(plain!.height);
+});
+
+/** A still room with one bright thing that moves a little from picture to picture. */
+const moving = (index: number, width = 1280, height = 720) => sharp({ create: { width, height, channels: 3, background: '#203040' } })
+  .composite([{ input: { create: { width: 40, height: 40, channels: 3, background: '#ffe000' } }, left: Math.round(width * 0.7) + index * 4, top: Math.round(height * 0.65) }]).png().toBuffer();
+const film = async (width?: number, height?: number) => Promise.all(Array.from({ length: 12 }, async (_, index) => ({ atMs: 5000 + index * 100, image: await moving(index, width, height) })));
+/** How much of the first picture of a sheet is the bright thing. */
+const seen = async (file: string) => {
+  const { data, info } = await sharp(file).extract({ left: 4, top: 4, width: 514, height: 280 }).raw().toBuffer({ resolveWithObject: true });
+  let bright = 0;
+  for (let i = 0; i < data.length; i += info.channels) if (data[i]! > 180 && data[i + 1]! > 160 && data[i + 2]! < 110) bright++;
+  return bright / (info.width * info.height);
+};
+
+it('puts a burst on one sheet, cut to where something moves', async () => {
+  const pictures = await film(), sheet = await saveGameBurst(dir, { burst: 'swing' }, pictures);
+  expect(await sharp(sheet!.path!).metadata()).toMatchObject({ format: 'jpeg', width: sheet!.width, height: sheet!.height });
+  // Three across and four down, each tile wide enough to see a fighter in.
+  expect(sheet!.width).toBe(1560);
+  expect(sheet!.height).toBeGreaterThan(1200);
+  expect(await seen(sheet!.path!)).toBeGreaterThan(0.005);
+  // What moves stands near the middle of the cut, not at its edge.
+  const { data, info } = await sharp(sheet!.path!).extract({ left: 4 + 100, top: 4 + 60, width: 314, height: 160 }).raw().toBuffer({ resolveWithObject: true });
+  expect(Array.from({ length: info.width * info.height }, (_, i) => data[i * info.channels]! > 180).filter(Boolean).length).toBeGreaterThan(300);
+  const whole = await saveGameBurst(dir, { burst: 'swing', zoom: 1 }, pictures), closer = await saveGameBurst(dir, { burst: 'swing', zoom: 4 }, pictures);
+  expect(await seen(closer!.path!)).toBeGreaterThan(3 * await seen(sheet!.path!));
+  expect(await seen(sheet!.path!)).toBeGreaterThan(3 * await seen(whole!.path!));
+});
+
+it('cuts a burst where it was told to, in the coordinates of the window or of the picture', async () => {
+  const pictures = await film(2560, 1440);
+  const asked = async (around: [number, number], viewport?: { width: number; height: number }) => seen((await saveGameBurst(dir, { burst: 'swing', around, zoom: 4 }, pictures, viewport))!.path!);
+  expect(await asked([916, 488], { width: 1280, height: 720 })).toBeGreaterThan(0);
+  expect(await asked([1832, 976])).toBeGreaterThan(0);
+  expect(await asked([100, 100], { width: 1280, height: 720 })).toBe(0);
+  // A place in the corner keeps the cut inside the picture, and a burst nobody filmed gives no sheet.
+  expect(await asked([2559, 1439])).toBe(0);
+  expect(await saveGameBurst(dir, { burst: 'none' }, [])).toBeNull();
 });
 
 /** One flat colour with a mark of another where both pictures should show it. */

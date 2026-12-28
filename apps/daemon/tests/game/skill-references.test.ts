@@ -88,8 +88,7 @@ describe('shipped skill references', () => {
     const [, seconds, width, height] = text.match(/--duration (\d+)(?: --viewport (\d+)x(\d+))?/) ?? [];
     expect(scripts.length).toBeGreaterThan(0);
     for (const script of scripts) {
-      const captures = script.filter((step) => 'capture' in step);
-      expect(captures.length).toBeGreaterThanOrEqual(6);
+      expect(script.filter((step) => 'burst' in step).length).toBeGreaterThan(0);
       expect(() => parseGamePlaytestRequest({ script, durationMs: Number(seconds) * 1000, ...(width ? { viewport: { width: Number(width), height: Number(height) } } : {}) })).not.toThrow();
     }
   });

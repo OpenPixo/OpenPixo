@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Browser, Page } from 'playwright-core';
 import { GAME_ASSERTION_LIMITS, GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_FAST_CLOCK, GAME_PLAYTEST_LIMITS as limits, GAME_POINTER_LOCK, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
-  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameCaptureConditionDeadline, gameLoadFailure, gamePageErrorText, gamePlaytestFps, gamePlaytestKey, isGameSnapshot,
+  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameBurstOf, gameCaptureConditionDeadline, gameLoadFailure, gamePageErrorText, gamePlaytestFps, gamePlaytestHostSteps, gamePlaytestKey, isGameSnapshot,
   parseGameCaptureCondition, parseGameCaptureWait, parseGamePlaytestRequest, waitForGameCaptureCondition,
   parseGameViewport, runGameFastPlaytest, sameGameViewport, type GamePlaytestConsole, type GameSnapshot, type GameWebPlaytestCapture,
   type ParsedGamePlaytestRequest, type GameWebCaptureResult } from '@openpixo/contracts';
@@ -124,7 +124,7 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
   const snapshots: GameSnapshot[] = [];
   const frames: GameWebPlaytestCapture['frames'] = [];
   let start = Date.now(), bytes = 0, pending = 1 + script.script.filter(s => 'capture' in s).length;
-  let gameTime = 0;
+  let gameTime = 0, shown = 0, filming = 0;
   const elapsed = () => script.fast ? gameTime : Date.now() - start;
   const { console: messages, pageErrors } = await watchPage(page, elapsed);
   await page.addInitScript(script.fast ? GAME_FAST_CLOCK
@@ -133,11 +133,14 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
   if (!script.fast) await page.evaluate('window.__pixoTimes=[]');
   start = Date.now();
   const frame = async (label?: string) => {
-    if (!label && frames.length >= limits.frames - pending) return;
+    // The pictures of a burst become one image, so they take no room from the frames of the report.
+    const film = gameBurstOf(label) !== null;
+    if (!label && shown >= limits.frames - pending) return;
     const imageBase64 = (await page.screenshot({ type: 'jpeg', quality: GAME_PLAYTEST_FRAME_QUALITY })).toString('base64');
-    if (label) pending--;
-    if (bytes + imageBase64.length * (label ? 1 : pending + 1) > 16 * 1024 * 1024) return;
+    if (label && !film) pending--;
+    if (bytes + imageBase64.length * (label && !film ? 1 : pending + 1) > 16 * 1024 * 1024) return;
     bytes += imageBase64.length;
+    if (!film) shown++;
     frames.push({ ...page.viewportSize()!, atMs: elapsed(), imageBase64, ...(label ? { label } : {}) });
   };
   if (script.fast) {
@@ -149,7 +152,7 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
       frame: (atMs, label) => { gameTime = atMs; return frame(label); },
     }, { viewport: page.viewportSize()!, keyName: gamePlaytestKey });
     return { completed: run.completed, frames, durationMs: run.durationMs, fps: null, console: messages, pageErrors, states: run.states,
-      ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
+      ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
   }
   let next = script.captureIntervalMs;
   const wait = async (ms: number) => {
@@ -162,8 +165,17 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
     await delay(Math.max(0, until - elapsed()));
   };
   await frame();
-  for (const step of script.script) {
-    if ('wait' in step) await wait(step.wait);
+  for (const step of gamePlaytestHostSteps(script.script)) {
+    if ('wait' in step) {
+      // Taking the pictures of a burst uses up the wait between them, or they would lie further apart than asked.
+      const rest = Math.max(0, step.wait - filming);
+      filming = Math.max(0, filming - step.wait);
+      await wait(rest);
+    } else if ('picture' in step) {
+      const began = Date.now();
+      await frame(step.picture);
+      filming += Date.now() - began;
+    }
     else if ('key' in step) {
       if ('down' in step) await page.keyboard[step.down ? 'down' : 'up'](step.key);
       else { await page.keyboard.down(step.key); await wait(step.holdMs ?? 80); await page.keyboard.up(step.key); }

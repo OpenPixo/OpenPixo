@@ -1,4 +1,4 @@
-import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, gameFastStateFields, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot,
+import { GAME_ASSERTION_LIMITS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, gameFastStateFields, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot,
   parseGamePlayerPath, parseGameUrlQuery, parseGameViewport, type GameAssertionReport, type GameFastState, type GameSnapshot,
   type GamePlaytestComparison, type GamePlaytestReport, type GameVerifyScreenshot } from '@openpixo/contracts';
 
@@ -44,7 +44,7 @@ function checkedAssertions(report: GameAssertionReport, snapshots: GameSnapshot[
 
 /** Rebuild report frames (and the overview) from validated on-disk artifacts; ignore all client-supplied paths. */
 export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: GameVerifyScreenshot[], overview?: GameVerifyScreenshot,
-  comparisons?: GamePlaytestComparison[]): GamePlaytestReport {
+  comparisons?: GamePlaytestComparison[], films: GameVerifyScreenshot[] = []): GamePlaytestReport {
   const invalid = (): never => { throw new Error('Invalid playtest report'); };
   const longest = (value?.fast === true ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs) + 5000;
   if (!value || typeof value.completed !== 'boolean' || typeof value.inputSupported !== 'boolean'
@@ -60,6 +60,10 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
     return { ...shot, atMs: frame.atMs, ...(frame.label ? { label: frame.label } : {}) };
   });
   if (new Set(frames.map(frame => frame.ref)).size !== frames.length || shots.length !== frames.length) return invalid();
+  const bursts = (value.bursts ?? []).map(({ name, atMs, durationMs, pictures }, index) => {
+    if (typeof name !== 'string' || !/^[\w-]{1,64}$/.test(name) || !time(atMs) || !time(durationMs) || !Number.isInteger(pictures) || pictures < 1 || pictures > GAME_BURST.pictures || !films[index]) return invalid();
+    return { name, atMs, durationMs, pictures, image: films[index] };
+  });
   const messages = value.console.map(message => {
     if (!message || !['debug', 'info', 'log', 'warning', 'error'].includes(message.level)
       || typeof message.text !== 'string' || message.text.length > GAME_PLAYTEST_LIMITS.messageLength || !time(message.atMs)) return invalid();
@@ -90,7 +94,7 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
     ...(typeof value.inputReplayed === 'boolean' ? { inputReplayed: value.inputReplayed && value.completed && value.inputSupported } : {}),
     ...(value.assertions !== undefined ? { snapshots, assertions: checkedAssertions(value.assertions, snapshots) } : {}),
     frames, console: messages, pageErrors: value.pageErrors, fps: fps ? { min: fps.min, avg: fps.avg, samples: fps.samples } : null,
-    ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}), ...(comparisons?.length ? { comparisons } : {}),
+    ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}), ...(bursts.length ? { bursts } : {}), ...(comparisons?.length ? { comparisons } : {}),
     ...(value.preset !== undefined ? { preset: value.preset } : {}), ...(seeded ? { seed: value.seed! } : {}),
     ...(viewport ? { viewport } : {}), ...(query ? { query } : {}), ...fast };
 }
