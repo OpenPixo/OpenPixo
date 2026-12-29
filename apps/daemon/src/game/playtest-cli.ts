@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gameDrawingFaultText, gameFreezeText, gamePlaytestPreset,
-  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
+  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, gameWalkLines, GAME_WALK_LIMITS, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
   randomGamePlaytestSeed, type GamePlaytestReport, type GameViewport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { decodeAgentTextBytes } from '../text-file-decoding.js';
@@ -12,7 +12,7 @@ import { gameReportPathFromArgs, withPlayerNotes, writeGameErrorReport, writeGam
 
 const starterGenres = GAME_ASSERTION_GENRES.filter(genre => gameStarterPlaytest(genre)).join(', ');
 export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project <id>] [--starter-inputs <genre> | --script <file|-> [--assert-genre <genre> | --assertions-file <file|->] | --preset <'
-  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30, up to 3600 with --fast>] [--fast [--player <project file>]] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--query <name=value&…>] [--keep-saves] [--frozen <id>] [--json] [--report <file>]\n'
+  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30, up to 3600 with --fast>] [--fast [--player <project file>]] [--walk [--health <state field>]] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--query <name=value&…>] [--keep-saves] [--frozen <id>] [--json] [--report <file>]\n'
   + PRODUCT_CLI_NAME + ' game playtest --list-presets [--json]\n'
   + '    --starter-inputs runs the default Phaser controls and gameplay checks for ' + starterGenres + '.\n'
   + '    Use named capture steps in --script for gameplay checks. {"capture":"bag","compare":"concept/screen-bag.png"} also puts that moment beside a picture of the project. Supported genres include ' + GAME_ASSERTION_GENRES.join(', ') + '.\n'
@@ -22,6 +22,9 @@ export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project
   + '    --player names a .js or .ts file in the project whose default export plays after the script: (state, ms) => ({ hold: ["D"], press: "Enter", click: [x, y], done: false }).\n'
   + '    It may also answer burst: "crowd" (with seconds, around and zoom) when the state shows a moment worth seeing. The first answer with a name films it, later ones with the same name do nothing.\n'
   + '    For a Godot game it is a .gd file with func play(state: Dictionary, ms: int) -> Dictionary, and the same fields. "button": "right" beside click presses the right button.\n'
+  + '    --walk sends the hero everywhere with the real keys and draws onto the game\'s own picture where its feet went, what stopped them and where it was lost. So you see what is solid, and what only looks it. It names the pictures its feet went through and those that touched it, with the health that cost.\n'
+  + '    For Phaser and 2D Godot games with a hero on WASD or the arrow keys. It starts after the script, on the clock of --fast, for ' + GAME_WALK_LIMITS.durationMs / 1000 + ' s of game time unless --duration says otherwise. A --player then only answers menus.\n'
+  + '    --health names the state field with the hero\'s health for --walk, such as player.candles, when its name does not say so.\n'
   + '    --query opens a web game with these URL parameters, for example --query layout=example, instead of a switch built into the game.\n'
   + '    --keep-saves continues a Godot game with what the replay before it saved. Without it every replay starts as a new player, with no saves and no changed settings.\n'
   + '    --frozen plays a copy made with `game freeze` instead of the game\'s own folder. A --player file is then read from that copy.';
@@ -90,12 +93,12 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       'assert-genre': { type: 'string' }, 'assertions-file': { type: 'string' }, 'starter-inputs': { type: 'string' },
       preset: { type: 'string' }, seed: { type: 'string' }, 'list-presets': { type: 'boolean' }, viewport: { type: 'string' },
       json: { type: 'boolean' }, report: { type: 'string' }, 'daemon-url': { type: 'string' }, query: { type: 'string' },
-      fast: { type: 'boolean' }, player: { type: 'string' }, frozen: { type: 'string' }, 'keep-saves': { type: 'boolean' },
+      fast: { type: 'boolean' }, player: { type: 'string' }, walk: { type: 'boolean' }, health: { type: 'string' }, frozen: { type: 'string' }, 'keep-saves': { type: 'boolean' },
     } });
     const starter = values['starter-inputs'];
     if (starter !== undefined && (values.script !== undefined || values.preset !== undefined || values.seed !== undefined
-      || values['list-presets'] || values['assert-genre'] !== undefined || values['assertions-file'] !== undefined)) {
-      throw new Error('--starter-inputs supplies its own script and gameplay checks. Omit other input, preset and assertion flags.');
+      || values['list-presets'] || values['assert-genre'] !== undefined || values['assertions-file'] !== undefined || values.walk)) {
+      throw new Error('--starter-inputs supplies its own script and gameplay checks. Omit other input, preset, walk and assertion flags.');
     }
     const inputs = starter === undefined ? undefined : gameStarterPlaytest(starter);
     if (starter !== undefined && !inputs) throw new Error('No starter inputs for that genre. Choose one of ' + starterGenres + '.');
@@ -121,6 +124,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       ...(values.query !== undefined ? { query: values.query } : {}),
       ...(values['keep-saves'] ? { keepSaves: true } : {}),
       ...(values.fast ? { fast: true } : {}), ...(values.player !== undefined ? { player: values.player } : {}),
+      ...(values.walk ? { walk: true } : {}), ...(values.health !== undefined ? { health: values.health } : {}),
     });
     const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/, '');
     const prefix = base + '/api/projects/' + encodeURIComponent(projectId) + '/game/';
@@ -165,6 +169,12 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       for (const { atMs, state } of result.playtest.states ?? []) console.log((atMs / 1000).toFixed(0) + ' s: ' + JSON.stringify(state));
       if (result.playtest.fps) console.log('FPS avg/min: ' + result.playtest.fps.avg.toFixed(1) + '/' + result.playtest.fps.min.toFixed(1));
       if (result.playtest.freezes?.length) console.log(gameFreezeText(result.playtest.freezes));
+      const { walk } = result.playtest;
+      if (walk) {
+        console.log(['Walk:', ...gameWalkLines(walk)].join('\n- '));
+        if (walk.image) console.log((walk.hero ? 'Where its feet went (yellow), were stopped (red) and it was lost (pink): ' : 'What the game showed: ') + walk.image.path);
+        if (walk.hits) console.log('What cost it health or pushed it: ' + walk.hits.path);
+      }
       if (result.playtest.overview) console.log('Overview (every frame in one image): ' + result.playtest.overview.path);
       for (const { name, atMs, durationMs, pictures, image } of result.playtest.bursts ?? []) {
         console.log('Burst ' + name + ' (' + pictures + ' pictures from ' + (atMs / 1000).toFixed(1) + ' s over ' + (durationMs / 1000).toFixed(1) + ' s, close up in one image): ' + image.path);

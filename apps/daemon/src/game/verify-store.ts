@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
-import { checkedGameDrawingFaults, checkedGameShippingNotes, GAME_BURST, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
-  type GameVerifyScreenshot } from '@openpixo/contracts';
+import { checkedGameDrawingFaults, checkedGameShippingNotes, checkedGameWalkReport, GAME_BURST, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
+  type GameVerifyScreenshot, type GameWalkReport } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
 import { auditVisualScreen, checkedVisualReport } from './visual-check.js';
 import { missingGameToolGuidance } from './verify-tools.js';
@@ -98,6 +98,18 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
       if (typeof burst?.image?.ref !== 'string' || value.screenshots.some(shot => shot.ref === burst.image.ref)) throw new Error('Invalid playtest burst');
       films.push(await gameVerifyImage(dir, burst.image.ref));
     }
+    let walk: GameWalkReport | undefined;
+    if (value.playtest.walk !== undefined) {
+      const images: Pick<GameWalkReport, 'image' | 'hits'> = {};
+      for (const kind of ['image', 'hits'] as const) {
+        const ref = value.playtest.walk?.[kind]?.ref;
+        if (ref === undefined) continue;
+        if (typeof ref !== 'string' || value.screenshots.some(shot => shot.ref === ref)) throw new Error('Invalid playtest walk');
+        images[kind] = await gameVerifyImage(dir, ref);
+      }
+      walk = checkedGameWalkReport(value.playtest.walk, images) ?? undefined;
+      if (!walk) throw new Error('Invalid playtest walk');
+    }
     const pairs = value.playtest.comparisons ?? [];
     if (!Array.isArray(pairs) || pairs.length >= GAME_PLAYTEST_LIMITS.frames) throw new Error('Invalid playtest comparisons');
     const comparisons: GamePlaytestComparison[] = [];
@@ -107,7 +119,7 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
       if (drawing === null) throw new Error('Invalid drawing evidence');
       comparisons.push({ step: pair.step, ...await storedComparison(dir, value, pair), ...(drawing ? { drawing } : {}) });
     }
-    result.playtest = normalizeGamePlaytestReport(value.playtest, result.screenshots, overview, comparisons, films);
+    result.playtest = normalizeGamePlaytestReport(value.playtest, result.screenshots, overview, comparisons, films, walk);
     if (result.status === 'passed' && (!result.playtest.completed || !result.playtest.frames.length || result.playtest.assertions?.ok === false
       || result.playtest.pageErrors.length || result.playtest.console.some(message => message.level === 'error'))) throw new Error('Invalid passing playtest result');
   }

@@ -39,7 +39,7 @@ beforeEach(() => {
     if (url.pathname === '/api/sound-library/add') {
       return Response.json({ projectId: 'p1', signedIn: true, notice: null, message: null, termsNote: 'note',
         added: [{ id: 'ui-soft-tap', kind: 'sfx', title: 'Soft Tap', path: 'public/assets/audio/sfx/ui-soft-tap.mp3',
-          record: 'public/assets/audio/sfx/sound-library.json', alreadyPresent: false, seconds: 0.5, loop: false }] } satisfies SoundLibraryAddResponse);
+          record: 'public/assets/audio/sfx/sound-library.json', alreadyPresent: false, seconds: 0.5, loop: false }], failed: [] } satisfies SoundLibraryAddResponse);
     }
     return new Response('{}', { status: 404 });
   }));

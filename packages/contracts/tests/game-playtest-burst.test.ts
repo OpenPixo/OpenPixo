@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { GAME_WALK_LIMITS } from '../src/api/game-walk.js';
 import { GAME_BURST, GAME_PLAYTEST_LIMITS, gameBurstLabel, gameBurstOf, gamePlaytestHostSteps, parseGamePlaytestRequest } from '../src/index.js';
 
 // 堕天, 2026-12-29: stage 1 passed every check, and its owner found eight faults in three minutes of play. The builder had
@@ -61,6 +62,6 @@ describe('a burst in a playtest script', () => {
     expect(gameBurstOf(gameBurstLabel('swing', 11))).toBe('swing');
     expect(gameBurstOf('swing-12')).toBeNull();
     expect(() => parse([{ capture: 'swing#1' }])).toThrow(/letters, digits/);
-    expect(GAME_PLAYTEST_LIMITS.pictures).toBe(GAME_PLAYTEST_LIMITS.frames + GAME_BURST.pictures * GAME_BURST.perPlaytest);
+    expect(GAME_PLAYTEST_LIMITS.pictures).toBe(GAME_PLAYTEST_LIMITS.frames + GAME_BURST.pictures * GAME_BURST.perPlaytest + GAME_WALK_LIMITS.views + GAME_WALK_LIMITS.hits);
   });
 });

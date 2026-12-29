@@ -3,6 +3,7 @@ import type { GamePlaytestButton, GamePlaytestPoint, ParsedGamePlaytestRequest }
 import { GAME_BURST, gameBurstLabel, gameBurstTimes, gamePlaytestHostSteps, parseGameBurst, type GamePlaytestBurst } from './game-playtest-burst.js';
 import { GAME_FREEZE_MS, GAME_FREEZE_START_MS, gamePlaytestFreezes, type GamePlaytestFreeze } from './game-freeze.js';
 import type { GameViewport } from './game-viewport.js';
+import { GAME_WALKER, GAME_WALK_LIMITS, isGameWalkPicture } from './game-walk.js';
 
 /**
  * A web playtest on the game's own clock, run as fast as the PC can draw.
@@ -56,6 +57,8 @@ export interface GameFastRun {
   bursts: GamePlaytestBurst[];
   /** When one frame took so much real time that a player sees the game hang. */
   freezes: GamePlaytestFreeze[];
+  /** What `GAME_WALKER` wrote down, as the page gave it. */
+  walk?: string;
 }
 
 /** What a capture host has to do for a fast run. */
@@ -208,8 +211,8 @@ export const GAME_FAST_CLOCK = `(() => {
     const hold = Array.isArray(wish.hold) ? [...new Set(wish.hold)].sort() : [];
     const move = wish.move == null || String(wish.move) === String(hands.at) ? undefined : wish.move;
     const film = wish.burst == null || !hands.filmed || hands.filmed.includes(wish.burst) ? undefined : wish.burst;
-    if (String(hold) === String(hands.hold) && wish.press == null && wish.click == null && move === undefined && film === undefined && wish.done !== true) return null;
-    return { hold, press: wish.press, click: wish.click, button: wish.button, move, done: wish.done === true,
+    if (String(hold) === String(hands.hold) && wish.press == null && wish.click == null && move === undefined && film === undefined && wish.view == null && wish.done !== true) return null;
+    return { hold, press: wish.press, click: wish.click, button: wish.button, move, done: wish.done === true, ...(wish.view == null ? {} : { view: wish.view }),
       ...(film === undefined ? {} : { burst: film, seconds: wish.seconds, around: wish.around, zoom: wish.zoom }) };
   };
   const channel = new MessageChannel(); let job = null;
@@ -223,7 +226,7 @@ export const GAME_FAST_CLOCK = `(() => {
     async load(path) {
       const file = await import(new URL(path, document.baseURI).href);
       if (typeof file.default !== 'function') throw new Error('it has no default export that is a function');
-      this.play(file.default);
+      this.play(w.__pixoWalk ? w.__pixoWalk.with(file.default) : file.default);
     },
     play(module) { player = module; },
     start() {
@@ -284,7 +287,7 @@ export function parseGamePlayerPath(value: unknown): string {
   return path;
 }
 
-interface Wish { hold: string[]; press?: string; click?: GamePlaytestPoint; button?: GamePlaytestButton; move?: GamePlaytestPoint; burst?: GamePlaytestBurst; done: boolean }
+interface Wish { hold: string[]; press?: string; click?: GamePlaytestPoint; button?: GamePlaytestButton; move?: GamePlaytestPoint; burst?: GamePlaytestBurst; view?: string; done: boolean }
 
 /** The page answers for the project, so its wishes are checked like a script's steps. */
 function checkedWish(value: unknown, viewport: GameViewport, keyName: (key: unknown) => string | null): Wish {
@@ -302,7 +305,7 @@ function checkedWish(value: unknown, viewport: GameViewport, keyName: (key: unkn
   const hold = Array.isArray(input.hold) ? input.hold.map(key) : [];
   if (hold.length > MAX_HELD_KEYS) throw new Error(`it holds more than ${MAX_HELD_KEYS} keys`);
   const wrong = (why: string): never => { throw new Error(why.replace(/\.$/, '')); };
-  return { hold, done: input.done === true, ...(input.burst != null ? { burst: parseGameBurst(input, point, wrong) } : {}), ...(input.button === 'right' ? { button: 'right' } : {}), ...(input.press != null ? { press: key(input.press) } : {}),
+  return { hold, done: input.done === true, ...(typeof input.view === 'string' && isGameWalkPicture(input.view) ? { view: input.view } : {}), ...(input.burst != null ? { burst: parseGameBurst(input, point, wrong) } : {}), ...(input.button === 'right' ? { button: 'right' } : {}), ...(input.press != null ? { press: key(input.press) } : {}),
     ...(input.click != null ? { click: point(input.click) } : {}), ...(input.move != null ? { move: point(input.move) } : {}) };
 }
 
@@ -357,6 +360,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
       if (waited >= until) throw new Error('The game did not finish loading in time for a fast playtest');
       await host.delay(100);
     }
+    if (request.walk) await evaluate(`${GAME_WALKER}; window.__pixoWalk.health = ${JSON.stringify(request.health ?? '')}; window.__openpixoClock.play(window.__pixoWalk.play)`);
     if (request.player) {
       const refusal = await evaluate(`window.__openpixoClock.load(${JSON.stringify(request.player)}).then(() => '', error => String(error && error.message || error))`);
       if (refusal !== '') throw new Error(`The player ${request.player} could not be loaded from the game's dev server: ${String(refusal).slice(0, 300)}`);
@@ -408,6 +412,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
       film.sort((a, b) => a.at - b.at);
       await takeFilm();
     }
+    if (wish.view && request.walk) await picture(wish.view);
     for (const name of [...held]) if (!wish.hold.includes(name)) await key(name, false);
     for (const name of wish.hold) if (!held.has(name)) await key(name, true);
     if (wish.move) await mouse('move', wish.move);
@@ -482,11 +487,12 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   const until = async (work: () => Promise<void>) => {
     try { await work(); } catch (error) { if (!outOfTime) problem ??= (error as Error).message; }
   };
-  await until(async () => { await playScript(); scripted = false; await advance(request.durationMs, Boolean(request.player)); });
+  await until(async () => { await playScript(); scripted = false; await advance(request.durationMs, Boolean(request.player || request.walk)); });
   if (!silent) await until(async () => {
     for (const name of [...held]) await key(name, false);
     await readState(); await picture('final');
   });
+  const walk = request.walk && !silent ? await evaluate('window.__pixoWalk ? window.__pixoWalk.trace() : null').catch(() => null) : null;
   return { durationMs: Math.round(now), completed: problem === undefined && (done || now >= request.durationMs - 1),
-    ...(problem === undefined ? {} : { problem }), played, states, snapshots, bursts, freezes: gamePlaytestFreezes(stalls, GAME_FREEZE_START_MS.fast) };
+    ...(problem === undefined ? {} : { problem }), played, states, snapshots, bursts, ...(typeof walk === 'string' && walk.length <= GAME_WALK_LIMITS.chars ? { walk } : {}), freezes: gamePlaytestFreezes(stalls, GAME_FREEZE_START_MS.fast) };
 }

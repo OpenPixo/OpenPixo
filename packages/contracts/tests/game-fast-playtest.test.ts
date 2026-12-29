@@ -1,47 +1,10 @@
-import { createContext, runInContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { GAME_FAST_CLOCK, gameFastStateFields, parseGamePlayerPath, runGameFastPlaytest, type GameFastHost } from '../src/api/game-fast-playtest.js';
-import { gamePlaytestKey, parseGamePlaytestRequest } from '../src/api/game-project.js';
+import { gameFastStateFields, parseGamePlayerPath, type GameFastHost } from '../src/api/game-fast-playtest.js';
+import { parseGamePlaytestRequest } from '../src/api/game-project.js';
+import { host, page, run } from './fast-page-fixture.js';
 
 // On 2026-12-23 an eight-minute game shipped that a player who stands still nearly wins, because a
 // playtest ended after 30 real seconds and nobody had ever seen minute eight.
-const viewport = { width: 1280, height: 720 };
-
-/** A browser window that is just big enough for the clock. Its own frames, files and decoding take real time. */
-function page(game: string) {
-  const timers = { setTimeout, setInterval, clearTimeout };
-  const later = <T>(ms: number, value: T) => new Promise<T>(done => setTimeout(() => done(value), ms));
-  const window: Record<string, unknown> = {
-    performance: { now: () => performance.now() }, real: () => performance.now(), Event, EventTarget, CustomEvent, URL, console,
-    document: { readyState: 'complete', querySelector: () => ({}), baseURI: 'http://127.0.0.1:5173/' },
-    // Any file arrives after the milliseconds in its name, for example "/300.png".
-    fetch: (url: string) => later(Number(/\d+/.exec(url)?.[0] ?? 0), { ok: true }),
-    BaseAudioContext: class { decodeAudioData(ms: number) { return later(ms, {}); } },
-    HTMLImageElement: class {
-      complete = true; heard: Array<() => void> = [];
-      addEventListener(type: string, listener: () => void) { if (type === 'load') this.heard.push(listener); }
-      set src(url: string) { this.complete = false; void later(Number(/\d+/.exec(url)?.[0] ?? 0), 0).then(() => { this.complete = true; for (const listener of this.heard) listener(); }); }
-    },
-    requestAnimationFrame: (callback: (time: number) => void) => { setTimeout(() => callback(performance.now()), 16); return 0; },
-    cancelAnimationFrame: () => {}, reportError: (error: unknown) => { errors.push(String(error)); },
-    setTimeout: timers.setTimeout, setInterval: timers.setInterval, clearTimeout: timers.clearTimeout, clearInterval: timers.clearTimeout,
-    MessageChannel: class { port1: { onmessage?: () => void } = {}; port2 = { postMessage: () => { setImmediate(() => this.port1.onmessage?.()); } }; },
-  };
-  const errors: string[] = [];
-  window.window = window;
-  const context = createContext(window);
-  runInContext(GAME_FAST_CLOCK, context);
-  runInContext(game, context);
-  return { errors, evaluate: async (code: string): Promise<unknown> => await runInContext(code, context) };
-}
-
-function host(evaluate: GameFastHost['evaluate'], extra: Partial<GameFastHost> = {}) {
-  const sent: string[] = [], frames: Array<[number, string | undefined]> = [];
-  const value: GameFastHost = { evaluate, delay: ms => new Promise(resolve => setTimeout(resolve, ms)), remainingMs: () => 60_000, at() {},
-    key: async (name, down) => { sent.push((down ? '+' : '-') + name); await evaluate(`window.onKey?.(${JSON.stringify(name)}, ${down})`); },
-    mouse: async (type, point) => { sent.push(`${type} ${point.join(',')}`); }, frame: async (atMs, label) => { frames.push([atMs, label]); }, ...extra };
-  return { value, sent, frames };
-}
 /** Game time from the start of the clock to a moment, straight from the page. */
 const advance = async (evaluate: GameFastHost['evaluate'], ms: number, playing = false, hold: string[] = []): Promise<{ now: number; wish?: unknown }> => {
   for (;;) {
@@ -49,7 +12,6 @@ const advance = async (evaluate: GameFastHost['evaluate'], ms: number, playing =
     if (reply.now >= ms - 0.5 || reply.wish) return reply;
   }
 };
-const run = (input: unknown, value: GameFastHost) => runGameFastPlaytest(parseGamePlaytestRequest(input), value, { viewport, keyName: gamePlaytestKey });
 
 const GAME = `
   let last = performance.now(), hero = 0, dir = 0; const began = last, day = Date.now();

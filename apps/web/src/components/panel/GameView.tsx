@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from '@openpixo/components';
+import { canWalkGame } from '@openpixo/contracts';
 import { LoaderCircle } from 'lucide-react';
 import { useT } from '../../i18n';
 import { Icon } from '../Icon';
@@ -126,6 +127,9 @@ export function GameView({
       hint: t('gamePlaytest.presetSeconds', { s: info.durationMs / 1000 }),
       onSelect: () => { void playtest.runPreset(info.id); },
     })),
+    // The engine is known once the game ran. Until then the daemon says when it cannot walk this one.
+    ...(!run.run.engine || canWalkGame(run.run.engine)
+      ? [{ id: 'walk', label: t('gamePlaytest.walkMenu'), separated: true, onSelect: () => { void playtest.runWalk(); } }] : []),
     { id: 'edit', label: t('panel.game.editScript'), separated: true, onSelect: () => setEditorOpen(true) },
     { id: 'capture', label: t('gameVerify.capture'), disabled: verify.busy, onSelect: () => { void verify.verify(true); } },
   ];

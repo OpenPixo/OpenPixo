@@ -112,7 +112,7 @@ it.each([
   vi.stubGlobal('fetch', request);
   renderGameView({}, locale);
   openMenu(open);
-  expect(screen.getAllByRole('menuitem')).toHaveLength(GAME_PLAYTEST_PRESETS.length + 2);
+  expect(screen.getAllByRole('menuitem')).toHaveLength(GAME_PLAYTEST_PRESETS.length + 3);
   for (const [preset, durationMs] of [[random, 10000], [runJump, 5000], [observe, 5000]] as const) {
     if (!screen.queryByRole('menu')) openMenu(open);
     await act(async () => { fireEvent.click(menuItem(preset)); });
@@ -305,6 +305,20 @@ it.each([['en', 'The game stood still 2 times, for up to 0.8 s: 0.8 s at 3:12, 0
   openMenu(locale === 'en' ? 'Playtest' : '试玩');
   await act(async () => { fireEvent.click(menuItem(locale === 'en' ? 'Observe for 5 seconds' : '只观察 5 秒')); });
   expect(within(screen.getByTestId('game-playtest-summary')).getByText(line)).toBeTruthy();
+});
+
+it('sends the hero everywhere from the menu and shows where it went, without touching the script', async () => {
+  const shot = (ref: string) => ({ ref, width: 32, height: 32 }), sent: unknown[] = [];
+  const walk = { ended: 'everywhere', hero: { name: 'tina', size: [40, 80] }, way: 'all', crossed: [{ name: 'table1', count: 4 }, { name: 'counter', count: 1 }], stoppedBy: [], touched: [], lostApart: 0, unseen: 0, steps: 9, stops: 2, lost: 0, image: shot('walk'), hits: shot('hits') };
+  vi.stubGlobal('fetch', playtestFetch(body => { sent.push(body); return Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
+    playtest: report({ fast: true, frames: [{ ...shot('a.png'), atMs: 0 }], walk: walk as never }) }); }));
+  renderGameView();
+  openMenu();
+  await act(async () => { fireEvent.click(menuItem('See where the hero can walk')); });
+  expect(sent).toEqual([expect.objectContaining({ walk: true, fast: true, script: [], durationMs: 180_000 })]);
+  const shown = within(screen.getByTestId('game-playtest-summary')).getByTestId('game-playtest-walk');
+  expect(shown.textContent).toContain('It walked through: table1, counter.');
+  expect([...shown.querySelectorAll('img')].map(image => image.getAttribute('src')?.split('/').at(-1))).toEqual(['walk', 'hits']);
 });
 
 it('shows a named picture beside the picture its script compares it with', async () => {

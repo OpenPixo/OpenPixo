@@ -2,6 +2,7 @@ import { GAME_BURST, GAME_FREEZE_MS, GAME_FREEZE_START_MS, GAME_PLAYTEST_LIMITS,
   type GamePlaytestBurst, type GamePlaytestFreeze, type GamePlaytestPoint, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { godotFrameSamples, readPlaybackBytes, scriptsWith } from './playtest-godot-input.js';
 import { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
+import { readGodotWalk } from './playtest-godot-walk.js';
 
 /**
  * A Godot game on its own clock, as fast as this PC can work it out.
@@ -31,6 +32,8 @@ export interface GodotFastRound {
   bursts: GamePlaytestBurst[];
   /** When one frame took so much real time that a player sees the game hang. */
   freezes: GamePlaytestFreeze[];
+  /** What a walk wrote down. Its pictures are among the frames. */
+  walk?: string;
 }
 
 const lastFrame = (request: ParsedGamePlaytestRequest) => Math.ceil(request.durationMs * GODOT_MOVIE_FPS / 1000);
@@ -43,7 +46,7 @@ export function godotFastSchedule(request: ParsedGamePlaytestRequest, scriptEnd:
     // When the pictures of a player's burst are due, in thousandths of its length.
     film: { shares: gameBurstTimes({ seconds: 1 }), seconds: GAME_BURST.seconds, shortest: GAME_BURST.minSeconds, longest: GAME_BURST.maxSeconds, zoom: GAME_BURST.maxZoom,
       scripted, most: GAME_BURST.perPlaytest - scripted.length },
-    seen: SEEN_FRAMES, think: THINK_FRAMES, scriptEnd, realMs, player: request.player ?? '',
+    seen: SEEN_FRAMES, think: THINK_FRAMES, scriptEnd, realMs, player: request.player ?? '', walk: request.walk === true, health: request.health ?? '',
     sample: Math.round(Math.max(1000, request.durationMs / 12) * GODOT_MOVIE_FPS / 1000),
   };
 }
@@ -81,7 +84,10 @@ export async function readGodotFastRound(copy: string, name: string, request: Pa
   const point = (at: unknown): GamePlaytestPoint => Array.isArray(at) && at.length === 2 && at.every(Number.isFinite) ? [Number(at[0]), Number(at[1])] : wrong('a burst has no place');
   const bursts = Array.isArray(value.bursts) ? value.bursts.slice(0, GAME_BURST.perPlaytest).map(item => parseGameBurst(item as Record<string, unknown>, point, wrong)) : [];
   const stalls = Array.isArray(value.stalls) ? (value.stalls as unknown[]).filter((item): item is [number, number] => Array.isArray(item) && item.length === 2 && item.every(Number.isFinite)) : [];
+  const walked = request.walk ? await readGodotWalk(copy, name, PICTURE_BYTES) : null;
+  frames.push(...(walked?.pictures ?? []).map(({ label, picture }) => ({ atMs: 0, label, picture })));
   return {
+    ...(walked ? { walk: walked.walk } : {}),
     durationMs: atMs(value.frame), completed: value.done === true, played: value.played === true, frames, bursts,
     freezes: gamePlaytestFreezes(stalls.map(([frame, ms]) => ({ atMs: atMs(frame), ms })), GAME_FREEZE_START_MS.fast),
     ...(typeof value.problem === 'string' && value.problem ? { problem: value.problem.slice(0, GAME_PLAYTEST_LIMITS.messageLength) } : {}),
@@ -100,6 +106,7 @@ var rested := 0
 var releases := []
 var wanted := {}
 var player: Object
+var walker: Object
 var played := false
 var finished := false
 var problem := ""
@@ -134,7 +141,7 @@ func _drive() -> void:
     played = played or (cursor < schedule.events.size() and schedule.events[cursor].frame <= tick and not schedule.events[cursor].has("snapshot"))
     _follow_script()
     _release_due()
-    if schedule.player != "" and tick >= schedule.scriptEnd and (tick - int(schedule.scriptEnd)) % int(schedule.think) == 0:
+    if (schedule.player != "" or schedule.walk) and tick >= schedule.scriptEnd and (tick - int(schedule.scriptEnd)) % int(schedule.think) == 0:
         _ask_player()
     if not finished:
         tick += 1
@@ -221,6 +228,7 @@ func _finish(done: bool) -> void:
     _note_state(tick)
     _let_go()
     _write(done)
+    _write_walk()
     if player is Node:
         player.free()
     get_tree().quit()
@@ -229,6 +237,13 @@ func _exit_tree() -> void:
     if not finished:
         problem = "The game closed itself at " + _clock(tick) + "."
         _write(false)
+        _write_walk()
+
+func _write_walk() -> void:
+    var output := FileAccess.open(stem + ".walk.json", FileAccess.WRITE) if walker else null
+    if output:
+        output.store_string(JSON.stringify(walker.written()))
+        output.close()
 
 func _stop(why: String) -> void:
     problem = "The player " + str(schedule.player) + " stopped at " + _clock(tick) + ": " + why + "."
@@ -262,7 +277,7 @@ func _place(value: Variant) -> Variant:
     return at * Vector2(get_window().size) / Vector2(schedule.viewport.width, schedule.viewport.height)
 
 func _ask_player() -> void:
-    if player == null:
+    if player == null and schedule.player != "":
         var script: Variant = load("res://" + str(schedule.player))
         if not script is GDScript or not script.can_instantiate():
             return _stop("it has an error and could not be loaded")
@@ -272,11 +287,23 @@ func _ask_player() -> void:
         # What the script left down is the player's now, to keep or to let go.
         for id in held:
             wanted[id] = true
-    var wish: Variant = player.call("play", _state(), int(tick * 1000.0 / ${GODOT_MOVIE_FPS}))
+    if schedule.walk and walker == null:
+        walker = load(stem + "_walk.gd").new()
+        walker.root = get_tree().root
+        walker.helper = player
+        walker.health = schedule.health
+        for id in held:
+            wanted[id] = true
+    var wish: Variant = (walker if walker else player).call("play", _state(), int(tick * 1000.0 / ${GODOT_MOVIE_FPS}))
     if wish == null:
         wish = {}
     if not wish is Dictionary:
         return _stop("play() has to return a Dictionary such as {\\"hold\\": [\\"D\\"], \\"click\\": [640, 360]}")
+    if walker and wish.get("view") != null:
+        RenderingServer.force_draw(false, 1.0 / ${GODOT_MOVIE_FPS})
+        var image := get_viewport().get_texture().get_image()
+        if image:
+            image.save_jpg(stem + "." + str(wish.view).replace("#", "-") + ".jpg", 0.9)
     if wish.get("burst") != null:
         _film(wish)
         if finished:
