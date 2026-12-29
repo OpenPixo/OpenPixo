@@ -62,9 +62,23 @@ beforeEach(async () => {
       console.error('ERROR: Failed to read the root certificate store.');
       if (!fs.existsSync('imported')) console.error('ERROR: No loader found for resource: res://ui/fonts/Heavy.otf (expected type: FontFile)');
       if (!process.env.PIXO_VERIFY_TEST_GAME_ERROR) fs.writeFileSync('imported', '');
+    } else if (mode === 'godotexport') {
+      // Captured from Godot 4.7.1 (堕天, 2026-12-29): no export templates, and only the release one. The editor speaks the user's language.
+      const templates = path.join(process.env.PIXO_VERIFY_TEST_TEMPLATES, '4.7.1.stable.mono');
+      const has = kind => fs.existsSync(path.join(templates, 'windows_' + kind + '_x86_64.exe'));
+      const debug = process.argv.includes('--export-debug');
+      console.log('Godot Engine v4.7.1.stable.mono.official.a13da4feb - https://godotengine.org');
+      console.log('noise '.repeat(${Math.ceil(VERIFY_LOG_LIMIT / 6)}));
+      const lines = process.env.PIXO_VERIFY_TEST_GAME_ERROR ? [process.env.PIXO_VERIFY_TEST_GAME_ERROR] : [];
+      if (!has('debug') && !has('release')) for (const kind of ['debug', 'release']) lines.push('在预期路径处未找到导出模板：', templates.replaceAll(path.sep, '/') + '/windows_' + kind + '_x86_64.exe');
+      if (lines.length) console.error(['ERROR: Cannot export project with preset "Windows Desktop" due to configuration errors:', ...lines, '', '   at: _fs_changed (editor/editor_node.cpp:1401)'].join('\\n'));
+      else if (debug && !has('debug')) console.error("ERROR: Failed to open ''.\\n   at: copy (core/io/dir_access.cpp:426)\\nERROR: 准备模板: 复制导出模板失败。");
+      else { console.log('exported with ' + (debug ? 'debug' : 'release')); process.exit(0); }
+      console.error('ERROR: Project export for preset "Windows Desktop" failed.\\n   at: _fs_changed (editor/editor_node.cpp:1417)');
+      process.exitCode = 1;
     } else { process.stdout.write('x'.repeat(${VERIFY_LOG_LIMIT + 1024})); }
   `);
-  for (const mode of ['ok', 'fail', 'timeout', 'server', 'godot', 'godotnet', 'godotfont', 'envdump']) {
+  for (const mode of ['ok', 'fail', 'timeout', 'server', 'godot', 'godotnet', 'godotfont', 'godotexport', 'envdump']) {
     const file = path.join(bin, `${mode}${process.platform === 'win32' ? '.cmd' : ''}`);
     await writeFile(file, process.platform === 'win32'
       ? `@echo off\r\n"${process.execPath}" "${script}" ${mode} %*\r\n`
@@ -130,6 +144,46 @@ it("does not fail a GDScript project on the .NET build's missing-SDK message", a
   await writeFile(path.join(projectDir, 'Game.csproj'), '<Project Sdk="Godot.NET.Sdk/4.7.1" />');
   const csharp = await run(profile({ check: command('godotnet') }, 'godot'), { steps: ['check'] });
   expect(csharp).toMatchObject({ status: 'failed', steps: [{ status: 'failed' }] });
+});
+
+/** A Godot game with a Windows export, and the templates its user installed. */
+async function exportingGodot(...installed: string[]) {
+  const templates = path.join(root, 'profile', 'Godot', 'export_templates');
+  await mkdir(path.join(templates, '4.7.1.stable.mono'), { recursive: true });
+  for (const name of installed) await writeFile(path.join(templates, '4.7.1.stable.mono', name), 'template');
+  vi.stubEnv('PIXO_VERIFY_TEST_TEMPLATES', templates);
+  vi.stubEnv('APPDATA', path.join(root, 'profile'));
+  await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n');
+  await writeFile(path.join(projectDir, 'export_presets.cfg'), '[preset.0]\nname="Windows Desktop"\nplatform="Windows Desktop"\nexport_path="build/game.exe"\n');
+  const build = { ...command('godotexport'), argv: ['godotexport', '--headless', '--path', '.', '--export-debug', 'Windows Desktop'] };
+  return (steps?: ('check' | 'build')[]) => run(profile({ check: command('ok'), build }, 'godot'), steps ? { steps } : {});
+}
+
+// A fresh Godot has no export templates. The check called every such game broken, and its message left out Godot's reason (堕天, 2026-12-29).
+it.runIf(process.platform === 'win32')('does not fail a Godot game because its user has no export templates', async () => {
+  const verify = await exportingGodot();
+  const result = await verify();
+  expect(result.status).toBe('passed');
+  expect(result.steps[1]).toMatchObject({ name: 'build', status: 'skipped', reasonCode: 'EXPORT_TEMPLATES_MISSING', message: expect.stringContaining('4.7.1.stable.mono') });
+  // Kept for the panel and for the agent.
+  expect((await registerGameVerifyResult(artifactDir, result)).steps[1]).toMatchObject({ status: 'skipped', reasonCode: 'EXPORT_TEMPLATES_MISSING' });
+  // Asked for the export alone, nothing was checked.
+  expect((await verify(['build'])).status).toBe('unavailable');
+
+  // Anything else wrong with the export is still a failure, and says what.
+  vi.stubEnv('PIXO_VERIFY_TEST_GAME_ERROR', 'Invalid file version: abc');
+  const broken = await verify();
+  expect(broken.status).toBe('failed');
+  expect(broken.steps[1]).toMatchObject({ status: 'failed', message: expect.stringContaining('Invalid file version: abc') });
+  expect(broken.steps[1]!.reasonCode).toBeUndefined();
+});
+
+it.runIf(process.platform === 'win32')('exports a Godot game with the only template its user has', async () => {
+  const release = await (await exportingGodot('windows_release_x86_64.exe'))();
+  expect(release.status).toBe('passed');
+  expect(release.steps[1]).toMatchObject({ status: 'passed', argv: expect.arrayContaining(['--export-release', 'Windows Desktop']) });
+  const both = await (await exportingGodot('windows_debug_x86_64.exe'))();
+  expect(both.steps[1]).toMatchObject({ status: 'passed', argv: expect.arrayContaining(['--export-debug']) });
 });
 
 it('imports once more when Godot read the theme before its font, and ignores a closed certificate store', async () => {

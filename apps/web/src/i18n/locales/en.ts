@@ -5432,6 +5432,7 @@ export const en = {
   "panel.game.splitResizeHint": "Drag to resize. Double-click to reset.",
   "gameVerify.stepUnavailableHint": "No safe command is available for this step. Check the log for engine guidance or use the project’s own scripts.",
   "gameVerify.stepFailedHint": "This step failed. Check the log for details.",
+  "gameVerify.exportTemplatesMissing": "Not tried: Godot’s export templates are not installed on this computer. Your game is not at fault. You need them once to make a finished download: in Godot, open Editor > Manage Export Templates.",
   "gameEngine.cocosCreatorPath": "Cocos Creator executable path",
   'chat.errorAgentEmptyOutput': 'Agent completed without producing any output. The model or provider may have returned an empty response — check the agent logs for upstream errors.',
   'store.action.chooseProject': "Choose a project",

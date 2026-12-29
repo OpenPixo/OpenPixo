@@ -19,7 +19,8 @@ import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
 import { copyGodotGame, godotFillsScreen } from './playtest-godot-input.js';
 import { watchGodotScreen } from './playtest-godot-drawing.js';
 import { GODOT_MOVIE_FPS, godotMovieFile, godotMovieFrames, readGodotMovieFrame } from './playtest-godot-movie.js';
-import { godotHomeEnv } from './godot-home.js';
+import { createGodotExportReader, godotTemplatesMissingText, onlyReleaseTemplate } from './godot-export.js';
+import { godotHomeEnv, godotTemplatesDir } from './godot-home.js';
 import { godotRunSaves } from './godot-saves.js';
 import { rememberGodotImport } from './godot-import.js';
 import { findGameTool } from './engine-detect.js';
@@ -166,7 +167,7 @@ export async function verifyGame(options: {
     const shipping = await findGameShippingNotes(options.projectDir, profile.engine, web ? webProjectCwd(profile) : profile.commands[boundaryStep]?.cwd).catch(() => []);
     if (shipping.length) result.shipping = shipping;
   }
-  let executed = false, unavailable = false;
+  let unavailable = false;
   // The capture at its own size: the stored screenshot is smaller, which hides a blurred edge.
   let captured: Buffer | undefined, drawing: GameDrawing | null = null;
   // Seen beside its picture, a screen is captured at the picture's size, so both show the same detail.
@@ -195,9 +196,9 @@ export async function verifyGame(options: {
     const step: GameVerifyStep = { name, argv: [...(command?.argv ?? [])], exitCode: null, durationMs: 0, logRef, timedOut: false, status: 'skipped' };
     result.steps.push(step);
     let log = Buffer.alloc(0), movieDir: string | undefined, drawnInGodot: (() => Promise<GameDrawing | null>) | undefined;
-    let godotErrors = createGodotErrorCollector({ projectUsesCSharp });
+    let godotErrors = createGodotErrorCollector({ projectUsesCSharp }), godotExport = createGodotExportReader();
     const append = (chunk: Buffer | string) => {
-      godotErrors.append(chunk);
+      godotErrors.append(chunk); godotExport.append(chunk);
       if (log.length < VERIFY_LOG_LIMIT) log = Buffer.concat([log, Buffer.from(chunk).subarray(0, VERIFY_LOG_LIMIT - log.length)]);
     };
     try {
@@ -230,7 +231,7 @@ export async function verifyGame(options: {
           if (made && compareFile) drawnInGodot = await watchGodotScreen(made.copy, made.config, Math.ceil(recordedMs * GODOT_MOVIE_FPS / 1000) - 1);
         }
       }
-      step.argv = argv; executed = true;
+      step.argv = argv;
       const bounded = { ...command, cwd: game.cwd, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) };
       const outcome = await executeGameProcess<GameWebCaptureResult | undefined>({ projectDir: game.dir, command: bounded, argv,
         executable: tool.executable, output: append, env,
@@ -281,18 +282,27 @@ export async function verifyGame(options: {
         result.screenshots.push(await saveGameFrame(artifactDir, captured));
       }
       if (profile.engine === 'godot') {
-        let errors = godotErrors.finish();
-        if (name === 'check' && step.status === 'passed' && godotReadTooEarly(errors)) {
-          godotErrors = createGodotErrorCollector({ projectUsesCSharp });
-          append('\nThe first import read a file before it was imported. Importing once more.\n');
+        let errors = godotErrors.finish(), exported = godotExport.finish();
+        const repeat = async (why: string) => {
+          godotErrors = createGodotErrorCollector({ projectUsesCSharp }); godotExport = createGodotExportReader();
+          append(`\n${why}\n`);
           const again = await executeGameProcess({ projectDir: options.projectDir, command: { ...command, timeoutMs: Math.min(command.timeoutMs, Math.max(1, deadline - Date.now())) }, argv, executable: tool.executable, output: append, env: engineEnv });
+          step.argv = argv;
           step.exitCode = again.exitCode;
           step.status = again.exitCode === 0 ? 'passed' : 'failed';
-          errors = godotErrors.finish();
+          errors = godotErrors.finish(); exported = godotExport.finish();
+        };
+        if (name === 'check' && step.status === 'passed' && godotReadTooEarly(errors)) await repeat('The first import read a file before it was imported. Importing once more.');
+        if (name === 'build' && step.status === 'failed' && argv.includes('--export-debug')
+          && await onlyReleaseTemplate(path.resolve(options.projectDir, command.cwd), argv.at(-1)!, godotTemplatesDir(engineEnv), exported.version)) {
+          argv = argv.map(arg => arg === '--export-debug' ? '--export-release' : arg);
+          await repeat('Only the release export template is installed. Exporting with that one.');
         }
-        if (errors.length) {
+        if (name === 'build' && step.status === 'failed' && exported.templatesMissing) {
+          Object.assign(step, { status: 'skipped', reasonCode: 'EXPORT_TEMPLATES_MISSING', message: godotTemplatesMissingText(exported.version) });
+        } else if (errors.length) {
           step.status = 'failed';
-          step.message = errors.slice(0, 3).join('\n').slice(0, 1800) + '\nOpen the step log for the full Godot output.';
+          step.message = [...exported.reasons, ...errors.slice(0, 3)].join('\n').slice(0, 1800) + '\nOpen the step log for the full Godot output.';
         }
         if (captured && drawnInGodot) {
           drawing = await drawnInGodot();
@@ -317,7 +327,8 @@ export async function verifyGame(options: {
     if (step.status === 'failed' && !result.screenshots.length) { result.status = 'failed'; return result; }
   }
   if (request.screenshot && !result.screenshots.length) unavailable = true;
-  result.status = result.steps.some(step => step.status === 'failed') ? 'failed' : executed && !unavailable ? 'passed' : 'unavailable';
+  result.status = result.steps.some(step => step.status === 'failed') ? 'failed'
+    : !unavailable && result.steps.some(step => step.status === 'passed') ? 'passed' : 'unavailable';
   const shot = result.screenshots[0];
   if (shot && !comparisonSkipped && (compareFile || result.visual?.target)) {
     const target = parseGameCompareTarget(request.compare ?? result.visual?.target);
