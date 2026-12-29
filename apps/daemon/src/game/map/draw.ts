@@ -3,6 +3,7 @@ import { gameMapCameraBox, type GameMap, type GameMapCell, type GameMapFinding }
 import { hexRgb } from '../../assets/ops/iso/layout.js';
 import { project } from '../../assets/ops/iso/scene.js';
 import { nearness, type MapView } from './view.js';
+import { groundShown, isEmpty, type OpenEdge } from './rooms.js';
 import type { Floor } from './walk.js';
 
 const MARGIN = 24, WIDEST = 2048, NIGHT: [number, number, number] = [16, 20, 26];
@@ -20,10 +21,12 @@ function tint(kind: string): [number, number, number] {
  * The place as the game's camera sees it, in flat colours and plain shapes: enough to judge how it is laid
  * out before anything is painted. Problems are numbered in the order of the findings.
  */
-export async function drawMap(map: GameMap, floor: Floor, view: MapView, findings: readonly GameMapFinding[] = []): Promise<Buffer> {
+export async function drawMap(map: GameMap, floor: Floor, view: MapView, findings: readonly GameMapFinding[] = [], open: readonly OpenEdge[] = []): Promise<Buffer> {
   const { width, height, tile, origin } = view, pixels = Buffer.alloc(width * height * 3);
   const colors = new Map(Object.entries(map.ground.kinds).map(([key, kind]) => [key, kind.color ? hexRgb(kind.color) : null]));
-  const tints = floor.things.map(thing => tint(thing.kind));
+  // A thing may say its colour. In the drawing it is then as easy to tell from the others as in the picture.
+  const empty = new Set(Object.keys(map.ground.kinds).filter(key => isEmpty(map.ground.kinds[key])));
+  const tints = floor.things.map(thing => { const own = map.kinds[thing.kind]!.color; return typeof own === 'string' && /^#[0-9a-f]{6}$/iu.test(own) ? hexRgb(own).map(part => part / 190) : thing.wall && thing.wall !== 'on' ? [1, 1, 1] : tint(thing.kind); }), seen = groundShown(map);
   const wrong = new Set(findings.filter(found => found.level === 'problem').flatMap(found => 'ids' in found ? found.ids : 'by' in found && found.by ? [found.by] : []));
   let left = width, top = height, right = 0, bottom = 0;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
@@ -36,15 +39,20 @@ export async function drawMap(map: GameMap, floor: Floor, view: MapView, finding
       rgb = wrong.has(floor.things[who]!.id) ? [light * 1.1 + 30, light * 0.35, light * 0.35] : tints[who]!.map(part => light * part * 0.95);
       there = true;
     } else {
-      const color = colors.get(floor.ground([cx, cz]));
+      const color = seen(Math.floor(cx), Math.floor(cz)) ? colors.get(floor.ground([cx, cz])) : null;
       if (color) {
         const edge = Math.min(cx - Math.floor(cx), Math.ceil(cx) - cx, cz - Math.floor(cz), Math.ceil(cz) - cz) * tile < 1.1;
         rgb = edge ? color.map(part => part * 0.78) : color;
-        there = true;
+        there = !empty.has(floor.ground([cx, cz]));
       }
     }
     if (there) { left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
     for (let c = 0; c < 3; c++) pixels[i * 3 + c] = Math.min(255, Math.round(rgb[c]!));
+  }
+  const shown = gameMapCameraBox(map), small = tile / map.tile;
+  if (shown) {
+    left = Math.max(0, Math.min(left, Math.floor(shown.left * small + origin[0]))); right = Math.min(width - 1, Math.max(right, Math.ceil((shown.left + shown.width) * small + origin[0])));
+    top = Math.max(0, Math.min(top, Math.floor(shown.top * small + origin[1]))); bottom = Math.min(height - 1, Math.max(bottom, Math.ceil((shown.top + shown.height) * small + origin[1])));
   }
   if (right < left) { left = 0; top = 0; right = width - 1; bottom = height - 1; }
 
@@ -52,9 +60,10 @@ export async function drawMap(map: GameMap, floor: Floor, view: MapView, finding
   const word = (x: number, y: number, text: string, color: string) => `<text x="${x}" y="${y}" fill="${color}" stroke="#0a0d12" stroke-width="3" paint-order="stroke" text-anchor="middle">${escape(text)}</text>`;
   const ring = (cell: GameMapCell, text: string, color: string) => { const [x, y] = at(cell); return `<ellipse cx="${x}" cy="${y}" rx="${tile * 0.3}" ry="${tile * 0.15}" fill="none" stroke="${color}" stroke-width="2.5"/>${word(x, y + tile * 0.15 + size, text, color)}`; };
   const figure = (cell: GameMapCell, text: string, color: string) => { const [x, y] = at(cell), [, head] = at(cell, 1); return `<path d="M${x} ${y}V${head}" stroke="${color}" stroke-width="${tile * 0.07}" stroke-linecap="round"/><ellipse cx="${x}" cy="${y}" rx="${tile * 0.14}" ry="${tile * 0.07}" fill="${color}"/>${word(x, head - 5, text, color)}`; };
-  const shown = gameMapCameraBox(map), small = tile / map.tile;
   const marks = [
     ...(shown ? [`<rect x="${shown.left * small + origin[0]}" y="${shown.top * small + origin[1]}" width="${shown.width * small}" height="${shown.height * small}" fill="none" stroke="#ffffff" stroke-width="2" stroke-dasharray="14 8"/>`] : []),
+    // Where the floor ends in nothing.
+    ...open.flatMap(({ edge: { at: [x, z], along }, gaps }) => gaps.map(([from, to]) => { const [a, b] = [from, to].map(far => at(along === 'x' ? [x + far, z] : [x, z + far])); return `<path d="M${a!.join(' ')}L${b!.join(' ')}" stroke="${MARK.problem}" stroke-width="${tile * 0.09}" stroke-linecap="round"/>`; })),
     ...(map.exits ?? []).map(exit => ring(exit.at, exit.id, MARK.exit)),
     ...(map.spawns ?? []).map(spawn => ring(spawn.at, spawn.id, MARK.spawn)),
     ...(map.people ?? []).map(person => [

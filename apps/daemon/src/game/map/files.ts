@@ -2,9 +2,10 @@ import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
-import { GAME_MAP_DIR, GAME_MAP_TRIPS, gameMapAreaFaults, gameMapFaults, isGameMapArea, isGameMapName, PRODUCT_CLI_NAME, type EngineProfile, type GameMap, type GameMapArea, type GameMapReport } from '@openpixo/contracts';
+import { GAME_MAP_DIR, GAME_MAP_TRIPS, gameMapAreaFaults, gameMapFaults, gameMapThings, isGameMapArea, isGameMapName, PRODUCT_CLI_NAME, type EngineProfile, type GameMap, type GameMapArea, type GameMapReport } from '@openpixo/contracts';
 import { isWebProject, webProjectCwd } from '../../publish/web-project.js';
 import { checkMap as check, type CheckedMap } from './check.js';
+import { unlike } from './rooms.js';
 import { layTrips } from './trips.js';
 
 const MOST_BYTES = 8 * 1024 * 1024;
@@ -61,7 +62,7 @@ export function formatMap(map: GameMap): string {
       : key === 'kinds' ? named(value as object) : Array.isArray(value) && value.some(item => item && typeof item === 'object' && !Array.isArray(item)) ? list(value) : JSON.stringify(value)}`).join(',\n')}\n}\n`;
 }
 
-export interface LookedAt { report: GameMapReport; map?: GameMap; checked?: CheckedMap; area?: GameMapArea; trips?: Array<{ map: GameMap; checked: CheckedMap }> }
+export interface LookedAt { report: GameMapReport; map?: GameMap; checked?: CheckedMap; area?: GameMapArea; trips?: Array<{ map: GameMap; checked: CheckedMap }>; /** The map this one is held against. */ like?: string }
 
 /** What came of a file nobody expected, such as one that only looks like a map, is a fault of that file. The others are still told. */
 function checkMap(value: unknown): CheckedMap {
@@ -76,7 +77,18 @@ export async function lookAtMap(projectDir: string, folder: string, name: string
   if (value === null) return null;
   if (!isGameMapArea(value)) {
     const checked = checkMap(value);
-    return { report: { id: name, file, ...checked.report }, checked, ...(checked.floor ? { map: value as GameMap } : {}) };
+    if (!checked.floor) return { report: { id: name, file, ...checked.report }, checked };
+    const map = value as GameMap, { like } = map, looked: LookedAt = { report: { id: name, file, ...checked.report }, checked, map, ...(like && like !== name ? { like } : {}) };
+    if (looked.like && !only) {
+      let fault: string | undefined;
+      try {
+        const model = await readMapFile(projectDir, folder, looked.like), wrong = model === null ? [`There is no map called ${like}, which "like" names`] : gameMapFaults(model);
+        if (wrong[0]) fault = model === null ? wrong[0] : `${like}: ${wrong[0]}`;
+        else looked.report.findings = [...looked.report.findings, ...unlike(looked.like, map, checked.floor.things, model as GameMap, gameMapThings(model as GameMap))];
+      } catch (error) { fault = message(error); }
+      if (fault) return { ...looked, report: { ...looked.report, ok: false, faults: [fault] } };
+    }
+    return looked;
   }
   const faults = gameMapAreaFaults(value);
   if (faults.length) return broken(faults, String(value.name ?? name));
@@ -140,7 +152,7 @@ export class MapWatch {
         await breath();
         const looked = await lookAtMap(this.projectDir, this.folder, name);
         if (!looked) continue;
-        const { area } = looked, uses = [...new Set([name, ...(area ? [area.start, area.end, ...area.pieces] : [])])];
+        const { area, like } = looked, uses = [...new Set([name, ...(like ? [like] : []), ...(area ? [area.start, area.end, ...area.pieces] : [])])];
         this.known.set(name, one = { uses, stamp: stamp(uses), report: { ...looked.report, version: createHash('sha256').update(stamp(uses)).digest('hex').slice(0, 12) } });
       }
       reports.push(one!.report);

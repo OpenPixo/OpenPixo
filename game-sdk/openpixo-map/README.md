@@ -2,7 +2,8 @@
 
 Reads the map files of isometric games: one JSON file for each place, with its ground, its things, its
 people, spawn points and exits. From it a game knows what is solid, which way leads where, what stands in
-front of what, and what the small map shows. Neither reader draws anything.
+front of what, and what the small map shows. The walls of a room come from the shape of its floor, so they are
+among the things without standing in the file. Neither reader draws anything.
 
 - `godot/pixo_map.gd` for Godot 4.
 - `web/pixo-map.ts` for Phaser, Three.js and plain web games. It uses no engine and no other file.

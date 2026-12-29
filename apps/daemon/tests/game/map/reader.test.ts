@@ -5,11 +5,11 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { gameMapCameraBox, type EngineProfile, type GameMap } from '@openpixo/contracts';
+import { gameMapCameraBox, gameMapThings, type EngineProfile, type GameMap } from '@openpixo/contracts';
 import type { PixoMap as Reader } from '../../../../../game-sdk/openpixo-map/web/pixo-map.js';
 import { installMapReader, mapReader } from '../../../src/game/map/reader.js';
 import { Floor } from '../../../src/game/map/walk.js';
-import { yard } from './places.js';
+import { cellar, yard } from './places.js';
 
 const sdkDir = path.resolve(import.meta.dirname, '../../../../../game-sdk');
 const { PixoMap } = await import(pathToFileURL(path.join(sdkDir, 'openpixo-map/web/pixo-map.ts')).href) as { PixoMap: new (data: GameMap) => Reader };
@@ -111,6 +111,33 @@ describe('the reader a game gets', () => {
   });
 });
 
+/** Rooms with everything a wall can do: turns, a block in the middle, doorways, a window, a gate at an exit, a passage and things that hang. */
+const rooms: Record<string, GameMap> = {
+  cellar: cellar(),
+  doors: cellar({ exits: [{ id: 'up', at: [4.5, 2.5], width: 1 }, { id: 'out', at: [9.5, 5.5] }, { id: 'hole', at: [6, 5.5] }] }),
+  built: cellar({ objects: [{ id: 'window', kind: 'window', at: [5.3, 2] }, { id: 'gate', kind: 'window', at: [2, 6], flip: true, door: true }, { id: 'candle', kind: 'candle', at: [8.5, 2] }], exits: [{ id: 'west', at: [2.5, 6], width: 2 }] }),
+  block: cellar({ start: [2.5, 1.5], ground: { ...cellar().ground, rows: ['##########', '#......###', '#..##....#', '#..##..#.#', '#......#.#', '##########'] }, exits: [{ id: 'end', at: [8.5, 4.5], width: 1 }] }),
+};
+
+describe('the walls of a room', () => {
+  const told = (things: ReadonlyArray<{ id: string; kind: string; at: readonly number[]; flip: boolean; covers: ReadonlyArray<readonly number[]>; solid: boolean; height: number; wall?: string }>) => things.map(({ id, kind, at, flip, covers, solid, height, wall }) => ({ id, kind, at, flip, covers, solid, height, wall }));
+
+  it.each(Object.entries(rooms))('are the same in the game as in the drawing: %s', (_name, room) => {
+    const map = new PixoMap(room), floor = new Floor(room);
+    expect(map.things.length).toBeGreaterThan(room.objects.length + 10);
+    expect(told(map.things)).toEqual(told(gameMapThings(room)));
+    // The game opens a door when it wants to. Until then nobody walks through it.
+    if (!room.objects.some(object => object.door)) for (const cell of points(1500)) expect(map.hasRoom(cell, 0.28), cell.join()).toBe(floor.hasRoom(cell, 0.28));
+  });
+
+  it('stand behind whoever is in the room and before whoever is past them, and carry what hangs on them', () => {
+    const map = new PixoMap(rooms.built!), order = map.order([{ cell: [7.5, 2.4] }]), place = (one: string | number) => order.indexOf(one);
+    expect(place('wall:7,2')).toBeLessThan(place(0));
+    expect(place('wall:8,2')).toBeLessThan(place('candle'));
+    expect(place(0)).toBeLessThan(place('edge:7,8'));
+  });
+});
+
 describe('putting it into a game', () => {
   let dir: string;
   beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'pixo-map-')); });
@@ -146,6 +173,7 @@ describe('putting it into a game', () => {
     await writeFile(path.join(dir, 'project.godot'), 'config_version=5\n');
     await writeFile(path.join(dir, 'maps', 'yard.json'), JSON.stringify(place));
     await writeFile(path.join(dir, 'cells.json'), JSON.stringify(cells));
+    await writeFile(path.join(dir, 'rooms.json'), JSON.stringify(rooms));
     await writeFile(path.join(dir, 'ask.gd'), `extends SceneTree
 func _init() -> void:
 	var map = load("res://maps/pixo_map.gd").new("res://maps/yard.json")
@@ -160,10 +188,26 @@ func _init() -> void:
 		said.append([room, snappedf(there.x, 0.01), snappedf(there.y, 0.01), way.is_empty(), map.order([{ "cell": a }, { "cell": b }])])
 	said.append([map.camera.position.x, map.camera.position.y, map.camera.end.x, map.camera.end.y])
 	FileAccess.open("res://said.json", FileAccess.WRITE).store_string(JSON.stringify(said))
+	var built := {}
+	var rooms: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rooms.json"))
+	for name in rooms:
+		var room = load("res://maps/pixo_map.gd").new(rooms[name])
+		var list := []
+		for thing in room.things:
+			list.append([thing.id, thing.kind, thing.get("wall"), thing.solid, thing.covers.map(func(box): return [box.position.x, box.position.y, box.end.x, box.end.y])])
+		built[name] = [list, room.order([{ "cell": Vector2(7.5, 2.4) }])]
+	FileAccess.open("res://built.json", FileAccess.WRITE).store_string(JSON.stringify(built))
 	quit()
 `);
     await promisify(execFile)(process.env.PIXO_TEST_GODOT!, ['--headless', '--path', dir, '-s', 'ask.gd'], { env: { ...process.env, APPDATA: path.join(dir, 'user') }, windowsHide: true });
     const said = JSON.parse(await readFile(path.join(dir, 'said.json'), 'utf8')) as Array<[boolean, number, number, boolean, unknown[]]>;
+    const built = JSON.parse(await readFile(path.join(dir, 'built.json'), 'utf8')) as Record<string, [Array<[string, string, string | null, boolean, number[][]]>, unknown[]]>;
+    for (const [name, room] of Object.entries(rooms)) {
+      const same = new PixoMap(room), [list, order] = built[name]!;
+      expect(list.map(([id, kind, wall, solid]) => [id, kind, wall, solid]), name).toEqual(same.things.map(({ id, kind, wall, solid }) => [id, kind, wall ?? null, solid]));
+      list.forEach(([id, , , , boxes], i) => boxes.flat().forEach((value, n) => expect(value, `${name} ${id}`).toBeCloseTo(same.things[i]!.covers.flat()[n]!, 3)));
+      expect(order, name).toEqual(same.order([{ cell: [7.5, 2.4] }]));
+    }
     const { left, top, right, bottom } = map.camera!;
     expect(said.pop()).toEqual([left, top, right, bottom]);
     expect(said).toHaveLength(cells.length - 1);

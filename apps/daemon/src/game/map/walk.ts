@@ -1,10 +1,17 @@
-import { gameMapThing, type GameMap, type GameMapBox, type GameMapCell, type GameMapThing } from '@openpixo/contracts';
+import { GAME_MAP_EXIT_WIDTH, gameMapThings, type GameMap, type GameMapBox, type GameMapCell, type GameMapExit, type GameMapSide, type GameMapThing } from '@openpixo/contracts';
 
 /** Path cells per map cell. The readers in `game-sdk/openpixo-map` count the same way. */
 export const FINE = 4;
 const PERSON = 0.25;
 
 interface Solid { id: string; box: GameMapBox }
+
+/** The cells at the edge of a map that an exit opens. */
+export function exitCells(exit: GameMapExit & { side: GameMapSide }, width: number, depth: number): GameMapCell[] {
+  const wide = exit.width ?? GAME_MAP_EXIT_WIDTH, alongZ = exit.side.endsWith('x'), first = Math.round((alongZ ? exit.at[1] : exit.at[0]) - wide / 2);
+  const edge = exit.side === '-x' || exit.side === '-z' ? 0 : (alongZ ? width : depth) - 1;
+  return Array.from({ length: wide }, (_, i) => alongZ ? [edge, first + i] : [first + i, edge]);
+}
 
 /** Where a body fits on a map. The same rules as the readers a game walks by, so that what is checked here holds there. */
 export class Floor {
@@ -17,7 +24,7 @@ export class Floor {
     this.width = map.ground.rows[0]!.length;
     this.depth = map.ground.rows.length;
     // What shuts an exit stands there only when the exit leads nowhere, which is settled when pieces are joined.
-    this.things = map.objects.map(object => gameMapThing(map, object)).filter(thing => !thing.shuts);
+    this.things = gameMapThings(map).filter(thing => !thing.shuts);
     // A door will be opened, so there is a way through it.
     const solids: Solid[] = [
       ...this.things.filter(thing => thing.solid && !thing.door).flatMap(thing => thing.covers.map(box => ({ id: thing.id, box }))),

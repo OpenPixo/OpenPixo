@@ -1,6 +1,7 @@
-import { GAME_MAP_BODY, GAME_MAP_EXIT_WIDTH, gameMapCameraBox, gameMapFaults, type GameMap, type GameMapBox, type GameMapCell, type GameMapExit, type GameMapFinding, type GameMapReport, type GameMapSide,
-  type GameMapWhat } from '@openpixo/contracts';
-import { FINE, Floor, Ways } from './walk.js';
+import { GAME_MAP_BODY, gameMapCameraBox, gameMapFaults, type GameMap, type GameMapBox, type GameMapCell, type GameMapExit, type GameMapFinding, type GameMapReport, type GameMapSide,
+  type GameMapThing, type GameMapWhat } from '@openpixo/contracts';
+import { roomFindings, roomOf, type OpenEdge } from './rooms.js';
+import { exitCells, FINE, Floor, Ways } from './walk.js';
 import { hiddenBy, viewMap, type MapView } from './view.js';
 
 /** A way this wide is a comfortable cell. */
@@ -21,7 +22,7 @@ interface Target {
   stands?: true;
 }
 
-export interface CheckedMap { report: Omit<GameMapReport, 'id' | 'file'>; floor?: Floor; view?: MapView }
+export interface CheckedMap { report: Omit<GameMapReport, 'id' | 'file'>; floor?: Floor; view?: MapView; /** Where the floor ends in nothing. */ open?: OpenEdge[] }
 
 /** Holds a map file against what a player needs: a way to everything, nothing in anything else, and things in sight. */
 export function checkMap(value: unknown): CheckedMap {
@@ -52,12 +53,12 @@ export function checkMap(value: unknown): CheckedMap {
     if (ways.nearest(at, reach, reached) >= 0) continue;
     if (ways.nearest(at, reach, passable) < 0) inside(what, id, at); else findings.push({ level: 'problem', kind: 'unreachable', what, id, at });
   }
-  const found = [findings, overlaps(floor), edges(map, floor), start >= 0 ? closedOff(ways, Boolean(map.joined)) : [], start >= 0 ? narrow(floor, ways, start, targets) : [], outside(map, targets), hidden(floor, view, ways, targets)].flat()
+  const room = roomOf(map, floor.things), found = [findings, roomFindings(map, floor, view, room), overlaps(floor), edges(map, floor), start >= 0 ? closedOff(ways, Boolean(map.joined)) : [], start >= 0 ? narrow(floor, ways, start, targets) : [], outside(map, targets), hidden(floor, view, ways, targets)].flat()
     .sort((a, b) => Number(a.level === 'note') - Number(b.level === 'note'));
 
   let longest = 0;
   for (const steps of ways.steps) longest = Math.max(longest, steps);
-  return { floor, view, report: {
+  return { floor, view, open: room.open, report: {
     name, ok: found.every(one => one.level !== 'problem'), faults: [], findings: found, size: [floor.width, floor.depth],
     walkable: Math.round(ways.steps.reduce((sum, steps) => sum + (steps >= 0 ? 1 : 0), 0) / FINE ** 2), longest: Math.round(longest / FINE),
     exits: (map.exits ?? []).map(({ id, to }) => ({ id, ...(to ? { to } : {}) })),
@@ -88,13 +89,19 @@ const MOST_OVERLAPS = 40;
 function overlaps(floor: Floor): GameMapFinding[] {
   const found: GameMapFinding[] = [], things = floor.things.filter(thing => thing.solid).map(thing => ({ ...thing, all: thing.covers.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] as GameMapBox) }));
   things.sort((a, b) => a.all[0] - b.all[0]);
+  // A wall is one thing, however many pieces it is built from.
+  const builds = (thing: GameMapThing) => Boolean(thing.wall && thing.wall !== 'in'), told = new Set<string>();
   for (let i = 0; i < things.length; i++) for (let j = i + 1; j < things.length && things[j]!.all[0] < things[i]!.all[2]; j++) {
     const a = things[i]!, b = things[j]!;
-    if ((a.group && a.group === b.group) || !area(shared(a.all, b.all))) continue;
+    if ((a.group && a.group === b.group) || (a.wall && b.wall) || !area(shared(a.all, b.all))) continue;
+    const alone = builds(a) ? b.id : builds(b) ? a.id : '';
+    if (told.has(alone)) continue;
     // Things that touch at a painted edge are fine. A tenth of the smaller one is not an edge any more.
     const worst = a.covers.flatMap(one => b.covers.map(other => ({ box: shared(one, other), least: Math.min(area(one), area(other)) })))
       .filter(({ box, least }) => area(box) > Math.max(0.03, least * 0.1)).sort((p, q) => area(q.box) - area(p.box))[0];
-    if (worst && found.push({ level: 'problem', kind: 'overlap', ids: [a.id, b.id], at: middle(worst.box) }) >= MOST_OVERLAPS) return found;
+    if (!worst) continue;
+    if (alone) told.add(alone);
+    if (found.push({ level: 'problem', kind: 'overlap', ids: [a.id, b.id], at: middle(worst.box) }) >= MOST_OVERLAPS) return found;
   }
   return found;
 }
@@ -120,13 +127,6 @@ function edges(map: GameMap, floor: Floor): GameMapFinding[] {
     found.push({ level: 'problem', kind: 'open-edge', side, at: [cell[0] + 0.5, cell[1] + 0.5] });
   }
   return found;
-}
-
-/** The cells at the edge of a map that an exit opens. */
-export function exitCells(exit: GameMapExit & { side: GameMapSide }, width: number, depth: number): GameMapCell[] {
-  const wide = exit.width ?? GAME_MAP_EXIT_WIDTH, alongZ = exit.side.endsWith('x'), first = Math.round((alongZ ? exit.at[1] : exit.at[0]) - wide / 2);
-  const edge = exit.side === '-x' || exit.side === '-z' ? 0 : (alongZ ? width : depth) - 1;
-  return Array.from({ length: wide }, (_, i) => alongZ ? [edge, first + i] : [first + i, edge]);
 }
 
 /** In a trip, the stub of road behind a shut exit is meant to be closed, and the pieces were checked on their own. */

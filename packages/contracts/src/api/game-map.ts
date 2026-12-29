@@ -21,6 +21,25 @@ export interface GameMapGround {
   color?: string;
   /** Laid by hand along the cells, like paving. Everything else gets a natural, wandering edge when it is painted. */
   straight?: boolean;
+  /** What stands behind the floor of a room: its walls grow along every cell of floor that meets this ground. */
+  wall?: GameMapWall;
+  /** Meant to be empty: an abyss, the night sky. The floor may end here without a wall. */
+  open?: boolean;
+}
+
+/**
+ * The walls of a room, by the kinds they are built from. Each piece is one cell long and is given for the side whose wall
+ * runs along x. The other side is its mirror image. Their foot is the corner of the cell the piece begins at.
+ */
+export interface GameMapWall {
+  /** Along the far sides, tall. Several kinds take turns. They stand behind the floor: `covers` is [[0, -0.5, 1, 0]]. */
+  far: string | string[];
+  /** Along the sides towards the player, low: the top of a wall, rock, a kerb. `covers` is [[0, 0, 1, 0.3]]. */
+  near?: string | string[];
+  /** Where the far wall turns or ends, and beside its doorways. `covers` is [[-0.5, -0.5, 0, 0]]. */
+  corner?: string;
+  /** Where two edges towards the player meet. `covers` is [[0, 0, 0.3, 0.3]]. */
+  nearCorner?: string;
 }
 
 /** What every thing of one kind has in common. Boxes and points are measured from its foot, `at`. */
@@ -40,6 +59,8 @@ export interface GameMapKind {
   group?: string;
   /** Where the player stands to open, enter, buy or read: a door, a chest, a counter. */
   use?: GameMapCell;
+  /** Belongs to the wall of a room, with its foot on the line where wall and floor meet. `in`: stands in place of the wall, like a window or a gate. `on`: hangs on it, like a candle or a banner. */
+  wall?: 'in' | 'on';
   /** Its shape for the drawing, in the parts of the isometric kit. Without it, a box over `covers`. */
   parts?: IsoPart[];
   [own: string]: unknown;
@@ -100,6 +121,8 @@ export interface GameMap {
   exits?: GameMapExit[];
   /** Half the width of the widest body that walks here, in cells. */
   body?: number;
+  /** The map laid out from the picture of this place. This one is held against it: how high its walls are and how full it is. */
+  like?: string;
   /** In a trip through a wild area: the pieces it was joined from, in order. `enter` is where the way comes in, `start` the piece's own start. */
   joined?: Array<{ map: string; at: GameMapCell; enter?: GameMapCell; start: GameMapCell }>;
   [own: string]: unknown;
@@ -130,6 +153,10 @@ export const GAME_MAP_WORK_DIR = 'art/maps';
 const MAX_SIDE = 400, MAX_THINGS = 5000, MAX_SHAPES = 100, MAX_STOPS = 500;
 /** Boxes of all things together, and the cells they lie on. Far more than any place needs, and few enough to check in a moment. */
 const MAX_BOXES = 20_000, MAX_COVERED = 3_000_000;
+/** Cells of floor that may meet a wall. A room of a hundred by a hundred cells has four hundred. */
+const MAX_WALLS = 12_000;
+/** An exit this near to the edge of the floor leads out through it, and the wall opens there. */
+const EXIT_REACH = 1;
 /** No point of a map is farther out than this. */
 const FAR = 10_000;
 const NAME = /^[a-z0-9][a-z0-9_-]{0,59}$/iu;
@@ -143,17 +170,104 @@ export interface GameMapThing {
   id: string; kind: string; at: GameMapCell; flip: boolean;
   covers: GameMapBox[]; height: number; solid: boolean; flat: boolean; door: boolean;
   use?: GameMapCell; group?: string; shuts?: string; parts?: IsoPart[];
+  /** A piece the room built for itself (`far`, `near`, `corner`), or a thing that belongs `in` or `on` its wall. */
+  wall?: 'far' | 'near' | 'corner' | 'in' | 'on';
 }
 
 export function gameMapThing(map: Pick<GameMap, 'kinds'>, object: GameMapObject): GameMapThing {
-  const { covers, height, solid, flat, door, use, parts, group, flip: mirrored } = { ...map.kinds[object.kind]!, ...object } as GameMapKind;
+  const { covers, height, solid, flat, door, use, parts, group, wall, flip: mirrored } = { ...map.kinds[object.kind]!, ...object } as GameMapKind;
   const [x, z] = object.at, flip = mirrored === true;
   const point = ([px, pz]: GameMapCell): GameMapCell => flip ? [x + pz, z + px] : [x + px, z + pz];
   return {
-    id: object.id, kind: object.kind, at: object.at, flip, height, solid: solid !== false && flat !== true, flat: flat === true, door: door === true,
+    id: object.id, kind: object.kind, at: object.at, flip, height, solid: wall === 'on' ? solid === true : solid !== false && flat !== true, flat: flat === true, door: door === true,
     covers: covers.map(([x0, z0, x1, z1]) => [...point([x0, z0]), ...point([x1, z1])] as unknown as GameMapBox),
-    ...(use ? { use: point(use) } : {}), ...(group ? { group } : {}), ...(object.shuts ? { shuts: object.shuts } : {}), ...(parts ? { parts } : {}),
+    ...(use ? { use: point(use) } : {}), ...(group ? { group } : {}), ...(object.shuts ? { shuts: object.shuts } : {}), ...(parts ? { parts } : {}), ...(wall ? { wall } : {}),
   };
+}
+
+/** One cell long, where the floor meets something else. It begins at `at` and runs `along` x or z. */
+export interface GameMapEdge { at: GameMapCell; along: 'x' | 'z'; side: 'far' | 'near'; /** The ground on the other side. Empty where the map ends. */ behind: string }
+
+/** The edges between ground of a room and what `outside` accepts: the far ones first, each side from the far corner on. */
+export function gameMapEdges({ ground: { kinds, rows } }: Pick<GameMap, 'ground'>, outside: (key: string) => boolean): GameMapEdge[] {
+  const wide = rows[0]!.length, deep = rows.length, out = new Map([...Object.keys(kinds), ''].map(key => [key, outside(key)])), key = (x: number, z: number) => rows[z]?.[x] ?? '';
+  const inside = (x: number, z: number) => { const kind = kinds[key(x, z)]; return kind !== undefined && !kind.wall && !out.get(key(x, z)) && Boolean(kind.walk || kind.color || kind.open); };
+  const found: GameMapEdge[] = [];
+  for (const side of ['far', 'near'] as const) {
+    const past = side === 'far' ? -1 : 1, line = side === 'far' ? 0 : 1;
+    const look = (x: number, z: number, along: 'x' | 'z') => {
+      const behind = along === 'x' ? key(x, z + past) : key(x + past, z);
+      if (inside(x, z) && out.get(behind)) found.push({ at: along === 'x' ? [x, z + line] : [x + line, z], along, side, behind });
+    };
+    for (let z = 0; z < deep; z++) for (let x = 0; x < wide; x++) look(x, z, 'x');
+    for (let x = 0; x < wide; x++) for (let z = 0; z < deep; z++) look(x, z, 'z');
+  }
+  return found;
+}
+export const gameMapEdgeKey = ({ at: [x, z], along, side }: Pick<GameMapEdge, 'at' | 'along' | 'side'>): string => `${side} ${along} ${x},${z}`;
+
+/** The edges an exit leads out through: the nearest one within a cell that somebody walks straight at, and as many beside it as the exit is wide. */
+export function gameMapOpenings({ ground: { kinds, rows }, exits = [] }: Pick<GameMap, 'ground' | 'exits'>, edges: readonly GameMapEdge[]): Set<string> {
+  const known = new Set(edges.map(gameMapEdgeKey)), opened = new Set<string>();
+  const floor = (x: number, z: number) => kinds[rows[z]?.[x] ?? '']?.walk === true;
+  // An exit with a "side" opens the edge of the map, where there is no wall.
+  for (const { at: [x, z], side: joined, width = GAME_MAP_EXIT_WIDTH } of exits) if (!joined) {
+    let best: GameMapEdge | undefined, least = Infinity;
+    for (const edge of edges) {
+      const [ex, ez] = edge.at, alongX = edge.along === 'x', far = Math.abs(alongX ? z - ez : x - ex), beside = alongX ? x - ex : z - ez;
+      if (far > EXIT_REACH || beside < 0 || beside >= 1) continue;
+      // At the end of a passage its two sides are as near as its end. The end is where one walks straight on.
+      const back = edge.side === 'far' ? 1 : -2, straight = alongX ? floor(ex, ez + back) : floor(ex + back, ez), score = far + (straight ? 0 : 10);
+      if (score < least - 1e-9) { best = edge; least = score; }
+    }
+    if (!best) continue;
+    const { along, side } = best, first = Math.round((along === 'x' ? x : z) - width / 2);
+    for (let i = first; i < first + width; i++) {
+      const key = gameMapEdgeKey({ along, side, at: along === 'x' ? [i, best.at[1]] : [best.at[0], i] });
+      if (known.has(key)) opened.add(key);
+    }
+  }
+  return opened;
+}
+
+/** How much of an edge a thing in the wall takes up, from where it begins: [from, to], or null. */
+export function gameMapInWall({ wall, flip, at, covers }: GameMapThing, { at: [x, z], along }: GameMapEdge): [number, number] | null {
+  if (wall !== 'in' || flip !== (along === 'z') || Math.abs(flip ? at[0] - x : at[1] - z) > 0.25) return null;
+  const from = Math.max(0, Math.min(...covers.map(box => flip ? box[1] - z : box[0] - x))), to = Math.min(1, Math.max(...covers.map(box => flip ? box[3] - z : box[2] - x)));
+  return to > from ? [from, to] : null;
+}
+
+/** Everything that stands on a map: the things in its file, and the walls its rooms build from the shape of their floor. */
+export function gameMapThings(map: Pick<GameMap, 'kinds' | 'objects' | 'ground' | 'exits'>): GameMapThing[] {
+  const things = map.objects.map(object => gameMapThing(map, object)), { kinds, rows } = map.ground;
+  if (!Object.values(kinds).some(kind => kind.wall)) return things;
+  const edges = gameMapEdges(map, key => Boolean(kinds[key]?.wall)), opened = gameMapOpenings(map, edges), built = things.filter(thing => thing.wall === 'in' && !thing.shuts);
+  const build = (name: string, wall: 'far' | 'near' | 'corner', kind: string, at: GameMapCell, flip: boolean) => { things.push({ ...gameMapThing(map, { id: `${name}:${at.join()}${flip ? ':z' : ''}`, kind, at, flip }), wall }); };
+  // What closes each edge: a piece of wall, something built into it, or nothing where an exit leads out.
+  const closed = new Map<string, 'wall' | 'in' | 'open'>(), steps = new Map<string, number>();
+  const beside = ({ at: [x, z], along, side }: GameMapEdge, by: number) => gameMapEdgeKey({ along, side, at: along === 'x' ? [x + by, z] : [x, z + by] });
+  for (const edge of edges) {
+    const wall = kinds[edge.behind]!.wall!, of = edge.side === 'far' ? wall.far : wall.near, key = gameMapEdgeKey(edge), step = (steps.get(beside(edge, -1)) ?? -1) + 1;
+    steps.set(key, step);
+    const state = built.some(thing => { const part = gameMapInWall(thing, edge); return part && part[1] - part[0] >= 0.5; }) ? 'in' : opened.has(key) ? 'open' : 'wall';
+    closed.set(key, state);
+    if (state !== 'wall' || !of?.length) continue;
+    const list = Array.isArray(of) ? of : [of];
+    build(edge.side === 'far' ? 'wall' : 'edge', edge.side, list[step % list.length]!, edge.at, edge.along === 'z');
+  }
+  const posts = new Set<string>();
+  for (const edge of edges) {
+    const { corner, nearCorner } = kinds[edge.behind]!.wall!, { at: [x, z], along, side } = edge, state = closed.get(gameMapEdgeKey(edge));
+    if (side === 'near' && along === 'x' && nearCorner && state === 'wall' && closed.get(gameMapEdgeKey({ at: [x + 1, z - 1], along: 'z', side })) === 'wall' && kinds[rows[z]?.[x + 1] ?? '']?.wall) build('turn', 'near', nearCorner, [x + 1, z], false);
+    if (side !== 'far' || !corner || state === 'open') continue;
+    const post = (px: number, pz: number) => { if (!posts.has(`${px},${pz}`)) { posts.add(`${px},${pz}`); build('post', 'corner', corner, [px, pz], false); } };
+    const before = closed.get(beside(edge, -1)), after = closed.get(beside(edge, 1));
+    // Two far walls that begin at one point leave the corner behind them open.
+    if (before === undefined && closed.has(gameMapEdgeKey({ at: [x, z], along: along === 'x' ? 'z' : 'x', side })) && kinds[rows[z - 1]?.[x - 1] ?? '']?.wall) post(x, z);
+    else if (state === 'wall' && (before === undefined || before === 'open')) post(along === 'x' ? x + 0.5 : x, along === 'z' ? z + 0.5 : z);
+    if (state === 'wall' && (after === undefined || after === 'open')) post(along === 'x' ? x + 1 : x, along === 'z' ? z + 1 : z);
+  }
+  return things;
 }
 
 /** The same in screen pixels from the corner of cell 0, 0, like a picture. */
@@ -184,7 +298,10 @@ export function gameMapFaults(value: unknown): string[] {
   for (const [key, kind] of Object.entries(grounds)) {
     if ([...key].length !== 1 || key.length !== 1) say(`ground.kinds "${key}": the key is one plain character`);
     if (!isObject(kind) || typeof kind.walk !== 'boolean' || typeof kind.name !== 'string') say(`ground.kinds "${key}" needs a "name" and "walk"`);
-    else if (kind.color !== undefined && !COLOR.test(kind.color)) say(`ground.kinds "${key}": "color" must look like #3b4658`);
+    else {
+      if (kind.color !== undefined && !COLOR.test(kind.color)) say(`ground.kinds "${key}": "color" must look like #3b4658`);
+      if (kind.wall !== undefined) for (const text of wallFaults(kind, isObject(map.kinds) ? map.kinds : {})) say(`ground.kinds "${key}": ${text}`);
+    }
   }
   if (!rows.length || rows.some(row => typeof row !== 'string' || !row)) say('"ground.rows" must hold one text for each z, one character for each x');
   else {
@@ -202,6 +319,7 @@ export function gameMapFaults(value: unknown): string[] {
     for (const list of ['covers', 'parts'] as const) if (Array.isArray(kind[list]) && kind[list].length > MAX_SHAPES) say(`${what}: "${list}" can hold ${MAX_SHAPES} at most`);
     for (const key of ['solid', 'flat', 'door', 'flip'] as const) if (kind[key] !== undefined && typeof kind[key] !== 'boolean') say(`${what}: "${key}" must be true or false`);
     if (kind.group !== undefined && typeof kind.group !== 'string') say(`${what}: "group" must be a name`);
+    if (kind.wall !== undefined && kind.wall !== 'in' && kind.wall !== 'on') say(`${what}: "wall" can be "in" or "on": built into the wall of a room, or hung on it`);
   };
   const kinds = isObject(map.kinds) ? map.kinds : {};
   if (!isObject(map.kinds)) say('"kinds" must describe each kind of thing once');
@@ -247,9 +365,36 @@ export function gameMapFaults(value: unknown): string[] {
     if (!isCell(at) || !Array.isArray(size) || size.length !== 2 || !size.every(side => Number.isInteger(side) && side >= 100 && side <= 40_000)) say('"camera" must be { "at": [x, z], "size": [width, height] }: the cell in the middle of what the camera ever shows, and how many pixels that is, at least one screen');
     else if (exits.some(exit => exit.side)) say('"camera" is for a place that stands alone. The pieces of a wild area are joined, so the camera goes on into the next one');
   }
+  if (map.like !== undefined && !(typeof map.like === 'string' && isGameMapName(map.like))) say('"like" must name the map that was laid out from the picture of this place');
   if (!isCell(map.start)) say('"start" must be the cell [x, z] where the hero begins');
   if (map.pictures !== undefined && !(Array.isArray(map.pictures) && map.pictures.every(one => isObject(one) && typeof one.file === 'string' && [one.left, one.top, one.width, one.height].every(isNumber)))) say('"pictures" must hold { file, left, top, width, height }');
+  if (!faults.length && Object.values(grounds).some(kind => kind.wall)) {
+    const long = gameMapEdges(value as unknown as GameMap, key => Boolean(grounds[key]?.wall)).length;
+    if (long > MAX_WALLS) say(`The walls of this map would be ${long} cells long, because its floor has so many edges. Lay the floor out in whole rooms, or divide the map at its exits`);
+  }
   if (!faults.length && !fits(value as unknown as GameMap)) say('The things of this map cover far more floor than a place has. Give in "covers" only what touches the ground, in few boxes');
+  return faults;
+}
+
+/** What is wrong with the walls a ground builds. A piece that is not one cell long would leave gaps or stand in the next one. */
+function wallFaults({ walk, wall }: GameMapGround, kinds: Record<string, unknown>): string[] {
+  if (!isObject(wall)) return ['"wall" must say what its walls are built from: { "far": <kind>, "near": <kind>, "corner": <kind> }'];
+  const faults: string[] = [];
+  if (walk) faults.push('"wall" belongs to ground nobody walks on: the walls stand between it and the floor');
+  const check = (part: 'far' | 'near' | 'corner' | 'nearCorner', value: unknown, shape: GameMapBox, what: string, holds: (boxes: GameMapBox[]) => boolean) => {
+    const names = Array.isArray(value) ? value : [value];
+    if (!names.length || names.length > MAX_SHAPES || !names.every(name => typeof name === 'string')) { faults.push(`"${part}" in "wall" must name a kind${part === 'far' || part === 'near' ? ', or several that take turns' : ''}`); return; }
+    for (const name of new Set(names as string[])) {
+      const kind = Object.hasOwn(kinds, name) ? kinds[name] : undefined;
+      if (!isObject(kind)) faults.push(`"kinds" does not describe "${name}", which "${part}" in "wall" names`);
+      else if (Array.isArray(kind.covers) && kind.covers.length && kind.covers.every(isBox) && !holds(kind.covers)) faults.push(`${name} ${what}, so its "covers" must be like [[${shape.join(', ')}]]`);
+    }
+  };
+  const long = (boxes: GameMapBox[]) => Math.min(...boxes.map(box => box[0])) === 0 && Math.max(...boxes.map(box => box[2])) === 1;
+  check('far', wall.far, [0, -0.5, 1, 0], 'is one cell of a far wall, behind the floor', boxes => long(boxes) && boxes.every(box => box[1] >= -1 && box[3] <= 0));
+  if (wall.near !== undefined) check('near', wall.near, [0, 0, 1, 0.3], 'is one cell of the edge towards the player, past the floor', boxes => long(boxes) && boxes.every(box => box[1] >= 0 && box[3] <= 1));
+  if (wall.corner !== undefined) check('corner', Array.isArray(wall.corner) ? null : wall.corner, [-0.5, -0.5, 0, 0], 'fills the corner of a wall, behind the floor', boxes => boxes.every(box => box[0] >= -1 && box[1] >= -1 && box[2] <= 0 && box[3] <= 0));
+  if (wall.nearCorner !== undefined) check('nearCorner', Array.isArray(wall.nearCorner) ? null : wall.nearCorner, [0, 0, 0.3, 0.3], 'fills the corner towards the player, past the floor', boxes => boxes.every(box => box[0] >= 0 && box[1] >= 0 && box[2] <= 1 && box[3] <= 1));
   return faults;
 }
 
@@ -294,6 +439,16 @@ export type GameMapFinding = { level: 'problem' | 'note'; at: GameMapCell } & (
   /** The ground of a piece runs off the map where there is no exit, or an exit is not open. */
   | { kind: 'open-edge'; side: GameMapSide }
   | { kind: 'closed-exit'; id: string }
+  /** The floor of a room ends in nothing: so many of the `of` cells along its far sides have no wall, and so many towards the player end in the dark. `walls`: the map says what its walls are. */
+  | { kind: 'open-room'; far: number; of: number; near: number; walls: boolean }
+  /** The far wall turns so often that no stretch of it reads as a wall. */
+  | { kind: 'jagged-wall'; turns: number; cells: number }
+  /** It belongs to a wall, and there is none behind it. */
+  | { kind: 'off-wall'; id: string }
+  /** This many percent of what the camera ever shows are empty. */
+  | { kind: 'empty-view'; share: number }
+  /** Not like the map that was laid out from the picture. `height`: its walls, in cells. `full`: percent of the floor that something stands on. `bare`: things on ten cells of far wall. */
+  | { kind: 'unlike'; than: string; what: 'height' | 'full' | 'bare'; is: number; wanted: number }
   /** A wild area whose pieces make fewer different trips than it asks for. */
   | { kind: 'few-trips'; found: number; wanted: number }
 );
@@ -365,6 +520,17 @@ export function gameMapFindingText(found: GameMapFinding): string {
     case 'narrow': return `The only way to ${found.ids.join(', ')} is narrower than a cell ${where}`;
     case 'open-edge': return `The ground runs off the ${found.side} edge ${where} and there is no exit`;
     case 'closed-exit': return `The exit ${found.id} ${where} is not open over its whole width at the edge of the map`;
+    case 'open-room': {
+      const { far, of, near, walls } = found, open = [...(far ? [`${far} of the ${of} cells along its far sides have no wall`] : []), ...(near ? [`${near} cells towards the player end in nothing`] : [])].join(', and ');
+      return `The floor ends in nothing ${where}: ${open}. ${walls ? `Close it${far ? ' with what is built "in" the wall set on whole cells' : ''}${near ? `${far ? ', and' : ''} with "near" in "wall", a "color" for the ground behind it, or floor that stops before the edge of the map` : ''}`
+        : 'Say what its walls are: "wall": { "far", "near", "corner" } in the ground behind the floor'}. Where it is meant to be empty, that ground gets "open": true`;
+    }
+    case 'jagged-wall': return `The far wall turns ${found.turns} times in ${found.cells} cells ${where}. It reads as a wall when it runs straight for four cells or more`;
+    case 'off-wall': return `${found.id} ${where} belongs to a wall, and there is none behind it. Its foot stands on the line where wall and floor meet, and "flip": true turns it to the wall that runs along z`;
+    case 'empty-view': return `${found.share} percent of what the camera shows is empty. Make the room larger, or the "camera" smaller`;
+    case 'unlike': return found.what === 'height' ? `The walls are ${found.is} cells high. In ${found.than}, which was laid out from the picture, they are ${found.wanted}`
+      : found.what === 'full' ? `Things stand on ${found.is} percent of the floor. In ${found.than}, which was laid out from the picture, it is ${found.wanted} percent`
+        : `Ten cells of far wall hold ${found.is} things. In ${found.than}, which was laid out from the picture, they hold ${found.wanted}`;
     case 'few-trips': return `These pieces make ${found.found} different trips, not ${found.wanted}. Add a piece or a side exit, or set "trips" to ${found.found}, so that the game never picks a trip that is not there`;
   }
 }
