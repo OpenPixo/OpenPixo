@@ -2,7 +2,9 @@
  * The one thing the plan asks the user, above the composer: a stage to add or drop, a stage
  * that needs more pictures, or a plan file edited by hand. One at a time
  * (`planQuestion` picks it); the Plan view has all of them with everything that changes.
- * After the last yes it says what was done and what comes next: nothing starts by itself.
+ * After the last yes it says what was done and what comes next. Nothing starts by itself: where the
+ * AI is to go on, one press says so. That stays as long as something agreed for the stage the user is
+ * trying is not in the game, also after a reload or a yes given on the Plan view.
  *
  * Only the user answers: `decide` goes through `requireUserApproval`, and nothing the AI
  * writes can press these buttons. `ChatPane` keeps the line closed during a run, when the
@@ -13,18 +15,19 @@
  */
 import { useId, useMemo, useRef, useState } from 'react';
 import { Button, VisuallyHidden } from '@openpixo/components';
-import type { GamePlanView } from '@openpixo/contracts';
+import type { GamePlanView, GameStageView } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import type { Dict } from '../../i18n/types';
 import type { PlanQuestion } from '../../runtime/chat/plan-question';
-import { planAfterYesText, planChangeText, planPicturesText } from '../game-plan/plan-text';
+import { currentGameStage, hasAgreedWork } from '../../runtime/chat/next-stage';
+import { planAfterYesText, planCanGoOn, planChangeText, planPicturesText } from '../game-plan/plan-text';
 import type { GamePlanStore } from '../game-plan/useGamePlan';
 import { usePlanActions } from '../game-plan/usePlanActions';
 import styles from './GamePlanChangeLine.module.css';
 
 type Change = GamePlanView['changes'][number];
-/** The change the user said yes to, in the plan as it is since. */
-type Agreed = { kind: 'agreed'; change: Change; view: GamePlanView };
+/** The change the user said yes to, in the plan as it is since. `stage`: the one the button beside it goes on with. */
+type Agreed = { kind: 'agreed'; change: Change; view: GamePlanView; stage: GameStageView | null };
 
 const ANSWER_KEYS: Partial<Record<Change['kind'], { yes: keyof Dict; no: keyof Dict; said: keyof Dict }>> = {
   add: { yes: 'gamePlan.add.yes', no: 'gamePlan.add.no', said: 'gamePlan.add.said' },
@@ -49,13 +52,15 @@ function titleText(t: ReturnType<typeof useT>, says: PlanQuestion | Agreed): str
   }
 }
 
-export function GamePlanChangeLine({ question, plan, quiet = false, onSeePlan }: {
+export function GamePlanChangeLine({ question, plan, quiet = false, onSeePlan, onGoOn }: {
   /** Null keeps the line closed, but for the words after a yes. */
   question: PlanQuestion | null;
   plan: Pick<GamePlanStore, 'decide' | 'view'>;
   /** A turn has started or the next stage is offered: the words after a yes are over. */
   quiet?: boolean;
   onSeePlan?: (() => void) | undefined;
+  /** Says "go on" in the chat for the user. Left out while nothing can be sent. */
+  onGoOn?: (() => Promise<void>) | undefined;
 }) {
   const t = useT();
   const id = useId();
@@ -63,10 +68,16 @@ export function GamePlanChangeLine({ question, plan, quiet = false, onSeePlan }:
   // Set with the press, and shown once the plan has the change: no moment with an empty line in between.
   const [agreed, setAgreed] = useState<string | null>(null);
   if (agreed && (quiet || (question && !(question.kind === 'change' && question.change.id === agreed)))) setAgreed(null);
+  const canSend = onGoOn !== undefined;
   const says = useMemo<PlanQuestion | Agreed | null>(() => {
-    const change = question ? null : plan.view?.changes.find((item) => item.id === agreed && item.state === 'applied');
-    return change ? { kind: 'agreed', change, view: plan.view! } : question;
-  }, [question, agreed, plan.view]);
+    const view = plan.view;
+    if (question || !view) return question;
+    const change = view.changes.find((item) => item.id === agreed && item.state === 'applied')
+      ?? (!quiet && canSend && hasAgreedWork(view) ? view.changes.find((item) => item.work === 'build' && item.stageId === view.currentStageId && ANSWER_KEYS[item.kind]) : undefined);
+    if (!change) return null;
+    const stage = canSend && planCanGoOn(view, false) ? currentGameStage(view) : null;
+    return { kind: 'agreed', change, view, stage: stage?.number ? stage : null };
+  }, [question, agreed, plan.view, quiet, canSend]);
   const open = says !== null;
   const { saving, failed, done, act } = usePlanActions(title, open);
   // The last words stay in the line while it closes.
@@ -76,6 +87,18 @@ export function GamePlanChangeLine({ question, plan, quiet = false, onSeePlan }:
   const calm = change !== null || (shown?.kind === 'file' && shown.byAgent);
   const answers = change ? ANSWER_KEYS[change.kind] : null;
   const words = change?.request?.text.trim();
+  const stage = shown?.kind === 'agreed' ? shown.stage : null;
+  const [sending, setSending] = useState(false);
+
+  async function goOn() {
+    if (sending || !onGoOn) return;
+    setSending(true);
+    try {
+      await onGoOn();
+    } finally {
+      setSending(false);
+    }
+  }
 
   return (
     <>
@@ -97,9 +120,16 @@ export function GamePlanChangeLine({ question, plan, quiet = false, onSeePlan }:
               </p>
               {failed ? <p className={styles.failed} role="alert">{t(failed)}</p>
                 : words ? <p className={styles.quote} title={words}>{t('gamePlan.youSaid', { text: words })}</p>
-                  : shown?.kind === 'agreed' ? <p className={styles.next}>{planAfterYesText(t, shown.view, shown.change.stageId)}</p> : null}
+                  : shown?.kind === 'agreed' ? <p className={styles.next}>{planAfterYesText(t, shown.view, shown.change.stageId, stage !== null)}</p> : null}
             </div>
-            {shown?.kind === 'agreed' ? null : <div className={styles.actions}>
+            {shown?.kind === 'agreed' ? stage && (
+              <div className={styles.actions}>
+                {/* It comes up where the yes was: the second click of a double click is not for it. */}
+                <Button size="sm" variant="primary" disabled={sending} data-testid="game-plan-change-go-on" onClick={(event) => { if (event.detail < 2) void goOn(); }}>
+                  {t(stage.state === 'todo' ? 'chat.planQuestion.begin' : 'chat.planQuestion.goOn', { stage: stage.number! })}
+                </Button>
+              </div>
+            ) : <div className={styles.actions}>
               {onSeePlan ? (
                 <Button size="sm" variant={calm ? 'ghost' : 'secondary'} data-testid="game-plan-change-see" onClick={onSeePlan}>
                   {t('chat.planQuestion.see')}

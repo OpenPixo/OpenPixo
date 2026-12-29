@@ -3517,6 +3517,8 @@ export function ChatPane({
       plan={gamePlan}
       quiet={planHeld || nextStageOffered}
       onSeePlan={onRequestOpenFile ? () => onRequestOpenFile(PANEL_PLAN_ROOT) : undefined}
+      // An art card waits for its own answer; "go on" would pass it over.
+      onGoOn={sendDisabled || viewerOnly || artAsks || !planKnown ? undefined : () => sendForUser(t('gamePlan.goOn'))}
     />
     <NextStageLine
       plan={planKnown ? projectMetadata?.gamePlan : null}

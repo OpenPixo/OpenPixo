@@ -24,10 +24,10 @@ function asks(...answered: string[]): PlanQuestion | null {
   return planQuestion({ ...view, changes: view.changes.map((change) => (answered.includes(change.id) ? { ...change, state: 'applied' as const } : change)) }, false);
 }
 
-function show(question: PlanQuestion | null, { locale = 'en', decide = vi.fn<Decide>(async () => planView()), seen = true }: { locale?: 'en' | 'zh-CN'; decide?: Decide; seen?: boolean } = {}) {
+function show(question: PlanQuestion | null, { locale = 'en', decide = vi.fn<Decide>(async () => planView()), seen = true, onGoOn }: { locale?: 'en' | 'zh-CN'; decide?: Decide; seen?: boolean; onGoOn?: () => Promise<void> } = {}) {
   const onSeePlan = vi.fn();
   const line = (next: PlanQuestion | null, view: GamePlanView = planView(), quiet = false) => (
-    <I18nProvider initial={locale}><GamePlanChangeLine question={next} plan={{ decide, view }} quiet={quiet} onSeePlan={seen ? onSeePlan : undefined} /></I18nProvider>
+    <I18nProvider initial={locale}><GamePlanChangeLine question={next} plan={{ decide, view }} quiet={quiet} onSeePlan={seen ? onSeePlan : undefined} onGoOn={onGoOn} /></I18nProvider>
   );
   const shown = render(line(question));
   return { decide, onSeePlan, ask: (next: PlanQuestion | null, view?: GamePlanView, quiet?: boolean) => shown.rerender(line(next, view, quiet)) };
@@ -160,9 +160,9 @@ describe('after a yes', () => {
   /** The plan as the daemon answers a yes to the change of `stageId`, the last one that waited. */
   const answered = (over: Partial<GamePlanView['changes'][number]> = {}, view: Partial<GamePlanView> = {}): GamePlanView =>
     planView({ changes: [planChange('c1', { ...over })], ...view });
-  const said = (locale: 'en' | 'zh-CN', view: GamePlanView) => {
+  const said = (locale: 'en' | 'zh-CN', view: GamePlanView, onGoOn?: () => Promise<void>) => {
     const change = view.changes[0]!;
-    const plan = show({ kind: 'change', change: { ...change, state: 'waiting' }, waiting: 1 }, { locale });
+    const plan = show({ kind: 'change', change: { ...change, state: 'waiting' }, waiting: 1 }, { locale, ...(onGoOn ? { onGoOn } : {}) });
     fireEvent.click(yes());
     plan.ask(null, view);
     expect(line()).toHaveAttribute('aria-hidden', 'false');
@@ -185,6 +185,47 @@ describe('after a yes', () => {
     expect(line().textContent).toBe(words);
     expect(within(line()).queryAllByRole('button')).toHaveLength(0);
     await waitFor(() => expect(screen.getByRole('status').textContent).not.toBe(''));
+  });
+
+  // 堕天, 2026-12-29: after the yes nothing ran, and the user had to work out that they should type "继续".
+  it.each([
+    ['en', answered(), '“The storm” is changed in the plan.If something else should change, say so in the chat.', 'Go on with stage 3'],
+    ['zh-CN', answered(), '“The storm”已经在计划里改好。还想改什么，就在聊天里说。', '继续做阶段 3'],
+    ['zh-CN', answered(whale), '“The whale”已经加进计划。阶段 3“The storm”还没做完。还想改什么，就在聊天里说。', '继续做阶段 3'],
+    ['zh-CN', answered({}, { stages: [planStage('s3', { title: 'The storm', number: 1, state: 'todo' })] }), '“The storm”已经在计划里改好。还想改什么，就在聊天里说。', '开始做阶段 1'],
+  ] as const)('goes on with one press where the AI is next, in %s', async (locale, view, words, button) => {
+    let sent!: () => void;
+    const onGoOn = vi.fn(() => new Promise<void>((done) => { sent = done; }));
+    said(locale, view, onGoOn);
+    expect(line().textContent).toBe(`${words}${button}`);
+    // The yes alone starts nothing.
+    expect(onGoOn).not.toHaveBeenCalled();
+    const press = within(line()).getByRole('button', { name: button });
+    // The second click of a double click on the yes, which stood in the same place.
+    fireEvent.click(press, { detail: 2 });
+    expect(onGoOn).not.toHaveBeenCalled();
+    fireEvent.click(press);
+    fireEvent.click(press);
+    expect(onGoOn).toHaveBeenCalledOnce();
+    await act(async () => { sent(); });
+  });
+
+  it('has no such button where the user is next', () => {
+    said('en', answered(ending, lastReady), vi.fn(async () => {}));
+    expect(within(line()).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('stays while what was agreed for the stage being tried is not in the game, also when the yes was given elsewhere', () => {
+    const tried = planView({ stages: planView().stages.map((item) => (item.id === 's3' ? { ...item, state: 'ready' as const } : item)), changes: [planChange('c1', { work: 'build' })] });
+    const plan = show(null, { onGoOn: vi.fn(async () => {}) });
+    expect(line()).toHaveAttribute('inert');
+    plan.ask(null, tried);
+    expect(line()).not.toHaveAttribute('inert');
+    expect(within(line()).getByRole('button', { name: 'Go on with stage 3' })).toBeEnabled();
+    plan.ask(null, tried, true);
+    expect(line()).toHaveAttribute('inert');
+    plan.ask(null, { ...tried, changes: [planChange('c1', { state: 'built' })] });
+    expect(line()).toHaveAttribute('inert');
   });
 
   it('moves the keyboard to those words, not to a button', async () => {

@@ -135,14 +135,18 @@ describe('the plan above the message box', () => {
 
     it('says what is next, until the user goes on', async () => {
       plan = bigger();
-      const { update } = show();
+      const onSend = vi.fn();
+      const { update } = show({ onSend });
       await waitFor(() => expect(open('game-plan-change-line')).toBe(true));
       fireEvent.click(screen.getByTestId('game-plan-change-yes'));
       const line = screen.getByTestId('game-plan-change-line');
-      await waitFor(() => expect(line).toHaveTextContent('“The storm” is changed in the plan.Say in the chat what should change, or “go on” and the AI continues.'));
+      await waitFor(() => expect(line).toHaveTextContent('“The storm” is changed in the plan.If something else should change, say so in the chat.Go on with stage 3'));
       await settle();
       expect(open('game-plan-change-line')).toBe(true);
       expect(open('art-budget-line')).toBe(true);
+      expect(onSend).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId('game-plan-change-go-on'));
+      await waitFor(() => expect(onSend.mock.calls).toEqual([['Go on', []]]));
       update({ streaming: true, messages: reply('', 'running') });
       expect(open('game-plan-change-line')).toBe(false);
       update({ streaming: false, messages: reply('Louder thunder.') });

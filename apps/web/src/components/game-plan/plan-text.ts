@@ -94,9 +94,9 @@ export function planCanGoOn(view: GamePlanView, running: boolean): boolean {
   return stage.state !== 'ready' || hasAgreedWork(view);
 }
 
-/** What to do after a yes. The stage is named unless it is the one just changed: the next step is often about another. */
-export function planAfterYesText(t: T, view: GamePlanView, changedStageId: string | null): string {
-  const next = planNextStep(t, view, false);
+/** What to do after a yes. The stage is named unless it is the one just changed: the next step is often about another. `button`: one beside these words goes on. */
+export function planAfterYesText(t: T, view: GamePlanView, changedStageId: string | null, button = false): string {
+  const next = button ? t('chat.planQuestion.orSay') : planNextStep(t, view, false);
   const now = view.currentStageId === changedStageId ? null : currentStageText(t, view, false);
   return now ? t('gamePlan.nowAndNext', { now, next }) : next;
 }

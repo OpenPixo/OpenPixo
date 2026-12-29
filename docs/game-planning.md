@@ -293,6 +293,10 @@ project event tells open pages to read it again. The three routes for the user's
 use [requireUserApproval](hosted-media-and-art-budget.md#who-is-the-user) and wait until
 this project has no run.
 
+A yes starts nothing. Where the AI is next, the line above the message box that took the yes then has a
+button that sends "go on" in the user's name (`GamePlanChangeLine.tsx`), as the Plan page has. It stays
+while something agreed for the stage the user is trying is not in the game yet.
+
 | Decision | Route under `/api/projects/:id/game-plan` | Command |
 |---|---|---|
 | Say yes to a change or take it back | `POST /changes/:changeId` | `pixo game plan change approve\|take-back <changeId>` |
