@@ -56,12 +56,13 @@ function findingText(t: ReturnType<typeof useT>, found: GameMapFinding): string 
     case 'narrow': return t('gameMaps.finding.narrow', { names: found.ids.join(t('gameVerify.listSeparator')) });
     case 'open-edge': return t(`gameMaps.finding.openEdge`);
     case 'closed-exit': return t('gameMaps.finding.closedExit', { name: found.id });
-    case 'open-room': return !found.far ? t('gameMaps.finding.openFront', { n: found.near }) : t(found.near ? 'gameMaps.finding.openBoth' : 'gameMaps.finding.openWalls', { far: found.far, of: found.of, near: found.near });
+    case 'open-room': return found.ground ? t('gameMaps.finding.openFlat', { far: found.far, of: found.of, ground: found.ground }) : !found.far ? t('gameMaps.finding.openFront', { n: found.near }) : t(found.near ? 'gameMaps.finding.openBoth' : 'gameMaps.finding.openWalls', { far: found.far, of: found.of, near: found.near });
     case 'jagged-wall': return t('gameMaps.finding.jaggedWall', { turns: found.turns, cells: found.cells });
     case 'off-wall': return t('gameMaps.finding.offWall', { name: found.id });
     case 'empty-view': return t('gameMaps.finding.emptyView', { n: found.share });
     case 'unlike': return found.what === 'bare' ? t('gameMaps.finding.unlikeBare', { than: found.than })
       : t(found.what === 'height' ? 'gameMaps.finding.unlikeHeight' : 'gameMaps.finding.unlikeFull', { is: found.is, than: found.than, wanted: found.wanted });
+    case 'stray-field': return t('gameMaps.finding.strayField', { field: found.field, like: found.like });
     case 'few-trips': return t('gameMaps.finding.fewTrips', { n: found.found, wanted: found.wanted });
   }
 }

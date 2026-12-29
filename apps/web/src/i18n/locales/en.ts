@@ -5396,6 +5396,8 @@ export const en = {
   'gameMaps.finding.openWalls': 'The floor ends in nothing: {far} of the {of} cells along the back have no wall.',
   'gameMaps.finding.openBoth': 'The floor ends in nothing: {far} of the {of} cells along the back have no wall, and {near} cells towards the player are open.',
   'gameMaps.finding.openFront': 'The floor ends in nothing towards the player, along {n} cells.',
+  'gameMaps.finding.openFlat': 'The floor ends in nothing: {far} of the {of} cells along the back have no wall, only flat, bare “{ground}”.',
+  'gameMaps.finding.strayField': 'OpenPixo does not read “{field}” in the map file. “{like}” may be meant.',
   'gameMaps.finding.jaggedWall': 'The back wall turns {turns} times in {cells} cells, so it hardly reads as a wall.',
   'gameMaps.finding.offWall': '{name} belongs on a wall, and there is none behind it.',
   'gameMaps.finding.emptyView': '{n}% of what the camera shows is empty.',

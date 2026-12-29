@@ -40,7 +40,7 @@ export async function runGameMapCli(args: string[]): Promise<void> {
 
     if (name === null) {
       const all = await get<GameMapsResponse>('/game/maps');
-      if (json) print(all); else console.log(all.maps.length ? all.maps.map(report => tell(report).join('\n')).join('\n\n') : 'This game has no maps yet.');
+      if (json) print({ maps: all.maps.map(inWords) }); else console.log(all.maps.length ? all.maps.map(report => tell(report).join('\n')).join('\n\n') : 'This game has no maps yet.');
       if (all.maps.some(report => !report.ok)) process.exitCode = 1;
       return;
     }
@@ -48,7 +48,7 @@ export async function runGameMapCli(args: string[]): Promise<void> {
     const { projectDir, profile } = await get<GameVerifyContext>('/game/verify/context'), folder = await mapFolder(projectDir, profile);
     const looked = await lookAtMap(projectDir, folder, name);
     if (!looked) throw new Error(`Write the map first: ${path.posix.join(folder, `${name}.json`)}`);
-    const { report, map, checked, trips } = looked, result: GameMapResult = { ...report };
+    const { report, map, checked, trips } = looked, result: GameMapResult = inWords(report);
     const drawn = trips ? trips.slice(0, DRAWN_TRIPS).map((trip, i) => ({ ...trip, file: `${name}-trip-${i + 1}.png` })) : map && checked ? [{ map, checked, file: `${name}.png` }] : [];
     result.drawing = [];
     for (const one of drawn) {
@@ -83,14 +83,16 @@ export async function runGameMapCli(args: string[]): Promise<void> {
   }
 }
 
+const inWords = <T extends GameMapReport>(report: T) => ({ ...report, findings: report.findings.map(found => ({ ...found, text: gameMapFindingText(found) })) });
 /** Numbered like the marks in the drawing. */
 const problems = ({ findings }: GameMapReport) => findings.flatMap((found, i) => found.level === 'problem' ? [`  ${i + 1}. ${gameMapFindingText(found)}`] : []);
 function tell(report: GameMapReport): string[] {
-  const { faults, findings, size, walkable, longest, trips } = report, notes = findings.filter(found => found.level === 'note');
+  const { faults, findings, size, walkable, longest, trips, own } = report, notes = findings.filter(found => found.level === 'note');
   return [
     `${report.file} (${report.name})${size ? `: ${size[0]} by ${size[1]} cells` : ''}${trips ? `: ${trips} trips` : ''}${walkable ? `, ${walkable} to walk on, the longest way is ${longest}` : ''}`,
     ...faults.map(fault => `  - ${fault}`), ...problems(report),
     ...(notes.length ? ['  Good to know:', ...notes.map(found => `  - ${gameMapFindingText(found)}`)] : []),
+    ...(own ? [`  Fields that only the game reads: ${own.join(', ')}.`] : []),
     ...(report.ok ? ['  No problems.'] : []),
   ];
 }

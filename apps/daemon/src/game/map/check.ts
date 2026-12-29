@@ -1,4 +1,4 @@
-import { GAME_MAP_BODY, gameMapCameraBox, gameMapFaults, type GameMap, type GameMapBox, type GameMapCell, type GameMapExit, type GameMapFinding, type GameMapReport, type GameMapSide,
+import { GAME_MAP_BODY, gameMapCameraBox, gameMapFaults, gameMapOwnFields, type GameMap, type GameMapBox, type GameMapCell, type GameMapExit, type GameMapFinding, type GameMapReport, type GameMapSide,
   type GameMapThing, type GameMapWhat } from '@openpixo/contracts';
 import { roomFindings, roomOf, type OpenEdge } from './rooms.js';
 import { exitCells, FINE, Floor, Ways } from './walk.js';
@@ -53,7 +53,7 @@ export function checkMap(value: unknown): CheckedMap {
     if (ways.nearest(at, reach, reached) >= 0) continue;
     if (ways.nearest(at, reach, passable) < 0) inside(what, id, at); else findings.push({ level: 'problem', kind: 'unreachable', what, id, at });
   }
-  const room = roomOf(map, floor.things), found = [findings, roomFindings(map, floor, view, room), overlaps(floor), edges(map, floor), start >= 0 ? closedOff(ways, Boolean(map.joined)) : [], start >= 0 ? narrow(floor, ways, start, targets) : [], outside(map, targets), hidden(floor, view, ways, targets)].flat()
+  const room = roomOf(map, floor.things), { strays, own } = map.joined ? { strays: [], own: [] } : gameMapOwnFields(map), found = [findings, roomFindings(map, floor, view, room), overlaps(floor), edges(map, floor), start >= 0 ? closedOff(ways, Boolean(map.joined)) : [], start >= 0 ? narrow(floor, ways, start, targets) : [], outside(map, targets), hidden(floor, view, ways, targets), strays].flat()
     .sort((a, b) => Number(a.level === 'note') - Number(b.level === 'note'));
 
   let longest = 0;
@@ -61,7 +61,7 @@ export function checkMap(value: unknown): CheckedMap {
   return { floor, view, open: room.open, report: {
     name, ok: found.every(one => one.level !== 'problem'), faults: [], findings: found, size: [floor.width, floor.depth],
     walkable: Math.round(ways.steps.reduce((sum, steps) => sum + (steps >= 0 ? 1 : 0), 0) / FINE ** 2), longest: Math.round(longest / FINE),
-    exits: (map.exits ?? []).map(({ id, to }) => ({ id, ...(to ? { to } : {}) })),
+    exits: (map.exits ?? []).map(({ id, to }) => ({ id, ...(to ? { to } : {}) })), ...(own.length ? { own } : {}),
   } };
 }
 

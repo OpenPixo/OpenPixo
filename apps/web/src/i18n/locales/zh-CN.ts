@@ -5376,6 +5376,8 @@ export const zhCN: Dict = {
   'gameMaps.finding.openWalls': '地面外面是空的：靠里的 {of} 格边上有 {far} 格没有墙。',
   'gameMaps.finding.openBoth': '地面外面是空的：靠里的 {of} 格边上有 {far} 格没有墙，靠近玩家的一侧有 {near} 格是空的。',
   'gameMaps.finding.openFront': '靠近玩家的一侧有 {n} 格地面外面是空的。',
+  'gameMaps.finding.openFlat': '靠里的 {of} 格边上有 {far} 格没有墙，外面只有平平的“{ground}”，上面什么也没有。',
+  'gameMaps.finding.strayField': 'OpenPixo 不会读取地图文件里的“{field}”，可能想写的是“{like}”。',
   'gameMaps.finding.jaggedWall': '里侧的墙在 {cells} 格里拐了 {turns} 次弯，看起来不像一面墙。',
   'gameMaps.finding.offWall': '{name} 应该在墙上，但它后面没有墙。',
   'gameMaps.finding.emptyView': '镜头里有 {n}% 是空的。',

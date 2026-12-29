@@ -23,7 +23,7 @@ export interface GameMapGround {
   straight?: boolean;
   /** What stands behind the floor of a room: its walls grow along every cell of floor that meets this ground. */
   wall?: GameMapWall;
-  /** Meant to be empty: an abyss, the night sky. The floor may end here without a wall. */
+  /** Meant to lie open: an abyss, the night sky, a plain. The floor may end here with nothing to stop the eye. */
   open?: boolean;
 }
 
@@ -376,6 +376,49 @@ export function gameMapFaults(value: unknown): string[] {
   return faults;
 }
 
+/** Every field something here reads, by the part of the file it belongs to. A game adds its own beside them. */
+const KIND_FIELDS = ['covers', 'height', 'solid', 'flat', 'door', 'flip', 'group', 'use', 'wall', 'parts', 'color'];
+const FIELDS = {
+  map: ['map', 'name', 'tile', 'ground', 'pictures', 'camera', 'kinds', 'objects', 'people', 'start', 'spawns', 'exits', 'body', 'like', 'joined'],
+  ground: ['name', 'walk', 'color', 'straight', 'wall', 'open'],
+  kinds: KIND_FIELDS,
+  objects: ['id', 'kind', 'at', 'shuts', ...KIND_FIELDS],
+};
+/** Words of somebody who wants walls and does not know that the ground builds them. */
+const WALL_WORDS = new Set(['wall', 'walls', 'indoor', 'indoors']);
+/** After so many the rest is a file of another kind. */
+const MOST_FIELDS = 40;
+
+/** Fields nobody here reads: the ones that look like a slip, each told once, and the names of the others, which belong to the game. */
+export function gameMapOwnFields(map: GameMap): { strays: Array<Extract<GameMapFinding, { kind: 'stray-field' }>>; own: string[] } {
+  const strays = new Map<string, Extract<GameMapFinding, { kind: 'stray-field' }>>(), own = new Set<string>(), walled = Object.values(map.ground.kinds).some(kind => kind.wall);
+  const look = (part: keyof typeof FIELDS, where: string, at: GameMapCell, value: object) => {
+    for (const field of Object.keys(value)) {
+      if (FIELDS[part].includes(field) || strays.has(`${part} ${field}`) || own.has(field)) continue;
+      const words = field.replace(/([a-z])([A-Z])/gu, '$1 $2').toLowerCase().split(/[^a-z]+/u);
+      const like = FIELDS[part].find(known => (value as Record<string, unknown>)[known] === undefined && isSlip(field.toLowerCase(), known)) ?? (!walled && words.some(word => WALL_WORDS.has(word)) ? 'wall' : undefined);
+      if (!like) own.add(field);
+      else strays.set(`${part} ${field}`, { level: 'note', kind: 'stray-field', field, where, like, at });
+    }
+  };
+  look('map', 'map', map.start, map);
+  for (const [key, kind] of Object.entries(map.ground.kinds)) look('ground', `ground.kinds "${key}"`, map.start, kind);
+  const stands = new Map(map.objects.map(({ kind, at }) => [kind, at]));
+  for (const [key, kind] of Object.entries(map.kinds)) look('kinds', `kinds.${key}`, stands.get(key) ?? map.start, kind);
+  for (const object of map.objects) look('objects', object.id, object.at, object);
+  return { strays: [...strays.values()].slice(0, MOST_FIELDS), own: [...own].slice(0, MOST_FIELDS) };
+}
+
+/** One of something instead of several, or one letter that is missing, wrong, too many or in its neighbour's place. */
+function isSlip(field: string, known: string): boolean {
+  if (field === `${known}s` || known === `${field}s`) return true;
+  if (Math.min(field.length, known.length) < 5 || Math.abs(field.length - known.length) > 1) return false;
+  let same = 0;
+  while (same < field.length && field[same] === known[same]) same++;
+  const [a, b] = [field.slice(same), known.slice(same)];
+  return a.slice(1) === b.slice(1) || a.slice(1) === b || a === b.slice(1) || (a.slice(2) === b.slice(2) && a[0] === b[1] && a[1] === b[0]);
+}
+
 /** What is wrong with the walls a ground builds. A piece that is not one cell long would leave gaps or stand in the next one. */
 function wallFaults({ walk, wall }: GameMapGround, kinds: Record<string, unknown>): string[] {
   if (!isObject(wall)) return ['"wall" must say what its walls are built from: { "far": <kind>, "near": <kind>, "corner": <kind> }'];
@@ -439,8 +482,8 @@ export type GameMapFinding = { level: 'problem' | 'note'; at: GameMapCell } & (
   /** The ground of a piece runs off the map where there is no exit, or an exit is not open. */
   | { kind: 'open-edge'; side: GameMapSide }
   | { kind: 'closed-exit'; id: string }
-  /** The floor of a room ends in nothing: so many of the `of` cells along its far sides have no wall, and so many towards the player end in the dark. `walls`: the map says what its walls are. */
-  | { kind: 'open-room'; far: number; of: number; near: number; walls: boolean }
+  /** The floor of a room ends in nothing: so many of the `of` cells along its far sides have no wall, and so many towards the player end in the dark. `walls`: the map says what its walls are. `ground`: what lies there is not dark, only flat and bare. */
+  | { kind: 'open-room'; far: number; of: number; near: number; walls: boolean; ground?: string }
   /** The far wall turns so often that no stretch of it reads as a wall. */
   | { kind: 'jagged-wall'; turns: number; cells: number }
   /** It belongs to a wall, and there is none behind it. */
@@ -449,6 +492,8 @@ export type GameMapFinding = { level: 'problem' | 'note'; at: GameMapCell } & (
   | { kind: 'empty-view'; share: number }
   /** Not like the map that was laid out from the picture. `height`: its walls, in cells. `full`: percent of the floor that something stands on. `bare`: things on ten cells of far wall. */
   | { kind: 'unlike'; than: string; what: 'height' | 'full' | 'bare'; is: number; wanted: number }
+  /** Nobody reads this field of the `map`, a kind or an object, and it looks like one that is read. */
+  | { kind: 'stray-field'; field: string; where: string; like: string }
   /** A wild area whose pieces make fewer different trips than it asks for. */
   | { kind: 'few-trips'; found: number; wanted: number }
 );
@@ -469,6 +514,8 @@ export interface GameMapReport {
   walkable?: number;
   longest?: number;
   exits?: Array<{ id: string; to?: string }>;
+  /** Names of fields that only the game itself reads. */
+  own?: string[];
   /** An area: how many trips are laid. */
   trips?: number;
   /** Another one as soon as the drawing may look different. Only the app's list has it. */
@@ -481,7 +528,9 @@ export interface GameMapsResponse { maps: GameMapReport[] }
 export interface GameMapReaderResponse { reader: { file: string; text: string } | null }
 
 /** What `pixo game map <name> --json` prints. */
-export interface GameMapResult extends GameMapReport {
+export interface GameMapResult extends Omit<GameMapReport, 'findings'> {
+  /** Each with what it means and what to do about it. */
+  findings: Array<GameMapFinding & { text: string }>;
   /** The drawing of the place, or of the first trips, relative to the project. */
   drawing?: string[];
   /** The code that reads maps in this engine, and whether it was changed by hand. */
@@ -521,9 +570,9 @@ export function gameMapFindingText(found: GameMapFinding): string {
     case 'open-edge': return `The ground runs off the ${found.side} edge ${where} and there is no exit`;
     case 'closed-exit': return `The exit ${found.id} ${where} is not open over its whole width at the edge of the map`;
     case 'open-room': {
-      const { far, of, near, walls } = found, open = [...(far ? [`${far} of the ${of} cells along its far sides have no wall`] : []), ...(near ? [`${near} cells towards the player end in nothing`] : [])].join(', and ');
-      return `The floor ends in nothing ${where}: ${open}. ${walls ? `Close it${far ? ' with what is built "in" the wall set on whole cells' : ''}${near ? `${far ? ', and' : ''} with "near" in "wall", a "color" for the ground behind it, or floor that stops before the edge of the map` : ''}`
-        : 'Say what its walls are: "wall": { "far", "near", "corner" } in the ground behind the floor'}. Where it is meant to be empty, that ground gets "open": true`;
+      const { far, of, near, walls, ground } = found, open = [...(far ? [`${far} of the ${of} cells along its far sides have no wall${ground ? `, only "${ground}", which is flat and has nothing on it` : ''}`] : []), ...(near ? [`${near} cells towards the player end in nothing`] : [])].join(', and ');
+      return `The floor ends in nothing ${where}: ${open}. ${walls && !ground ? `Close it${far ? ' with what is built "in" the wall set on whole cells' : ''}${near ? `${far ? ', and' : ''} with "near" in "wall", a "color" for the ground behind it, or floor that stops before the edge of the map` : ''}`
+        : `Say what its walls are: "wall": { "far", "near", "corner" } in the ground behind the floor. Each names a kind one cell long, "far" one that "covers" [[0, -0.5, 1, 0]] and is as high as the wall${ground ? '. Outdoors, put there what stops the player: trees, rocks, a fence' : ''}`}. Where it is meant to ${ground ? 'lie open' : 'be empty'}, that ground gets "open": true`;
     }
     case 'jagged-wall': return `The far wall turns ${found.turns} times in ${found.cells} cells ${where}. It reads as a wall when it runs straight for four cells or more`;
     case 'off-wall': return `${found.id} ${where} belongs to a wall, and there is none behind it. Its foot stands on the line where wall and floor meet, and "flip": true turns it to the wall that runs along z`;
@@ -531,6 +580,10 @@ export function gameMapFindingText(found: GameMapFinding): string {
     case 'unlike': return found.what === 'height' ? `The walls are ${found.is} cells high. In ${found.than}, which was laid out from the picture, they are ${found.wanted}`
       : found.what === 'full' ? `Things stand on ${found.is} percent of the floor. In ${found.than}, which was laid out from the picture, it is ${found.wanted} percent`
         : `Ten cells of far wall hold ${found.is} things. In ${found.than}, which was laid out from the picture, they hold ${found.wanted}`;
+    case 'stray-field': {
+      const { field, where, like } = found, told = `"${field}" ${where === 'map' ? 'in the map' : `of ${where}`} is a field that nothing reads but your own code`;
+      return like === 'wall' && (where === 'map' || !isSlip(field.toLowerCase(), like)) ? `${told}. The walls of a room are the "wall" of the ground behind its floor. The drawing, the check, what is solid and the game's reader all build them from it, also when the game paints them in its own way` : `${told}. Did you mean "${like}"?`;
+    }
     case 'few-trips': return `These pieces make ${found.found} different trips, not ${found.wanted}. Add a piece or a side exit, or set "trips" to ${found.found}, so that the game never picks a trip that is not there`;
   }
 }

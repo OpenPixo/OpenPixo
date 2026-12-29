@@ -15,6 +15,11 @@ const TURNS = 8, STRAIGHT = 3;
 const MOST_OFF = 40;
 /** More of the camera's view than this is empty. */
 const EMPTY_VIEW = 0.5;
+/** Something shows why the floor ends when it stands so near, for half of the edge or more. Lower things are litter. */
+const SHOWS = 0.4, ENOUGH = 0.5;
+/** Water says by itself that nobody walks on. */
+const WATER = /\b(?:water|sea|ocean|lake|river|pond|canal|moat|swamp|lava)\b|[水海湖河江溪池潭沼]|熔岩|岩浆/iu;
+const CALLED_WALL = /\bwalls?\b|masonry|[墙壁]/iu;
 
 /** Ground that shows nothing: without a colour, or as good as black. */
 export const isEmpty = (kind: GameMapGround | undefined): boolean => {
@@ -25,39 +30,61 @@ export const isEmpty = (kind: GameMapGround | undefined): boolean => {
 
 /** One cell of edge and the parts of it that nothing closes, from 0 to 1 along it. */
 export interface OpenEdge { edge: GameMapEdge; gaps: Array<[number, number]> }
-interface Room { walls: boolean; far: number; open: OpenEdge[] }
+interface Room { walls: boolean; far: number; open: OpenEdge[]; /** Ground around the floor that has a colour and nothing else. */ bare: Set<string> }
 
-/** Where the floor of a place ends in nothing. A place whose floor ends in woods, rock or water has no such edge. */
+/** Where the floor of a place ends in nothing. A place whose floor ends at trees, rocks or water has no such edge. */
 export function roomOf(map: GameMap, things: readonly GameMapThing[]): Room {
   const { kinds, rows } = map.ground, used = new Set(rows.join('')), walls = [...used].some(key => kinds[key]!.wall), wide = rows[0]!.length, deep = rows.length;
   // The pieces of a trip were checked before they were joined, and what shuts an exit stands before nothing.
-  if (map.joined || !(walls || [...used].some(key => isEmpty(kinds[key])))) return { walls, far: 0, open: [] };
-  const past = surrounding(map), at = (x: number, z: number) => past[z * wide + x] === 1;
+  if (map.joined) return { walls, far: 0, open: [], bare: new Set() };
+  const past = surrounding(map), at = (x: number, z: number) => past[z * wide + x] === 1, near = nearby(things, wide, deep), seen = camera(map);
+  const outside = ({ at: [x, z], along, side, behind }: GameMapEdge) => { const step = side === 'far' ? -1 : 0; return behind !== '' && (along === 'x' ? at(x, z + step) : at(x + step, z)); };
+  const inView = ({ at: [x, z], along }: GameMapEdge) => seen(along === 'x' ? [x + 0.5, z] : [x, z + 0.5]);
+  const ends = gameMapEdges(map, key => key !== '' && !kinds[key]!.walk && !kinds[key]!.open).filter(edge => edge.side === 'far' && outside(edge) && inView(edge));
+  const shows = dressed(map, things), bare = new Set([...used].filter(key => {
+    const { name, walk, wall, open } = kinds[key]!, along = ends.filter(({ behind }) => behind === key);
+    // A piece of a wild area goes on into the next one, so its bare woods are only a margin.
+    if (walk || wall || open || isEmpty(kinds[key]) || WATER.test(name) || !along.length || ((map.exits ?? []).some(exit => exit.side) && !CALLED_WALL.test(name))) return false;
+    return along.filter(edge => shows(edge) || !gapsIn(edge, near(edge)).length).length < along.length * ENOUGH;
+  }));
+  if (!walls && !bare.size && ![...used].some(key => isEmpty(kinds[key]))) return { walls, far: 0, open: [], bare };
   const joins = new Set((map.exits ?? []).flatMap(({ side, ...exit }) => side ? exitCells({ ...exit, side }, wide, deep).map(cell => `${side} ${cell.join()}`) : []));
-  const seen = camera(map), shown = gameMapEdges(map, key => key === '' ? walls : Boolean(kinds[key]!.wall) || isEmpty(kinds[key])).filter(edge => {
-    const { at: [x, z], along, side, behind } = edge, step = side === 'far' ? -1 : 0, [ox, oz] = along === 'x' ? [x, z + step] : [x + step, z];
+  const shown = gameMapEdges(map, key => key === '' ? walls : Boolean(kinds[key]!.wall) || isEmpty(kinds[key]) || bare.has(key)).filter(edge => {
+    const { at: [x, z], along, side, behind } = edge;
     // A hole in the middle of the floor is a pit, not the end of the room.
-    if (behind && isEmpty(kinds[behind]) && !at(ox, oz)) return false;
+    if (behind && !kinds[behind]!.wall && !outside(edge)) return false;
     if (!behind && joins.has(`${side === 'far' ? '-' : '+'}${along === 'x' ? 'z' : 'x'} ${along === 'x' ? [x, z - (side === 'far' ? 0 : 1)] : [x - (side === 'far' ? 0 : 1), z]}`)) return false;
-    return seen(along === 'x' ? [x + 0.5, z] : [x, z + 0.5]);
+    return inView(edge);
   });
-  const opened = gameMapOpenings(map, shown), near = nearby(things, wide, deep), open: OpenEdge[] = [];
+  const opened = gameMapOpenings(map, shown), open: OpenEdge[] = [];
   for (const edge of shown) {
-    if (opened.has(gameMapEdgeKey(edge)) || (edge.side === 'near' && edge.behind && !isEmpty(kinds[edge.behind]) && kinds[edge.behind]!.color)) continue;
+    if (opened.has(gameMapEdgeKey(edge)) || (edge.side === 'near' && edge.behind && !isEmpty(kinds[edge.behind]) && kinds[edge.behind]!.color) || (bare.has(edge.behind) && shows(edge))) continue;
     const gaps = gapsIn(edge, near(edge));
     if (gaps.length) open.push({ edge, gaps });
   }
-  return { walls, far: shown.filter(({ side }) => side === 'far').length, open };
+  // Next to a town full of houses a bare slope is a detail. Next to nothing else it is all there is.
+  return { walls, far: Math.max(bare.size ? ends.length : 0, shown.filter(({ side }) => side === 'far').length), open, bare };
+}
+
+/** Whether something stands behind an edge or a cell beside it, up to two cells deep: a tree, a rock, a house. */
+function dressed({ ground: { rows } }: GameMap, things: readonly GameMapThing[]): (edge: GameMapEdge) => boolean {
+  const wide = rows[0]!.length, deep = rows.length, stood = new Uint8Array(wide * deep);
+  for (const { flat, height, covers } of things) if (!flat && height >= SHOWS) for (const [x0, z0, x1, z1] of covers) {
+    for (let z = Math.max(0, Math.floor(z0)); z < Math.min(deep, z1); z++) for (let x = Math.max(0, Math.floor(x0)); x < Math.min(wide, x1); x++) stood[z * wide + x] = 1;
+  }
+  return ({ at: [x, z], along }) => [-2, -1].some(back => [-1, 0, 1].some(by => { const [cx, cz] = along === 'x' ? [x + by, z + back] : [x + back, z + by]; return cx >= 0 && cz >= 0 && cx < wide && cz < deep && stood[cz * wide + cx] === 1; }));
 }
 
 /** What is wrong with a place as a room: open to nothing, walls in steps, things that hang in the air, a view of nothing. */
-export function roomFindings(map: GameMap, { things }: Floor, view: MapView, { walls, far: of, open }: Room): GameMapFinding[] {
+export function roomFindings(map: GameMap, { things }: Floor, view: MapView, { walls, far: of, open, bare }: Room): GameMapFinding[] {
   const found: GameMapFinding[] = [], tenth = (value: number) => Math.round(value * 10) / 10;
   const long = (side: 'far' | 'near') => tenth(open.filter(({ edge }) => edge.side === side).reduce((sum, { gaps }) => sum + gaps.reduce((all, [from, to]) => all + to - from, 0), 0));
   const far = long('far'), near = long('near');
   // Behind the houses of a town the ground may well have no colour. Nobody said that this is a room, and most of it is closed.
   const level = walls || far > of / 3 ? 'problem' : 'note';
-  if (far || near) found.push({ level, kind: 'open-room', at: longest(open.filter(({ edge }) => edge.side === (far ? 'far' : 'near'))), far, of, near, walls });
+  const flat = [...bare].map(key => ({ name: map.ground.kinds[key]!.name, cells: open.filter(({ edge }) => edge.behind === key).length })).sort((a, b) => b.cells - a.cells)[0];
+  const ground = flat && flat.cells > open.filter(({ edge }) => edge.side === 'far').length / 2 ? { ground: flat.name } : {};
+  if (far || near) found.push({ level, kind: 'open-room', at: longest(open.filter(({ edge }) => edge.side === (far ? 'far' : 'near'))), far, of, near, walls, ...ground });
   if (map.joined) return found;
   if (walls) {
     const edges = gameMapEdges(map, key => Boolean(map.ground.kinds[key]?.wall));
@@ -71,7 +98,7 @@ export function roomFindings(map: GameMap, { things }: Floor, view: MapView, { w
       if (++off >= MOST_OFF) break;
     }
   }
-  const share = emptyView(map, view);
+  const share = emptyView(map, view, bare);
   if (share > EMPTY_VIEW && (walls || of)) found.push({ level: 'note', kind: 'empty-view', share: Math.round(share * 100), at: map.camera!.at });
   return found;
 }
@@ -83,13 +110,15 @@ function hangs({ at: [x, z], flip, id }: GameMapThing, things: readonly GameMapT
     return things.some(thing => thing.id !== id && thing.solid && thing.wall !== 'near' && thing.height >= 1 && thing.covers.some(([x0, z0, x1, z1]) => px > x0 && px < x1 && pz > z0 && pz < z1)); });
 }
 
-/** Empty ground that goes on to the edge of the map, by cell. */
+/** Ground nobody walks on that goes on to the edge of the map as what it is there, by cell. */
 function surrounding({ ground: { kinds, rows } }: GameMap): Uint8Array {
   const wide = rows[0]!.length, deep = rows.length, past = new Uint8Array(wide * deep), queue: number[] = [];
-  const reach = (x: number, z: number) => { if (x >= 0 && z >= 0 && x < wide && z < deep && !past[z * wide + x] && isEmpty(kinds[rows[z]![x]!])) { past[z * wide + x] = 1; queue.push(z * wide + x); } };
+  // Whatever shows nothing is the same nothing.
+  const what = new Map(Object.entries(kinds).map(([key, kind]) => [key, isEmpty(kind) ? '' : kind.walk ? null : key])), of = (x: number, z: number) => what.get(rows[z]![x]!)!;
+  const reach = (x: number, z: number, from?: string) => { if (x >= 0 && z >= 0 && x < wide && z < deep && !past[z * wide + x] && of(x, z) !== null && (from === undefined || of(x, z) === from)) { past[z * wide + x] = 1; queue.push(z * wide + x); } };
   for (let x = 0; x < wide; x++) { reach(x, 0); reach(x, deep - 1); }
   for (let z = 0; z < deep; z++) { reach(0, z); reach(wide - 1, z); }
-  for (let i = 0; i < queue.length; i++) { const x = queue[i]! % wide, z = Math.floor(queue[i]! / wide); reach(x - 1, z); reach(x + 1, z); reach(x, z - 1); reach(x, z + 1); }
+  for (let i = 0; i < queue.length; i++) { const x = queue[i]! % wide, z = Math.floor(queue[i]! / wide), from = of(x, z); reach(x - 1, z, from); reach(x + 1, z, from); reach(x, z - 1, from); reach(x, z + 1, from); }
   return past;
 }
 
@@ -149,7 +178,7 @@ function longest(open: readonly OpenEdge[]): GameMapCell {
 }
 
 /** The share of the camera's view that shows neither ground nor a thing. */
-function emptyView(map: GameMap, view: MapView): number {
+function emptyView(map: GameMap, view: MapView, bare: ReadonlySet<string>): number {
   const box = gameMapCameraBox(map);
   if (!box) return 0;
   const { rows, kinds } = map.ground, small = view.tile / map.tile, ground = groundShown(map);
@@ -159,8 +188,8 @@ function emptyView(map: GameMap, view: MapView): number {
     const px = Math.floor(sx * small + view.origin[0]), py = Math.floor(sy * small + view.origin[1]);
     all++;
     if (px >= 0 && py >= 0 && px < view.width && py < view.height && view.who[py * view.width + px]! >= 0 && view.depth[py * view.width + px]! >= nearness([x, 0, z]) - 0.05) continue;
-    const kind = kinds[ground(Math.floor(x), Math.floor(z)) ? rows[Math.floor(z)]![Math.floor(x)]! : ''];
-    if (!kind || (!kind.walk && !kind.open && (!kind.color || isEmpty(kind)))) empty++;
+    const key = ground(Math.floor(x), Math.floor(z)) ? rows[Math.floor(z)]![Math.floor(x)]! : '', kind = kinds[key];
+    if (!kind || bare.has(key) || (!kind.walk && !kind.open && (!kind.color || isEmpty(kind)))) empty++;
   }
   return empty / all;
 }
