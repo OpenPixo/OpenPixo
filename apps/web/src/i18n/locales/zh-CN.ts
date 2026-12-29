@@ -2521,6 +2521,7 @@ export const zhCN: Dict = {
   "chat.queuedSteerClosed": "这一轮已经停止接收消息",
   "chat.queuedSteerFailed": "引导对话失败",
   "chat.queuedSteerTextOnly": "正在跑的这一轮只接得住纯文字,这条带了附件,请单独发",
+  "chat.steeredInto": "已加进上面这一轮",
   "chat.queuedStopAndSend": "停止并发送",
   "chat.queuedSendNow": "立即发送",
   "chat.queuedStopAndSendTitle": "停止这一轮并发送？",

@@ -1,0 +1,6 @@
+/* 中途发出的消息下面那句「已加进上面这一轮」。一直看得见,时间和复制仍然悬停才出现。 */
+.note {
+  color: var(--chat-text-soft);
+  font-size: var(--chat-t-mini);
+  line-height: 1.5;
+}
