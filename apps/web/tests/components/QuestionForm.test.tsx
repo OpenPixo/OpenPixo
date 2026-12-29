@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QuestionFormView, parseSubmittedAnswers } from '../../src/components/QuestionForm';
-import type { QuestionForm } from '../../src/artifacts/question-form';
+import { formatFormAnswers, type QuestionForm } from '../../src/artifacts/question-form';
 import { visualStyleCardsForContext } from '../../src/runtime/visual-style-catalog';
 import { VISUAL_STYLE_BATCH_SIZE } from '../../src/runtime/visual-style-deck';
 
@@ -311,6 +311,18 @@ describe('QuestionFormView', () => {
         ].join('\n'),
       ),
     ).toEqual({ platform: 'mobile' });
+  });
+
+  // 堕天, 2026-12-29: a player wrote four paragraphs and the chat showed them the first one.
+  it('gives back every line of an answer in the user\'s own words', () => {
+    const asked: QuestionForm = { id: 'next', title: 'Next', questions: [
+      { id: 'step', label: 'Next step', type: 'radio', options: [{ label: 'Go on', value: 'go' }] },
+      { id: 'areas', label: 'Areas: which', type: 'checkbox', options: [{ label: 'Crypt', value: 'crypt' }, { label: 'Tomb', value: 'tomb' }] },
+      { id: 'note', label: 'Note', type: 'textarea' },
+    ] };
+    const step = 'Rebuild the rooms.\n\nLike in the picture:\n- walls: high ones\n- candles', note = 'Keep the saves.\r\nThanks';
+    const sent = formatFormAnswers(asked, { step, areas: ['crypt', 'tomb'], note });
+    expect(parseSubmittedAnswers(asked, sent)).toEqual({ step, areas: ['crypt', 'tomb'], note: 'Keep the saves.\nThanks' });
   });
 
   it('restores direction values while ignoring Host foundation metadata', () => {
