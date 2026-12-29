@@ -7,6 +7,8 @@ import { Screenshot } from './GameVerify';
 import styles from './GameMaps.module.css';
 
 const NO_HEADERS: Record<string, string> = {};
+/** Walls are missing from the map file, which is for the agent to mend. A game may draw its walls itself, and the user sees them standing. */
+const mends = ({ level, kind }: GameMapFinding) => level === 'problem' && kind !== 'open-room' && kind !== 'off-wall';
 interface Maps { projectId: string; maps: GameMapReport[] }
 
 /** The places of an isometric game that are laid out in map files. Most games have none, and then nothing shows. */
@@ -27,11 +29,11 @@ export function useGameMaps(projectId: string, enabled: boolean, refreshKey: num
 
 export function GameMapsSummary({ found: { projectId, maps }, now }: { found: Maps; now: number }) {
   const t = useT(), [expanded, setExpanded] = useState(false);
-  return <GameSummaryRow label={t('gameMaps.title')} status={maps.every(map => map.ok) ? 'passed' : 'failed'} meta={t('gameMaps.count', { n: maps.length })}
+  return <GameSummaryRow label={t('gameMaps.title')} status={maps.some(map => map.faults.length || map.findings.some(mends)) ? 'failed' : 'passed'} meta={t('gameMaps.count', { n: maps.length })}
     now={now} expanded={expanded} onToggle={() => setExpanded(open => !open)} testId="game-maps">
     <div className={styles.maps}>{maps.map(map => {
       // What to mend comes first. What is only good to know folds away.
-      const problems = map.findings.filter(found => found.level === 'problem'), notes = map.findings.filter(found => found.level === 'note');
+      const problems = map.findings.filter(mends), notes = map.findings.filter(found => !mends(found));
       return <section key={map.id} className={styles.map}>
         <h4>{map.name}{map.trips ? <span>{t('gameMaps.trips', { n: map.trips })}</span> : null}</h4>
         {map.faults.length ? <p>{t('gameMaps.broken')}</p> : null}
@@ -56,7 +58,7 @@ function findingText(t: ReturnType<typeof useT>, found: GameMapFinding): string 
     case 'narrow': return t('gameMaps.finding.narrow', { names: found.ids.join(t('gameVerify.listSeparator')) });
     case 'open-edge': return t(`gameMaps.finding.openEdge`);
     case 'closed-exit': return t('gameMaps.finding.closedExit', { name: found.id });
-    case 'open-room': return found.ground ? t('gameMaps.finding.openFlat', { far: found.far, of: found.of, ground: found.ground }) : !found.far ? t('gameMaps.finding.openFront', { n: found.near }) : t(found.near ? 'gameMaps.finding.openBoth' : 'gameMaps.finding.openWalls', { far: found.far, of: found.of, near: found.near });
+    case 'open-room': return t('gameMaps.finding.layoutOnly', { text: found.ground ? t('gameMaps.finding.openFlat', { far: found.far, of: found.of, ground: found.ground }) : !found.far ? t('gameMaps.finding.openFront', { n: found.near }) : t(found.near ? 'gameMaps.finding.openBoth' : 'gameMaps.finding.openWalls', { far: found.far, of: found.of, near: found.near }) });
     case 'jagged-wall': return t('gameMaps.finding.jaggedWall', { turns: found.turns, cells: found.cells });
     case 'bare-ends': return t(found.part === 'corner' ? 'gameMaps.finding.bareTallEnds' : 'gameMaps.finding.bareLowEnds', { n: found.count });
     case 'off-wall': return t('gameMaps.finding.offWall', { name: found.id });

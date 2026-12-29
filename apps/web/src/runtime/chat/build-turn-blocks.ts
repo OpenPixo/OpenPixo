@@ -53,6 +53,7 @@ import {
   isCommandTool,
   isRawCommandTitle,
   isSnapshotTool,
+  onlyFoundLess,
   searchPattern,
   toolKind,
   toolTitle,
@@ -2314,12 +2315,13 @@ function buildToolRow(
   const waitStillRunning = command !== '' && mediaWaitCall(command) != null
     && readMediaJobOutcome(result?.content)?.state === 'running';
   const stopped = result?.stoppedByAgent === true;
-  const failed = (Boolean(result?.isError) && !stopped && !waitStillRunning && !isHeldMediaRequest(result?.content)) || verifyFailed;
+  const foundLess = Boolean(result?.isError) && command !== '' && !file && onlyFoundLess(command, result?.content ?? '');
+  const failed = (Boolean(result?.isError) && !stopped && !waitStillRunning && !foundLess && !isHeldMediaRequest(result?.content)) || verifyFailed;
   /*
    * 失败的那条命令不叫「使用技能」:命令常常顺带读了别的文件,失败的是整条命令,
    * 画成「使用技能 · X 失败」会把锅扣在技能上(真机 codex 2026-11-12)。照普通命令落行。
    */
-  const action = failed && hostAction?.kind === 'skill' ? null : hostAction;
+  const action = (failed || foundLess) && hostAction?.kind === 'skill' ? null : hostAction;
   const hits = kind === 'search' && !failed && result?.content
     ? result.content.split('\n').filter((l) => l.trim()).length
     : null;

@@ -194,6 +194,33 @@ describe('工具行(D3 / D23 / §2.2b)', () => {
     const blocks = buildTurnBlocks({ events: call('t1', 'Write', { file_path: 'dist/x.js' }, { isError: true, content: 'EACCES' }) });
     expect(nth(tools(nth(shells(blocks), 0).items), 0).failed).toBe(true);
   });
+
+  const outcome = (command: string, content = 'M game/game.gd') => {
+    const row = nth(tools(nth(shells(buildTurnBlocks({ events: call('t1', 'Bash', { command }, { isError: true, content }) })), 0).items), 0);
+    return { failed: row.failed, why: row.failReason };
+  };
+  // The first two are the start of a real stage: everything was read, only the last part found nothing.
+  it.each([
+    `"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command "Get-Location; git status --short; Get-Content AGENTS.md -Encoding UTF8; Get-ChildItem -Name; Get-Content ~/.claude/CLAUDE.md -Encoding UTF8 | Select-String 'Media preferences' -Context 0,18"`,
+    `if(Test-Path 'C:/notes.md'){Get-Content 'C:/notes.md' -Encoding UTF8 | Select-String 'Media' -Context 0,15}; Get-Content README.md,openpixo-plan.md -TotalCount 35; Get-ChildItem .pixo-skills -Directory | ForEach-Object {Get-Item "$($_.FullName)/SKILL.md" | Select-Object Name,Length}; Get-Command godot -ErrorAction SilentlyContinue`,
+    'rg -n "score" src tests; ls dist',
+    'Get-ChildItem art/paint,art/maps -ErrorAction SilentlyContinue | Select-Object Name,Length',
+  ])('只是看看的命令,有一处没找到不算失败: %s', (command) => {
+    expect(outcome(command)).toEqual({ failed: false, why: null });
+  });
+  it('搜了没有结果,不算失败', () => {
+    expect(outcome('rg -n "score" src tests', '').failed).toBe(false);
+    expect(outcome('rg -n "sco(re" src tests', 'regex parse error').failed).toBe(true);
+  });
+  it.each([
+    'cat a.md b.md; npm run build',
+    'Get-ChildItem dist | ForEach-Object { Remove-Item $_ }',
+    'Get-Content a.gd,b.gd; [IO.File]::WriteAllText("c.gd", "")',
+    'cat missing.md',
+    'git status && git push',
+  ])('做了事的命令、读不到的那一个文件,照样算失败: %s', (command) => {
+    expect(outcome(command).failed).toBe(true);
+  });
 });
 
 /* ── done 分界(D43,已被 2026-08-26 落块裁决收紧)──────────── */

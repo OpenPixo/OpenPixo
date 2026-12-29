@@ -104,7 +104,7 @@ describe('hostActionOf · 只认能证明是 OpenPixo CLI 的写法', () => {
     expect(hostActionOf("Get-Content -LiteralPath 'docs/SKILL.md'")).toBeNull();
   });
 
-  it('失败的命令不画成「使用技能 · X 失败」:照普通命令落行(失败的是整条命令)', () => {
+  it('有一步没找到的命令不画成「使用技能 · X」:说不准技能读到没有,照普通命令落行,也不标失败', () => {
     // 真机 codex(2026-11-12):一条 PowerShell 连读项目文件和一份 SKILL.md,其中一步报错
     const command = ps('Get-Content art/style-sheet.md -Encoding utf8; Get-Content src/rules.ts -TotalCount 110; '
       + 'Get-Content .pixo-skills/level-design-tilemap-dc7110c31a/SKILL.md -Encoding utf8; Get-ChildItem public/assets/world');
@@ -115,7 +115,7 @@ describe('hostActionOf · 只认能证明是 OpenPixo CLI 的写法', () => {
     const row = (isError: boolean) => rowsOf({ runStatus: 'succeeded', events: events(isError) })[0];
     expect(row(false)?.action).toEqual({ kind: 'skill', names: ['level-design-tilemap'] });
     expect(row(true)?.action ?? null).toBeNull();
-    expect(row(true)?.failed).toBe(true);
+    expect(row(true)?.failed).toBe(false);
   });
 
   it.each([
