@@ -29,6 +29,7 @@ import { nodeOfPackageManager } from './node-locate.js';
 import { createGodotErrorCollector, godotProjectUsesCSharp, godotReadTooEarly } from './playtest-diagnostics.js';
 import { webProjectCwd } from '../publish/web-project.js';
 import { findOutsideProjectReferences, formatOutsideProjectReferences } from './project-boundary.js';
+import { findGameShippingNotes } from './shipping/index.js';
 export { gameLocalUrl, VERIFY_LOG_LIMIT } from './verify-process.js';
 export type GameWebCapture = (input: GameWebCaptureRequest) => Promise<GameWebCaptureResult>;
 
@@ -160,6 +161,11 @@ export async function verifyGame(options: {
   // Scripts and configs that reach outside the project fail the first check or build step.
   const boundaryStep = names.find(name => name === 'check' || name === 'build');
   const outside = boundaryStep ? await findOutsideProjectReferences(options.projectDir) : [];
+  if (boundaryStep) {
+    // Read beside the check. Files that change under it are no reason to stop.
+    const shipping = await findGameShippingNotes(options.projectDir, profile.engine, web ? webProjectCwd(profile) : profile.commands[boundaryStep]?.cwd).catch(() => []);
+    if (shipping.length) result.shipping = shipping;
+  }
   let executed = false, unavailable = false;
   // The capture at its own size: the stored screenshot is smaller, which hides a blurred edge.
   let captured: Buffer | undefined, drawing: GameDrawing | null = null;

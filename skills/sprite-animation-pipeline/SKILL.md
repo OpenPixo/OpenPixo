@@ -54,7 +54,7 @@ pixo media generate --project "$PIXO_PROJECT_ID" --surface image --model <model-
 # 2. A new state that already fits.
 pixo media generate … --output public/assets/hero/hero-walk-sheet.png --sheet 3x2 --frames --size 128x128 --image public/assets/hero/hero.png --match public/assets/hero/hero-idle-1.png,public/assets/hero/hero-idle-2.png --prompt "<walk, frame by frame>"
 # 3. Frames you already have, without a new picture.
-pixo asset frames align <walk frames in order...> --match <idle frames, comma-separated> --out derived/hero-walk --json
+pixo asset frames align <walk frames in order...> --match <idle frames, comma-separated> --out public/assets/hero-walk --json
 # 4. Is it right? summary.issues says it in a sentence per problem.
 pixo asset frames check <walk frames in order...> --match <idle frames, comma-separated> --json
 ```
@@ -99,12 +99,13 @@ Equal-sized canvases with a shared anchor avoid frame-to-frame wobble; opaque bo
 ## Slicing and packing anchors
 
 ```sh
-pixo asset slice public/assets/player.png --cell 32x32 --out derived/player-frames --dry-run --json
-pixo asset slice public/assets/player.png --cell 32x32 --out derived/player-frames --json
-pixo asset pack sprites/run/frame-0000.png sprites/run/frame-0001.png --format godot-tres --padding 1 --out derived/run-godot --json
+pixo asset slice public/assets/player.png --cell 32x32 --out public/assets/player-frames --dry-run --json
+pixo asset slice public/assets/player.png --cell 32x32 --out public/assets/player-frames --json
+pixo asset pack sprites/run/frame-0000.png sprites/run/frame-0001.png --format godot-tres --padding 1 --out sprites/run-godot --json
 pixo asset pack public/sprites/run/frame-0000.png public/sprites/run/frame-0001.png --format texturepacker-json --padding 1 --out public/atlases/run --json
 ```
 
+Files the game loads belong in its art folder. Without `--out` they land in `derived/`, which is for tries and may be cleared.
 Use the slice report's returned PNG paths; the two-frame pack commands only illustrate ordering.
 `--grid` requires exact division after margin and spacing; `--cell` may leave incomplete edge cells unused.
 Check full coverage and frame count. Deliberately exclude empty cells and frames from other clips.
@@ -121,7 +122,7 @@ Packer facts:
 
 ```sh
 pixo asset frames check public/assets/hero/hero-run-1.png public/assets/hero/hero-run-2.png public/assets/hero/hero-run-3.png --json
-pixo asset frames align public/assets/hero/hero-run-*.png --canvas 64x64 --padding 1 --out derived/hero-run --json
+pixo asset frames align public/assets/hero/hero-run-*.png --canvas 64x64 --padding 1 --out public/assets/hero-run --json
 ```
 
 Pass frames in play order (a shell glob sorts `-10` before `-2`; list them when there are ten or more).

@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron';
 import { GAME_ASSERTION_LIMITS, GAME_POINTER_LOCK, gameLoadFailure, isGameSnapshot, type GameSnapshot } from '@openpixo/contracts';
-import { GAME_FAST_CLOCK, GAME_PLAYTEST_FRAME_QUALITY, GAME_PLAYTEST_LIMITS, gameBurstOf, gamePlaytestFps, gamePlaytestHostSteps, gamePlaytestKey, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
+import { GAME_FAST_CLOCK, GAME_FREEZE_PROBE, GAME_FREEZE_READ, gameFreezesSince, GAME_PLAYTEST_FRAME_QUALITY, GAME_PLAYTEST_LIMITS, gameBurstOf, gamePlaytestFps, gamePlaytestHostSteps, gamePlaytestKey, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
   type GameWebCaptureResult, type GameWebPlaytestFrame } from '@openpixo/contracts';
 
 export const PLAYTEST_FRAME_PROBE = 'window.__openpixoPlaytest = {active:false,times:[]}; requestAnimationFrame(function tick(t) { const s=window.__openpixoPlaytest; if(s.active && s.times.length<10000)s.times.push(t); requestAnimationFrame(tick); });';
@@ -172,7 +172,7 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
   const page = await watchGamePage(contents, atMs);
   try {
     await debuggerApi.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
-    await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: request.fast ? GAME_FAST_CLOCK : PROBE });
+    await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: request.fast ? GAME_FAST_CLOCK : PROBE + ';' + GAME_FREEZE_PROBE });
     if (request.fast) {
       // A round of sound effects would otherwise play from a hidden window in a few seconds.
       contents.setAudioMuted(true);
@@ -194,7 +194,7 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
       }, { viewport: parseGameViewport(request.viewport), keyName: gamePlaytestKey });
       if (!frames.length) throw new Error('No playtest frames captured');
       return { status: 'passed',
-        playtest: { completed: run.completed, durationMs: run.durationMs, frames, console: page.console, pageErrors: page.pageErrors, fps: null, states: run.states,
+        playtest: { completed: run.completed, durationMs: run.durationMs, frames, console: page.console, pageErrors: page.pageErrors, fps: null, states: run.states, freezes: run.freezes,
           ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(snapshots ? { snapshots: run.snapshots } : {}) } };
     }
     await load();
@@ -254,9 +254,10 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
     periodicAbort.abort(); await periodic; await capture('final', true);
     const timestamps: unknown = await contents.executeJavaScript('window.__openpixoPlaytest.active = false; window.__openpixoPlaytest.times;');
     const fps = gamePlaytestFps(Array.isArray(timestamps) ? timestamps.slice(0, 10_000) : []);
+    const freezes = gameFreezesSince(await contents.executeJavaScript(GAME_FREEZE_READ), started);
     if (!frames.length) throw new Error('No playtest frames captured');
     return { status: 'passed',
-      playtest: { completed: true, durationMs: Math.max(0, Date.now() - started), frames, console: page.console, pageErrors: page.pageErrors, fps,
+      playtest: { completed: true, durationMs: Math.max(0, Date.now() - started), frames, console: page.console, pageErrors: page.pageErrors, fps, ...(freezes ? { freezes } : {}),
         ...(snapshots ? { snapshots } : {}) } };
   } finally {
     periodicAbort.abort(); await periodic?.catch(() => {});

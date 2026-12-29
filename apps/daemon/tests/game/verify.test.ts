@@ -109,6 +109,12 @@ it('counts a passed Godot check as the import a run needs, until a file changes'
   await mkdir(path.join(projectDir, 'art'));
   await writeFile(path.join(projectDir, 'art', 'hero.png'), '');
   expect(await godotNeedsImport(projectDir)).toBe(true);
+  // An uncut sheet was left out of the game. Without those settings the game shows it again.
+  await writeFile(path.join(projectDir, 'art', 'hero.png.import'), '[remap]\n\nimporter="skip"\n');
+  await check();
+  expect(await godotNeedsImport(projectDir)).toBe(false);
+  await rm(path.join(projectDir, 'art', 'hero.png.import'));
+  expect(await godotNeedsImport(projectDir)).toBe(true);
 });
 
 it("does not fail a GDScript project on the .NET build's missing-SDK message", async () => {
@@ -609,6 +615,19 @@ it('saves the JSON report with --report and still prints the summary', async () 
   expect(log).not.toHaveBeenCalled();
 });
 
+it('tells an agent in words what players would notice, also with --json', async () => {
+  await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\nwindow/size/viewport_width=1920\nwindow/size/viewport_height=1080\nwindow/stretch/mode="canvas_items"\nwindow/stretch/scale_mode="integer"\n');
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (url, init) => String(url).endsWith('/context')
+    ? Response.json({ profile: profile({ check: command('ok') }, 'godot'), projectDir, artifactDir, toolPaths: {}, webCaptureAvailable: false })
+    : Response.json(await registerGameVerifyResult(artifactDir, JSON.parse(String(init?.body)).result))));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {}), stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  const said = expect.stringMatching(/window\/stretch\/scale_mode="integer".*2560x1440.*"fractional"/);
+  await runGameCli(['verify', '--project', 'game', '--steps', 'check', '--json', '--daemon-url', 'http://127.0.0.1:7456']);
+  expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toMatchObject({ notes: [said], status: 'passed', shipping: [{ kind: 'window' }] });
+  await runGameCli(['verify', '--project', 'game', '--steps', 'check', '--daemon-url', 'http://127.0.0.1:7456']);
+  expect(log).toHaveBeenCalledWith(said);
+});
+
 it('saves a failure to --report as well, so the agent reads why it did not run', async () => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ error: { message: 'project not found' } }, { status: 404 })));
   vi.spyOn(process.stderr, 'write').mockReturnValue(true);
@@ -920,4 +939,13 @@ it('lets a project inside a git repository use the rest of that repository, neve
   const result = await run(profile({ check: command('ok') }));
   expect(result.status).toBe('failed');
   expect(result.steps[0]!.message).toContain('build.ps1:1: D:/tools/electron/electron.exe');
+});
+
+// 堕天, 2026-12-29: it passed every check, filled half of its owner's screen and was three times too large.
+it('tells beside a passed check what players would notice, and keeps it with the result', async () => {
+  await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n[display]\nwindow/size/viewport_width=1920\nwindow/size/viewport_height=1080\nwindow/stretch/mode="canvas_items"\nwindow/stretch/scale_mode="integer"\n');
+  const result = await run(profile({ check: command('ok') }, 'godot'));
+  expect(result).toMatchObject({ status: 'passed', shipping: [{ kind: 'window', setting: 'integer' }] });
+  expect((await registerGameVerifyResult(artifactDir, result, 'agent')).shipping).toEqual(result.shipping);
+  await expect(registerGameVerifyResult(artifactDir, { ...result, shipping: [{ kind: 'other' }] as never })).rejects.toThrow(/shipping/);
 });

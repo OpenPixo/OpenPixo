@@ -78,6 +78,7 @@ Inspect the actual `pixo game verify` build command and output: detection may ch
   - If the project uses Pixo Motion `.pxmo` characters, include `include_filter="*.pxmo"` on the Web preset in `export_presets.cfg`. On `godot4-story`, keep `addons/story_files` enabled so `.story` and `.pxmo` files enter the `.pck`.
   - Browser WASM builds have **no access to OS system CJK fonts**: bundle a `.ttf`/`.otf` CJK font inside the project (`ui/theme.tres`) so Chinese/Japanese text never renders as tofu boxes (`□□□`).
   - Prefer single-threaded Web export (`variant/thread_support=false` in Godot 4.3 `export_presets.cfg`) unless the host explicitly configures Cross-Origin Isolation (`COOP`/`COEP`) headers.
+- **Download size:** a Godot export takes every picture in the project, a web build everything under `public/`. Act on what `pixo game verify` says about uncut sheets and working folders. In Godot keep `checks/`, `concept/` and `references/` out with `exclude_filter` or an empty `.gdignore`.
 - Start music through an explicit player gesture and the current audio owner; test a fresh browser session.
 - Use the game's `user://` storage adapter (IndexedDB in browser) and clear held inputs on blur/pause.
 - Verify current options in [Godot 4.3 Web export docs](https://docs.godotengine.org/en/4.3/tutorials/export/exporting_for_web.html).

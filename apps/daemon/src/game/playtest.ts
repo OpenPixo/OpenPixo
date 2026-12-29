@@ -98,7 +98,7 @@ export async function playtestGame(options: {
       || capture.durationMs < 0 || capture.durationMs > (request.fast ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs) + 5000
       || capture.console.length > GAME_PLAYTEST_LIMITS.consoleMessages || capture.pageErrors.length > GAME_PLAYTEST_LIMITS.pageErrors) throw new Error('Invalid playtest capture');
     result.playtest = { completed: capture.completed, durationMs: capture.durationMs, console: capture.console,
-      pageErrors: capture.pageErrors, fps: capture.fps, frames: [], inputSupported, ...provenance,
+      pageErrors: capture.pageErrors, fps: capture.fps, ...(capture.freezes ? { freezes: capture.freezes } : {}), frames: [], inputSupported, ...provenance,
       ...(request.fast ? { states: checkedFastStates(capture.states ?? []) } : {}) };
     if (request.assertGenre || request.assertions) {
       const labels = request.script.flatMap(step => 'capture' in step ? [step.capture] : []);
@@ -191,7 +191,7 @@ export async function playtestGame(options: {
       result.playtest.pageErrors = errors;
       if (!round?.frames.length) throw new Error(errors.length ? 'Godot stopped with errors before the first picture.' : 'The Godot round never started. Check the log and the project autoloads.');
       await saveFrames({ completed: round.completed && outcome.exitCode === 0, durationMs: round.durationMs, pageErrors: errors, fps: null,
-        console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states, bursts: round.bursts,
+        console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states, bursts: round.bursts, freezes: round.freezes,
         ...(request.assertGenre || request.assertions ? { snapshots: await playback!.snapshots() } : {}),
         frames: round.frames.map(({ picture, atMs, label }) => ({ imageBase64: picture.toString('base64'), width: 0, height: 0, atMs, ...(label ? { label } : {}) })) }, await playback!.drawings());
       fastInput = round.played;

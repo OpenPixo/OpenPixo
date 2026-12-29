@@ -1,4 +1,4 @@
-import { PRODUCT_CLI_NAME, gameCaptureConditionText, gameDrawingFaultText, parseGameCaptureConditionText, parseGameCaptureDelayText, parseGameCompareTarget, parseGameUrlQuery,
+import { PRODUCT_CLI_NAME, gameCaptureConditionText, gameDrawingFaultText, gameShippingNoteText, parseGameCaptureConditionText, parseGameCaptureDelayText, parseGameCompareTarget, parseGameUrlQuery,
   parseGameViewportText, type GameFirstScreenReview } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
 import type { GameVerifyContext, GameVerifyRegisterRequest, GameVerifyResult, GameVerifyStepName, GameWebCaptureResult } from '@openpixo/contracts';
@@ -10,7 +10,7 @@ import { GAME_PLAN_USAGE, runGamePlanCli } from './plan-cli.js';
 import { GAME_FREEZE_USAGE, runGameFreezeCli } from './freeze-cli.js';
 import { GAME_WORKER_USAGE, runGameWorkerCli } from './worker-cli.js';
 import { frozenGameDir } from './frozen-copy.js';
-import { gameReportPathFromArgs, writeGameErrorReport, writeGameReport } from './cli-report.js';
+import { gameReportPathFromArgs, withPlayerNotes, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
 const USAGE = `${PRODUCT_CLI_NAME} game verify [--project <id>] [--steps check,build,run] [--screenshot [--viewport <WIDTHxHEIGHT>] [--compare <image>] [--wait-for <state field[=value]>] [--delay <seconds>] [--query <name=value&…>]] [--frozen <id>] [--json] [--report <file>]
     --wait-for waits until window.openpixoState() reports the field (any truthy value, or the one after =) before the screenshot, for a game that opens on an intro; for example --wait-for phaseName=prepare.
@@ -89,8 +89,9 @@ export async function runGameCli(args: string[]): Promise<void> {
     });
     const registration: GameVerifyRegisterRequest = { result: { ...result, ...(values.frozen !== undefined ? { frozen: values.frozen } : {}) }, ...(runId ? { runId } : {}) };
     const registered = await api<GameVerifyResult>('/register', registration);
-    const saved = await writeGameReport(values.report, registered);
-    if (json) process.stdout.write(`${JSON.stringify(registered, null, 2)}\n`);
+    const told = withPlayerNotes(registered);
+    const saved = await writeGameReport(values.report, told);
+    if (json) process.stdout.write(`${JSON.stringify(told, null, 2)}\n`);
     else {
       console.log(`Verification: ${registered.status}`);
       if (registered.visualReview) console.log(firstScreenLine(registered.firstScreen, registered.visualReview));
@@ -113,6 +114,7 @@ export async function runGameCli(args: string[]): Promise<void> {
       if (registered.comparison) console.log(`Comparison with ${registered.comparison.target}: ${registered.comparison.image.path}`);
       if (registered.comparison?.closeups) console.log(`Close-ups, target on the left of each pair: ${registered.comparison.closeups.path}`);
       if (registered.drawing?.length && !registered.comparison) console.log(['Measured on the screenshot:', ...registered.drawing.map(gameDrawingFaultText)].join('\n- '));
+      if (registered.shipping?.length) console.log(['Players of the finished game would notice:', ...registered.shipping.map(gameShippingNoteText)].join('\n- '));
       if (saved) console.log(`Report: ${saved}`);
     }
     // The same codes as `game playtest`: a check that could not run is not a pass.

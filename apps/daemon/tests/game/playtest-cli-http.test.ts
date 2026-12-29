@@ -273,13 +273,19 @@ it('saves the playtest JSON with --report next to the printed summary', async ()
 it('plays a whole round with --fast and --player, and prints the state over game time', async () => {
   vi.stubEnv('PIXO_TOOL_TOKEN', '');
   const request = vi.fn<typeof fetch>(async () => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
-    playtest: { ...report, fast: true, durationMs: 480_000, fps: null, states: [{ atMs: 240_000, state: { hp: 60, wave: 4 } }] } }));
+    playtest: { ...report, fast: true, durationMs: 480_000, fps: null, states: [{ atMs: 240_000, state: { hp: 60, wave: 4 } }],
+      freezes: [{ atMs: 192_000, ms: 780 }] } }));
   vi.stubGlobal('fetch', request);
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   await runGameCli(['playtest', '--project', 'game', '--fast', '--duration', '480', '--player', 'checks\\player.js', '--daemon-url', 'http://127.0.0.1:7456']);
   expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ durationMs: 480_000, captureIntervalMs: 80_000, script: [], fast: true, player: 'checks/player.js' });
   expect(log).toHaveBeenCalledWith('Playtest: passed (480000 ms game time)');
   expect(log).toHaveBeenCalledWith('240 s: {"hp":60,"wave":4}');
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('0.8 s at 3:12'));
+  // Agents read the JSON, where a bare number does not say that a player sees it.
+  const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  await runGameCli(['playtest', '--project', 'game', '--fast', '--duration', '480', '--player', 'checks/player.js', '--json', '--daemon-url', 'http://127.0.0.1:7456']);
+  expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toMatchObject({ notes: [expect.stringContaining('0.8 s at 3:12')], playtest: { freezes: [{ atMs: 192_000, ms: 780 }] } });
 });
 
 it('explains a long playtest without --fast and a player without it before contacting the daemon', async () => {

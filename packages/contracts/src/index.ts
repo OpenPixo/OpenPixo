@@ -40,6 +40,8 @@ export * from './api/project-assets.js';
 export * from './api/game-project.js';
 export * from './api/game-visual.js';
 export * from './api/game-drawing.js';
+export * from './api/game-freeze.js';
+export * from './api/game-shipping.js';
 export * from './api/game-picture.js';
 export * from './api/game-map.js';
 export * from './api/design-files.js';

@@ -58,6 +58,8 @@ export interface MediaSheetResult {
   cellHeight: number;
   /** The frames were drawn at the size of other frames. `grown`: their canvas had to be larger than asked. */
   matched?: { frames: number; grown: boolean };
+  /** The uncut sheet was marked so that Godot leaves it out of the game. */
+  leftOut?: true;
 }
 
 const SAFE_PIECE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u;

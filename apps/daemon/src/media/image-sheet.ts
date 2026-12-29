@@ -4,6 +4,7 @@ import type { ImageOutputSize, MediaSheetPiece, MediaSheetResult, ProjectMetadat
 import { resolveProjectWritePath } from '../projects.js';
 import { alignFrames, cropRgba, cutDrawings, encodePng, fitPiece, measureFrame, readRgba, sheetCells, type FrameMatch, type Rgba } from '../assets/ops/frames.js';
 import { coverCropTrim } from './image-output.js';
+import { leaveOutOfGodotGame } from '../game/godot-leave-out.js';
 
 /** What the route resolved for a sheet before generation; the render itself carries no size. */
 export interface ImageSheetPlan {
@@ -91,7 +92,10 @@ export async function writeImageSheetPieces(input: {
     await stat(target);
     pieces.push({ cell: piece.cell, name, width: piece.width, height: piece.height, ...(piece.empty ? { empty: true } : {}), ...(piece.touchesEdge ? { touchesEdge: true } : {}) });
   }
-  return { sheet: cut.sheet, pieces, warnings: cut.warnings };
+  // From here on the game shows the pieces.
+  const projectRoot = path.resolve(source, ...input.sheetName.split('/').map(() => '..'));
+  const leftOut = await leaveOutOfGodotGame(projectRoot, source);
+  return { sheet: leftOut ? { ...cut.sheet, leftOut } : cut.sheet, pieces, warnings: cut.warnings };
 }
 
 /**
@@ -99,6 +103,8 @@ export async function writeImageSheetPieces(input: {
  * the file became, and what it cost. Sizes and credits only; never a vendor or a link.
  */
 export function imageGenerationNote(file: {
+  /** Where the image was written, relative to the project. */
+  name?: string | undefined;
   width?: number | undefined; height?: number | undefined; renderedWidth?: number | undefined; renderedHeight?: number | undefined;
   transparent?: boolean | undefined; creditsCharged?: number | undefined; pieces?: readonly MediaSheetPiece[] | undefined; sheet?: MediaSheetResult | undefined;
   letterboxed?: boolean | undefined;
@@ -116,7 +122,9 @@ export function imageGenerationNote(file: {
     const size = !file.sheet.frames ? ''
       : !file.sheet.matched ? ' Another sheet of this character comes out at another size unless it is made with --match and these frames.'
       : ` The character is as large as in the ${file.sheet.matched.frames} matched frames.${file.sheet.matched.grown ? ' These frames are larger than asked, because the pose needs more room at that size: show them at their own size, with the feet (bottom centre) on the same spot.' : ''}`;
-    return `${parts.join(', ')}.${size}`;
+    const sheet = file.sheet.leftOut ? ` Godot leaves the uncut ${file.name} out of the game. To show the sheet itself, delete ${file.name}.import.`
+      : file.name?.startsWith('public/') ? ` The uncut ${file.name} ships with the game as long as it is there. Keep it in a folder outside public/ once the ${file.sheet.frames ? 'frames' : 'pieces'} are right.` : '';
+    return `${parts.join(', ')}.${size}${sheet}`;
   }
   if (!rendered && !cost) return undefined;
   // An opaque image of another shape lost edges to the crop; the agent should know which.

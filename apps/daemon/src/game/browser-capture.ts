@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Browser, Page } from 'playwright-core';
-import { GAME_ASSERTION_LIMITS, GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_FAST_CLOCK, GAME_PLAYTEST_LIMITS as limits, GAME_POINTER_LOCK, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
-  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameBurstOf, gameCaptureConditionDeadline, gameLoadFailure, gamePageErrorText, gamePlaytestFps, gamePlaytestHostSteps, gamePlaytestKey, isGameSnapshot,
+import { GAME_ASSERTION_LIMITS, GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_FAST_CLOCK, GAME_FREEZE_PROBE, GAME_FREEZE_READ, GAME_PLAYTEST_LIMITS as limits, GAME_POINTER_LOCK, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
+  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameBurstOf, gameCaptureConditionDeadline, gameFreezesSince, gameLoadFailure, gamePageErrorText, gamePlaytestFps, gamePlaytestHostSteps, gamePlaytestKey, isGameSnapshot,
   parseGameCaptureCondition, parseGameCaptureWait, parseGamePlaytestRequest, waitForGameCaptureCondition,
   parseGameViewport, runGameFastPlaytest, sameGameViewport, type GamePlaytestConsole, type GameSnapshot, type GameWebPlaytestCapture,
   type ParsedGamePlaytestRequest, type GameWebCaptureResult } from '@openpixo/contracts';
@@ -127,6 +127,7 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
   let gameTime = 0, shown = 0, filming = 0;
   const elapsed = () => script.fast ? gameTime : Date.now() - start;
   const { console: messages, pageErrors } = await watchPage(page, elapsed);
+  if (!script.fast) await page.addInitScript(GAME_FREEZE_PROBE);
   await page.addInitScript(script.fast ? GAME_FAST_CLOCK
     : 'window.__pixoTimes=[]; requestAnimationFrame(function tick(t){if(window.__pixoTimes.length<10000)window.__pixoTimes.push(t);requestAnimationFrame(tick)})');
   await page.goto(url);
@@ -151,7 +152,7 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
       mouse: (type, point, button) => type === 'move' ? page.mouse.move(...point) : page.mouse[type]({ button: button ?? 'left' }),
       frame: (atMs, label) => { gameTime = atMs; return frame(label); },
     }, { viewport: page.viewportSize()!, keyName: gamePlaytestKey });
-    return { completed: run.completed, frames, durationMs: run.durationMs, fps: null, console: messages, pageErrors, states: run.states,
+    return { completed: run.completed, frames, durationMs: run.durationMs, fps: null, console: messages, pageErrors, states: run.states, freezes: run.freezes,
       ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
   }
   let next = script.captureIntervalMs;
@@ -215,6 +216,7 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
   await wait(script.durationMs);
   await frame('final');
   const times: unknown = await page.evaluate('window.__pixoTimes.slice(0,10000)');
+  const freezes = gameFreezesSince(await page.evaluate(GAME_FREEZE_READ), start);
   return { completed: true, frames, durationMs: elapsed(), fps: gamePlaytestFps(Array.isArray(times) ? times : []),
-    console: messages, pageErrors, ...(snapshots.length ? { snapshots } : {}) };
+    console: messages, pageErrors, ...(freezes ? { freezes } : {}), ...(snapshots.length ? { snapshots } : {}) };
 }

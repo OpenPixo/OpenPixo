@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
-import { checkedGameDrawingFaults, GAME_BURST, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
+import { checkedGameDrawingFaults, checkedGameShippingNotes, GAME_BURST, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
   type GameVerifyScreenshot } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
 import { auditVisualScreen, checkedVisualReport } from './visual-check.js';
@@ -81,6 +81,11 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     const faults = checkedGameDrawingFaults(value.drawing);
     if (!faults || !result.screenshots.length || (result.status === 'passed' && faults.length && value.comparison !== undefined)) throw new Error('Invalid drawing evidence');
     result.drawing = faults;
+  }
+  if (value.shipping !== undefined) {
+    const notes = checkedGameShippingNotes(value.shipping);
+    if (!notes) throw new Error('Invalid shipping notes');
+    if (notes.length) result.shipping = notes;
   }
   if (value.playtest) {
     const overviewRef = value.playtest.overview?.ref;

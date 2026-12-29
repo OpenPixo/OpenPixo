@@ -12,7 +12,7 @@ function page(game: string) {
   const timers = { setTimeout, setInterval, clearTimeout };
   const later = <T>(ms: number, value: T) => new Promise<T>(done => setTimeout(() => done(value), ms));
   const window: Record<string, unknown> = {
-    performance: { now: () => performance.now() }, Event, EventTarget, CustomEvent, URL, console,
+    performance: { now: () => performance.now() }, real: () => performance.now(), Event, EventTarget, CustomEvent, URL, console,
     document: { readyState: 'complete', querySelector: () => ({}), baseURI: 'http://127.0.0.1:5173/' },
     // Any file arrives after the milliseconds in its name, for example "/300.png".
     fetch: (url: string) => later(Number(/\d+/.exec(url)?.[0] ?? 0), { ok: true }),
@@ -96,6 +96,26 @@ describe('a playtest on the fast clock', () => {
     // Without its module nobody presses D; the script still ran in order.
     expect(sent).toEqual(['+Space', '-Space']);
     expect(result).toMatchObject({ completed: true, played: true, durationMs: 60_000 });
+  });
+
+  it('says when one moment of the game takes so long that a player sees it hang', async () => {
+    // 堕天, 2026-12-29: every return to the town took three quarters of a second, and no replay said so.
+    const { evaluate } = page(GAME + `
+      const busy = ms => { const end = window.real() + ms; while (window.real() < end); };
+      setTimeout(() => busy(300), 4000);
+      setTimeout(async () => { await null; busy(260); }, 8000);
+      setTimeout(() => busy(60), 6000);
+      setTimeout(() => busy(400), 300);`);
+    const { value } = host(evaluate);
+    const result = await run({ fast: true, durationMs: 10_000 }, value);
+    // The game's clock starts once the page is loaded, a moment after these timers were set.
+    const [first, second] = result.freezes!;
+    expect(result.freezes).toHaveLength(2);
+    expect(first!.atMs).toBeGreaterThan(2500);
+    expect(second!.atMs - first!.atMs).toBeCloseTo(4000, -2);
+    expect(first!.ms).toBeGreaterThanOrEqual(290);
+    const calm = await run({ fast: true, durationMs: 5000 }, host(page(GAME).evaluate).value);
+    expect(calm.freezes).toEqual([]);
   });
 
   it('sends only what the player changed and stops when the player is done', async () => {

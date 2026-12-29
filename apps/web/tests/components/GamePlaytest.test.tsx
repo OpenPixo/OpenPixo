@@ -298,6 +298,15 @@ it('lets the user select filmstrip frames, shows the pick on the stage, and show
   expect(within(summary).getByText(/60.0/)).toBeTruthy();
 });
 
+it.each([['en', 'The game stood still 2 times, for up to 0.8 s: 0.8 s at 3:12, 0.3 s at 6:40.'], ['zh-CN', '游戏卡住了 2 次，最长 0.8 秒：3:12 卡了 0.8 秒、6:40 卡了 0.3 秒。']] as const)('says when the game stood still (%s)', async (locale, line) => {
+  vi.stubGlobal('fetch', playtestFetch(() => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
+    playtest: report({ frames: [{ ref: 'a.png', width: 32, height: 32, atMs: 0 }], freezes: [{ atMs: 192_000, ms: 780 }, { atMs: 400_000, ms: 260 }] }) })));
+  renderGameView({}, locale);
+  openMenu(locale === 'en' ? 'Playtest' : '试玩');
+  await act(async () => { fireEvent.click(menuItem(locale === 'en' ? 'Observe for 5 seconds' : '只观察 5 秒')); });
+  expect(within(screen.getByTestId('game-playtest-summary')).getByText(line)).toBeTruthy();
+});
+
 it('shows a named picture beside the picture its script compares it with', async () => {
   const shot = (ref: string) => ({ ref, width: 32, height: 32 });
   vi.stubGlobal('fetch', playtestFetch(() => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],

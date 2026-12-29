@@ -61,7 +61,7 @@ Preserve package or bundle ID, versioning, permissions and signing identity. Kee
 
 ## Godot Android example: 4.3 CLI
 
-Read the configured Godot executable from `pixo game status --json` (`detectedTools`), ensure `include_filter="*.pxmo"` is set when Pixo Motion characters are used and a CJK `.ttf` is bundled in `ui/theme.tres`, then export with an existing `Android` preset:
+Read the configured Godot executable from `pixo game status --json` (`detectedTools`), ensure `include_filter="*.pxmo"` is set when Pixo Motion characters are used and a CJK `.ttf` is bundled in `ui/theme.tres`, act on what `pixo game verify` says about uncut sheets and working folders (a Godot export takes every picture in the project), then export with an existing `Android` preset:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path 'build/mobile' | Out-Null

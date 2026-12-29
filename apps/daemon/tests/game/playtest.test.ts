@@ -445,6 +445,15 @@ func openpixo_state() -> Dictionary:
   expect(handed.last!.state).toMatchObject({ clicks: 3 });
   expect(handed.last!.state.x).toBeLessThan(80);
 
+  // 堕天, 2026-12-29: every return to the town took three quarters of a second, and no replay said so.
+  expect(handed.playtest.freezes).toEqual([]);
+  await player('if ms == 5000 or ms == 12000:\n    Engine.get_main_loop().process_frame.connect(func(): OS.delay_msec(ms / 16), CONNECT_ONE_SHOT)\nreturn {}');
+  const slow = await play({ durationMs: 20_000 });
+  expect(slow.playtest.freezes?.map(({ atMs }) => Math.round(atMs / 1000))).toEqual([5, 12]);
+  expect(slow.playtest.freezes![1]!.ms).toBeGreaterThanOrEqual(740);
+  expect(slow.status).toBe('passed');
+  expect((await registerGameVerifyResult(artifactDir, slow, 'agent')).playtest!.freezes).toEqual(slow.playtest.freezes);
+
   // A round nobody plays: what happens to a player who does nothing.
   const idle = await play({ player: undefined });
   expect(idle).toMatchObject({ status: 'passed', last: { state: { x: 0, clicks: 0, waves: 4 } } });
@@ -492,6 +501,16 @@ it('reports a whole round on the fast clock in game time and keeps it through re
     states: [{ atMs: 240_000, state: { hp: 60 } }, { atMs: 480_000, state: { hp: 55, phase: 'boss' } }] } });
   const registered = await registerGameVerifyResult(artifactDir, result, 'agent');
   expect(registered.playtest).toEqual(result.playtest);
+});
+
+it('keeps the moments in which the game stood still, also without the fast clock', async () => {
+  const freezes = [{ atMs: 192_000, ms: 780 }];
+  const result = await fastRun(async () => fastCapture({ freezes }));
+  // Something to look at, not a broken game.
+  expect(result).toMatchObject({ status: 'passed', playtest: { freezes } });
+  expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
+  await expect(registerGameVerifyResult(artifactDir, { ...result, playtest: { ...result.playtest, freezes: [{ atMs: 1 }] } })).rejects.toThrow(/Invalid playtest report/);
+  expect((await fastRun(async () => fastCapture())).playtest).not.toHaveProperty('freezes');
 });
 
 it('says how far a fast round came when the real time ran out, and keeps what it saw', async () => {

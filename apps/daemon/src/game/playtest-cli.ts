@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gameDrawingFaultText, gamePlaytestPreset,
+import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gameDrawingFaultText, gameFreezeText, gamePlaytestPreset,
   gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
   randomGamePlaytestSeed, type GamePlaytestReport, type GameViewport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
@@ -8,7 +8,7 @@ import { decodeAgentTextBytes } from '../text-file-decoding.js';
 import { gameToolResolver } from './verify.js';
 import { playtestGame } from './playtest.js';
 import { frozenGameDir } from './frozen-copy.js';
-import { gameReportPathFromArgs, writeGameErrorReport, writeGameReport } from './cli-report.js';
+import { gameReportPathFromArgs, withPlayerNotes, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
 const starterGenres = GAME_ASSERTION_GENRES.filter(genre => gameStarterPlaytest(genre)).join(', ');
 export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project <id>] [--starter-inputs <genre> | --script <file|-> [--assert-genre <genre> | --assertions-file <file|->] | --preset <'
@@ -146,8 +146,9 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
     const assertions = result.playtest.assertions;
     if (checking && result.status === 'passed' && !assertions?.checks.length) throw new Error('No gameplay assertion results returned');
     if (result.status === 'passed' && assertions?.ok === false) result = { ...result, status: 'failed' };
-    const saved = await writeGameReport(values.report, result);
-    if (json) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    const told = withPlayerNotes(result);
+    const saved = await writeGameReport(values.report, told);
+    if (json) process.stdout.write(JSON.stringify(told, null, 2) + '\n');
     else {
       console.log('Playtest: ' + result.status + ' (' + result.playtest.durationMs + (result.playtest.fast ? ' ms game time' : ' ms')
         + (result.playtest.viewport ? ', ' + gameViewportText(result.playtest.viewport) : '')
@@ -163,6 +164,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       for (const guidance of result.missingToolGuidance ?? []) console.log(guidance.hint);
       for (const { atMs, state } of result.playtest.states ?? []) console.log((atMs / 1000).toFixed(0) + ' s: ' + JSON.stringify(state));
       if (result.playtest.fps) console.log('FPS avg/min: ' + result.playtest.fps.avg.toFixed(1) + '/' + result.playtest.fps.min.toFixed(1));
+      if (result.playtest.freezes?.length) console.log(gameFreezeText(result.playtest.freezes));
       if (result.playtest.overview) console.log('Overview (every frame in one image): ' + result.playtest.overview.path);
       for (const { name, atMs, durationMs, pictures, image } of result.playtest.bursts ?? []) {
         console.log('Burst ' + name + ' (' + pictures + ' pictures from ' + (atMs / 1000).toFixed(1) + ' s over ' + (durationMs / 1000).toFixed(1) + ' s, close up in one image): ' + image.path);

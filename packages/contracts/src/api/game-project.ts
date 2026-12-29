@@ -198,6 +198,8 @@ export interface GameVerifyResult {
    * picture these fail the check.
    */
   drawing?: import('./game-drawing.js').GameDrawingFault[];
+  /** What players would notice in the finished game though no picture shows it. Absent when there is nothing. It never fails a check. */
+  shipping?: import('./game-shipping.js').GameShippingNote[];
   status: 'passed' | 'failed' | 'unavailable';
   steps: GameVerifyStep[];
   screenshots: GameVerifyScreenshot[];
@@ -501,6 +503,8 @@ export interface GameWebPlaytestCapture {
   console: GamePlaytestConsole[]; pageErrors: string[];
   /** Measured rAF timing. MovieMaker's fixed FPS and the fast clock are never a performance measurement. */
   fps: GamePlaytestFps | null;
+  /** When the game stood still for a player, in real time. Empty: measured, and it never did. Absent: not measured, as in a recording. */
+  freezes?: import('./game-freeze.js').GamePlaytestFreeze[];
   /** Fast clock only: the game's plain state fields over the round. */
   states?: GameFastState[];
   /** Fast clock only: the script or the player sent any input. */

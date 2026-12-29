@@ -130,7 +130,7 @@ Build a game, not a webpage about a game. A browser game (Phaser, Three.js, plai
 - Use the chosen engine${canRunTools ? ' and its starter' : ''}, not a hand-rolled canvas loop. Godot, Unity and other desktop engines follow their own scene and UI conventions.
 - Show the player what they need to decide, from live state, and answer every action where they look.
 - Render at the size it is shown: a canvas of 1280x720 or more with Phaser \`Scale.FIT\`, or \`Scale.RESIZE\` with a layout that follows; in Godot, stretch mode \`canvas_items\`. Never let the browser blow up a small canvas.
-- Pixel art gets chunky by zooming the world camera by a whole number (\`setZoom(n)\` with \`roundPixels: true\`; Godot scale mode \`integer\`), with nearest-neighbor filtering per sprite. Never set Phaser \`pixelArt: true\` or \`antialias: false\` on the whole game: they roughen the text too.
+- Pixel art gets chunky by zooming the world camera by a whole number (\`setZoom(n)\` with \`roundPixels: true\`; Godot \`Camera2D.zoom\`), with nearest-neighbor filtering per sprite. Never set Phaser \`pixelArt: true\` or \`antialias: false\` on the whole game: they roughen the text too.
 - Text, HUD and menus are drawn at screen scale, outside the world zoom. In a 1280x720 window text is at least 16 px tall, body text 20 px or more, Chinese, Japanese and Korean text 18 px or more, with an outline or a panel behind it on a busy background. Every string must be readable in the playtest screenshot without zooming in.`;
 }
 

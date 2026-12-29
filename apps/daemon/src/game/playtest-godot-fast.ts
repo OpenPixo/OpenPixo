@@ -1,5 +1,5 @@
-import { GAME_BURST, GAME_PLAYTEST_LIMITS, gameBurstTimes, gameFastStateFields, parseGameBurst, type GameFastState, type GamePlaytestBurst,
-  type GamePlaytestPoint, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
+import { GAME_BURST, GAME_FREEZE_MS, GAME_FREEZE_START_MS, GAME_PLAYTEST_LIMITS, gameBurstTimes, gameFastStateFields, gamePlaytestFreezes, parseGameBurst, type GameFastState,
+  type GamePlaytestBurst, type GamePlaytestFreeze, type GamePlaytestPoint, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { godotFrameSamples, readPlaybackBytes, scriptsWith } from './playtest-godot-input.js';
 import { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
 
@@ -29,6 +29,8 @@ export interface GodotFastRound {
   frames: { atMs: number; label?: string; picture: Buffer }[];
   /** The moments the player asked to film. */
   bursts: GamePlaytestBurst[];
+  /** When one frame took so much real time that a player sees the game hang. */
+  freezes: GamePlaytestFreeze[];
 }
 
 const lastFrame = (request: ParsedGamePlaytestRequest) => Math.ceil(request.durationMs * GODOT_MOVIE_FPS / 1000);
@@ -62,7 +64,7 @@ export async function godotRealClockNotes(copy: string): Promise<string[]> {
 export async function readGodotFastRound(copy: string, name: string, request: ParsedGamePlaytestRequest): Promise<GodotFastRound | null> {
   const text = await readPlaybackBytes(copy, name + '.round.json', ROUND_BYTES);
   if (!text) return null;
-  const value = JSON.parse(text.toString('utf8')) as { frame?: unknown; done?: unknown; played?: unknown; problem?: unknown; shots?: unknown; states?: unknown; bursts?: unknown };
+  const value = JSON.parse(text.toString('utf8')) as { frame?: unknown; done?: unknown; played?: unknown; problem?: unknown; shots?: unknown; states?: unknown; bursts?: unknown; stalls?: unknown };
   const atMs = (frame: unknown): number => {
     if (typeof frame !== 'number' || !Number.isFinite(frame) || frame < 0) throw new Error('Invalid Godot round');
     return Math.min(request.durationMs, Math.round(frame * 1000 / GODOT_MOVIE_FPS));
@@ -78,8 +80,10 @@ export async function readGodotFastRound(copy: string, name: string, request: Pa
   const wrong = (why: string): never => { throw new Error(`Invalid Godot round: ${why}`); };
   const point = (at: unknown): GamePlaytestPoint => Array.isArray(at) && at.length === 2 && at.every(Number.isFinite) ? [Number(at[0]), Number(at[1])] : wrong('a burst has no place');
   const bursts = Array.isArray(value.bursts) ? value.bursts.slice(0, GAME_BURST.perPlaytest).map(item => parseGameBurst(item as Record<string, unknown>, point, wrong)) : [];
+  const stalls = Array.isArray(value.stalls) ? (value.stalls as unknown[]).filter((item): item is [number, number] => Array.isArray(item) && item.length === 2 && item.every(Number.isFinite)) : [];
   return {
     durationMs: atMs(value.frame), completed: value.done === true, played: value.played === true, frames, bursts,
+    freezes: gamePlaytestFreezes(stalls.map(([frame, ms]) => ({ atMs: atMs(frame), ms })), GAME_FREEZE_START_MS.fast),
     ...(typeof value.problem === 'string' && value.problem ? { problem: value.problem.slice(0, GAME_PLAYTEST_LIMITS.messageLength) } : {}),
     states: (value.states as { frame?: unknown; state?: unknown }[]).map(item => ({ atMs: atMs(item?.frame), state: gameFastStateFields(item?.state) })),
   };
@@ -91,6 +95,8 @@ const LONG_KEYS := ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", 
 var shots := []
 var filmed := []
 var states := []
+var stalls := []
+var rested := 0
 var releases := []
 var wanted := {}
 var player: Object
@@ -101,6 +107,14 @@ var problem := ""
 func _process(_delta: float) -> void:
     if finished:
         return
+    # Everything since the last call was the game's own work: one whole frame of it.
+    var spent := Time.get_ticks_msec() - rested
+    if rested > 0 and spent >= ${GAME_FREEZE_MS} and stalls.size() < 200:
+        stalls.append([maxi(0, tick - 1), spent])
+    _drive()
+    rested = Time.get_ticks_msec()
+
+func _drive() -> void:
     # The frame before this one is complete now: show it.
     if shots.size() < schedule.shots.size():
         var next: int = schedule.shots[shots.size()].frame
@@ -193,7 +207,7 @@ func _clock(frame: int) -> String:
 func _write(done: bool) -> void:
     var output := FileAccess.open(stem + ".round.json", FileAccess.WRITE)
     if output:
-        output.store_string(JSON.stringify({"frame": tick, "done": done, "played": played, "problem": problem, "shots": shots, "states": states, "bursts": filmed}))
+        output.store_string(JSON.stringify({"frame": tick, "done": done, "played": played, "problem": problem, "shots": shots, "states": states, "bursts": filmed, "stalls": stalls}))
         output.close()
 
 func _finish(done: bool) -> void:

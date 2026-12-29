@@ -32,12 +32,15 @@ export async function godotNeedsImport(projectDir: string): Promise<boolean> {
     const dir = pending.pop()!;
     // A folder that is gone or closed to us must not keep the game from starting.
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-    if (entries.some(entry => entry.name === '.gdignore')) continue;
+    const names = new Set(entries.map(entry => entry.name));
+    if (names.has('.gdignore')) continue;
     for (const entry of entries) {
       // The import writes these beside each file itself.
       if (entry.name.startsWith('.') || /\.(?:import|uid)$/iu.test(entry.name)) continue;
       const file = path.join(dir, entry.name);
       if (entry.isDirectory()) { pending.push(file); continue; }
+      // Every picture has its import settings beside it. Someone took these away.
+      if (/\.(?:png|webp|jpe?g)$/iu.test(entry.name) && !names.has(`${entry.name}.import`)) return true;
       const info = await stat(file).catch(() => null);
       // A file copied in keeps its old modification time; the second one is of the copy.
       if (info && Math.max(info.mtimeMs, info.ctimeMs) > imported) return true;
