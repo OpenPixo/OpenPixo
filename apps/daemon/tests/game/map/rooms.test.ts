@@ -10,7 +10,7 @@ import { lookAtMap } from '../../../src/game/map/files.js';
 import { groundWork } from '../../../src/game/map/ground.js';
 import { layTrips } from '../../../src/game/map/trips.js';
 import { Floor } from '../../../src/game/map/walk.js';
-import { cellar, yard } from './places.js';
+import { cellar, piece, yard } from './places.js';
 
 const found = (map: GameMap) => checkMap(map).report.findings.map(({ at: _at, ...one }) => one);
 const pieces = (map: GameMap, wall: string) => gameMapThings(map).filter(thing => thing.wall === wall).map(({ kind, at, flip }) => `${kind} ${at.join()}${flip ? ' z' : ''}`);
@@ -97,10 +97,36 @@ describe('a place that ends in the dark', () => {
     expect(found({ ...bare(), ground: { ...bare().ground, kinds: { ...bare().ground.kinds, '#': empty } } })).toHaveLength(1);
   });
 
-  it('is fine where the floor ends in rock, or is meant to end there', () => {
-    expect(found(bare({ color: '#4a4f58' }))).toEqual([]);
+  it('is not mended by giving the dark a colour', () => {
+    // The first rooms built with this command: their rock had a tint and a name, and the report was silent (堕天, 2026-12-29).
+    const tinted = bare({ name: '古墓墙体', color: '#283245' }), open = { level: 'problem', kind: 'open-room', far: 14, of: 14, near: 0, walls: false, ground: '古墓墙体' };
+    expect(found(tinted)).toEqual([open]);
+    expect(found(bare({ name: '古墓墙体', color: '#c0c0b8' }))).toEqual([open]);
+    expect(checkMap(tinted).report.findings.map(gameMapFindingText)[0]).toMatch(/14 of the 14 cells .* no wall.*古墓墙体.*"wall".*\[\[0, -0\.5, 1, 0\]\].*trees.*"open": true/u);
+    // One torch in the rock is no wall, and neither are the coffins before it.
+    expect(found({ ...tinted, objects: [{ id: 'torch', kind: 'coffin', at: [5.5, 1.5], covers: [[-0.2, -0.2, 0.2, 0.2]] }, { id: 'coffin', kind: 'coffin', at: [3.2, 6] }] })).toEqual([{ ...open, far: 11 }]);
+    expect(found({ ...tinted, camera: { at: [6, 5], size: [3000, 1700] } }).map(({ kind }) => kind)).toEqual(['open-room', 'empty-view']);
+  });
+
+  it('asks for a wall in the bare part of a room that has walls elsewhere', () => {
+    const { ground } = cellar(), half = cellar({ ground: { kinds: { ...ground.kinds, r: { name: 'raw rock', walk: false, color: '#4a4f58' } }, rows: ground.rows.map((row, z) => z < 2 ? 'r'.repeat(row.length) : row) } });
+    expect(found(half)).toEqual([{ level: 'problem', kind: 'open-room', far: 8, of: 14, near: 0, walls: true, ground: 'raw rock' }]);
+    expect(checkMap(half).report.findings.map(gameMapFindingText)[0]).toMatch(/only "raw rock".*"wall": \{ "far", "near", "corner" \} in the ground behind the floor/u);
+  });
+
+  it('is fine where something shows why the floor ends, or where it is meant to end there', () => {
+    const rock = bare({ name: 'hillside', color: '#4a4f58' }), stand = (kind: string, height: number, ...at: [number, number][]) => ({ ...rock, objects: at.map((cell, i): GameMapObject => ({ id: `${kind}_${i}`, kind: 'coffin', at: cell, covers: [[-0.3, -0.3, 0.3, 0.3]], height })) });
+    expect(found(stand('tree', 3, [2.5, 1.2], [5.5, 0.8], [8.5, 1.4], [1.3, 3.5], [0.8, 6.5]))).toEqual([]);
+    expect(found(stand('rock', 0.6, [3.5, 1.5], [6.5, 1.5], [9.5, 1.5], [1.5, 3.5], [1.5, 6.5]))).toEqual([]);
     expect(found(bare({ open: true }))).toEqual([]);
+    for (const name of ['deep water', '黑水', '海', 'the Sea']) expect(found(bare({ name, color: '#24405a' }))).toEqual([]);
     expect(found(yard()).filter(({ kind }) => kind !== 'hidden-ground')).toEqual([]);
+  });
+
+  it('leaves the bare woods of a road piece alone, but not a dungeon piece whose walls are only a name', () => {
+    expect(found(piece('road', ['-x', '+x']))).toEqual([]);
+    const { ground } = piece('road', ['-x', '+x']);
+    expect(found(piece('road', ['-x', '+x'], { ground: { ...ground, kinds: { ...ground.kinds, g: { name: 'dungeon wall', walk: false, color: '#283245' } } } }))).toEqual([expect.objectContaining({ level: 'problem', kind: 'open-room', far: 9, of: 9, ground: 'dungeon wall' })]);
   });
 
   it('is only good to know behind the houses of a town, where most of it is closed', () => {

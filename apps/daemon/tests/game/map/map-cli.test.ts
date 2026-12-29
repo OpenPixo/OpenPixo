@@ -10,7 +10,7 @@ import type { GameMap, GameMapResult, GameMapsResponse } from '@openpixo/contrac
 import { runGameMapCli } from '../../../src/game/map/map-cli.js';
 import { registerGameMapRoutes, type RegisterGameMapRoutesDeps } from '../../../src/routes/game-map.js';
 import { toolTokenRegistry } from '../../../src/tool-tokens.js';
-import { piece, yard } from './places.js';
+import { cellar, piece, yard } from './places.js';
 
 const meanwhile = vi.hoisted(() => ({ edit: async () => {} }));
 vi.mock('../../../src/game/map/ground.js', async original => {
@@ -64,6 +64,16 @@ describe('pixo game map', () => {
     expect(code).toBe(1);
     expect(answer.error.message).toContain('before its ground is painted');
     expect(await run<{ error: { message: string } }>('nowhere')).toMatchObject({ code: 1, answer: { error: { message: 'Write the map first: maps/nowhere.json' } } });
+  });
+
+  it('says in words what to do also to somebody who asked for JSON', async () => {
+    const { ground } = cellar();
+    await write('crypt', { ...cellar({ ground: { ...ground, kinds: { ...ground.kinds, '#': { name: '古墓墙体', walk: false, color: '#283245' } } } }), wallHeight: 4.6, theme: 'crypt' });
+    const { answer, code } = await run('crypt');
+    expect(code).toBe(1);
+    expect(answer.findings.map(({ kind, text }) => [kind, text])).toEqual([['open-room', expect.stringContaining('Say what its walls are')], ['stray-field', expect.stringContaining('"wall" of the ground')]]);
+    expect(answer.own).toEqual(['theme']);
+    expect((await run<{ maps: GameMapResult[] }>()).answer.maps[0]!.findings[0]!.text).toContain('Say what its walls are');
   });
 
   it('asks for the ground one painting at a time and enters the finished one in the map', { timeout: 60_000 }, async () => {

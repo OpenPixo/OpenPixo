@@ -1,10 +1,10 @@
 import type { GameMap, GameMapObject, GameMapSide } from '@openpixo/contracts';
 
-/** A yard behind a wall: grass around, a hut with a door, a tree before it, and a way out to the south. */
+/** A yard on a plain that lies open: grass around, a hut with a door, a tree before it, and a way out to the south. */
 export function yard(change: Partial<GameMap> = {}): GameMap {
   return {
     map: 1, name: 'Yard', tile: 128,
-    ground: { kinds: { g: { name: 'wild grass', walk: false, color: '#334433' }, '.': { name: 'earth', walk: true, color: '#665544' } },
+    ground: { kinds: { g: { name: 'wild grass', walk: false, color: '#334433', open: true }, '.': { name: 'earth', walk: true, color: '#665544' } },
       rows: ['gggggggggggg', ...Array.from({ length: 9 }, () => 'g..........g'), 'gggg...ggggg', 'gggg...ggggg'] },
     kinds: {
       hut: { covers: [[-1.5, -1, 1.5, 1]], height: 2.6, use: [0, 1.5], parts: [{ box: [-1.5, 1.5, 0, 1.6, -1, 1] }, { roof: { x: [-1.7, 1.7], z: [-1.2, 1.2], y: [1.5, 2.6], ridge: 'x' } }] },

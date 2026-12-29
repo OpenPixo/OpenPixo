@@ -59,6 +59,15 @@ it('says where a room is open, and how it differs from the one in the picture', 
   expect(row.textContent).toContain('墙高 1.5 格，照着图片布置的 hall 是 4 格。');
 });
 
+it('says that a floor ends in bare ground, and which field of the file nobody reads', async () => {
+  maps = [{ ...crypt, findings: [{ level: 'problem', kind: 'open-room', far: 110, of: 124, near: 0, walls: false, ground: '古墓墙体', at: [36, 31] }, { level: 'note', kind: 'stray-field', field: 'wallHeight', where: 'map', like: 'wall', at: [2, 2] }] }];
+  renderGameView({}, 'zh-CN');
+  const row = await screen.findByTestId('game-maps');
+  fireEvent.click(within(row).getByRole('button'));
+  expect(row.textContent).toContain('靠里的 124 格边上有 110 格没有墙，外面只有平平的“古墓墙体”，上面什么也没有。');
+  expect(row.textContent).toContain('OpenPixo 不会读取地图文件里的“wallHeight”，可能想写的是“wall”。');
+});
+
 it('says why a file is no map, and draws nothing for it', async () => {
   maps = [{ ...town, findings: [], faults: ['"start" must be the cell [x, z] where the hero begins'] }];
   renderGameView();

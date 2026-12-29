@@ -92,6 +92,29 @@ describe('checking a place', () => {
     expect(report.findings.length).toBeLessThan(60);
   });
 
+  it('names a field nobody reads, with the one it probably means', () => {
+    const strays = (map: object) => { const { report } = checkMap(map); expect(report.ok).toBe(true); return report.findings.filter(found => found.kind === 'stray-field').map(({ at: _at, level, kind: _kind, ...rest }) => { expect(level).toBe('note'); return rest; }); };
+    // A builder gave the rooms of 堕天 a "wallHeight" and drew the walls in its own code. The command never said that it has walls.
+    expect(strays({ ...yard(), wallHeight: 4.6 })).toEqual([{ field: 'wallHeight', where: 'map', like: 'wall' }]);
+    expect(checkMap({ ...yard(), wallHeight: 4.6 }).report.findings.map(gameMapFindingText).join()).toMatch(/"wallHeight".*nothing reads.*"wall" of the ground/u);
+    for (const field of ['walls', 'wall_kind', 'indoors']) expect(strays({ ...yard(), [field]: true })).toEqual([{ field, where: 'map', like: 'wall' }]);
+    const { kinds, objects, ground } = yard();
+    expect(strays({ ...yard(), exit: [] })).toEqual([]);
+    expect(strays({ ...yard({ exits: undefined as never }), exit: [] })).toEqual([{ field: 'exit', where: 'map', like: 'exits' }]);
+    expect(strays(yard({ kinds: { ...kinds, tree: { ...kinds.tree!, colour: '#335533' } } }))).toEqual([{ field: 'colour', where: 'kinds.tree', like: 'color' }]);
+    expect(strays(yard({ ground: { ...ground, kinds: { ...ground.kinds, '.': { ...ground.kinds['.']!, staright: true } as never } } }))).toEqual([{ field: 'staright', where: 'ground.kinds "."', like: 'straight' }]);
+    // The same slip on a thousand things is one slip.
+    expect(strays(yard({ objects: [...objects, ...Array.from({ length: 50 }, (_, i) => ({ id: `grass_${i}`, kind: 'tree', at: [8.5, 3.5] as [number, number], solid: false, flips: true }))] }))).toEqual([{ field: 'flips', where: 'grass_0', like: 'flip' }]);
+  });
+
+  it('keeps the fields of the game itself, and only lists them', () => {
+    const { kinds, objects } = yard();
+    const { report } = checkMap({ ...yard({ kinds: { ...kinds, tree: { ...kinds.tree!, key: 'world/tree', width: 120 } }, objects: [{ ...objects[0]!, opens: 'hut_inside', light: 3, near: true, name: '小屋', shadow: 1, label: 'x' }, objects[1]!] }), theme: 'crypt', rooms: [], decor: [], route: [], ways: [], lights: [], night: true, time: 20 });
+    expect(report.findings.filter(found => found.kind === 'stray-field')).toEqual([]);
+    expect(report.own).toEqual(['theme', 'rooms', 'decor', 'route', 'ways', 'lights', 'night', 'time', 'key', 'width', 'opens', 'light', 'near', 'name', 'shadow', 'label']);
+    expect(checkMap(yard()).report.own).toBeUndefined();
+  });
+
   it('draws the place, at the shape of its ground', async () => {
     const { floor, view, report } = checkMap(yard());
     const { width, height, format } = await sharp(await drawMap(yard(), floor!, view!, report.findings)).metadata();

@@ -25,7 +25,8 @@ person is hidden or outside of what the `camera` shows, the hero is put where a 
 wild area is open where it has no exit, the floor of a room ends in nothing, a thing that belongs to a wall has
 none behind it, a trip stops before its end, an area makes fewer trips than it asks for.
 A **note** does not: ground hidden behind a house, a way narrower than a cell, a small closed corner, a wall that
-turns at every step, a view that is mostly empty, a room that falls short of the one it is `like`.
+turns at every step, a view that is mostly empty, a room that falls short of the one it is `like`, a field that
+nothing reads and that looks like one that is read. Other fields belong to the game, and the report only lists them.
 
 What is marked as a `door` counts as open, because the game opens it. Reaching something is judged with the
 body that walks there (`body`, 0.28 cells otherwise), on a grid of four steps a cell. Hiding is judged by a depth picture of the things' `parts`, at the height of a head and a chest.
@@ -60,6 +61,13 @@ button for laying out or painting, because both are the agent's reading of a pic
 - **A floor that ends in nothing is a problem also when the file never says that it is a room.** Nothing is ground
   without a colour, or as good as black. Outdoors such ground may lie behind the houses, so a place that says nothing
   about walls and is closed for the most part only gets a note. `"open": true` is for an abyss.
+- **A colour does not close a room.** The first rooms built with this command (堕天, 2026-12-29) gave the rock around
+  their floor a tint and a `wallHeight` the tool does not know, and passed. So flat ground around a floor counts as
+  nothing until something stands on it along half of the far edge or more. It is the same outdoors, where the player
+  would stop at grass for no reason. Two things are read from a ground's name, because nothing else in the file tells
+  them: water needs no reason, and a piece of a wild area may have bare woods as its margin, but not a bare "wall".
+- **A field that nothing reads is named.** Games add fields of their own, so an unknown one is no mistake. One that
+  looks like a slip, or like a wish for walls, gets a note with the field that is read.
 - **Trips are laid when the map is made, not while the game runs.** Every trip a player can get was checked, and
   the game only picks a file. The price is a limited number, twelve unless the area says otherwise.
 - **The ground is one painting**, cut into parts of 2048 pixels for phones. Loose tiles show their repeat. Each

@@ -14,7 +14,7 @@ So each place is **one file**, laid out by hand from its picture. The drawing, t
 ## Order of work
 
 1. **List what the picture shows**: ground, roads and squares, every building and prop, what lies in front, who is there, where one can leave. Add what play needs and the picture leaves out: ways around things, room to fight, something to find. An area of several places starts with the one in its picture.
-2. **Write `maps/<name>.json`**, in the folder the engine loads from (`res://maps` in Godot, `public/maps` in a web game with a build step).
+2. **Write `maps/<name>.json`**, in the folder the engine loads from (`res://maps` in Godot, `public/maps` in a web game with a build step). Indoors, start with what the walls are: one `"wall"` in the ground behind the floor builds all of them ([Rooms](#rooms)).
 3. **Run `pixo game map <name>`.** It checks the file and draws the place in grey and flat colours, before any art is paid for. Open the drawing beside the picture and move things until both show the same place. Exit code 1 means a problem is left: something cannot be reached, a door or exit is blocked, two things stand in each other, an exit is hidden behind a roof. Each is named with its cell and numbered in the drawing.
 4. **Paint the pieces** with the kit, one for each kind in the file (below).
 5. **Paint the ground** with `pixo game map <name> --ground` (below).
@@ -47,7 +47,11 @@ Everything is measured in floor cells: `x` runs down-right on screen, `z` down-l
   },
   "objects": [
     { "id": "mill", "kind": "mill", "at": [3, 2.1], "opens": "mill_inside" },
-    { "id": "pine_1", "kind": "pine", "at": [7.6, 3.2] }
+    { "id": "pine_1", "kind": "pine", "at": [7.6, 3.2] },
+    { "id": "pine_2", "kind": "pine", "at": [1.6, 0.4] },
+    { "id": "pine_3", "kind": "pine", "at": [5.3, 0.5] },
+    { "id": "pine_4", "kind": "pine", "at": [0.4, 3.3] },
+    { "id": "pine_5", "kind": "pine", "at": [0.5, 6.2] }
   ],
   "people": [{ "id": "miller", "walk": [[2, 4.5], [5, 6.5]] }],
   "camera": { "at": [5, 4.5], "size": [1920, 1080] },
@@ -63,10 +67,10 @@ Everything is measured in floor cells: `x` runs down-right on screen, `z` down-l
 - **`use`** is where the player stands to enter, open, buy or talk. It has to be reachable. The hero is put on `start` and on the `arrive` of an exit, so these spots need room for a body.
 - **`parts`** give the shape in the drawing, in the same parts as the kit's scene. Without them it is a box. A tree is a trunk and a cone: as a box it seems to hide far more than it does. The reader takes from them how far a picture reaches past its foot: without them, somebody under a wide crown or a long lamp arm can be drawn over it.
 - **`group`**: things built into each other, such as pieces of one wall, share a group name.
-- **`walk: false`** ground is what the player sees and never enters: a hillside, water, the strip under the city wall. Give a `color` to all ground the camera ever shows.
+- **`walk: false`** ground is what the player sees and never enters: a hillside, water, the strip under the city wall. The player should see why they cannot go on, so something stands on it at the edge: trees, rocks, a fence, houses. Water needs nothing, a view over a plain or an abyss gets `"open": true`, and rock around a room gets its `"wall"`. Give a `color` to all ground the camera ever shows.
 - **`camera`** is what the camera ever shows: the cell in its middle, and its size in pixels, at least one screen of the game. The drawing has a dashed frame around it. Exits and people have to lie inside, and only this much ground is painted and paid for. The town 圣辉城 is 1.6 screens each way and took two paintings with it, ten without. Past the last cell the ground goes on as it is there. Pieces of a wild area have none.
 - **`color`** on a kind tints it in the drawing: a red banner is found faster beside the picture when it is red here too.
-- `tile` is the `W` of the style sheet. Keys of your own (`opens`, `enemy`, `count`) are kept and handed to the game.
+- `tile` is the `W` of the style sheet. Keys of your own (`opens`, `enemy`, `count`) are kept and handed to the game. The report lists them, so a slip of the pen shows.
 
 Notes in the report are worth a look and may stay. A house that hides a few cells is what makes a place feel deep. A road that is hidden for long, or an enemy the player cannot see, is not.
 
@@ -74,7 +78,16 @@ Notes in the report are worth a look and may stay. A house that hides a few cell
 
 Inside, the player should feel enclosed. Tall walls stand all along the far sides, with something on them to look at. Towards the player the floor ends in the top of a low wall, in rock or in water. Nowhere does it end in the dark, like a platform that floats.
 
-You draw the floor and say what its walls are built from. The walls follow the shape of the floor by themselves, in the drawing, in what is solid and in the game:
+You draw the floor and say what its walls are built from. The walls follow the shape of the floor by themselves, in the drawing, in what is solid and in the game. The smallest room needs two entries, and one number is the height of its walls:
+
+```text
+"ground": { "kinds": { "#": { "name": "rock", "walk": false, "color": "#2b3038", "wall": { "far": "plain" } }, … } }
+"kinds": { "plain": { "covers": [[0, -0.5, 1, 0]], "height": 4.6 }, … }
+```
+
+Say it here also when the game paints its walls in its own way, with a shader or as one long picture. Walls that exist only in the game's code are missing from the drawing, nobody can hold the room beside its picture, and neither the check nor the reader knows them.
+
+A whole room, with niches, a gate and candles:
 
 ```json
 {
@@ -118,7 +131,7 @@ You draw the floor and say what its walls are built from. The walls follow the s
 - **Draw rooms, not blobs.** A floor whose edge steps in at every cell gets a wall that folds like a paper screen. Straight stretches with a few deep corners read as masonry.
 - **Doorways.** The wall opens where an exit lies within a cell of it, `width` cells wide (3 without it).
 - **`"wall": "in"`** stands in place of the wall: a gate, a window, an altar niche two cells wide. **`"wall": "on"`** hangs on it: a candle, a banner, a shield. Their foot lies on the same line, and `"flip": true` puts them on the wall that runs along z.
-- **The report says how much of the far side has no wall, and where,** and the drawing shows it in red. Where a floor is meant to end in nothing, over an abyss or under the stars, its ground gets `"open": true`.
+- **The report says how much of the far side has no wall, and where,** and the drawing shows it in red. Another colour for the rock does not close a room. Where a floor is meant to end in nothing, over an abyss or under the stars, its ground gets `"open": true`.
 
 In the game the pieces are in `things` like everything else, with `wall` (`far`, `near`, `corner`, `in`, `on`) and `flip` beside their kind. Paint a stretch that turns a corner as one run and cut it by cell ([isometric-kit.md](isometric-kit.md#walls-and-edges)): the light on the two sides differs, so the mirrored side takes its own cuts. A far wall with floor behind it, between two rooms, fades while somebody stands there.
 
