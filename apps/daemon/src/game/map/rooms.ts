@@ -1,4 +1,4 @@
-import { gameMapCameraBox, gameMapEdgeKey, gameMapEdges, gameMapInWall, gameMapOpenings, type GameMap, type GameMapBox, type GameMapCell, type GameMapEdge, type GameMapFinding, type GameMapGround, type GameMapThing } from '@openpixo/contracts';
+import { gameMapBareEnds, gameMapCameraBox, gameMapEdgeKey, gameMapEdges, gameMapInWall, gameMapOpenings, type GameMap, type GameMapBox, type GameMapCell, type GameMapEdge, type GameMapFinding, type GameMapGround, type GameMapThing } from '@openpixo/contracts';
 import { hexRgb } from '../../assets/ops/iso/layout.js';
 import { nearness, type MapView } from './view.js';
 import { exitCells, type Floor } from './walk.js';
@@ -91,6 +91,7 @@ export function roomFindings(map: GameMap, { things }: Floor, view: MapView, { w
     const lines = stretches(edges.filter(({ side }) => side === 'far')), cells = lines.reduce((sum, line) => sum + line.length, 0);
     // Where it turns most, not where it happens to begin.
     if (lines.length >= TURNS && cells / lines.length < STRAIGHT) found.push({ level: 'note', kind: 'jagged-wall', turns: lines.length, cells, at: lines.sort((a, b) => a.length - b.length)[0]![0]!.at });
+    for (const [part, ends] of Object.entries(gameMapBareEnds(map)) as Array<['corner' | 'nearCorner', GameMapCell[]]>) if (ends.length) found.push({ level: 'note', kind: 'bare-ends', part, count: ends.length, at: ends[0]! });
     let off = 0;
     for (const thing of things) {
       if (!((thing.wall === 'on' && !hangs(thing, things)) || (thing.wall === 'in' && !edges.some(edge => gameMapInWall(thing, edge))))) continue;

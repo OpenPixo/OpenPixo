@@ -53,3 +53,9 @@ export function cellar(change: Partial<GameMap> = {}): GameMap {
     ...change,
   };
 }
+
+/** Two rooms, one behind the other, with `thick` cells of rock and a doorway between them. The front one stands further to the right. */
+export function halls(thick: number, change: Partial<GameMap> = {}): GameMap {
+  const rows = ['##############', ...Array.from({ length: 3 }, () => '##........####'), ...Array.from({ length: thick }, () => '######..######'), ...Array.from({ length: 3 }, () => '####........##'), '##############', '##############'];
+  return cellar({ tile: 32, start: [6.5, 2.5], ground: { ...cellar().ground, rows }, ...change });
+}

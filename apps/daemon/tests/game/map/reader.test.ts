@@ -9,7 +9,8 @@ import { gameMapCameraBox, gameMapThings, type EngineProfile, type GameMap } fro
 import type { PixoMap as Reader } from '../../../../../game-sdk/openpixo-map/web/pixo-map.js';
 import { installMapReader, mapReader } from '../../../src/game/map/reader.js';
 import { Floor } from '../../../src/game/map/walk.js';
-import { cellar, yard } from './places.js';
+import { viewMap } from '../../../src/game/map/view.js';
+import { cellar, halls, yard } from './places.js';
 
 const sdkDir = path.resolve(import.meta.dirname, '../../../../../game-sdk');
 const { PixoMap } = await import(pathToFileURL(path.join(sdkDir, 'openpixo-map/web/pixo-map.ts')).href) as { PixoMap: new (data: GameMap) => Reader };
@@ -116,8 +117,21 @@ const rooms: Record<string, GameMap> = {
   cellar: cellar(),
   doors: cellar({ exits: [{ id: 'up', at: [4.5, 2.5], width: 1 }, { id: 'out', at: [9.5, 5.5] }, { id: 'hole', at: [6, 5.5] }] }),
   built: cellar({ objects: [{ id: 'window', kind: 'window', at: [5.3, 2] }, { id: 'gate', kind: 'window', at: [2, 6], flip: true, door: true }, { id: 'candle', kind: 'candle', at: [8.5, 2] }], exits: [{ id: 'west', at: [2.5, 6], width: 2 }] }),
+  thin: halls(1),
+  thicker: halls(2, { exits: [{ id: 'out', at: [11.5, 7.5], width: 1 }] }),
   block: cellar({ start: [2.5, 1.5], ground: { ...cellar().ground, rows: ['##########', '#......###', '#..##....#', '#..##..#.#', '#......#.#', '##########'] }, exits: [{ id: 'end', at: [8.5, 4.5], width: 1 }] }),
 };
+
+/** Draws every thing as a picture of its own, lays them on each other in the reader's order, and names each pair where one lies over another that really stands before it. */
+function wrongly(place: GameMap): string[] {
+  const things = gameMapThings(place), truth = viewMap(place, things), number = new Map(things.map(({ id }, i) => [id, i])), top = new Int32Array(truth.who.length).fill(-1), depth = new Float32Array(top.length), pairs = new Set<string>();
+  for (const id of new PixoMap(place).order([]) as string[]) {
+    const i = number.get(id)!, one = viewMap(place, things.map((thing, j) => j === i ? thing : { ...thing, parts: [], covers: [] }));
+    one.who.forEach((who, p) => { if (who === i) { top[p] = i; depth[p] = one.depth[p]!; } });
+  }
+  top.forEach((who, p) => { if (who >= 0 && who !== truth.who[p] && truth.depth[p]! - depth[p]! > 0.02) pairs.add(`${things[who]!.id} over ${things[truth.who[p]!]!.id}`); });
+  return [...pairs].sort();
+}
 
 describe('the walls of a room', () => {
   const told = (things: ReadonlyArray<{ id: string; kind: string; at: readonly number[]; flip: boolean; covers: ReadonlyArray<readonly number[]>; solid: boolean; height: number; wall?: string }>) => things.map(({ id, kind, at, flip, covers, solid, height, wall }) => ({ id, kind, at, flip, covers, solid, height, wall }));
@@ -135,6 +149,14 @@ describe('the walls of a room', () => {
     expect(place('wall:7,2')).toBeLessThan(place(0));
     expect(place('wall:8,2')).toBeLessThan(place('candle'));
     expect(place(0)).toBeLessThan(place('edge:7,8'));
+  });
+
+  it.each([1, 2, 3])('lie on each other as they stand, with %i cells of rock between two rooms', { timeout: 30_000 }, thick => {
+    const { kinds } = cellar(), deep = { ...kinds, plain: { covers: [[0, -1, 1, 0]] as [number, number, number, number][], height: 3 }, niche: { covers: [[0, -0.8, 1, 0]] as [number, number, number, number][], height: 3 }, kerb: { covers: [[0, 0, 1, 1]] as [number, number, number, number][], height: 0.4 }, cap: { covers: [[0, 0, 1, 1]] as [number, number, number, number][], height: 0.5 } };
+    for (const place of [halls(thick), halls(thick, { kinds: deep })]) {
+      // A post shows whole where it is built into a wall, and so does the end of a low one. Nothing else may lie over what stands before it.
+      expect(wrongly(place).filter(pair => !/^post:|^(?:turn|end|stop):\S+ over edge:/u.test(pair))).toEqual([]);
+    }
   });
 });
 

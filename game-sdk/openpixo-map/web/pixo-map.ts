@@ -36,7 +36,7 @@ type Solid = { id: string; box: Box };
 /** One cell long, where the floor meets the ground its walls stand on. */
 interface Edge { x: number; z: number; alongX: boolean; far: boolean; wall: NonNullable<MapData['ground']['kinds'][string]['wall']> }
 type Block = [x0: number, x1: number, z0: number, z1: number, y0: number, y1: number];
-interface Drawn { thing: Thing; whole: Block; parts: Block[]; rect: Rect; behind: number[] }
+interface Drawn { thing: Thing; whole: Block; parts: Block[]; rect: Rect; behind: number[]; /** Among the pieces of a wall: which of two that are built into each other shows whole. */ rank: number }
 
 const FINE = 4;
 const RISE = 0.61;
@@ -54,6 +54,8 @@ export class PixoMap {
   private readonly near: Solid[][];
   private readonly open = new Set<string>();
   private readonly walls = new Set<string>();
+  /** The pieces that close a low wall. */
+  private readonly ends = new Set<string>();
   private readonly grids = new Map<number, Uint8Array>();
   private readonly drawn: Drawn[];
 
@@ -75,7 +77,7 @@ export class PixoMap {
     this.drawn = this.things.map(thing => {
       const parts = thing.covers.map(([x0, z0, x1, z1]): Block => [x0, x1, z0, z1, 0, thing.height]);
       const whole: Block = [Math.min(...parts.map(p => p[0])), Math.max(...parts.map(p => p[1])), Math.min(...parts.map(p => p[2])), Math.max(...parts.map(p => p[3])), 0, thing.height];
-      return { thing, whole, parts, rect: this.rectOf(reachOf(thing, whole)), behind: [] };
+      return { thing, whole, parts, rect: this.rectOf(reachOf(thing, whole)), behind: [], rank: thing.wall === 'corner' ? 4 : thing.wall === 'far' ? 3 : thing.wall !== 'near' ? 0 : this.ends.has(thing.id) ? 2 : 1 };
     });
     this.pairUp();
   }
@@ -291,23 +293,42 @@ export class PixoMap {
       if (best) for (let i = Math.round((best.alongX ? x : z) - width / 2), n = 0; n < width; n++) opened.add(name({ ...best, ...(best.alongX ? { x: i + n } : { z: i + n }) }));
     }
 
-    const built = things.filter(thing => thing.wall === 'in' && !thing.shuts), closed = new Map<string, 'wall' | 'in' | 'open'>(), steps = new Map<string, number>();
+    const built = things.filter(thing => thing.wall === 'in' && !thing.shuts), closed = new Map<string, 'wall' | 'in' | 'open' | 'none'>(), steps = new Map<string, number>();
     const add = (id: string, wall: 'far' | 'near' | 'corner', kind: string, x: number, z: number, flip: boolean) => { out.push({ ...this.thing({ id: `${id}:${x},${z}${flip ? ':z' : ''}`, kind, at: [x, z], flip }), wall }); };
     for (const edge of edges) {
       const { x, z, alongX, far, wall } = edge, from = alongX ? x : z, step = (steps.get(name(edge, -1)) ?? -1) + 1, of = far ? wall.far : wall.near, list = typeof of === 'string' ? [of] : of ?? [];
       steps.set(name(edge), step);
       const filled = built.some(({ at: foot, flip, covers }) => flip !== alongX && Math.abs(flip ? foot[0] - x : foot[1] - z) <= 0.25
         && Math.min(1, Math.max(...covers.map(box => box[flip ? 3 : 2])) - from) - Math.max(0, Math.min(...covers.map(box => box[flip ? 1 : 0])) - from) >= 0.5);
-      const state = filled ? 'in' : opened.has(name(edge)) ? 'open' : 'wall';
+      const state = filled ? 'in' : opened.has(name(edge)) ? 'open' : list.length ? 'wall' : 'none';
       closed.set(name(edge), state);
-      if (state === 'wall' && list.length) add(far ? 'wall' : 'edge', far ? 'far' : 'near', list[step % list.length]!, x, z, !alongX);
+      if (state === 'wall') add(far ? 'wall' : 'edge', far ? 'far' : 'near', list[step % list.length]!, x, z, !alongX);
     }
     const posts = new Set<string>();
     for (const edge of edges) {
       const { x, z, alongX, far, wall: { corner, nearCorner } } = edge, state = closed.get(name(edge)), before = closed.get(name(edge, -1)), after = closed.get(name(edge, 1));
-      if (!far && alongX && nearCorner && state === 'wall' && closed.get(name({ ...edge, alongX: false, x: x + 1, z: z - 1 })) === 'wall' && at(x + 1, z)?.wall) add('turn', 'near', nearCorner, x + 1, z, false);
-      if (!far || !corner || state === 'open') continue;
-      const post = (px: number, pz: number) => { if (!posts.has(`${px},${pz}`)) { posts.add(`${px},${pz}`); add('post', 'corner', corner, px, pz, false); } };
+      const close = (id: string, kind: string, px: number, pz: number) => {
+        if (posts.has(`${id}:${px},${pz}`)) return;
+        posts.add(`${id}:${px},${pz}`);
+        if (id !== 'post') this.ends.add(`${id}:${px},${pz}`);
+        add(id, id === 'post' ? 'corner' : 'near', kind, px, pz, false);
+      };
+      if (!far) {
+        if (!nearCorner || state !== 'wall') continue;
+        // Two low walls that meet share one piece. One that runs into a tall wall needs none.
+        const joins = (next: string | undefined) => next === 'wall' || next === 'in', across = (by: number, back: number, tall: boolean) => closed.get(name({ ...edge, alongX: !alongX, far: tall, x: x + (alongX ? by : back), z: z + (alongX ? back : by) }));
+        const first = across(0, 0, false), last = across(1, -1, false), px = alongX ? x + 1 : x, pz = alongX ? z : z + 1;
+        if (before === 'open' || !(joins(before) || first === 'in' || joins(across(0, -1, true)))) close(before !== 'open' && first === 'wall' ? 'turn' : 'stop', nearCorner, x, z);
+        if (after !== 'open' && (joins(after) || last === 'in' || joins(across(1, 0, true)))) continue;
+        if (after === 'open' || last !== 'wall') {
+          // An end keeps to its own wall, so that the way out stays as wide as it is.
+          const short = Math.round((1 - Math.max(0, ...this.data.kinds[nearCorner]!.covers.map(box => box[alongX ? 2 : 3]))) * 100) / 100;
+          close('end', nearCorner, alongX ? x + short : x, alongX ? z : z + short);
+        } else if (at(px, pz)?.wall) close('turn', nearCorner, px, pz);
+        continue;
+      }
+      if (!corner || state === 'open') continue;
+      const post = (px: number, pz: number) => close('post', corner, px, pz);
       if (before === undefined && closed.has(name({ ...edge, alongX: !alongX })) && at(x - 1, z - 1)?.wall) post(x, z);
       else if (state === 'wall' && (before === undefined || before === 'open')) post(alongX ? x + 0.5 : x, alongX ? z : z + 0.5);
       if (state === 'wall' && (after === undefined || after === 'open')) post(alongX ? x + 1 : x, alongX ? z : z + 1);
@@ -324,13 +345,16 @@ export class PixoMap {
       const a = this.drawn[by[p]!]!, b = this.drawn[by[q]!]!;
       if (b.rect.left >= a.rect.right) break;
       if (!meets(a.rect, b.rect)) continue;
-      const over = a.thing.flat !== b.thing.flat ? b.thing.flat : nearer(partAt(a, b.whole), partAt(b, a.whole));
+      const joined = a.rank && b.rank && a.rank !== b.rank && crosses(a.whole, b.whole);
+      const over = joined ? a.rank > b.rank : a.thing.flat !== b.thing.flat ? b.thing.flat : nearer(partAt(a, b.whole), partAt(b, a.whole));
       if (over) a.behind.push(by[q]!); else b.behind.push(by[p]!);
     }
   }
 }
 
 const clamp = ([x, z]: Cell, [x0, z0, x1, z1]: Box): Cell => [Math.min(Math.max(x, x0), x1), Math.min(Math.max(z, z0), z1)];
+/** Whether two pieces stand on the same bit of floor. */
+const crosses = (a: Block, b: Block) => Math.min(a[1], b[1]) - Math.max(a[0], b[0]) > 1e-3 && Math.min(a[3], b[3]) - Math.max(a[2], b[2]) > 1e-3;
 const meets = (a: Rect, b: Rect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
 /** Its picture is wider than its foot: eaves, a crown, a banner. `parts` say how far it reaches. */

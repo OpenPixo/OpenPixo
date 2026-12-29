@@ -5380,6 +5380,8 @@ export const zhCN: Dict = {
   'gameMaps.finding.openFlat': '靠里的 {of} 格边上有 {far} 格没有墙，外面只有平平的“{ground}”，上面什么也没有。',
   'gameMaps.finding.strayField': 'OpenPixo 不会读取地图文件里的“{field}”，可能想写的是“{like}”。',
   'gameMaps.finding.jaggedWall': '里侧的墙在 {cells} 格里拐了 {turns} 次弯，看起来不像一面墙。',
+  'gameMaps.finding.bareTallEnds': '高墙有 {n} 处转弯或断开，那里没有柱子或墙头。',
+  'gameMaps.finding.bareLowEnds': '矮墙有 {n} 处转弯或断开，那里没有收头。',
   'gameMaps.finding.offWall': '{name} 应该在墙上，但它后面没有墙。',
   'gameMaps.finding.emptyView': '镜头里有 {n}% 是空的。',
   'gameMaps.finding.unlikeHeight': '墙高 {is} 格，照着图片布置的 {than} 是 {wanted} 格。',

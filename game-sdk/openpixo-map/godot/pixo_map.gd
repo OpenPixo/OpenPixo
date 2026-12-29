@@ -22,6 +22,7 @@ var _walk := {}
 var _near: Array[Array] = []         # for each cell: the solid things that could touch a body in it
 var _open := {}                      # solid things that let bodies through for now
 var _walls := {}                     # what is in _near
+var _ends := {}                      # the pieces that close a low wall
 var _ways := {}                      # AStarGrid2D by body size
 
 
@@ -334,28 +335,32 @@ func _walls_of() -> Array[Dictionary]:
 				opened[_edge_name({"x": i, "z": best.z, "along_x": true, "far": best.far} if best.along_x else {"x": best.x, "z": i, "along_x": false, "far": best.far})] = true
 
 	var built := things.filter(func(thing: Dictionary) -> bool: return thing.get("wall") == "in" and not thing.get("shuts"))
-	var closed := {}                       # by edge: "wall", "in" for something built into it, "open" at an exit
+	var closed := {}                       # by edge: "wall", "in" for something built into it, "open" at an exit, "none" where no piece is named
 	var steps := {}
 	for edge in edges:
 		var key := _edge_name(edge)
 		var step: int = steps.get(_edge_name(edge, -1), -1) + 1
 		steps[key] = step
-		closed[key] = "in" if built.any(_fills.bind(edge)) else "open" if opened.has(key) else "wall"
 		var of: Variant = edge.wall.get("far" if edge.far else "near", [])
 		var list: Array = [of] if of is String else of
-		if closed[key] == "wall" and list:
+		closed[key] = "in" if built.any(_fills.bind(edge)) else "open" if opened.has(key) else "wall" if list else "none"
+		if closed[key] == "wall":
 			out.append(_piece("wall" if edge.far else "edge", "far" if edge.far else "near", list[step % list.size()], edge.x, edge.z, not edge.along_x))
 	var posts := {}
 	for edge in edges:
 		var corner: Variant = edge.wall.get("corner")
 		var state: String = closed[_edge_name(edge)]
-		if not edge.far and edge.along_x and edge.wall.has("nearCorner") and state == "wall" and _ground(edge.x + 1, edge.z).has("wall") \
-				and closed.get(_edge_name({"x": edge.x + 1, "z": edge.z - 1, "along_x": false, "far": false})) == "wall":
-			out.append(_piece("turn", "near", edge.wall.nearCorner, edge.x + 1, edge.z, false))
-		if not edge.far or not corner or state == "open":
-			continue
 		var before: Variant = closed.get(_edge_name(edge, -1))
 		var after: Variant = closed.get(_edge_name(edge, 1))
+		if not edge.far:
+			if edge.wall.has("nearCorner") and state == "wall":
+				for one in _low_ends(edge, before, after, closed):
+					if not _ends.has(one.id):
+						_ends[one.id] = true
+						out.append(one)
+			continue
+		if not corner or state == "open":
+			continue
 		var ends: Array[Vector2] = []
 		var turned: Dictionary = edge.merged({"along_x": not edge.along_x}, true)
 		if before == null and closed.has(_edge_name(turned)) and _ground(edge.x - 1, edge.z - 1).has("wall"):
@@ -368,6 +373,33 @@ func _walls_of() -> Array[Dictionary]:
 			if not posts.has(at):
 				posts[at] = true
 				out.append(_piece("post", "corner", corner, at.x, at.y, false))
+	return out
+
+
+## What closes a low wall before and after this cell of it. Two that meet share one piece. One that runs into a tall wall needs none.
+func _low_ends(edge: Dictionary, before: Variant, after: Variant, closed: Dictionary) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var kind: String = edge.wall.nearCorner
+	var joins := func(next: Variant) -> bool: return next == "wall" or next == "in"
+	var across := func(by: int, back: int, far: bool) -> Variant:
+		return closed.get(_edge_name({"x": edge.x + (by if edge.along_x else back), "z": edge.z + (back if edge.along_x else by), "along_x": not edge.along_x, "far": far}))
+	var first: Variant = across.call(0, 0, false)
+	var last: Variant = across.call(1, -1, false)
+	if before == "open" or not (joins.call(before) or first == "in" or joins.call(across.call(0, -1, true))):
+		out.append(_piece("turn" if before != "open" and first == "wall" else "stop", "near", kind, edge.x, edge.z, false))
+	if after != "open" and (joins.call(after) or last == "in" or joins.call(across.call(1, 0, true))):
+		return out
+	if after == "open" or last != "wall":
+		var long := 0.0
+		for box: Array in data.kinds[kind].covers:
+			long = maxf(long, box[2 if edge.along_x else 3])
+		var short := roundf((1 - long) * 100) / 100
+		out.append(_piece("end", "near", kind, edge.x + (short if edge.along_x else 0.0), edge.z + (0.0 if edge.along_x else short), false))
+	else:
+		var x: int = edge.x + (1 if edge.along_x else 0)
+		var z: int = edge.z + (0 if edge.along_x else 1)
+		if _ground(x, z).has("wall"):
+			out.append(_piece("turn", "near", kind, x, z, false))
 	return out
 
 
@@ -480,6 +512,7 @@ static func _reach_of(one: Dictionary, foot: Vector2, flip: bool, block: Array) 
 
 
 func _pair_up() -> void:
+	var ranks := things.map(_rank)
 	var by := range(things.size())
 	by.sort_custom(func(a: int, b: int) -> bool:
 		var left: float = things[a].rect.position.x
@@ -493,11 +526,31 @@ func _pair_up() -> void:
 				break
 			if not a.rect.intersects(b.rect):
 				continue
-			var over: bool = b.flat if a.flat != b.flat else _nearer(_part_at(a, b.block), _part_at(b, a.block))
+			var over: bool
+			var mine: int = ranks[by[p]]
+			var other: int = ranks[by[q]]
+			if mine and other and mine != other and _crosses(a.block, b.block):
+				over = mine > other
+			else:
+				over = b.flat if a.flat != b.flat else _nearer(_part_at(a, b.block), _part_at(b, a.block))
 			if over:
 				a.behind.append(by[q])
 			else:
 				b.behind.append(by[p])
+
+
+## Among the pieces of a wall: which of two that are built into each other shows whole.
+func _rank(thing: Dictionary) -> int:
+	match thing.get("wall"):
+		"corner": return 4
+		"far": return 3
+		"near": return 2 if _ends.has(thing.id) else 1
+	return 0
+
+
+## Whether two pieces stand on the same bit of floor.
+static func _crosses(a: Array, b: Array) -> bool:
+	return minf(a[1], b[1]) - maxf(a[0], b[0]) > 0.001 and minf(a[3], b[3]) - maxf(a[2], b[2]) > 0.001
 
 
 ## Whether `a` stands before `b`: apart along one axis first, then above, then by the middle.
