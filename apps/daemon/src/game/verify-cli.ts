@@ -1,5 +1,5 @@
 import { PRODUCT_CLI_NAME, gameCaptureConditionText, gameDrawingFaultText, gameShippingNoteText, parseGameCaptureConditionText, parseGameCaptureDelayText, parseGameCompareTarget, parseGameUrlQuery,
-  parseGameViewportText, type GameFirstScreenReview } from '@openpixo/contracts';
+  GAME_VISUAL_NOT_MEASURED, parseGameViewportText, type GameFirstScreenReview } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
 import type { GameVerifyContext, GameVerifyRegisterRequest, GameVerifyResult, GameVerifyStepName, GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
@@ -114,6 +114,7 @@ export async function runGameCli(args: string[]): Promise<void> {
       if (registered.comparison) console.log(`Comparison with ${registered.comparison.target}: ${registered.comparison.image.path}`);
       if (registered.comparison?.closeups) console.log(`Close-ups, target on the left of each pair: ${registered.comparison.closeups.path}`);
       if (registered.drawing?.length && !registered.comparison) console.log(['Measured on the screenshot:', ...registered.drawing.map(gameDrawingFaultText)].join('\n- '));
+      if (registered.visual?.measured === false) console.log(GAME_VISUAL_NOT_MEASURED);
       if (registered.shipping?.length) console.log(['Players of the finished game would notice:', ...registered.shipping.map(gameShippingNoteText)].join('\n- '));
       if (saved) console.log(`Report: ${saved}`);
     }

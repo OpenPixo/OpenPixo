@@ -252,9 +252,10 @@ export async function verifyGame(options: {
         if (outcome.value?.status === 'passed' && !outcome.value.playtest) {
           captured = Buffer.from(outcome.value.pngBase64, 'base64');
           result.screenshots.push(await saveGameFrame(artifactDir, captured));
+          drawing = parseGameDrawing(outcome.value.drawing);
           if (profile.engine === 'phaser') {
             const visual = await auditVisualScreen(options.projectDir, outcome.value.visualProbe,
-              comparisonSkipped ? undefined : request.compare, options.visualTarget);
+              comparisonSkipped ? undefined : request.compare, options.visualTarget, drawing);
             if (visual) {
               result.visual = visual;
               if (visual.issues.length) {
@@ -266,7 +267,6 @@ export async function verifyGame(options: {
               }
             }
           }
-          drawing = parseGameDrawing(outcome.value.drawing);
           await judgeDrawing(step, captured, path.join(options.projectDir, ...webProjectCwd(profile).split('/')));
           // The picture stays: it shows how far the game got.
           if (outcome.value.errorText) {

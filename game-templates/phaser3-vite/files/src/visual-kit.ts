@@ -22,6 +22,7 @@ function pieces(screen: string) {
   return spec.components;
 }
 
+// `pixo game verify` tells by these names that the kit drew a part and measured it.
 const texture = (screen: string, id: string, state: string) => 'visual/' + screen + '/' + id + '/' + state;
 
 /** Call in Scene.preload. Each state is an image under public/, or a horizontal strip. */

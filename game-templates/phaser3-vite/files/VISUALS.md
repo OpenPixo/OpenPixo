@@ -55,7 +55,7 @@ ui.label('end', 'End turn', { fontSize: '22px' });
 end.setEnabled(true);
 ```
 
-Draw in back-to-front order on a zoom-1 camera. Use the returned Phaser objects for gameplay. Keep labels live so text overflow can be measured. The kit registers `window.openpixoVisuals()` on the active scene. Keep it connected when replacing the starter. Rules tests alone cannot check the running game.
+Draw in back-to-front order on a zoom-1 camera. Use the returned Phaser objects for gameplay. Keep labels live so text overflow can be measured. The kit registers `window.openpixoVisuals()` on the active scene. Keep it connected when replacing the starter. A report the game writes itself measures nothing, and the check then says "not measured". Rules tests alone cannot check the running game.
 
 For a health bar, provide a `normal` track and a `fill` skin at the same size. Use `const hp = ui.bar('player-health', current / max)`, then `hp.setValue(current / max)`. The fill clips from the right. The nine-slice helper caches each skin at the design size for both Canvas and WebGL.
 
