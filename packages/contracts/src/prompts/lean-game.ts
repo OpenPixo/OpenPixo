@@ -96,9 +96,10 @@ export function renderLeanBuildRules({ cli, canRunTools, cuts, planFile, shared 
         + ' Ship a font like the picture\'s and use it everywhere. Then put the screen, as full as its picture, beside it and go through both piece by piece and line by line: a panel tells the player all it tells them in the picture, and no frame is pulled out of its shape. Look at it with something chosen, something locked and nothing in it as well.' : ''),
     // 龙骨城, 2026-12-28: game after game came out with menus that did not move. Goals only: how a menu answers is the game's own.
     '- Menus are part of the play and should feel alive: what the player can press answers when it is reached and when it is pressed, and screens arrive and leave, in a way that suits this game. How is yours to design.',
-    '- Build screens from the engine\'s own objects (in Godot, Control nodes): the user can point at, animate and change those later, unlike a screen painted by one draw function. A starter\'s menus work already: dress, change or outgrow them.',
+    '- Build screens from the engine\'s own objects (in Godot, Control nodes): the user can point at, animate and change those later. A starter\'s menus work already: dress, change or outgrow them.',
+    // 堕天, 2026-12-29: 20 rooms were laid out and 94 pictures ordered while the two layout images were still being painted.
     '- Make whatever else the game needs, in the style of its pictures: other places, a character\'s other sides, frames for every state it shows, effects, interface pieces, won and lost screens.'
-      + (canRunTools ? ' Before you build a kind of screen no picture shows, make its layout image from the style reference (the `game-key-image` skill, step 6) and build from that.' : ''),
+      + (canRunTools ? ' Before you lay out a screen or place that has no picture yet, or order its art, make its layout image from the style reference (the `game-key-image` skill, step 6), and take both from it.' : ''),
     shared.art,
     '- Read a README.md at the project\'s root and reuse the systems that fit the approved plan. The camera and gameplay the user confirmed win over a kit\'s defaults.',
     shared.todo,
