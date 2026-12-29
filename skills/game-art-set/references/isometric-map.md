@@ -127,7 +127,7 @@ map.order([{ cell: hero.cell }], view).forEach((who, i) => (typeof who === 'numb
 
 - Keys and sticks point along the screen. Turn that direction into cells with `to_cell` before `slide`.
 - `z_index` in Godot ends at 4096, and `view` keeps the row short.
-- The player never loses the hero. What stands in front and hides them lets them show through, with a round window or a fade, and it closes again behind them.
+- The player never loses the hero, and even a still frame shows that they are behind the house, not on its roof. How is up to you: the whole house fades while they are there, or it opens a window wide enough to show the foot of its wall and the street beside it. Through a window only as big as the hero, a dark street looks like more roof.
 - Enemies walk with `way` and `slide` too, with a radius of their own size. Write that size into `body` when it is larger than 0.28, and the command checks that they fit through.
 - In Godot one picture is lit by at most 15 lamps. Cut a ground with many into smaller regions.
 
@@ -149,4 +149,4 @@ For an exit that leads nowhere on this trip, an object with `"shuts": "south"` c
 
 ## Before you call it done
 
-Walk the hero through in a playtest: along each wall, behind and in front of every tall thing, through each door and exit, and click at a spot behind a house. Then hold the running place beside its picture at the size the player sees. If it feels emptier than the picture, it is: put in what is missing.
+Walk the hero through in a playtest: along each wall, behind and in front of every tall thing, through each door and exit, and click at a spot behind a house. Take a still while the hero is behind one: would somebody who has not seen the walk say they stand behind it, or on its roof? Then hold the running place beside its picture at the size the player sees. If it feels emptier than the picture, it is: put in what is missing.
