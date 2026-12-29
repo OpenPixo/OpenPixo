@@ -185,7 +185,9 @@ async function hasReplay(dir: string, result: GameVerifyResult): Promise<boolean
   if (result.status !== 'passed' || !result.playtest?.completed || !result.playtest.inputSupported ||
       !result.playtest.inputReplayed || !result.playtest.frames.length || result.visual?.issues.length ||
       !result.steps.some(step => step.name === 'run' && step.status === 'passed' && step.exitCode === 0 && !step.timedOut)) return false;
-  const replay = normalizeGamePlaytestReport(result.playtest, result.screenshots);
+  // The report counts a film only beside its picture, so a replay that filmed something brings them along.
+  const films = (result.playtest.bursts ?? []).map(burst => burst.image);
+  const replay = normalizeGamePlaytestReport(result.playtest, result.screenshots, undefined, undefined, films);
   if (replay.assertions?.ok === false || replay.pageErrors.length || replay.console.some(item => item.level === 'error')) return false;
   for (const frame of replay.frames) await gameVerifyImage(dir, frame.ref);
   return true;
