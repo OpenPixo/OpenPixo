@@ -7,6 +7,7 @@ import { imagePath, type OpPlan } from '../images.js';
 import { hexRgb } from './layout.js';
 import { ISO_FILES, isoRefFile } from './store.js';
 import { readBackdrop, spritePixels, type Backdrop } from './backdrop.js';
+import { paintedFoot } from './foot.js';
 import { findLines, lineStats, thinEdges } from './lines.js';
 import { boundsOf, cityDistance, close, count, fillHoles, fillPolygonDepth, grow, keepTouching, nearestLabel, partsOf, shrink, softAlpha, spreadLabels, windowAround, type Window } from './raster.js';
 
@@ -84,6 +85,8 @@ const GRID_LINE = 0.3;
 const GRID_EVIDENCE = 8;
 const GRID_TOLERANCE = 0.06;
 const LOOSE_BASE = 0.5;
+/** A narrow foot this far from the marked one is named, in tiles (B). A foot moves less than a whole base may, because it is small. */
+const FOOT_OFF = 0.25;
 const round = (v: number, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
 const percent = (share: number | null) => `${Math.round((share ?? 0) * 100)}%`;
 /**
@@ -218,7 +221,7 @@ export async function planIsoCut(source: string, file: string, params: Record<st
       alpha = solidity(kept, area, w);
     }
     for (let i = 0; i < kept.length; i++) if (kept[i]) used[(w.top + Math.floor(i / w.width)) * width + w.left + i % w.width] = 1;
-    reports.push(measurePiece(piece, w, kept, alpha, { B: meta.B, ids, fg, backdrop, background, facing, edges, minLength, canvas, follow }, dir, spriteFile, sprites));
+    reports.push(measurePiece(piece, w, kept, alpha, { B: meta.B, ids, fg, backdrop, background, facing, edges, minLength, canvas, follow, faces: meta.faces }, dir, spriteFile, sprites));
   }
   const lost = lostPaint(meta, { ids, owner, used, backdrop, canvas });
   for (const [k, report] of reports.entries()) {
@@ -314,7 +317,18 @@ function lostPaint(meta: IsoLayoutMeta, all: { ids: Uint16Array; owner: Uint16Ar
   return lost;
 }
 
-interface Whole { B: number; ids: Uint16Array; fg: Uint8Array; backdrop: Backdrop; background: string; facing: Uint8Array; edges: Uint8Array; minLength: number; canvas: Canvas; follow: boolean }
+/** The middle of the ground a piece is marked on: with a narrow foot its anchor, otherwise half way between the outer corners of its base. */
+function groundCentre(piece: IsoLayoutPiece, faces: IsoLayoutMeta['faces']): [number, number] {
+  if (piece.foot) return piece.anchorPx;
+  let left: [number, number] = [Infinity, 0], right: [number, number] = [-Infinity, 0];
+  for (const face of faces) if (face.piece === piece.id) for (const [x, y] of face.points) {
+    if (x < left[0] - 0.5 || (x < left[0] + 0.5 && y > left[1])) left = [x, y];
+    if (x > right[0] + 0.5 || (x > right[0] - 0.5 && y > right[1])) right = [x, y];
+  }
+  return [(left[0] + right[0]) / 2, (left[1] + right[1]) / 2];
+}
+
+interface Whole { B: number; ids: Uint16Array; fg: Uint8Array; backdrop: Backdrop; background: string; facing: Uint8Array; edges: Uint8Array; minLength: number; canvas: Canvas; follow: boolean; faces: IsoLayoutMeta['faces'] }
 
 function measurePiece(piece: IsoLayoutPiece, w: Window, kept: Uint8Array, alpha: Uint8Array, whole: Whole, dir: string,
   spriteFile: IsoSpritesFile, sprites: Array<{ name: string; png: Promise<Buffer> }>): IsoCutPieceReport {
@@ -334,6 +348,11 @@ function measurePiece(piece: IsoLayoutPiece, w: Window, kept: Uint8Array, alpha:
     ? [round(keptBox.left + keptBox.width / 2 - (shapeBox.left + shapeBox.width / 2), 1), keptBox.top + keptBox.height - (shapeBox.top + shapeBox.height)]
     : null;
   const guide: IsoGuide = piece.guide ?? 'exact';
+  // A trunk or a post under something wide: that is where it stands, not in the middle of all it covers. Not looked for
+  // under a building (`box`), a joined run or a thing placed by another point than its ground.
+  const marked = groundCentre(piece, whole.faces), stands = Math.hypot(piece.anchorPx[0] - marked[0], piece.anchorPx[1] - marked[1]) <= FOOT_OFF * whole.B;
+  const found = guide !== 'box' && piece.cut !== 'nearest' && stands ? paintedFoot(alpha.map((v, i) => v >= 128 && kept[i] ? 1 : 0), w.width, whole.B) : null;
+  const foot: IsoCutPieceReport['foot'] = found && (found.narrow || piece.foot) ? { off: [round(found.x + 0.5 + w.left - marked[0], 1), round(found.y + w.top - marked[1], 1)], width: found.width } : null;
 
   // The outline: straight runs along the kept painting's own edge.
   const core = shrink(body, w.width, w.height, 1);
@@ -381,7 +400,7 @@ function measurePiece(piece: IsoLayoutPiece, w: Window, kept: Uint8Array, alpha:
     const { strong, left: leftOver } = whole.backdrop, rgba = spritePixels(whole.backdrop.rgba, canvas.width, w, box, alpha, strong ? and(kept, wFg) : kept);
     const left = w.left + box.left, top = w.top + box.top;
     // A loose piece's shape is the model's own: its foot moves with where its painting stands.
-    const shift = guide !== 'exact' && base ? base : [0, 0];
+    const shift = guide === 'exact' ? [0, 0] : foot?.off ?? base ?? [0, 0];
     const anchor: [number, number] = [round(piece.anchorPx[0] + shift[0]! - left, 2), round(piece.anchorPx[1] + shift[1]! - top, 2)];
     sprite = { file: path.posix.join(dir, `${piece.name}.png`), w: box.width, h: box.height, anchor };
     spriteFile.sprites[piece.name] = { file: `${piece.name}.png`, w: box.width, h: box.height, anchor };
@@ -403,11 +422,17 @@ function measurePiece(piece: IsoLayoutPiece, w: Window, kept: Uint8Array, alpha:
       const space = guide === 'box' ? 'its box' : 'the space its footprint and axis mark';
       if (sizeRatio > LOOSE_SIZE[1]) issues.push(`${piece.name}: painted ${round(sizeRatio, 2)} times the size of ${space} (want ${LOOSE_SIZE[0]}–${LOOSE_SIZE[1]}); remake it to fit, do not scale it down.`);
       if (sizeRatio < LOOSE_SIZE[0]) issues.push(`${piece.name}: painted only ${round(sizeRatio, 2)} times the size of ${space} (want ${LOOSE_SIZE[0]}–${LOOSE_SIZE[1]}); remake it to fill it.`);
-      if (base && Math.hypot(base[0], base[1]) > LOOSE_BASE * whole.B) {
-        issues.push(`${piece.name}: it stands ${Math.round(base[0])}, ${Math.round(base[1])} px off its footprint (bottom centre, want within ${Math.round(LOOSE_BASE * whole.B)} px); its sprite anchor follows the painting, but check it stands on its cell in the game, or remake it on its spot.`);
+      const off = piece.foot ? foot?.off ?? null : foot ? null : base, most = (piece.foot ? FOOT_OFF : LOOSE_BASE) * whole.B;
+      if (off && Math.hypot(off[0], off[1]) > most) {
+        issues.push(`${piece.name}: it stands ${Math.round(off[0])}, ${Math.round(off[1])} px off its footprint (${piece.foot ? 'middle of its foot' : 'bottom centre'}, want within ${Math.round(most)} px); its sprite anchor follows the painting, but check it stands on its cell in the game, or remake it on its spot.`);
       }
     } else if (piece.cut === 'whole' && sizeRatio > 1.5) {
       issues.push(`${piece.name}: painted ${round(sizeRatio, 2)} times the size of its shape (the prompt asks for at most 1.5); check it next to its wall in the game before keeping it.`);
+    }
+    // An exact piece that fills its shape stands where it is marked, whatever hangs below it.
+    if (foot && !piece.foot && (guide !== 'exact' || iou < DRIFTED) && Math.hypot(foot.off[0], foot.off[1]) > FOOT_OFF * whole.B) {
+      issues.push(`${piece.name}: it stands on a narrow foot, ${foot.width} px wide and painted ${Math.round(foot.off[0])}, ${Math.round(foot.off[1])} px off the middle of the ground the scene marks. ${guide === 'exact'
+        ? 'Its sprite anchor is still the marked one: check in the game that it stands on its cell.' : 'Its sprite anchor is at the painted foot, so this alone needs no new painting.'} In the next scene, describe such a thing with "guide": "axis" and two parts, its foot on the ground and its wide top above.`);
     }
     if (piece.boxOnly && offGrid(outline, whole.minLength)) {
       issues.push(`${piece.name}: its outline runs at slope ${outline.medianSlope} (${percent(outline.onGrid)} at 0.5); it was painted at another angle.`);
@@ -424,5 +449,5 @@ function measurePiece(piece: IsoLayoutPiece, w: Window, kept: Uint8Array, alpha:
       issues.push(`${piece.name}: lines inside its ${name} face run at slope ${stats.medianSlope} (${percent(stats.onGrid)} at 0.5). Check it on the check image: if its inside looks skewed, add the inner parts (boards, doors, drawers) to the scene and paint it again.`);
     }
   }
-  return { name: piece.name, cut: piece.cut, guide, iou: round(iou), coverage: round(coverage), sizeRatio: round(sizeRatio), base, outline, grid, faces, sprite, issues };
+  return { name: piece.name, cut: piece.cut, guide, iou: round(iou), coverage: round(coverage), sizeRatio: round(sizeRatio), base, foot, outline, grid, faces, sprite, issues };
 }
