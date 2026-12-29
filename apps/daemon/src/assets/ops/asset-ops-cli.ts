@@ -41,7 +41,9 @@ const USAGE = `${PRODUCT_CLI_NAME} asset <op> <inputs...> [--project <id>] [--ou
   iso layout      <scene.json> | --scene-file <path|->   Agents' isometric kit (skills/game-art-set/references/isometric-kit.md):
                   prints a ref: handle and the pieces. Writes nothing into the project.
   iso cut         <painted.png> --layout <ref:...> [--grow <px>] [--background <RRGGBB>]   Writes one sprite per piece
-                  and sprites.json, and reports the fit per piece with a check image.
+                  and sprites.json, and reports the fit per piece with a check image. On a strong background
+                  (#ff00ff, #00ff00) a piece keeps all paint joined to it; --grow (0-64) limits how far out of its shape.
+                  On any other one the limit is 16 unless --grow says more.
   audio normalize --lufs <target>
   audio trim      --silence-threshold <dB>
   audio loop      --crossfade-ms <ms>

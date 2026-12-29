@@ -18,10 +18,13 @@ export interface Backdrop {
   rgba: Buffer;
   /** 1 where a larger patch of paint has a strong background's colour: a shadow painted on it, a gem. */
   left: Uint8Array;
+  /** 1 where a dull background shows as it was painted. Dark paint comes near its colour, but seldom this near. */
+  plain: Uint8Array;
 }
 
 /** On a dull background a pixel is painting where its colour differs by more than this (sum over RGB). */
 const DIFFERS = 30;
+const PLAIN = 10;
 /** A background is strong when its bright channels lie this far above its dark ones (#ff00ff: 255). */
 const STRONG = 120;
 /** From this share of background on, a pixel is background; up to the smaller one it has none worth taking out. */
@@ -37,7 +40,7 @@ const NARROW = 2;
 
 /** `scale` is how much the painting was enlarged to the layout's size, which widens its edges. */
 export function readBackdrop(paint: Buffer, width: number, height: number, background: readonly [number, number, number], scale = 1): Backdrop {
-  const n = width * height, painted = new Uint8Array(n), alpha = new Uint8Array(n), left = new Uint8Array(n);
+  const n = width * height, painted = new Uint8Array(n), alpha = new Uint8Array(n), left = new Uint8Array(n), plain = new Uint8Array(n);
   const order = [0, 1, 2].sort((a, b) => background[b]! - background[a]!);
   const upper = background[order[0]!]! - background[order[1]!]!, lower = background[order[1]!]! - background[order[2]!]!;
   const strong = Math.max(upper, lower) >= STRONG;
@@ -45,8 +48,9 @@ export function readBackdrop(paint: Buffer, width: number, height: number, backg
     for (let i = 0; i < n; i++) {
       const away = Math.abs(paint[i * 4]! - background[0]) + Math.abs(paint[i * 4 + 1]! - background[1]) + Math.abs(paint[i * 4 + 2]! - background[2]);
       if (paint[i * 4 + 3]! >= 128 && away > DIFFERS) { painted[i] = 1; alpha[i] = 255; }
+      if (away <= PLAIN) plain[i] = 1;
     }
-    return { strong, painted, alpha, rgba: paint, left };
+    return { strong, painted, alpha, rgba: paint, left, plain };
   }
 
   // The bright and the dark channels of the background. How far the first lie above the second says how much of it is in a pixel.
@@ -99,7 +103,7 @@ export function readBackdrop(paint: Buffer, width: number, height: number, backg
     alpha[i] = Math.round(255 * (1 - mix));
     for (let c = 0; c < 3; c++) rgba[i * 4 + c] = Math.min(255, Math.max(0, Math.round((paint[i * 4 + c]! - mix * back[c]!) / (1 - mix))));
   }
-  return { strong, painted, alpha, rgba, left };
+  return { strong, painted, alpha, rgba, left, plain };
 }
 
 /** The background as it was really painted: the middle value of each channel over the pixels that have its colour. */
