@@ -56,6 +56,7 @@ When the task is one of these, also read the file named here before making or pl
 | Places in an isometric (2:1) game: the map file, `pixo game map` to check and draw it, rooms and their walls, the painted ground, solid things, ways, the small map. Read it before any other isometric work | [references/isometric-map.md](references/isometric-map.md) |
 | Isometric (2:1) art: the `pixo asset iso` kit for blocks, walls and furniture, ground blocks, wall runs, props, characters at one scale | [references/isometric-kit.md](references/isometric-kit.md) |
 | Putting isometric sprites in the engine: foot anchors, solid cells, draw order, walls from the floor, light, facing | [references/isometric-world.md](references/isometric-world.md) |
+| Places in a painted side-view game (platformer, runner, side-scroller): the map file, `pixo game map` to check its jumps and draw it, ground with slopes and cliffs of any length from one painted sheet, ledges, what lies behind, feet in the grass. Not for pixel art | [references/side-view-map.md](references/side-view-map.md) |
 
 ## The style sheet
 
@@ -90,8 +91,8 @@ Every call also takes `--size` from the style sheet. When the host attaches the 
 | Small set: pickups, icons, small props | each piece with its features, whole and centred, a silhouette that reads small | `--sheet <grid> --names <a,b,…> --image <anchor> --transparent` |
 | Single prop | the whole object, plain background | `--image <anchor> --transparent` |
 | Variant of an approved asset | "the same slime as image 1", then only the change | `--image <original> --image <anchor> --transparent` |
-| Tile or texture | seamless, flat even light, no perspective, nothing cut at the edges | `--image <anchor>`, then `pixo asset seamless-check`. Isometric games have a painted ground ([references/isometric-map.md](references/isometric-map.md)) or floor blocks ([references/isometric-kit.md](references/isometric-kit.md)) |
-| Background layer | which layer, how far, no characters, nothing from the nearer layers | `--image <anchor> --background scene`; nearer layers `--transparent`. A view bigger than the size limit is made at the limit and enlarged with `pixo asset resize`; say so in the list |
+| Tile or texture | seamless, flat even light, no perspective, nothing cut at the edges | `--image <anchor>`, then `pixo asset seamless-check`. Isometric games have a painted ground ([references/isometric-map.md](references/isometric-map.md)) or floor blocks ([references/isometric-kit.md](references/isometric-kit.md)), painted side-view games one sheet of ground ([references/side-view-map.md](references/side-view-map.md)) |
+| Background layer | which layer, how far, no characters, nothing from the nearer layers | `--image <anchor> --background scene`; nearer layers `--transparent`. A view bigger than the size limit is made at the limit and enlarged with `pixo asset resize`; say so in the list. In a side-view game two or three of them go round without a cut ([references/side-view-map.md](references/side-view-map.md)) |
 | Effect: light, burst, trail, ribbon | its shape at full strength, alone; light on black for additive blending, solid parts on transparency | one picture: `--image <anchor>`, with `--transparent` only for solid parts. Playing as frames: the `vfx-sequence` recipe, which draws on black and returns transparent frames. `--frames` lines pictures up by their feet, so it suits characters only |
 | 3D concept | front view, A-pose with the arms clear of the body (arms held close fuse in the model), whole body, plain light background, even light | `--image <anchor>`, then `model-from-image` with the approved picture |
 

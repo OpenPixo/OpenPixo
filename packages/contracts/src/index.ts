@@ -45,6 +45,7 @@ export * from './api/game-walk.js';
 export * from './api/game-shipping.js';
 export * from './api/game-picture.js';
 export * from './api/game-map.js';
+export * from './api/game-side-map.js';
 export * from './api/design-files.js';
 export * from './api/game-setup.js';
 export * from './api/game-art-plan.js';

@@ -49,11 +49,34 @@ describe('workers in the main prompt', () => {
       expect(guide).toContain('also when the brief asks for a sheet');
       expect(renderGameWorkerGuide('checker', { ...input, lean })).not.toContain('asset iso');
     }
-    for (const input of [{}, { gameSetup: { perspective: 'side-2d' } }, { gameSetup: { perspective: 'isometric-3d' } }, { gameSetup: { perspective: 'isometric-2d', architecture: { world: 'board' } } },
+    for (const input of [{}, { gameSetup: { perspective: 'isometric-3d' } }, { gameSetup: { perspective: 'isometric-2d', architecture: { world: 'board' } } },
       { ...planned, gameSetup: { perspective: 'top-down-2d' } }] as const) {
       expect(composeOpenPixoGamePrompt({ ...input, workers } as Parameters<typeof composeOpenPixoGamePrompt>[0])).not.toContain('game map');
     }
     expect(composeOpenPixoGamePrompt({ gameSetup: { perspective: 'isometric-2d' }, sessionMode: 'plan' })).not.toContain('## Isometric places');
+  });
+
+  it('has painted side-view places laid out as maps, whoever orders their ground', () => {
+    const planned = { gamePlan: { status: 'approved', approvedPlan: '横版平台跳跃，手绘风。' } } as unknown as Parameters<typeof composeOpenPixoGamePrompt>[0];
+    for (const input of [planned, { gameSetup: { perspective: 'side-2d' } } as const, { gameSetup: { perspective: 'side-2d', art: { direction: 'hand-painted' } } } as const]) for (const lean of [false, true]) {
+      const prompt = composeOpenPixoGamePrompt({ ...input, workers, lean });
+      expect(prompt).toContain('## Side-view places');
+      expect(prompt).toContain('pixo game map <name>');
+      expect(prompt).toContain('references/side-view-map.md');
+      expect(prompt).not.toContain('references/isometric-map.md');
+      expect(renderGameWorkerGuide('art', { ...input, lean })).toContain('references/side-view-map.md');
+      expect(renderGameWorkerGuide('checker', { ...input, lean })).not.toContain('side-view-map.md');
+    }
+    // Pixels do not survive being bent, and a board or another view has no ground to run along.
+    for (const input of [{}, { gameSetup: { perspective: 'side-2d', art: { pixelSize: 16 } } }, { gameSetup: { perspective: 'side-2d', architecture: { world: 'board' } } }, { gameSetup: { perspective: 'isometric-2d' } },
+      { ...planned, gameSetup: { perspective: 'top-down-2d' } }] as const) {
+      expect(composeOpenPixoGamePrompt({ ...input, workers } as Parameters<typeof composeOpenPixoGamePrompt>[0])).not.toContain('side-view-map.md');
+    }
+    expect(composeOpenPixoGamePrompt({ gameSetup: { perspective: 'side-2d' }, sessionMode: 'plan' })).not.toContain('## Side-view places');
+    // A plan that rules pixel art out is about a painted game.
+    const says = (approvedPlan: string) => composeOpenPixoGamePrompt({ gamePlan: { status: 'approved', approvedPlan }, workers } as unknown as Parameters<typeof composeOpenPixoGamePrompt>[0]).includes('## Side-view places');
+    for (const plan of ['A side-scrolling platformer in soft paint, no pixel art.', 'A platformer. Not pixel-art, hand-painted.', 'A non-pixel-art platformer.', '横版跑酷，手绘风，不是像素风。', '横版跑酷，水彩，不要像素画。', '横版平台跳跃，画面 1280×720 像素。']) expect([plan, says(plan)]).toEqual([plan, true]);
+    for (const plan of ['A pixel art platformer.', '横版平台跳跃，16 位像素风。', 'A top-down farm.']) expect([plan, says(plan)]).toEqual([plan, false]);
   });
 
   it('leaves both out where nothing may be built', () => {

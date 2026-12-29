@@ -91,6 +91,7 @@ Bodies are English, like SKILL.md bodies: they are agent-facing. The user sees o
 | `game-art-set` | `references/isometric-map.md` | Isometric places in map files: `pixo game map`, the painted ground, solid things, ways, the small map, trips through the wild; named in the prompt of isometric games |
 | `game-art-set` | `references/isometric-kit.md` | Isometric 2:1 art: the agent-only `pixo asset iso layout` / `iso cut` kit (its images stay in daemon data, out of the project), camera words, ground blocks, wall runs, props, one scale per character |
 | `game-art-set` | `references/isometric-world.md` | Isometric sprites in the engine: foot anchors, solid cells, draw order, walls from the floor, light, facing; pointed to from the Three.js, Phaser and Godot skills |
+| `game-art-set` | `references/side-view-map.md` | Painted side-view places in map files: `pixo game map`, jumps checked with the hero's own jump, ground of any length from one painted sheet, ledges, layers behind; named in the prompt of side-view games, and pointed to from the 2D level, Phaser and Godot skills |
 | `game-design-doc` | `references/design-lenses.md` | Optional twists in the gameplay step, a game that feels flat |
 
 `procedural-generation` has no sub-skill yet; a "pacing a generated dungeon" file (critical path, key and lock, room roles) is the obvious next one.

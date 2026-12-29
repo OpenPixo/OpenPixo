@@ -8,6 +8,7 @@
  *
  * Units are floor cells, as in the isometric kit: x runs down-right on screen, z down-left, heights up.
  */
+import { gameSideFindingText, isGameSideFinding, type GameSideFinding, type GameSidePictures } from './game-side-map.js';
 import type { IsoPart } from './iso-kit.js';
 
 export type GameMapCell = [x: number, z: number];
@@ -490,7 +491,9 @@ export function gameMapAreaFaults(value: GameMapArea): string[] {
 
 export type GameMapWhat = 'exit' | 'person' | 'spawn' | 'use' | 'piece';
 /** What is wrong with a place, or worth knowing. The app says it in the user's language. */
-export type GameMapFinding = { level: 'problem' | 'note'; at: GameMapCell } & (
+export type GameMapFinding = GameIsoFinding | GameSideFinding;
+/** In a place of cells. `at` is a cell. */
+export type GameIsoFinding = { level: 'problem' | 'note'; at: GameMapCell } & (
   /** No way leads there from the start. */
   | { kind: 'unreachable'; what: GameMapWhat; id: string }
   /** It lies inside something solid, or where nobody can walk. */
@@ -535,7 +538,10 @@ export interface GameMapReport {
   /** Why the file is no map. Then nothing else was checked. */
   faults: string[];
   findings: GameMapFinding[];
+  /** In cells, or in pixels where `side` is set. */
   size?: GameMapCell;
+  /** A place seen from the side. */
+  side?: true;
   /** Cells somebody can walk on, and the longest way there is from the start. */
   walkable?: number;
   longest?: number;
@@ -579,11 +585,14 @@ export interface GameMapGroundWork {
   hint?: string;
   /** Written into the map once every section is painted. */
   pictures?: GameMapPicture[];
+  /** The same for a place seen from the side. */
+  side?: GameSidePictures;
 }
 
 const WHAT = { exit: 'the exit', person: 'the person', spawn: 'the spawn point', use: 'the place to use', piece: 'the piece', start: 'the start' } as const;
 const spot = ([x, z]: GameMapCell) => `${Math.round(x * 10) / 10}, ${Math.round(z * 10) / 10}`;
 export function gameMapFindingText(found: GameMapFinding): string {
+  if (isGameSideFinding(found)) return gameSideFindingText(found);
   const where = `(${spot(found.at)})`;
   switch (found.kind) {
     case 'unreachable': return `Nobody can get to ${WHAT[found.what]} ${found.id} ${where}`;

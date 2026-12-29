@@ -849,10 +849,28 @@ export function gameIsIsometric(game: GameFacts): boolean {
   return ISOMETRIC_IN_PLAN.test(gamePlan?.approvedPlan ?? '') && !gameIs3d(game);
 }
 
+/** How plans name it. */
+const SIDE_VIEW_IN_PLAN = /\bside[- ]?(?:view|on|scroll\w*)|\bplatformer|横版|横向卷轴|侧视|侧面视角|平台跳跃|跑酷/iu;
+/** Pixels cannot be bent along a slope. "像素" alone is mostly a unit, and "no pixel art" means a painted game. */
+const PIXEL_ART = /(?<!\b(?:no|not|non|never|without)[- ](?:an? )?)pixel[- _]?art|(?<!(?:不|不是|不要|不用|不做|非|而非|别用))像素(?:风|画|艺术|美术|游戏)/iu;
+
+/** Whether the player runs over painted ground that is seen from the side. */
+export function gameIsSideView(game: GameFacts): boolean {
+  const { gameSetup: setup, gamePlan } = game, plan = gamePlan?.approvedPlan ?? '', art = setup?.art;
+  if (setup?.architecture?.world === 'board' || art?.pixelSize || setup?.display?.scaling === 'pixel-perfect' || PIXEL_ART.test(`${art?.styleId ?? ''} ${art?.direction ?? ''} ${plan}`)) return false;
+  if (setup?.perspective) return setup.perspective === 'side-2d';
+  return SIDE_VIEW_IN_PLAN.test(plan) && !gameIsIsometric(game) && !gameIs3d(game);
+}
+
 // 堕天, 2026-12-28: places came from code with random positions. Nothing was solid, and buildings stood in rows.
 const ISOMETRIC_PLACES_BLOCK = `## Isometric places
 
 Lay out every place the player walks in as one map file, by hand from its picture, and let \`${PRODUCT_CLI_NAME} game map <name>\` check and draw it before its art is made. Drawing, solid walls, ways, enemies and the small map all read that file. Read \`references/isometric-map.md\` of the \`game-art-set\` skill before the first place.`;
+
+// Compared on 2026-12-30: paintings set side by side showed their cuts, tiles showed their repeat and had no slopes, and the hero floated in front of both.
+const SIDE_VIEW_PLACES_BLOCK = `## Side-view places
+
+Where the player walks, runs or jumps along ground, lay out every stretch as one map file and let \`${PRODUCT_CLI_NAME} game map <name>\` check its jumps and draw it before its art is made. With \`--ground\` it lays ground of any length from one painted sheet, with slopes, cliffs, ledges and what lies behind, and the game reads what is solid from the same file. Do this instead of loose ground tiles or paintings set side by side. Read \`references/side-view-map.md\` of the \`game-art-set\` skill before the first stretch.`;
 
 /** Keep installed engines without any starters, but drop starters that the setup rules out. */
 function compatibleEngineOptions(options: readonly GameEngineOption[], setup?: GameProjectSetup | null) {
@@ -1447,6 +1465,7 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
   const motionBlock = canBuild ? renderGameMotionBlock(input.motion) : '';
   if (motionBlock) parts.push(motionBlock);
   if (canBuild && gameIsIsometric(input)) parts.push(ISOMETRIC_PLACES_BLOCK);
+  if (canBuild && gameIsSideView(input)) parts.push(SIDE_VIEW_PLACES_BLOCK);
   if (canBuild) {
     parts.push(lean ? renderLeanVerificationBlock({ heading: GAME_VERIFICATION_BLOCK_HEADING, commands: GAME_VERIFY_COMMANDS,
       plainCommandRule: GAME_VERIFY_PLAIN_COMMAND_RULE, evidenceRule: GAME_VERIFY_EVIDENCE_RULE }) : renderGameVerificationBlock());

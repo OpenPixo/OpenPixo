@@ -42,6 +42,8 @@ Commands inherit `PIXO_PROJECT_ID`; otherwise add `--project <id>`. In a host th
 
 An isometric game built from painted 2D sprites places, orders and lights them by the game-art-set skill's `references/isometric-world.md` (foot anchors, draw order, walls from the floor, light): read it before writing that renderer.
 
+A painted side-view game takes its ground, slopes, ledges and what is solid from map files (`pixo game map`, Godot 4.3 or newer): read the game-art-set skill's `references/side-view-map.md` before building a level.
+
 ## Godot 3 → 4 pitfalls
 
 | Wrong version or habit | Right: Godot 4 anchor |
