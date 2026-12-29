@@ -12,7 +12,7 @@
  * Lives in `ChatPane`'s `composerNode` like `GamePlanBar`, so it is on the pane's
  * ResizeObserver list already. Always mounted so the collapse animates.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { fetchStageReview } from '../../state/game-plan';
 import { Button } from '@openpixo/components';
 import { gameStageGaps, type GameFirstScreenReview, type GamePlanState, type GamePlanView, type GameStageReview } from '@openpixo/contracts';
@@ -54,6 +54,10 @@ export function NextStageLine({
   const [failed, setFailed] = useState(false);
   const offer = onStart && !viewerOnly ? nextStageOffer(plan, latestReply, view) : null;
   const open = Boolean(offer) && !streaming;
+  // It closes with the stage it offered. A made-up one stood there before: "start stage 1" beside a stage 1 that was built.
+  const offered = useRef(offer);
+  if (offer) offered.current = offer;
+  const shown = offered.current;
   const [evidence, setEvidence] = useState<{ id: string; text: string; status: GameStageReview | 'missing'; firstScreen?: GameFirstScreenReview }>();
   const current = evidence && evidence.id === messageId && evidence.text === latestReply ? evidence : null;
   // The plan already knows; only which screen went stale has to be asked for.
@@ -142,18 +146,18 @@ export function NextStageLine({
               {t('chat.nextStage.checkAgain')}
             </Button>
           ) : null}
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy || !open || status !== 'ready'}
-            tabIndex={open ? 0 : -1}
-            data-testid="next-stage-start"
-            onClick={() => { void start(); }}
-          >
-            {offer?.total
-              ? t('chat.nextStage.start', { stage: offer.stage, total: offer.total })
-              : t('chat.nextStage.startFirst', { stage: offer?.stage ?? 1 })}
-          </Button>
+          {shown?.total ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy || !open || status !== 'ready'}
+              tabIndex={open ? 0 : -1}
+              data-testid="next-stage-start"
+              onClick={() => { void start(); }}
+            >
+              {t('chat.nextStage.start', { stage: shown.stage, total: shown.total })}
+            </Button>
+          ) : null}
         </div>
       </div>
     </div>

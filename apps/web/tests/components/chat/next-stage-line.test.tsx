@@ -74,6 +74,19 @@ describe('the next-stage offer', () => {
     expect(screen.getByTestId('next-stage-line').className).not.toContain(' open');
   });
 
+  // 堕天, 2026-12-29: "start stage 1 in a new conversation" stood there while stage 1 was already built.
+  it('offers no made-up stage while it is closed, and closes with the one it offered', () => {
+    const line = (streaming: boolean, latestReply: string) => <NextStageLine projectId="p1" conversationId="c1" messageId="turn" plan={approved} latestReply={latestReply} streaming={streaming} onStart={vi.fn(async () => true)} />;
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stageReview: { messageId: 'turn', status: 'ready' } })));
+    const { rerender } = render(line(false, 'The rain is heavier now.'));
+    expect(screen.queryByTestId('next-stage-start')).toBeNull();
+    rerender(line(false, reply));
+    expect(screen.getByTestId('next-stage-start').textContent).toBe('Continue stage 3 of 4 in a new conversation');
+    rerender(line(true, ''));
+    expect(screen.getByTestId('next-stage-line').className).not.toContain(' open');
+    expect(screen.getByTestId('next-stage-start').textContent).toBe('Continue stage 3 of 4 in a new conversation');
+  });
+
   it('says so when the conversation could not be opened', async () => {
     renderLine({ onStart: vi.fn(async () => false) });
     await waitFor(() => expect(screen.getByTestId('next-stage-start').hasAttribute('disabled')).toBe(false));
