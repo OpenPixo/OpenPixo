@@ -69,6 +69,18 @@ it('says that a floor ends in bare ground, and which field of the file nobody re
   expect(row.textContent).toContain('OpenPixo 不会读取地图文件里的“wallHeight”，可能想写的是“wall”。');
 });
 
+it('says what is wrong with a place seen from the side', async () => {
+  maps = [{ id: 'hollow', file: 'maps/hollow.json', name: '苔谷', ok: false, faults: [], size: [3840, 720], side: true, version: 'c3', findings: [
+    { level: 'problem', kind: 'off-floor', id: 'lamp', gap: 40, at: [1040, 430] }, { level: 'problem', kind: 'off-floor', id: 'stone', gap: -30, at: [300, 590] }, { level: 'problem', kind: 'off-floor', id: 'barrel', gap: null, at: [1400, 500] },
+    { level: 'problem', kind: 'steep', degrees: 58, at: [500, 560] }, { level: 'problem', kind: 'thin-ground', width: 60, least: 120, at: [900, 500] }, { level: 'problem', kind: 'low-ledge', id: 'root', room: 20, least: 70, at: [1660, 385] },
+    { level: 'problem', kind: 'too-far', what: 'exit', id: 'east', at: [3800, 560] }, { level: 'problem', kind: 'old-pictures', at: [0, 0] }] }];
+  renderGameView({}, 'zh-CN');
+  const row = await screen.findByTestId('game-maps');
+  expect(row.dataset.status).toBe('failed');
+  fireEvent.click(within(row).getByRole('button'));
+  for (const text of ['lamp 悬在地面上方 40 像素。', 'stone 陷进地面 30 像素。', 'barrel 下面没有地面。', '58 度', '只有 60 像素宽', '平台 root 离下面太近', '跳不到 east。', '图片还是旧的']) expect(row.textContent).toContain(text);
+});
+
 it('says why a file is no map, and draws nothing for it', async () => {
   maps = [{ ...town, findings: [], faults: ['"start" must be the cell [x, z] where the hero begins'] }];
   renderGameView();

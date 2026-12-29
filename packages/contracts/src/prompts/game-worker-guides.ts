@@ -5,6 +5,7 @@ import { LEAN_CHECKER_PLAY } from './lean-game.js';
 import {
   GAME_HOST_CLI_RULE,
   gameIsIsometric,
+  gameIsSideView,
   renderEngineProfileBlock,
   renderGameArtStyleBlock,
   renderGameRecipesBlock,
@@ -49,6 +50,7 @@ export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPr
       '- Make exactly the files your brief lists, at its paths and sizes. The user has approved that list and its cost, so skip the rules below about asking first. Make nothing beyond it.',
       '- Change no code, scene or settings. The main agent wires the files in, so skip "Wire it in" below.',
       ...(gameIsIsometric(input) ? [`- Buildings, walls and props of the isometric world are painted over a grey guide with \`${PRODUCT_CLI_NAME} asset iso layout\` and \`cut\`, and a place's ground over the guide of \`${PRODUCT_CLI_NAME} game map <name> --ground\`. Do it that way also when the brief asks for a sheet of them: drawn on a plain sheet, no two stand on the same ground. The guide is \`references/isometric-kit.md\` of the \`game-art-set\` skill, and the map files (\`maps/\`) hold each piece's size and parts.`] : []),
+      ...(gameIsSideView(input) ? [`- The ground and ledges of a side-view place are one sheet, painted over the guide of \`${PRODUCT_CLI_NAME} game map <name> --ground\` into the file it names. Do it that way also when the brief asks for ground tiles or platforms: drawn one by one, they do not go on into each other. The prompt for it is in \`references/side-view-map.md\` of the \`game-art-set\` skill.`] : []),
       ...ART_WORKER_PICTURES,
       '- When an order is refused for lack of credits, budget or approval, order nothing more and report it.',
       '- End with a short report: one line per file with its path, its real size and anything the main agent must know (frame count, a flaw you left in), then what is missing and why. No other text.',

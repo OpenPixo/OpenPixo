@@ -43,6 +43,8 @@ Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 
 An isometric game built from painted 2D sprites places, orders and lights them by the game-art-set skill's `references/isometric-world.md` (foot anchors, draw order, walls from the floor, light): read it before writing that renderer.
 
+A painted side-view game takes its ground, slopes, ledges and what is solid from map files (`pixo game map`): read the game-art-set skill's `references/side-view-map.md` before writing them. Arcade Physics has no slopes, so whoever walks there is moved by the reader the command puts into the game.
+
 ## Choose the owner
 
 | Need | Phaser 3 anchor | Lifecycle concern |

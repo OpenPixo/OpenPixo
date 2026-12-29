@@ -792,6 +792,9 @@ In an isometric game both the main prompt and the art worker's guide name `pixo 
 (`gameIsIsometric`: the view of the setup, or else what the approved plan says). In 堕天 (2026-12-28) three workers read
 the isometric guide and drew plain sheets all the same, because their briefs ordered sheets.
 
+In a side-view game both name `pixo game map` and `references/side-view-map.md` (`gameIsSideView`, told the same way).
+Boards and pixel art are left out: pixels do not survive being bent along a slope, and tiles suit them.
+
 A sub-agent never sees OpenPixo's prompt. Its brief therefore starts with `pixo game worker <art|checker>`, which prints
 its instructions, written from the same facts as the run's own prompt (`game/worker-guides.ts`,
 `renderGameWorkerGuide`). They are kept only while the run lasts and need the run's token
