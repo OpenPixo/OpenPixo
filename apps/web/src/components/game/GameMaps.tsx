@@ -18,7 +18,7 @@ export function useGameMaps(projectId: string, enabled: boolean, refreshKey: num
     if (!enabled) return;
     const controller = new AbortController();
     fetch(`/api/projects/${encodeURIComponent(projectId)}/game/maps`, { signal: controller.signal }).then(async response => {
-      const maps = response.ok ? (await response.json() as GameMapsResponse).maps : [];
+      const maps = response.ok ? (await response.json() as Partial<GameMapsResponse>).maps ?? [] : [];
       // The same answer keeps the pictures that are already there.
       if (!controller.signal.aborted) setState(old => old?.projectId === projectId && JSON.stringify(old.maps) === JSON.stringify(maps) ? old : { projectId, maps });
     }).catch(() => {}); // The row is extra: without an answer it stays as it was.
