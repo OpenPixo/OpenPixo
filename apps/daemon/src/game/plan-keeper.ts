@@ -8,7 +8,7 @@
 import { realpath } from 'node:fs/promises';
 import type Database from 'better-sqlite3';
 import {
-  GAME_PLAN_FILE, GAME_STAGE_MAX, gameEngineHasPlaytest, gamePlanFileNotes, gamePlanInForce, gameStageScreens, readGamePlanFile, renderGamePlanFile, renderGamePlanProgressNote, renderGamePlanText, sameGamePlanText,
+  GAME_PLAN_FILE, GAME_STAGE_MAX, gameEngineHasPlaytest, gamePlanFileNotes, gamePlanInForce, gameStageScreens, parseFormAnswersHeader, readGamePlanFile, renderGamePlanFile, renderGamePlanProgressNote, renderGamePlanText, sameGamePlanText,
   type EditGamePlanRequest, type GameEngineId, type GamePlanChange, type GamePlanChangedSsePayload, type GamePlanChangeRequest, type GamePlanDocument, type GamePlanFileProblem,
   type GamePlanFileState, type GamePlanView, type GameStageMissing, type Project, type ProjectMetadata,
 } from '@openpixo/contracts';
@@ -35,6 +35,14 @@ const CHANGED_WAIT_MS = 10_000;
 const NOTES = /^(?!(?:cmakelists|requirements[^/]*)\.txt$)(?:(?:docs?|notes?|design|art|concepts?|references?)\/(?:.+\/)?)?[^/]+\.(?:md|markdown|txt)$/iu;
 const LOOKS = /^(?:concepts?|references?|art\/references?)\/.+\.(?:png|jpe?g|webp|gif)$/iu;
 const isBesideGame = (name: string) => NOTES.test(name) || LOOKS.test(name);
+
+/** What the user said, as the app quotes it. The one answer to a single question needs neither the question nor the option's own name. */
+function ownWords(content: string): string {
+  const answers = parseFormAnswersHeader(content)?.body.trim();
+  if (answers === undefined) return content.trim();
+  const readable = answers.replace(/\s*\[value: [^\]\n]*\]/gu, ''), rows = readable.match(/^- [^:\n]+: /gmu) ?? [];
+  return rows.length === 1 && readable.startsWith(rows[0]!) ? readable.slice(rows[0]!.length).trim() : readable;
+}
 
 /** A refusal the user or the agent can read. */
 export class GamePlanError extends Error {
@@ -441,7 +449,7 @@ export class GamePlanKeeper {
     const added = this.deps.db.prepare(`SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND position > ? AND created_at <= ? ORDER BY position`)
       .all(open.conversationId, position, at) as Array<{ content: string }>;
     if (!asked && !added.length) return null;
-    const text = [asked?.content ?? '', ...added.map(row => row.content)].map(part => part.replace(/^\s*\[form answers[^\]]*\]\s*/iu, '').trim()).filter(Boolean).join('\n');
+    const text = [asked?.content ?? '', ...added.map(row => row.content)].map(ownWords).filter(Boolean).join('\n');
     return { messageId: asked?.id ?? null, conversationId: open.conversationId, text: text.length > REQUEST_MAX_CHARS ? `${text.slice(0, REQUEST_MAX_CHARS).trimEnd()}…` : text };
   }
 
