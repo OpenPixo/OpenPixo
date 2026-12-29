@@ -44,7 +44,7 @@ The user's choices, the approved plan and this game's own design come first; siz
    - Otherwise the saved image is advisory: pass it yourself where the model or recipe takes a reference. With none saved, use the one the plan names, or ask the user to choose or make one (`game-key-image`), then record it with `pixo style reference "$PIXO_PROJECT_ID" <path>`.
 2. **Write `art/style-sheet.md` once**, or reuse it (below).
 3. **List what this stage needs**, one row per image or sheet: id, what it is, its visible features, size and path. What a screen's picture shows is cut from that picture (`game-key-image`, 拆图) and is not made again: list its edits, and new art only for what no picture shows. Reuse existing art where it already does the job. A new area or look starts with its key image. Leave changing values and button states out of painted art. Get the list confirmed the way the system prompt says; this skill adds no approval of its own.
-4. **Make the first image of each kind and check it** before the rest. A wrong first image is cheaper to fix than a wrong set.
+4. **Order the whole list at once** where approved screens or designs already show the look: the pictures are painted side by side, and group by group the user waits for each group. Only a look nobody has seen yet gets one first image to check, because a wrong one is cheaper to fix than a wrong set.
 5. **Check every result** (below), then put it in the game and look at it beside the existing art: `pixo game verify --steps check,build,run --screenshot --json`, and a playtest for anything that moves.
 
 ## Focused design jobs
@@ -127,18 +127,18 @@ Choose an animation by how many directions the character faces. Draw the sheet, 
 
 The animation step needs a model that can loop a video clip. When the media rules say nothing connected can, skip this table and make each state, for each direction, with the character state row above.
 
-Other states such as a jump use the character state row above, exported with `pixo asset export-spritesheet`. A `ready` run can still contain failed checks: review the staged files, then adopt the good one with `pixo recipe adopt <runId> --candidate <id> --json` and use the paths it returns. For an animation these IDs belong to the second run.
+Other states such as a jump use the character state row above, joined for the engine by `--clips <state>` on the same call. A `ready` run can still contain failed checks: review the staged files, then adopt the good one with `pixo recipe adopt <runId> --candidate <id> --json` and use the paths it returns. For an animation these IDs belong to the second run.
 
 ## Check every result
 
-Look at each image yourself, or with `pixo look <path> --question "Does this match the style anchor's outline and lighting, is the whole subject inside the frame, and is the cutout clean with no halo or text?"` (text-only runs on OpenPixo credits only):
+Look at the `overview` that `media generate` and `media wait` name, a small copy with every sheet cut into its pieces, yourself, or with `pixo look <path> --question "Does this match the style anchor's outline and lighting, is the whole subject inside the frame, and is the cutout clean with no halo or text?"` (text-only runs on OpenPixo credits only):
 
 - [ ] Beside the anchor and the approved images it looks like the same game: light, outline, texture, amount of detail.
 - [ ] Every feature you asked for is visible, and it still reads at the size the game shows it.
 - [ ] What the game gives a name looks like its name. In one build a "sapphire ring" was a plain iron band and a "blue stone necklace" a golden sun, because the list only asked for six rings and six necklaces. Say in the list what each one shows, then lay every picture beside the name the player will read and go through them all.
-- [ ] Each sheet cell holds its own whole subject. `file.pieces` flags `empty` and `touchesEdge`; check a recipe's sliced files too.
+- [ ] Each sheet cell holds its own whole subject. The overview marks a cell that is empty or cut off, and `file.warnings` names it; check a recipe's sliced files too.
 - [ ] The cutout is clean on light and on dark, with no leftover shadow, ground, frame or text.
-- [ ] Loose frames pass `pixo asset frames check <frames in order...> --json`. A crouch may be shorter on purpose. `frames align` fixes good frames placed unevenly; a badly drawn one is made again.
+- [ ] Frames are whole and steady: `file.note` says so for a `--frames` sheet, `pixo asset frames check <frames in order...> --json` for loose ones. A crouch may be shorter on purpose. `frames align` fixes good frames placed unevenly; a badly drawn one is made again.
 
 ## Done when
 

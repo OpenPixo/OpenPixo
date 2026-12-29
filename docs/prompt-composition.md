@@ -781,7 +781,8 @@ test. Between 26% and 30% of what they read again came from asking whether a com
 sub-agent. Two blocks after Verification answer that. Both are left out of Plan mode and text-only runs.
 
 - **Waiting for slow commands** gives the runtime's one way to wait to the end. `pixo media wait` takes several task
-  ids and `--wait <seconds>` (110 unless given), and prints one line per task.
+  ids and `--wait <seconds>` (110 unless given), and prints one line per task. Its last line, `overview`, names small
+  copies of everything finished (below).
 - **Workers** hands two jobs to a second agent: an *art worker* for three or more approved files, and a *checker* that
   plays a finished stage or a finished round of requested changes. Code, plan, to-do list, questions and approvals stay with the main agent. Two writers in one
   game break each other's work, so no other job goes to a worker. The art worker is offered when the run may make media,
@@ -795,6 +796,14 @@ A sub-agent never sees OpenPixo's prompt. Its brief therefore starts with `pixo 
 its instructions, written from the same facts as the run's own prompt (`game/worker-guides.ts`,
 `renderGameWorkerGuide`). They are kept only while the run lasts and need the run's token
 (`GET /api/projects/:id/game/worker/:role`). There is no page for them in the app, because only an agent has a worker to instruct.
+
+An art worker judges its pictures on that overview (`media/overview.ts`, `POST /api/projects/:id/media/overview`). An agent
+sends every picture it has opened again with each later request. In the test round of 2026-12-29 (16 games) an art
+worker's step took 19 seconds at the start, 84 with 20 pictures open and over two minutes with 40, while it wrote next to
+nothing. A page holds about four to six pictures as a JPEG of some 200 KB. Ten of that round's files, 22 MB, fit on two
+pages. It shows a sheet by its cut pieces, because those are what the game loads, and marks the empty and cut-off ones. The
+pages lie with the project's test pictures and leave with them. Steps that only followed a painting are gone as well: a
+`--frames` sheet is measured as it is cut, and `--clips` joins its frames into the sheet the engine loads.
 
 The checker needs a game that holds still. `pixo game freeze` copies the project's files into the run's verification
 artifacts, with packages as hard links in a folder of their own. `pixo game verify` and `pixo game playtest` take

@@ -13,6 +13,17 @@ import {
   type GameProjectPromptInput,
 } from './openpixo-game.js';
 
+/**
+ * Test round of 2026-12-29, 16 games: with 20 pictures open an art worker's steps took 84 seconds instead of
+ * 19, with 40 over two minutes, because its agent sends every opened picture again. One worker also ordered
+ * its 25 pictures five at a time and waited for each group.
+ */
+const ART_WORKER_PICTURES = [
+  '- Read the skill files your brief names and write all the prompts. Then order every picture that does not depend on another at once, not group by group: they are painted side by side. What depends on a design follows as soon as that design is there. Where a file says to make a thing another way than your brief does, go by the file and say so in your report.',
+  '- Judge the finished pictures on the `overview` that `media wait` ends with, beside the picture your brief takes them from, or the style reference. It shows a sheet by its cut pieces, with the bad ones marked. Open a full-size file only for a doubt the overview leaves: every picture you open is sent again with each of your later steps, and after some twenty of them a step takes minutes.',
+  '- Make a picture again only when it is wrong (not the thing that stands there in the picture, cut off, a background where none belongs), and at most once.',
+];
+
 /** What a checker's playing alone does not show: 堕天 passed every check, and its owner saw eight faults in three minutes (2026-12-29). */
 const checkerWatch = (reviewSkillPath: string | undefined) => '- Then watch it move, because a still and a win count hide what a player notices first.'
   + (reviewSkillPath ? ` Read \`${reviewSkillPath}\` and go by it.` : '')
@@ -38,8 +49,7 @@ export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPr
       '- Make exactly the files your brief lists, at its paths and sizes. The user has approved that list and its cost, so skip the rules below about asking first. Make nothing beyond it.',
       '- Change no code, scene or settings. The main agent wires the files in, so skip "Wire it in" below.',
       ...(gameIsIsometric(input) ? [`- Buildings, walls and props of the isometric world are painted over a grey guide with \`${PRODUCT_CLI_NAME} asset iso layout\` and \`cut\`, and a place's ground over the guide of \`${PRODUCT_CLI_NAME} game map <name> --ground\`. Do it that way also when the brief asks for a sheet of them: drawn on a plain sheet, no two stand on the same ground. The guide is \`references/isometric-kit.md\` of the \`game-art-set\` skill, and the map files (\`maps/\`) hold each piece's size and parts.`] : []),
-      '- Read the skill files your brief names, then order every picture that does not depend on another, and wait for them together. Where a file says to make a thing another way than your brief does, go by the file and say so in your report.',
-      '- Look at each finished picture once, beside the picture your brief takes it from, or the style reference. Make one again only when it is wrong (not the thing that stands there in the picture, cut off, a background where none belongs), and at most once.',
+      ...ART_WORKER_PICTURES,
       '- When an order is refused for lack of credits, budget or approval, order nothing more and report it.',
       '- End with a short report: one line per file with its path, its real size and anything the main agent must know (frame count, a flaw you left in), then what is missing and why. No other text.',
     ].join('\n'),
