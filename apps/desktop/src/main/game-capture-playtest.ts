@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron';
 import { GAME_ASSERTION_LIMITS, GAME_POINTER_LOCK, gameLoadFailure, isGameSnapshot, type GameSnapshot } from '@openpixo/contracts';
-import { GAME_FAST_CLOCK, GAME_FREEZE_PROBE, GAME_FREEZE_READ, gameFreezesSince, GAME_PLAYTEST_FRAME_QUALITY, GAME_PLAYTEST_LIMITS, gameBurstOf, gamePlaytestFps, gamePlaytestHostSteps, gamePlaytestKey, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
+import { GAME_DRAWING_HOOK, GAME_FAST_CLOCK, GAME_FREEZE_PROBE, GAME_FREEZE_READ, gameFreezesSince, GAME_PLAYTEST_FRAME_QUALITY, GAME_PLAYTEST_LIMITS, gameBurstOf, gamePlaytestFps, gamePlaytestHostSteps, gamePlaytestKey, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
   type GameWebCaptureResult, type GameWebPlaytestFrame } from '@openpixo/contracts';
 
 export const PLAYTEST_FRAME_PROBE = 'window.__openpixoPlaytest = {active:false,times:[]}; requestAnimationFrame(function tick(t) { const s=window.__openpixoPlaytest; if(s.active && s.times.length<10000)s.times.push(t); requestAnimationFrame(tick); });';
@@ -169,7 +169,7 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
   };
   const periodicAbort = new AbortController();
   let periodic: Promise<void> | undefined;
-  const page = await watchGamePage(contents, atMs);
+  const page = await watchGamePage(contents, atMs, request.walk ? [GAME_DRAWING_HOOK] : []);
   try {
     await debuggerApi.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: request.fast ? GAME_FAST_CLOCK : PROBE + ';' + GAME_FREEZE_PROBE });
@@ -195,7 +195,7 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
       if (!frames.length) throw new Error('No playtest frames captured');
       return { status: 'passed',
         playtest: { completed: run.completed, durationMs: run.durationMs, frames, console: page.console, pageErrors: page.pageErrors, fps: null, states: run.states, freezes: run.freezes,
-          ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(snapshots ? { snapshots: run.snapshots } : {}) } };
+          ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.walk ? { walk: run.walk } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(snapshots ? { snapshots: run.snapshots } : {}) } };
     }
     await load();
     await contents.executeJavaScript('window.__openpixoPlaytest.times = []; window.__openpixoPlaytest.active = true;');

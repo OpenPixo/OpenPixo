@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import type { WebContents } from 'electron';
-import { GAME_POINTER_LOCK, parseGamePlaytestRequest } from '@openpixo/contracts';
+import { GAME_DRAWING_HOOK, GAME_POINTER_LOCK, parseGamePlaytestRequest } from '@openpixo/contracts';
 import { expect, it, vi } from 'vitest';
 import { captureGamePlaytest } from '../../src/main/game-capture-playtest.js';
 
@@ -46,6 +46,8 @@ it('plays a whole round on the fast clock through the debugger, muted, and gives
   const commands: Array<[string, Record<string, unknown>]> = [], events: string[] = [];
   let now = 0;
   const answer = (expression: string): unknown => {
+    if (expression.includes('__pixoWalk.trace()')) return '{"ended":"time"}';
+    if (expression.includes('__pixoWalk.play')) { now = 0; return undefined; }
     if (expression.includes('ready()')) return true;
     if (expression.includes('.load(')) return '';
     if (expression.includes('.state(')) return JSON.stringify({ hp: 60, foes: [[1, 2]] });
@@ -77,4 +79,10 @@ it('plays a whole round on the fast clock through the debugger, muted, and gives
   expect(result.playtest!.states!.at(-1)).toEqual({ atMs: 480_000, state: { hp: 60 } });
   expect(result.playtest!.frames.at(-1)).toMatchObject({ atMs: 480_000, label: 'final' });
   expect(commands.filter(([method]) => method === 'Input.dispatchKeyEvent').map(([, params]) => [params.type, params.key])).toEqual([['keyDown', 'D'], ['keyUp', 'D']]);
+
+  // A walk looks at the pictures of the game, which only a script from before the game's first line can reach.
+  commands.length = 0;
+  const walked = await captureGamePlaytest(contents as unknown as WebContents, parseGamePlaytestRequest({ walk: true }), async () => {}, () => 60_000);
+  expect(commands.filter(([method]) => method === 'Page.addScriptToEvaluateOnNewDocument').map(([, params]) => params.source)).toContain(GAME_DRAWING_HOOK);
+  expect(walked).toMatchObject({ status: 'passed', playtest: { completed: true, durationMs: 180_000, walk: '{"ended":"time"}' } });
 });

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, parseGamePlaytestRequest, type EngineProfile, type GameDrawing, type GamePlaytestReason,
+import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, canWalkGame, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, gameWalkReport, isGameWalkPicture, parseGamePlaytestRequest, parseGameWalkTrace, type EngineProfile, type GameDrawing, type GamePlaytestReason,
   type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
 import { resolveGameCompareTarget, type GameWebCapture } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
@@ -19,6 +19,7 @@ export { godotMovieArgs } from './playtest-godot.js';
 import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-diagnostics.js';
 import { checkedFastStates, checkedSnapshots } from './playtest-store.js';
 import { auditVisualScreen } from './visual-check.js';
+import { gameWalkHitsPicture, gameWalkPicture } from './walk-picture.js';
 
 /** A request that names a preset (and seed) must be replayable: its script has to be exactly that
  * preset's output, otherwise the report's provenance would describe a run that never happened. */
@@ -73,6 +74,7 @@ export async function playtestGame(options: {
   const unavailable = (reasonCode: GamePlaytestReason) => { result.status = 'unavailable'; result.playtest.reasonCode = reasonCode; return result; };
   if (!web && profile.engine !== 'godot') return unavailable('UNSUPPORTED_ENGINE');
   if (request.query && !web) throw new Error(`--query passes URL parameters to a web game; this project runs in ${profile.engine}`);
+  if (request.walk && !canWalkGame(profile.engine)) throw new Error(`--walk finds the hero among the pictures of a Phaser game or a 2D Godot game; this project runs in ${profile.engine}. Walk it with a --player instead.`);
   if (request.keepSaves && web) throw new Error('--keep-saves continues a Godot game; a web game always starts in a fresh browser');
   const command = profile.commands.run;
   if (!command?.argv[0]) return unavailable('RUN_COMMAND_UNAVAILABLE');
@@ -112,10 +114,11 @@ export async function playtestGame(options: {
       result.playtest.snapshots = snapshots;
       result.playtest.assertions = evaluateGameAssertions(snapshots, request.assertions ?? gameAssertionsFor(request.assertGenre));
     }
-    const filmed = new Map<string, { atMs: number; image: Buffer }[]>();
+    const filmed = new Map<string, { atMs: number; image: Buffer }[]>(), walked = new Map<string, Buffer>();
     for (const frame of capture.frames) {
       if (typeof frame.imageBase64 !== 'string' || frame.imageBase64.length > 28 * 1024 * 1024) throw new Error('Playtest frame exceeds capture limit');
       const image = Buffer.from(frame.imageBase64, 'base64'), film = gameBurstOf(frame.label);
+      if (request.walk && isGameWalkPicture(frame.label)) { walked.set(frame.label, image); continue; }
       if (film) { filmed.set(film, [...filmed.get(film) ?? [], { atMs: frame.atMs, image }]); continue; }
       const shot = await saveGameFrame(artifactDir, image);
       result.screenshots.push(shot);
@@ -125,6 +128,11 @@ export async function playtestGame(options: {
       const pictures = filmed.get(burst.burst);
       const image = pictures && await saveGameBurst(artifactDir, burst, pictures, request.viewport ?? (web ? GAME_VIEWPORT_DEFAULT : undefined));
       if (image) (result.playtest.bursts ??= []).push({ name: burst.burst, atMs: pictures[0]!.atMs, durationMs: pictures.at(-1)!.atMs - pictures[0]!.atMs, pictures: pictures.length, image });
+    }
+    const trace = request.walk ? parseGameWalkTrace(capture.walk) : null;
+    if (trace) {
+      const [image, hits] = await Promise.all([gameWalkPicture(trace, walked), gameWalkHitsPicture(trace, walked)]);
+      result.playtest.walk = gameWalkReport(trace, { ...(image ? { image: await saveGameFrame(artifactDir, image) } : {}), ...(hits ? { hits: await saveGameFrame(artifactDir, hits) } : {}) });
     }
     const overview = await saveGamePlaytestOverview(artifactDir, result.playtest.frames, (scriptInput || request.player) && !filmed.size ? farApart(result.playtest.frames) : '');
     if (overview) result.playtest.overview = overview;
@@ -191,7 +199,7 @@ export async function playtestGame(options: {
       result.playtest.pageErrors = errors;
       if (!round?.frames.length) throw new Error(errors.length ? 'Godot stopped with errors before the first picture.' : 'The Godot round never started. Check the log and the project autoloads.');
       await saveFrames({ completed: round.completed && outcome.exitCode === 0, durationMs: round.durationMs, pageErrors: errors, fps: null,
-        console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states, bursts: round.bursts, freezes: round.freezes,
+        console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states, bursts: round.bursts, freezes: round.freezes, ...(round.walk ? { walk: round.walk } : {}),
         ...(request.assertGenre || request.assertions ? { snapshots: await playback!.snapshots() } : {}),
         frames: round.frames.map(({ picture, atMs, label }) => ({ imageBase64: picture.toString('base64'), width: 0, height: 0, atMs, ...(label ? { label } : {}) })) }, await playback!.drawings());
       fastInput = round.played;
@@ -228,6 +236,7 @@ export async function playtestGame(options: {
     const lost = request.script.flatMap(input => 'capture' in input && !result.playtest.frames.some(({ label }) => label === input.capture) ? [input.capture]
       : 'burst' in input && !result.playtest.bursts?.some(({ name }) => name === input.burst) ? [input.burst] : []);
     if (lost.length && !step.message) step.message = `The report had no room for these named pictures: ${lost.join(', ')}. Ask for fewer at once${web ? ' or use a smaller --viewport' : ''}.`;
+    if (request.walk && !result.playtest.walk && !step.message) throw new Error('The walk left no record behind. Play the game once without --walk to see whether it starts.');
     const failed = !result.playtest.completed || result.playtest.assertions?.ok === false
       || result.playtest.pageErrors.length > 0 || result.playtest.console.some(message => message.level === 'error');
     step.status = result.status = failed ? 'failed' : 'passed';

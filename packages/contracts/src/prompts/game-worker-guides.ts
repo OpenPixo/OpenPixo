@@ -1,9 +1,11 @@
 import type { GameWorkerRole } from '../api/game-project.js';
+import { canWalkGame } from '../api/game-walk.js';
 import { PRODUCT_CLI_NAME } from '../product.js';
 import { renderGameWaitingBlock } from './game-workers.js';
 import { LEAN_CHECKER_PLAY } from './lean-game.js';
 import {
   GAME_HOST_CLI_RULE,
+  gameIs3d,
   gameIsIsometric,
   renderEngineProfileBlock,
   renderGameArtStyleBlock,
@@ -25,7 +27,9 @@ const ART_WORKER_PICTURES = [
 ];
 
 /** What a checker's playing alone does not show: 堕天 passed every check, and its owner saw eight faults in three minutes (2026-12-29). */
-const checkerWatch = (reviewSkillPath: string | undefined) => '- Then watch it move, because a still and a win count hide what a player notices first.'
+const checkerWatch = (reviewSkillPath: string | undefined, walks: boolean) => (walks
+  ? '- Run `game playtest --walk` in every place the hero gets to, after a script that brings it there, and open `playtest.walk.image`. A painted table it walks through, a stop in the open and a hit from something that never touched it are problems to report, whatever the game\'s own state says.\n' : '')
+  + '- Then watch it move, because a still and a win count hide what a player notices first.'
   + (reviewSkillPath ? ` Read \`${reviewSkillPath}\` and go by it.` : '')
   + ' Take a `burst` in a playtest of the busiest moment, of what the player does most, and of their character close to others and to what stands in its way. Does what you see always match what happens, can you always find the character, and does anything get between the player and the play?';
 
@@ -65,7 +69,7 @@ export function renderGameWorkerGuide(role: GameWorkerRole, input: GameProjectPr
       '- Your brief names the copy by its id and its folder. Add `--frozen <id>` to every `game verify` and `game playtest`. A check without it plays the half-changed game and is worthless.',
       '- Change nothing in the game\'s folder. Read the code in the copy, and give scripts on stdin (`--script -`). A `--player` file goes into the copy.',
       ...(input.lean ? LEAN_CHECKER_PLAY : ['- First play what the brief says the stage promises, with the game\'s own controls: the way it should go, then a loss, then what a careless player does. Then look at the screens.']),
-      checkerWatch(input.reviewSkillPath),
+      checkerWatch(input.reviewSkillPath, canWalkGame(input.engineProfile?.engine ?? 'unknown') && !gameIs3d(input)),
       '- Report only what you saw happen in a run or a picture. Something you only suspect from the code goes under "not checked".',
       input.lean ? '- Fix nothing.' : '- Fix nothing. Stop after about ten minutes, or sooner when the brief is covered.',
       '- End with a short report: at most eight problems, worst first, each in one or two lines with what you did, what happened, what should have happened, and the state value, picture path or file and line that shows it. Then a line for each screen that has a picture, the biggest gap first: what the user, with the picture beside the game, would miss or find plainer, or that nothing is missing. Then one line on what worked and one on what you did not check. No other text.',

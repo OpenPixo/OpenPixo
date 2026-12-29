@@ -85,15 +85,15 @@ export function useGamePlaytest({ projectId, enabled = true }: { projectId: stri
   };
   /** Validates the draft; false when it cannot be sent (the editor then explains why). */
   const run = async (draft: PlaytestDraft): Promise<boolean> => {
-    if (!enabled || busy) return false;
-    setInvalid(false); setError(null);
-    let request;
     try {
-      const size = viewportRef.current;
-      request = parseGamePlaytestRequest({ script: JSON.parse(draft.script), durationMs: Number(draft.duration) * 1000, ...draft.source,
-        ...(draft.genre === 'custom' ? { assertions: JSON.parse(draft.rules ?? '') } : draft.genre ? { assertGenre: draft.genre } : {}),
-        ...(sendsViewport(size) ? { viewport: size } : {}) });
-    } catch { setInvalid(true); return false; }
+      return await send({ script: JSON.parse(draft.script), durationMs: Number(draft.duration) * 1000, ...draft.source,
+        ...(draft.genre === 'custom' ? { assertions: JSON.parse(draft.rules ?? '') } : draft.genre ? { assertGenre: draft.genre } : {}) }, Boolean(draft.genre));
+    } catch { if (enabled && !busy) setInvalid(true); return false; }
+  };
+  const send = async (input: object, checked = false): Promise<boolean> => {
+    if (!enabled || busy) return false;
+    const size = viewportRef.current, request = parseGamePlaytestRequest({ ...input, ...(sendsViewport(size) ? { viewport: size } : {}) });
+    setInvalid(false); setError(null);
     setBusy(true);
     void (async () => {
       try {
@@ -102,7 +102,7 @@ export function useGamePlaytest({ projectId, enabled = true }: { projectId: stri
         });
         const value = await readGameResponse<GamePlaytestResult>(response);
         if (!value.playtest) throw new Error();
-        const missingChecks = !!draft.genre && value.playtest.completed && !value.playtest.assertions;
+        const missingChecks = checked && value.playtest.completed && !value.playtest.assertions;
         setState({ result: value, completedAt: Date.now(), missingChecks });
         // The first frame is often taken before the game's first paint; open on the final state.
         setSelected(Math.max(0, value.playtest.frames.length - 1));
@@ -113,11 +113,13 @@ export function useGamePlaytest({ projectId, enabled = true }: { projectId: stri
   };
   /** 试玩 ▾ preset: a seeded preset gets a fresh seed, recorded in the report for replay. */
   const runPreset = (preset: GamePlaytestPresetId) => run(applyPreset(preset, randomGamePlaytestSeed()));
+  /** Sends the hero everywhere, as `pixo game playtest --walk` does. The editor keeps its script. */
+  const runWalk = () => send({ walk: true });
   const runDraft = () => run({ script, duration, source, genre, rules });
   return {
     enabled, busy, script, setScript, duration, setDuration, source, setSource, seed, seedText, seeded, seedValid, copied, viewport, changeViewport,
     invalid, error, result: state?.result ?? null, completedAt: state?.completedAt, selected, setSelected, artifactBase,
-    applyPreset, changeSeed, copySeed, run, runPreset, runDraft,
+    applyPreset, changeSeed, copySeed, run, runPreset, runWalk, runDraft,
     genre, chooseGenre, rules, setRules, fillInputs, missingChecks: state?.missingChecks,
   };
 }
@@ -348,6 +350,16 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
           <span>{shot.label ?? (report.fast ? minutes(shot.atMs) : Math.round(shot.atMs) + ' ms')}</span>
         </Button>)}</div>
       </> : null}
+      {report.walk ? <div className={styles.comparison} data-testid="game-playtest-walk">
+        <p>{report.walk.hero ? t('gamePlaytest.walk') : t('gamePlaytest.walkNoHero')}</p>
+        {report.walk.crossed.length ? <p>{t('gamePlaytest.walkCrossed', { names: report.walk.crossed.map(({ name }) => name).join(t('gamePlaytest.freezeSeparator')) })}</p> : null}
+        {report.walk.image ? <a href={artifactBase + report.walk.image.ref} target="_blank" rel="noreferrer">
+          <img src={artifactBase + report.walk.image.ref} alt={t('gamePlaytest.walkImage')} />
+        </a> : null}
+        {report.walk.hits ? <><p>{t('gamePlaytest.walkHits')}</p><a href={artifactBase + report.walk.hits.ref} target="_blank" rel="noreferrer">
+          <img src={artifactBase + report.walk.hits.ref} alt={t('gamePlaytest.walkHits')} />
+        </a></> : null}
+      </div> : null}
       {report.bursts?.map(({ name, atMs, durationMs, image }) => <div key={image.ref} className={styles.comparison} data-testid="game-playtest-burst">
         <p>{t('gamePlaytest.burst', { name, time: (atMs / 1000).toFixed(1), seconds: (durationMs / 1000).toFixed(1) })}</p>
         <a href={artifactBase + image.ref} target="_blank" rel="noreferrer">

@@ -13,6 +13,7 @@ import { parseGameViewport, type GameViewport } from './game-viewport.js';
 import { parseGameUrlQuery } from './game-capture.js';
 import { parseGamePlayerPath, type GameFastState } from './game-fast-playtest.js';
 import { GAME_BURST, GAME_BURST_FIELDS, gameBurstTimes, parseGameBurst, type GamePlaytestBurst } from './game-playtest-burst.js';
+import { GAME_WALK_LIMITS } from './game-walk.js';
 
 export const GAME_ENGINE_IDS = [
   'godot',
@@ -433,7 +434,7 @@ export interface GameTemplateGitResult {
 export const GAME_PLAYTEST_LIMITS = {
   durationMs: 30_000, frames: 24, steps: 128, scriptBytes: 32_768,
   /** What a capture host may hand back: the frames of the report and the pictures its bursts are made of. */
-  pictures: 24 + GAME_BURST.pictures * GAME_BURST.perPlaytest,
+  pictures: 24 + GAME_BURST.pictures * GAME_BURST.perPlaytest + GAME_WALK_LIMITS.views + GAME_WALK_LIMITS.hits,
   /** Longest game time on the fast clock (`fast`): a whole round. */
   fastDurationMs: 3_600_000, fastStates: 40,
   consoleMessages: 200, pageErrors: 100, messageLength: 2000,
@@ -486,6 +487,10 @@ export interface GamePlaytestRequest {
   fast?: boolean;
   /** With `fast`: a file in the project folder that plays after the script, such as `checks/player.js` or, in Godot, `checks/player.gd`. */
   player?: string;
+  /** Phaser and 2D Godot games, on the fast clock: walk the hero over everything after the script and draw where its feet went (`game-walk.ts`). A `player` then only answers menus. */
+  walk?: boolean;
+  /** With `walk`: the state field that holds the hero's health, such as `player.candles`, when its name does not say so. */
+  health?: string;
   /** Godot games: continue with what the replay before this one saved. Otherwise every replay starts as a new player. */
   keepSaves?: boolean;
 }
@@ -516,13 +521,15 @@ export interface GameWebPlaytestCapture {
   problem?: string;
   /** Fast clock only: the moments the player asked to film. A script's own are in the request. */
   bursts?: GamePlaytestBurst[];
+  /** Fast clock only: what a walk wrote down, for `parseGameWalkTrace`. */
+  walk?: string;
 }
 export type GamePlaytestReason = 'UNSUPPORTED_ENGINE' | 'RUN_COMMAND_UNAVAILABLE' | 'SCRIPT_UNSUPPORTED'
   | 'SCREENSHOT_HOST_UNAVAILABLE' | 'CAPTURE_UNAVAILABLE' | 'GODOT_CAPTURE_UNAVAILABLE';
 export interface GamePlaytestFrame extends GameVerifyScreenshot { atMs: number; label?: string }
 /** One filmed moment: `image` shows its pictures in order, cut to the action, each with its time. */
 export interface GamePlaytestFilm { name: string; atMs: number; durationMs: number; pictures: number; image: GameVerifyScreenshot }
-export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames' | 'played' | 'problem' | 'bursts'> {
+export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames' | 'played' | 'problem' | 'bursts' | 'walk'> {
   /** At least one interaction was sent and the script ran to completion. False while a script with input did not finish. */
   inputReplayed?: boolean;
   frames: GamePlaytestFrame[]; inputSupported: boolean; reasonCode?: GamePlaytestReason;
@@ -542,6 +549,8 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   fast?: boolean;
   /** The project module that played on the fast clock. */
   player?: string;
+  /** Where the hero could and could not walk, when the request asked for a walk. */
+  walk?: import('./game-walk.js').GameWalkReport;
   /** URL parameters the web game opened with; replaying needs the same ones. */
   query?: string;
 }
@@ -624,16 +633,19 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   const fail = (why: string): never => { throw new Error(why); };
   if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('A playtest request is an object.');
   const value = input as Record<string, unknown>;
-  const unknown = Object.keys(value).find(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions', 'query', 'fast', 'player', 'keepSaves'].includes(key));
+  const unknown = Object.keys(value).find(key => !['script', 'durationMs', 'captureIntervalMs', 'preset', 'seed', 'viewport', 'assertGenre', 'assertions', 'query', 'fast', 'player', 'walk', 'health', 'keepSaves'].includes(key));
   if (unknown !== undefined) return fail(`A playtest does not know ${JSON.stringify(unknown.slice(0, 40))}.`);
   if (value.fast !== undefined && typeof value.fast !== 'boolean') return fail('fast is true or false.');
   if (value.keepSaves !== undefined && typeof value.keepSaves !== 'boolean') return fail('keepSaves is true or false.');
-  if (value.player !== undefined && value.fast !== true) throw new Error('A player needs the fast clock: add --fast');
-  const longest = value.fast === true ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs;
+  if (value.walk !== undefined && typeof value.walk !== 'boolean') return fail('walk is true or false.');
+  const walk = value.walk === true, fast = value.fast === true || walk;
+  if (value.player !== undefined && !fast) throw new Error('A player needs the fast clock: add --fast');
+  if (value.health !== undefined && (!walk || typeof value.health !== 'string' || !/^[\w.]{1,80}$/u.test(value.health))) return fail('health names one state field for a walk, such as player.candles.');
+  const longest = fast ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs;
   const viewport = parseGameViewport(value.viewport);
-  const durationMs = value.durationMs ?? 5000;
+  const durationMs = value.durationMs ?? (walk ? GAME_WALK_LIMITS.durationMs : 5000);
   if (Number.isInteger(durationMs) && (durationMs as number) > longest) {
-    throw new Error(value.fast === true ? 'A fast playtest covers up to one hour of game time.'
+    throw new Error(fast ? 'A fast playtest covers up to one hour of game time.'
       : 'A playtest covers up to 30 seconds. To see a whole round of a web or Godot game add --fast; --duration is then game time, up to 3600 seconds.');
   }
   const captureIntervalMs = value.captureIntervalMs ?? gamePlaytestDefaultCaptureInterval(durationMs);
@@ -642,6 +654,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     return fail(`A playtest and the time between its periodic frames are whole milliseconds from 100 to ${longest}.`);
   }
   const preset = value.preset, seed = value.seed;
+  if (walk && preset !== undefined) return fail('A walk follows a --script, not a preset.');
   if (preset !== undefined && !isGamePlaytestPresetId(preset)) return fail('Unknown playtest preset.');
   // A seed means something only for a seeded preset, and a seeded preset is not reproducible without one.
   const seeded = preset !== undefined && GAME_PLAYTEST_SEEDED_PRESETS.includes(preset);
@@ -710,7 +723,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     ...(value.viewport !== undefined ? { viewport } : {}),
     ...(value.query !== undefined ? { query: parseGameUrlQuery(value.query) } : {}),
     ...(value.keepSaves === true ? { keepSaves: true } : {}),
-    ...(value.fast === true ? { fast: true } : {}), ...(value.player !== undefined ? { player: parseGamePlayerPath(value.player) } : {}) };
+    ...(fast ? { fast: true } : {}), ...(walk ? { walk: true } : {}), ...(value.health ? { health: value.health as string } : {}), ...(value.player !== undefined ? { player: parseGamePlayerPath(value.player) } : {}) };
 }
 
 export * from './game-playtest-presets.js';
