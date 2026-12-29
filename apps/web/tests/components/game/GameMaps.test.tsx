@@ -78,6 +78,19 @@ it('says why a file is no map, and draws nothing for it', async () => {
   expect(within(row).queryByRole('img', { name: /Plan of/u })).toBeNull();
 });
 
+it('does not call a game broken whose walls are only missing from the layout', async () => {
+  // A game may draw its walls itself. The user sees them standing, right above this row.
+  const bare: GameMapReport = { ...crypt, ok: false, findings: [{ level: 'problem', kind: 'open-room', far: 109, of: 110, near: 0, walls: false, ground: '古墓墙体', at: [36, 31] }] };
+  maps = [road, bare];
+  renderGameView({}, 'zh-CN');
+  const row = await screen.findByTestId('game-maps');
+  expect(row.dataset.status).toBe('passed');
+  fireEvent.click(within(row).getByRole('button'));
+  expect(within(row).getByText('供参考（1）')).toBeTruthy();
+  expect(row.textContent).toContain('靠里的 110 格边上有 109 格没有墙');
+  expect(row.textContent).toContain('这说的是布局图，游戏里看得到墙就不用管。');
+});
+
 it('stays away from a game without map files', async () => {
   maps = [];
   renderGameView();

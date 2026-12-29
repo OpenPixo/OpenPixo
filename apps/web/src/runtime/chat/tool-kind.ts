@@ -342,6 +342,34 @@ export function classifyCommand(command: string): ToolKind {
   return winner === 'noise' ? 'exec' : winner;
 }
 
+/** Commands that change nothing and are neither a read nor a search by their own name. */
+const LOOKING = /^(?:test-path|resolve-path|get-(?:command|item|location|itemproperty|filehash|date|process)|gcm|gi|gl|(?:select|where|foreach|sort|measure|group)-object|format-(?:table|list)|out-string|convert(?:from|to)-json|(?:join|split)-path|where|sort|uniq|cut|tr)$/i;
+/** What the body of a loop or a condition may hide: those are not taken apart. */
+const CHANGES = /\b(?:remove|set|new|move|copy|rename|clear|add|start|stop|invoke|install|expand|compress)-[a-z]|\bout-file\b|::/i;
+const LOOKING_GIT = /^(?:status|log|diff|show|branch|blame|rev-parse|ls-files)$/;
+
+/** The agent expected that something might not be there. */
+const HUSHED = /silentlycontinue|2>\s*(?:\/dev\/null|\$null)/i;
+
+/**
+ * Whether an error only means that a look round found less than it looked for. The
+ * shell reports one for the whole command as soon as one of its parts has nothing,
+ * although the rest was read. A single file that cannot be read is a failure.
+ */
+export function onlyFoundLess(command: string, output: string): boolean {
+  const cmd = unwrapShell(command);
+  if (inlineScriptMutation(cmd) || CHANGES.test(cmd)) return false;
+  const groups = splitTopLevel(shellPrelude(cmd), 'groups');
+  if (groups.length < 2 && output.trim() && !HUSHED.test(cmd)) return false;
+  const parts = groups.flatMap((group) => splitTopLevel(group, 'pipes')).map(classifySimple);
+  return parts.some(({ kind }) => kind === 'read' || kind === 'search') && parts.every(({ kind, segment }) => {
+    if (kind !== 'exec') return kind === 'read' || kind === 'search' || kind === 'noise';
+    const token = (segment?.token ?? '').replace(/^if\(/i, '').replace(/\.exe$/i, '');
+    if (token === 'git') return LOOKING_GIT.test(segment?.words.slice(segment.headIndex + 1).find((arg) => !arg.startsWith('-')) ?? '');
+    return LOOKING.test(token);
+  });
+}
+
 /**
  * The action `classifyCommand` settled on, plus the command word and arguments that
  * decided it. `plain-command.ts` reads this to put the action into plain words.
