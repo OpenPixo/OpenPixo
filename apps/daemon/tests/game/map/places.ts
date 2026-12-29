@@ -54,6 +54,26 @@ export function cellar(change: Partial<GameMap> = {}): GameMap {
   };
 }
 
+/** The cellar with what a fight goes on around: low things, tall ones, and some that are both. Everything stands in the middle, at 6, 5. */
+export function arena(kind: string, change: Partial<GameMapObject> = {}): GameMap {
+  const one = (half: number, height: number, more: Partial<GameMap['kinds'][string]> = {}) => ({ covers: [[-half, -half, half, half]] as [number, number, number, number][], height, ...more });
+  return cellar({
+    kinds: {
+      ...cellar().kinds,
+      stand: one(0.36, 1.7), pillar: one(0.6, 2.4), door: { covers: [[-0.2, -1.5, 0.2, 1.5]], height: 2, door: true },
+      arch: { covers: [[-0.3, -1.5, 0.3, -0.8], [-0.3, 0.8, 0.3, 1.5]], height: 3.2, parts: [{ box: [-0.3, 0.3, 0, 2.4, -1.5, -0.8] }, { box: [-0.3, 0.3, 0, 2.4, 0.8, 1.5] }, { box: [-0.3, 0.3, 2.4, 3.2, -1.5, 1.5] }] },
+      statue: one(0.9, 2.9, { parts: [{ box: [-0.9, 0.9, 0, 0.7, -0.9, 0.9] }, { cylinder: { at: [0, 0.4], r: 0.3, y: [0.7, 2.9] } }] }),
+      lamp: one(0.4, 2.4, { parts: [{ box: [-0.4, 0.4, 0, 2.4, -0.4, 0.4] }, { box: [-0.1, 2, 2, 2.4, -0.1, 0.1] }] }),
+    },
+    objects: [{ id: 'it', kind, at: [6, 5], ...change }],
+  });
+}
+
+/** Two rooms side by side on screen, with a cell of rock between them, and the front one bent around a corner of it. */
+export function wings(): GameMap {
+  return cellar({ start: [3.5, 9.5], ground: { ...cellar().ground, rows: ['#############', '#######....##', '#######....##', '#######....##', '#######....##', '#############', '#.....#######', '#.....#######', '#.........###', '#.........###', '#....########', '#....########', '#############'] } });
+}
+
 /** Two rooms, one behind the other, with `thick` cells of rock and a doorway between them. The front one stands further to the right. */
 export function halls(thick: number, change: Partial<GameMap> = {}): GameMap {
   const rows = ['##############', ...Array.from({ length: 3 }, () => '##........####'), ...Array.from({ length: thick }, () => '######..######'), ...Array.from({ length: 3 }, () => '####........##'), '##############', '##############'];

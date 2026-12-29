@@ -1,7 +1,7 @@
 class_name PixoMap
 extends RefCounted
-## Reads a map file of an isometric game (res://maps/<name>.json): what is solid, ways through, what stands
-## in front of what, and the small map. It draws nothing.
+## Reads a map file of an isometric game (res://maps/<name>.json): what is solid, ways through, how far a blow
+## or a look gets, what stands in front of what, and the small map. It draws nothing.
 ## Cells: x runs down-right on screen, z down-left, heights up. A cell is a Vector2 whose y is z.
 
 const FINE := 4            # path cells per map cell
@@ -19,7 +19,8 @@ var camera := Rect2()
 
 var _rows: PackedStringArray
 var _walk := {}
-var _near: Array[Array] = []         # for each cell: the solid things that could touch a body in it
+var _near: Array[Array] = []         # for each cell: the solid things that could touch a body in it, as [id, box, [[part of the box, how high it stands there]]]
+var _rock := {}                      # by ground: how tall the walls are that stand on it
 var _open := {}                      # solid things that let bodies through for now
 var _walls := {}                     # what is in _near
 var _ends := {}                      # the pieces that close a low wall
@@ -35,6 +36,10 @@ func _init(source: Variant) -> void:
 	size = Vector2i(_rows[0].length(), _rows.size())
 	for key in data.ground.kinds:
 		_walk[key] = data.ground.kinds[key].walk
+		if data.ground.kinds[key].has("wall"):
+			var far: Variant = data.ground.kinds[key].wall.far
+			for kind: String in ([far] if far is String else far):
+				_rock[key] = maxf(_rock.get(key, 0.0), data.kinds[kind].height)
 	for i in size.x * size.y:
 		_near.append([])
 	for object in data.objects:
@@ -42,11 +47,10 @@ func _init(source: Variant) -> void:
 	things.append_array(_walls_of())
 	for thing in things:
 		if thing.solid:
-			for box: Rect2 in thing.covers:
-				_add_solid(thing.id, box)
+			_add_thing(thing)
 	for person in data.get("people", []):
 		if person.get("solid", false) and person.has("at"):
-			_add_solid(person.id, Rect2(person.at[0] - 0.25, person.at[1] - 0.25, 0.5, 0.5))
+			_add_solid(person.id, Rect2(person.at[0] - 0.25, person.at[1] - 0.25, 0.5, 0.5), [])
 	if data.get("camera"):
 		var shown := Vector2(data.camera.size[0], data.camera.size[1])
 		camera = Rect2((to_screen(cell(data.camera.at)) - shown / 2 + Vector2(0.5, 0.5)).floor(), shown)
@@ -112,8 +116,8 @@ func has_room(at: Vector2, radius: float) -> bool:
 ## A door opens, a barrel breaks: what is not solid any more lets bodies through, until it is again.
 func set_solid(id: String, solid: bool) -> void:
 	if solid and not _walls.has(id):
-		for box: Rect2 in find_thing(id).get("covers", []):
-			_add_solid(id, box)
+		if find_thing(id):
+			_add_thing(find_thing(id))
 		_ways.clear()
 	if solid == _open.has(id):
 		if solid:
@@ -180,6 +184,29 @@ func way(from: Vector2, to: Vector2, radius := 0.0) -> PackedVector2Array:
 		out.append(points[j])
 		i = j
 	return out
+
+
+# ---- blows, shots and looks ----
+
+## Does a blow, a shot or a look get from here to there? What stops feet is not in its way, only what stands at
+## least `up` cells high: a wall, a pillar, a closed door. It is enough when it gets to a side of somebody,
+## `radius` from their middle. For an arrow in flight, ask from where it was shot, with a `radius` of 0. Whom it
+## meets on the way is for the game to say. Something tall that is struck itself is in its own way, so ask for a
+## spot before it.
+func reaches(from: Vector2, to: Vector2, up := 2.0, radius := 0.25) -> bool:
+	var step := to - from
+	var tall: Array[Rect2] = []
+	var n := ceili(step.length() / 2)      # whatever stands within two cells is known to each cell, so every second one is asked
+	for i in n:
+		for solid: Array in _solids_near(from + step * (i + 0.5) / n):
+			for top: Array in solid[2]:
+				if top[1] >= up:
+					tall.append(top[0])
+	var side := step.normalized().orthogonal() * radius
+	for at: Vector2 in [from, from + side, from - side]:
+		if not tall.any(_through.bind(at, step)) and _rock_on(at, step, up) <= 1:
+			return true
+	return false
 
 
 # ---- drawing ----
@@ -438,11 +465,51 @@ func _piece(id: String, wall: String, kind: String, x: float, z: float, flip: bo
 	return one
 
 
-func _add_solid(id: String, box: Rect2) -> void:
+func _add_thing(thing: Dictionary) -> void:
+	for box: Rect2 in thing.covers:
+		var tops := []            # a statue stands as high as a wall, the plinth around it does not
+		for part: Dictionary in thing.get("parts", []):
+			var b := _part_box(part, thing.at, thing.flip)
+			var top := box.intersection(Rect2(b[0], b[2], b[1] - b[0], b[3] - b[2]))
+			if top.has_area():
+				tops.append([top, b[5]])
+		_add_solid(thing.id, box, tops if tops else [[box, thing.height]])
+
+
+func _add_solid(id: String, box: Rect2, tops: Array) -> void:
 	_walls[id] = true
 	for z in range(maxi(0, floori(box.position.y) - 2), mini(size.y, ceili(box.end.y) + 2)):
 		for x in range(maxi(0, floori(box.position.x) - 2), mini(size.x, ceili(box.end.x) + 2)):
-			_near[z * size.x + x].append([id, box])
+			_near[z * size.x + x].append([id, box, tops])
+
+
+## Whether a line on the floor leads through a box. Touching it does not count.
+static func _through(box: Rect2, at: Vector2, step: Vector2) -> bool:
+	var first := 0.0
+	var last := 1.0
+	for i in 2:
+		if absf(step[i]) < 0.000001:
+			if at[i] <= box.position[i] or at[i] >= box.end[i]:
+				return false
+			continue
+		var a := (box.position[i] - at[i]) / step[i]
+		var b := (box.end[i] - at[i]) / step[i]
+		first = maxf(first, minf(a, b))
+		last = minf(last, maxf(a, b))
+	return last - first > 0.000001
+
+
+## How many cells of a line lead through rock as tall as this. The low wall towards the player only leaves the
+## view open: one reaches over a corner of it, not into the next room.
+func _rock_on(at: Vector2, step: Vector2, up: float) -> float:
+	if _rock.is_empty():
+		return 0.0
+	var n := ceili(step.length() * 4)
+	var rock := 0
+	for i in n:
+		if _rock.get(ground_at(at + step * (i + 0.5) / n), -1.0) >= up:
+			rock += 1
+	return rock * step.length() / n if n else 0.0
 
 
 func _solids_near(at: Vector2) -> Array:
@@ -498,17 +565,23 @@ func _rect_of(b: Array) -> Rect2:
 static func _reach_of(one: Dictionary, foot: Vector2, flip: bool, block: Array) -> Array:
 	var out := block.duplicate()
 	for part: Dictionary in one.get("parts", []):
-		var p: Array = part.get("box", [])
-		if not p:
-			var s: Dictionary = part.values().filter(func(v: Variant) -> bool: return v is Dictionary)[0]
-			var at: Array = s.get("at", [0.0, 0.0])
-			var r: float = s.get("r", 0.0)
-			var x: Array = s.get("x", [at[0] - r, at[0] + r])
-			var z: Array = s.get("z", [at[0] - r, at[0] + r] if s.has("x") else [at[1] - r, at[1] + r])
-			p = [x[0], x[1], 0.0, s.y[1] if s.has("y") else at[1] + r, z[0], z[1]]
-		var wide := [p[4], p[5], p[0], p[1]] if flip else [p[0], p[1], p[4], p[5]]
-		out = [minf(out[0], foot.x + wide[0]), maxf(out[1], foot.x + wide[1]), minf(out[2], foot.y + wide[2]), maxf(out[3], foot.y + wide[3]), 0.0, maxf(out[5], p[3])]
+		var box := _part_box(part, foot, flip)
+		out = [minf(out[0], box[0]), maxf(out[1], box[1]), minf(out[2], box[2]), maxf(out[3], box[3]), 0.0, maxf(out[5], box[5])]
 	return out
+
+
+## The box around a part of a thing's shape, from the floor up, where the thing stands.
+static func _part_box(part: Dictionary, foot: Vector2, flip: bool) -> Array:
+	var p: Array = part.get("box", [])
+	if not p:
+		var s: Dictionary = part.values().filter(func(v: Variant) -> bool: return v is Dictionary)[0]
+		var at: Array = s.get("at", [0.0, 0.0])
+		var r: float = s.get("r", 0.0)
+		var x: Array = s.get("x", [at[0] - r, at[0] + r])
+		var z: Array = s.get("z", [at[0] - r, at[0] + r] if s.has("x") else [at[1] - r, at[1] + r])
+		p = [x[0], x[1], 0.0, s.y[1] if s.has("y") else at[1] + r, z[0], z[1]]
+	var wide := [p[4], p[5], p[0], p[1]] if flip else [p[0], p[1], p[4], p[5]]
+	return [foot.x + wide[0], foot.x + wide[1], foot.y + wide[2], foot.y + wide[3], 0.0, p[3]]
 
 
 func _pair_up() -> void:

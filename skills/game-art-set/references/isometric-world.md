@@ -36,6 +36,7 @@ A world the hero can walk through looks like a backdrop. What is painted as soli
 - **Fractions of a cell.** A barrel fills a third of a cell. Whole blocked cells leave gaps that look open and are not. A round or bent thing takes several boxes.
 - **Ground counts too.** Water, a cliff and the strip behind the city wall are ground nobody walks on. The world never ends in open floor.
 - **One source.** Walking, path finding, arrows, enemies and the small map ask the same data. When two lists differ, enemies walk through walls that stop the hero.
+- **What stops feet does not always stop a blow.** The hero walks around a candle stand, a coffin and a low wall, and the axe swings over them. What the eye sees it reach is hit. Only what stands as tall as a wall is in the way of a blow, a shot or a look, for the hero and the enemies alike. The same data answers both questions, and the map reader has a call for each (`slide`, `reaches`).
 - **Glide.** A body that runs into a wall at an angle goes on along it. It moves by its own radius, about 0.28 cells for a person. A dash or a slow frame is walked in short steps, or it jumps a thin wall.
 - **Doors and barrels change it.** What opens or breaks lets bodies through from that moment, and ways that were planned before are planned again.
 - **Nobody starts inside something.** Spawn points, exits and the spot in front of a door are open floor that can be reached from the start. `pixo game map` checks this for the whole place.
