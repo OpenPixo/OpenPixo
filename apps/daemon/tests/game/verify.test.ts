@@ -259,6 +259,13 @@ it('keeps the approved first screen through pruning and rejects stale, missing o
   await registerGameVerifyResult(artifactDir, replay, 'test-run', target);
   expect(await stageReplayPassed(artifactDir, 'test-run')).toBe(true);
   expect(await stageReplayPassed(artifactDir, 'other-run')).toBe(false);
+  // 堕天, 2026-12-29: a replay that filmed a moment counted for nothing, and the app said nobody had played the game.
+  const film = '22222222-2222-4222-8222-222222222222';
+  await writeFile(path.join(artifactDir, `${film}.png`), Buffer.from(png, 'base64'));
+  const bursts = [{ name: 'fight', atMs: 100, durationMs: 800, pictures: 12, image: { ref: film } }];
+  await registerGameVerifyResult(artifactDir, { ...replay, playtest: { ...replay.playtest, bursts } }, 'filmed-run', target);
+  expect(await stageReplayPassed(artifactDir, 'filmed-run')).toBe(true);
+  await registerGameVerifyResult(artifactDir, replay, 'test-run', target);
   // Watching the game afterwards, or the user's own Playtest, takes nothing back from the replay that passed.
   const { inputReplayed: _input, ...watched } = replay.playtest, { visual: _visual, ...unplayed } = replay;
   const watch = { ...unplayed, playtest: watched };
