@@ -137,10 +137,12 @@ Ready for approval.`);
     expect(lean).toMatch(/name each thing from the picture before you order art, since whatever an order leaves open gets invented/u);
     expect(lean).toMatch(/piece by piece and line by line[^\n]+no frame is pulled out of its shape/u);
     // Its town stayed made up after a repair: the approved pictures were used up, and nobody asked for more.
-    expect(lean).toMatch(/`Still missing: World map = [^`]+`[^\n]+Offer in the closing form to make what is missing, with the number of pictures, also when the project notes call the art finished/u);
+    expect(lean).toMatch(/`Still missing: World map = [^`]+`[^\n]+Make what is missing before the completion line\. Ask first for all the art that takes, with the number of pictures, also when the project notes call the art finished/u);
+    // Its first lines listed the game's additions and work of later stages, in the order of the plan.
+    expect(lean).toMatch(/the biggest gap first: `Still missing:[^\n]+would miss or find plainer, not what you added or a later stage brings/u);
     const withoutFile = compose({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: The gate' }, lean: true });
     expect(withoutFile).not.toContain('Still missing:');
-    expect(withoutFile).toContain('If it takes art nobody has approved, ask for that art in the closing question.');
+    expect(withoutFile).toContain('If it takes art nobody has approved, ask for that art before you call the stage complete.');
   });
 
   it('leaves cutting to flat games and never points a 3D game at pose sheets', () => {

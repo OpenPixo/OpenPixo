@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GamePlanView, GameStageView } from '@openpixo/contracts';
-import { nextStageOffer, planStageReview } from '../../../src/runtime/chat/next-stage';
+import { firstLacks, nextStageOffer, planStageReview } from '../../../src/runtime/chat/next-stage';
 import { planChange, planFile, planStage, planView, waitingPlanView } from '../../helpers/game-plan';
 
 const approved = { status: 'approved' as const, startedAt: 1, approvedAt: 2 };
@@ -21,6 +21,18 @@ describe('nextStageOffer', () => {
     expect(nextStageOffer(approved, '剑光改亮了。')).toBeNull();
     expect(nextStageOffer(approved, 'Stage 4 of 4: the boss')).toBeNull();
     expect(nextStageOffer(null, '阶段 1 / 共 3：x')).toBeNull();
+  });
+});
+
+describe('the first things a screen lacks', () => {
+  it.each([
+    ['城墙、木门。', '城墙、木门', false],
+    ['连续城墙与木门、蓝棚和挂旗围栏、商会招牌和门前货箱、街边矮墙、灯柱双摊车', '连续城墙与木门、蓝棚和挂旗围栏、商会招牌和门前货箱、街边矮墙', true],
+    ['the city wall, the wooden gate, the blue awning of the smith, two carts, trees', 'the city wall, the wooden gate, the blue awning of the smith', true],
+    // Nowhere to cut it.
+    ['翼'.repeat(40), `${'翼'.repeat(30)}…`, false],
+  ])('keeps whole things of %s', (lacks, list, more) => {
+    expect(firstLacks(lacks)).toEqual({ list, more });
   });
 });
 

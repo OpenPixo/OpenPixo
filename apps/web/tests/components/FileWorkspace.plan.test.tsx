@@ -8,7 +8,7 @@ import { useState, type ComponentProps } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileWorkspace } from '../../src/components/FileWorkspace';
 import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
-import { changeDiffItem, PANEL_PLAN_ROOT, panelViewStorageKey } from '../../src/components/panel/panel-nav';
+import { changeDiffItem, PANEL_PLAN_ROOT, PANEL_PLAN_SCREENS, panelViewStorageKey } from '../../src/components/panel/panel-nav';
 import { I18nProvider } from '../../src/i18n';
 import type { OpenTabsState, ProjectFile } from '../../src/types';
 import { planView, waitingPlanView } from '../helpers/game-plan';
@@ -154,6 +154,19 @@ describe('opening the plan', () => {
     await ready();
     rerender(<Harness openRequest={{ name, nonce: 1, origin: 'conversation' }} />);
     await waitFor(() => expect(current()).toBe('plan'));
+    expect(panelShownItem()).toBeNull();
+  });
+
+  it('goes to the screens of the current stage when the chat asks for what they lack', async () => {
+    const view = planView();
+    plan = { ...view, stages: view.stages.map((item) => (item.id === view.currentStageId ? { ...item, screens: [{ name: 'Town', target: 'concept/town.png', check: 'compared' as const, faults: 0, lacks: 'the wall', gap: 1 }] } : item)) };
+    const { rerender } = render(<Harness />);
+    await ready();
+    const page = document.querySelector('[data-plan-scroll]')!;
+    vi.spyOn(within(page as HTMLElement).getByTestId('game-plan-screens'), 'getBoundingClientRect').mockReturnValue({ top: 700 } as DOMRect);
+    rerender(<Harness openRequest={{ name: PANEL_PLAN_SCREENS, nonce: 1, origin: 'conversation' }} />);
+    await waitFor(() => expect(current()).toBe('plan'));
+    expect(page.scrollTop).toBe(684);
     expect(panelShownItem()).toBeNull();
   });
 

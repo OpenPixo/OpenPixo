@@ -162,6 +162,9 @@ export const PANEL_CHANGES_ROOT = 'view:changes';
 /** The same for 计划. The plan file opened from the chat or from 文件 lands there too. */
 export const PANEL_PLAN_ROOT = 'view:plan';
 
+/** 计划, scrolled to the screens of the stage the user is at. */
+export const PANEL_PLAN_SCREENS = 'view:plan/screens';
+
 /**
  * 计划 comes and goes with the game's plan. Without one the panel is on 游戏, and stays
  * there when a plan arrives: only the user moves it.

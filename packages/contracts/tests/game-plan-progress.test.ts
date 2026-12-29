@@ -50,9 +50,9 @@ describe('where the plan stands, as a turn is told', () => {
     const document = built('s1');
     document.stages[1]!.body += '\n\nScreen target: Map = concept/map.png\nScreen target: Shop = concept/shop.png';
     const doing: PlanViewFacts = { states: { s1: 'done', s2: 'doing' } };
-    expect(note(doing, { document })).toContain('a `Still missing:` line each: stage 2: "Map", "Shop".');
+    expect(note(doing, { document })).toContain('a `Still missing:` line each, the biggest gap first: stage 2: "Map", "Shop".');
     document.stages[1]!.built = 'Both open.\nStill missing: Map = the lighthouse';
-    expect(note(doing, { document })).toContain('a `Still missing:` line each: stage 2: "Shop".');
+    expect(note(doing, { document })).toContain('a `Still missing:` line each, the biggest gap first: stage 2: "Shop".');
     const text = note({ ...doing, missing: { s2: ['built-note'] } }, { document });
     expect(text).toContain(`\`${GAME_PLAN_FILE}\` does not say what these screens still lack beside their picture (a \`Still missing:\` line each): "Shop"`);
     expect(text).toContain('write those lines, with each picture open beside its screen, and the completion line again');
@@ -60,7 +60,7 @@ describe('where the plan stands, as a turn is told', () => {
     document.stages[1]!.built += '\nStill missing: Shop = nothing';
     for (const quiet of [note(doing, { document }), note(doing, { document, readOnly: 'none' })]) expect(quiet).not.toContain('still lacks beside');
     // Asked for what is missing, it brings the lines up to date.
-    expect(note({ states: { s1: 'done', s2: 'ready' } }, { document })).toContain('check its `Built:` and `Still missing:` lines');
+    expect(note({ states: { s1: 'done', s2: 'ready' } }, { document })).toContain('bring its `Built:` and `Still missing:` lines up to date');
   });
 
   // The redo of that game's level select, 2026-12-27: its plan was older than the lines, so nothing was compared.
@@ -101,8 +101,8 @@ describe('where the plan stands, as a turn is told', () => {
 
   it('says that a changed stage has to be finished again, and how', () => {
     const text = note({ states: { s1: 'ready' } });
-    expect(text).toMatch(/If they ask for a change to it, start your reply with .* and finish the stage again in the same turn \(replay its loop with real input, check its `Built:` line, write the completion line\)\. Otherwise the app no longer counts it as built\./u);
-    expect(note({ states: { s1: 'ready' }, checkedByUser: true })).toMatch(/finish the stage again in the same turn \(check its `Built:` line, write the completion line\)/u);
+    expect(text).toMatch(/If they ask for a change to it, start your reply with .* and finish the stage again in the same turn \(replay its loop with real input, bring its `Built:` line up to date, write the completion line\)\. Otherwise the app no longer counts it as built\./u);
+    expect(note({ states: { s1: 'ready' }, checkedByUser: true })).toMatch(/finish the stage again in the same turn \(bring its `Built:` line up to date, write the completion line\)/u);
   });
 
   it('builds what was agreed for the stage being tried before the next one', () => {

@@ -70,6 +70,7 @@ import {
   type PanelView,
   PANEL_CHANGES_ROOT,
   PANEL_PLAN_ROOT,
+  PANEL_PLAN_SCREENS,
   showPanelRoot,
   withoutPlanView,
 } from './panel/panel-nav';
@@ -685,6 +686,8 @@ export function FileWorkspace({
 
   const [sourceLineRequest, setSourceLineRequest] = useState<{ projectId: string; name: string; line: number; nonce: number } | null>(null);
   const sourceLineNonce = useRef(0);
+  /** Counts the chat's requests to see the screens on 计划. */
+  const [planScreensRequest, setPlanScreensRequest] = useState(0);
 
   /** Open an item from inside the panel: onto `view`'s stack (default: the current view). */
   function openInPanel(name: string, view: PanelView = panelNavRef.current.view) {
@@ -704,8 +707,10 @@ export function FileWorkspace({
       updatePanel((state) => ({ ...state, extensionsOpen: false, nav: showPanelRoot(state.nav, 'changes') }));
       return;
     }
-    if (name === PANEL_PLAN_ROOT || isGamePlanItem(name)) {
-      if (showPlanRoot() || name === PANEL_PLAN_ROOT) return;
+    const plan = name === PANEL_PLAN_ROOT || name === PANEL_PLAN_SCREENS;
+    if (plan || isGamePlanItem(name)) {
+      if (name === PANEL_PLAN_SCREENS) setPlanScreensRequest((value) => value + 1);
+      if (showPlanRoot() || plan) return;
     }
     updatePanel((state) => ({
       ...state,
@@ -1563,6 +1568,7 @@ export function FileWorkspace({
                 onOpenItem={stableOpenInPlan}
                 onGoOn={onPlanGoOn}
                 onAsk={onPlanAsk}
+                screensRequest={planScreensRequest}
               />
             ) : null}
             {/* Even while hidden, ChangesView counts its badge. */}
