@@ -246,6 +246,8 @@ export interface GameVerifyContext {
   profile: EngineProfile;
   projectDir: string;
   artifactDir: string;
+  /** Where `game freeze` puts its copies of the game. */
+  frozenDir: string;
   /** Resolved daemon data root for CLI-owned dependency-install logs and child environment. */
   runtimeDataDir?: string;
   /** Configured executable overrides; other tools resolve on the CLI's PATH. */

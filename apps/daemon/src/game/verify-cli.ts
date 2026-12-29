@@ -79,7 +79,7 @@ export async function runGameCli(args: string[]): Promise<void> {
       return data as T;
     };
     const prepared = await api<GameVerifyContext>('/context');
-    if (values.frozen !== undefined) prepared.projectDir = await frozenGameDir(prepared.artifactDir, values.frozen);
+    if (values.frozen !== undefined) prepared.projectDir = await frozenGameDir(prepared.frozenDir, values.frozen);
     const runId = prepared.runId ?? process.env.PIXO_RUN_ID;
     const result = await verifyGame({ ...prepared, request: { ...(steps ? { steps } : {}),
       ...(values.screenshot !== undefined ? { screenshot: values.screenshot } : {}), ...(runId ? { runId } : {}), ...(viewport ? { viewport } : {}),

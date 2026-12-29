@@ -1,24 +1,25 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { EngineProfile } from '@openpixo/contracts';
-import { freezeGame, frozenGameDir, removeRunFrozenGames } from '../../src/game/frozen-copy.js';
+import { freezeGame, frozenGameDir, gameFrozenDir, removeRunFrozenGames } from '../../src/game/frozen-copy.js';
 import { registerGameVerifyResult, stageReplayPassed } from '../../src/game/verify-store.js';
 
 /**
  * A worker that plays the game while the main agent goes on editing it needs a version that
  * holds still. The packages are the risky part: they are shared with the real game.
  */
-let root: string, projectDir: string, artifactDir: string;
+let root: string, projectDir: string, frozenDir: string;
 const profile = (engine: string) => ({ engine, commands: {}, languages: [], assetRoots: [], evidence: [], confidence: 'verified', importMetadata: 'none' }) as unknown as EngineProfile;
 const put = async (file: string, text: string) => { const full = path.join(projectDir, file); await mkdir(path.dirname(full), { recursive: true }); await writeFile(full, text); };
-const freeze = (runId = 'run-1', engine = 'phaser') => freezeGame({ profile: profile(engine), projectDir, artifactDir, runId });
+const freeze = (runId = 'run-1', engine = 'phaser') => freezeGame({ profile: profile(engine), projectDir, frozenDir, runId });
 
 beforeEach(async () => {
   root = await realpath(await mkdtemp(path.join(tmpdir(), 'pixo-frozen-')));
-  projectDir = path.join(root, 'game'); artifactDir = path.join(root, 'artifacts');
+  projectDir = path.join(root, 'game'); frozenDir = gameFrozenDir(path.join(root, 'artifacts'), 'p1');
   await put('src/main.ts', 'export const speed = 1;');
   await put('.env', 'VITE_LEVEL=1');
   // The way pnpm lays packages out: a store, and a link to it for each package the game names.
@@ -35,7 +36,7 @@ it('keeps the version it was made from while the game changes', async () => {
   expect(await readFile(path.join(dir, 'src/main.ts'), 'utf8')).toBe('export const speed = 1;');
   expect(await readFile(path.join(dir, '.env'), 'utf8')).toBe('VITE_LEVEL=1');
   expect(files).toBe(2);
-  expect(await frozenGameDir(artifactDir, id)).toBe(dir);
+  expect(await frozenGameDir(frozenDir, id)).toBe(dir);
 });
 
 it('has the packages at its own path, without the cache of the running game', async () => {
@@ -46,6 +47,19 @@ it('has the packages at its own path, without the cache of the running game', as
   expect((await realpath(module)).startsWith(dir + path.sep)).toBe(true);
   expect(existsSync(path.join(dir, 'node_modules/.bin/vite.CMD'))).toBe(true);
   expect(existsSync(path.join(dir, 'node_modules/.vite'))).toBe(false);
+});
+
+// Windows starts no program whose path is longer than 259 characters: the check then says the bundler is missing.
+it.skipIf(process.platform !== 'win32')('starts the programs the game itself can start, in a data folder as deep as an installed one', async () => {
+  const data = path.join(root, '-'.repeat(Math.max(1, 99 - root.length)));
+  projectDir = path.join(data, 'projects', '00000000-0000-4000-8000-000000000000');
+  frozenDir = gameFrozenDir(path.join(data, 'artifacts'), 'p1');
+  const program = 'node_modules/.pnpm/@esbuild+win32-x64@0.25.12/node_modules/@esbuild/win32-x64/esbuild.exe';
+  await put(program, '');
+  await copyFile(path.join(process.env.SystemRoot!, 'System32', 'whoami.exe'), path.join(projectDir, program));
+  const { dir } = await freeze();
+  expect(spawnSync(path.join(projectDir, program)).error).toBeUndefined();
+  expect(spawnSync(path.join(dir, program)).error).toBeUndefined();
 });
 
 it('leaves out version control, staged skills, build output and signing keys', async () => {
@@ -61,7 +75,7 @@ it('deletes only the copy when the run ends, never the packages of the game', as
   await symlink(outside, path.join(projectDir, 'node_modules/shared'), 'junction');
   const mine = await freeze('run-1'), other = await freeze('run-2');
   expect(await readFile(path.join(mine.dir, 'node_modules/shared/index.js'), 'utf8')).toBe('shared');
-  await removeRunFrozenGames(artifactDir, 'run-1');
+  await removeRunFrozenGames(frozenDir, 'run-1');
   expect(existsSync(mine.dir)).toBe(false);
   expect(existsSync(other.dir)).toBe(true);
   for (const file of ['node_modules/phaser/index.js', 'node_modules/.pnpm/phaser@3/node_modules/phaser/index.js', 'node_modules/.vite/deps/phaser.js', 'src/main.ts']) {
@@ -82,12 +96,12 @@ it('keeps the last two copies of a run and clears what a crashed run left', asyn
   }
   expect(made.map(copy => existsSync(copy.dir))).toEqual([false, true, true]);
   expect(existsSync(crashed.dir)).toBe(false);
-  await expect(frozenGameDir(artifactDir, made[0]!.id)).rejects.toThrow('game freeze');
+  await expect(frozenGameDir(frozenDir, made[0]!.id)).rejects.toThrow('game freeze');
 });
 
 it('refuses links in the game, other engines and made-up names', async () => {
   await expect(freeze('run-1', 'unity')).rejects.toThrow('web games and Godot');
-  await expect(frozenGameDir(artifactDir, '../../game')).rejects.toThrow('No such frozen copy');
+  await expect(frozenGameDir(frozenDir, '../../game')).rejects.toThrow('No such frozen copy');
   await symlink(root, path.join(projectDir, 'assets'), 'junction');
   await expect(freeze()).rejects.toThrow('without links: assets');
 });

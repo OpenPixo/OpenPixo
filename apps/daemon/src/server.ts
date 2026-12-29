@@ -453,10 +453,9 @@ import { registerHostToolsRoutes } from './routes/host-tools.js';
 import { registerGameMapRoutes } from './routes/game-map.js';
 import { registerGamePictureRoutes } from './routes/game-picture.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from './routes/game-verify.js';
-import { removeRunFrozenGames } from './game/frozen-copy.js';
+import { gameFrozenDir, removeRunFrozenGames } from './game/frozen-copy.js';
 import { createGameWorkerGuides, reviewSkillPath } from './game/worker-guides.js';
 import { registerGameWorkerRoutes } from './routes/game-workers.js';
-import { gameVerifyArtifactDir } from './game/verify-store.js';
 import { captureWithBrowserFallback } from './game/browser-capture.js';
 import { registerGamePlaytestRoutes } from './game/playtest-routes.js';
 import { registerGameRunRoutes } from './routes/game-run.js';
@@ -4513,7 +4512,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // direct cancellation, shutdown, and every explicit finish path all consume
     // their filesystem baseline before the terminal SSE frame is published.
     onRunFinalize(run, () => { resolveRunArtifactOutcomeBeforeFinish(); });
-    if (projectId) onRunFinalize(run, () => { void removeRunFrozenGames(gameVerifyArtifactDir(ARTIFACTS_DIR, projectId), run.id); });
+    if (projectId) onRunFinalize(run, () => { void removeRunFrozenGames(gameFrozenDir(ARTIFACTS_DIR, projectId), run.id); });
     const toolOutputDirs = await chatToolOutputDirs({ artifactsDir: ARTIFACTS_DIR, runtimeDataDir: RUNTIME_DATA_DIR }, projectId);
     const extraAllowedDirs = resolveChatExtraAllowedDirs({
       agentId,

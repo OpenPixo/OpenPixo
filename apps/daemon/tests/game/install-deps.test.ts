@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { detectGamePackageManager, prepareGameDependencyInstall, installGameDependencies } from '../../src/game/install-deps.js';
+import { gameFrozenDir } from '../../src/game/frozen-copy.js';
 import { gamePackageCacheRoot } from '../../src/game/package-caches.js';
 import { chatToolOutputDirs } from '../../src/runtimes/chat-prompt-inputs.js';
 
@@ -301,6 +302,7 @@ it('grants every agent run of a project write access to the package cache it ins
   const data = path.join(root, 'data');
   const dirs = await chatToolOutputDirs({ artifactsDir: path.join(data, 'artifacts'), runtimeDataDir: data }, 'project-1');
   expect(dirs).toContain(gamePackageCacheRoot(data));
+  expect(dirs).toContain(gameFrozenDir(path.join(data, 'artifacts'), 'project-1'));
   // A sandbox can only grant a folder that exists.
   expect((await stat(gamePackageCacheRoot(data))).isDirectory()).toBe(true);
   expect(await chatToolOutputDirs({ artifactsDir: path.join(data, 'artifacts'), runtimeDataDir: data }, null)).toEqual([]);

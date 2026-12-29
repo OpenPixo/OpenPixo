@@ -138,7 +138,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
     if (values.frozen !== undefined && !process.env.PIXO_TOOL_TOKEN) throw new Error('--frozen works only for an agent inside a run');
     if (process.env.PIXO_TOOL_TOKEN) {
       const context = await api<GameVerifyContext>('verify/context');
-      if (values.frozen !== undefined) context.projectDir = await frozenGameDir(context.artifactDir, values.frozen);
+      if (values.frozen !== undefined) context.projectDir = await frozenGameDir(context.frozenDir, values.frozen);
       const local = await playtestGame({ ...context, request, resolveTool: gameToolResolver(context.toolPaths),
         ...(context.webCaptureAvailable ? { captureWeb: input => api<GameWebCaptureResult>('verify/capture', input) } : {}) });
       result = await api<GamePlaytestResult>('verify/register', { result: { ...local, ...(values.frozen !== undefined ? { frozen: values.frozen } : {}) }, runId: context.runId ?? process.env.PIXO_RUN_ID });
