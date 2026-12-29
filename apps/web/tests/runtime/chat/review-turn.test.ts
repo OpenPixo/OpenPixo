@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { earlierPlanIn, latestReviewTurn, planApproval } from '../../../src/runtime/chat/review-turn';
+import { lastAssistantTurnId } from '../../../src/runtime/chat/host-authored-message';
 import type { ChatMessage } from '../../../src/types';
 
 const PLAN = 'Step 4 of 5: Plan\nStage 1: Run\nStage 2: Race\nReady for approval.';
 const user = (id: string, content: string, over: Partial<ChatMessage> = {}): ChatMessage => ({ id, role: 'user', content, ...over });
 const reply = (id: string, content: string, over: Partial<ChatMessage> = {}): ChatMessage => ({ id, role: 'assistant', content, runStatus: 'succeeded', ...over });
+/** Earlier versions stored this below a reply. No version shows it any more. */
+const NOTE: ChatMessage = { id: 'n1', role: 'assistant', content: 'OpenPixo found reusable skill material that can become a plugin: Tower path',
+  events: [{ kind: 'plugin_candidate', candidateId: 'c1', title: 'Tower path' }], createdAt: 5, endedAt: 5 };
 
 describe('the turn the user is answering', () => {
   it.each([
@@ -13,6 +17,7 @@ describe('the turn the user is answering', () => {
     ['the reply a message was passed into', [reply('a1', PLAN), user('s1', 'add a boat', { steeredRunId: 'run-1' })], 'a1'],
     ['the reply before /compact', [reply('a1', PLAN), user('u2', '/compact'), reply('a2', 'A racing game.', { compaction: true })], 'a1'],
     ['a /compact that failed', [reply('a1', PLAN), user('u2', '/compact'), reply('a2', '', { runStatus: 'failed' })], 'a2'],
+    ['the reply above a note about plugin material', [reply('a1', PLAN), NOTE], 'a1'],
     ['nothing in an empty chat', [], undefined],
   ])('is %s', (_name, messages, id) => {
     expect(latestReviewTurn(messages)?.id).toBe(id);
@@ -39,6 +44,11 @@ describe('what the chat offers about the plan', () => {
     ['a message nothing answers any more', user('u3', 'and thunder')],
   ])('is an up-to-date plan after %s', (_name, last) => {
     expect(after(last)).toBe('outdated');
+  });
+  it('is the plan itself with a note about plugin material below it', () => {
+    const messages = [reply('a1', PLAN), NOTE], latest = latestReviewTurn(messages);
+    expect(planApproval(latest, earlierPlanIn(messages, latest))).toMatchObject({ kind: 'ready', proposal: { messageId: 'a1' } });
+    expect(lastAssistantTurnId(messages)).toBe('a1');
   });
   it('is nothing while the next reply is on its way', () => {
     expect(after(reply('a2', 'Sta', { runStatus: 'running' }))).toBeNull();

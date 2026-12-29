@@ -101,3 +101,14 @@ describe('a message passed into a running turn', () => {
     expect(latestReviewTurn(db, 'p1')?.id).toBe('u4');
   });
 });
+
+describe('a note an earlier version left in the chat about plugin material', () => {
+  it('is no turn: the plan above it is still the one to approve', () => {
+    upsertMessage(db, CONVERSATION, { id: 'plan', role: 'assistant', content: 'the plan', runId: 'run-3', runStatus: 'succeeded' });
+    upsertMessage(db, CONVERSATION, { id: 'note', role: 'assistant', content: 'OpenPixo found reusable skill material that can become a plugin: Tower path',
+      events: [{ kind: 'plugin_candidate', candidateId: 'c1', title: 'Tower path' }], createdAt: 5, endedAt: 5 });
+    expect(latestReviewTurn(db, 'p1')?.id).toBe('plan');
+    upsertMessage(db, CONVERSATION, { id: 'u4', role: 'user', content: 'no, start over' });
+    expect(latestReviewTurn(db, 'p1')?.id).toBe('u4');
+  });
+});

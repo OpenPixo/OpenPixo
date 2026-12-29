@@ -12,15 +12,20 @@ export function isSteeredMessage(message: { role: string; steeredRunId?: string 
   return message.role === 'user' && Boolean(message.steeredRunId);
 }
 
+/** The note about plugin material that earlier versions stored below a reply. No version shows it any more. */
+export function isPluginNote(message: ChatMessage): boolean {
+  return message.role === 'assistant' && message.runId === undefined && message.events?.[0]?.kind === 'plugin_candidate';
+}
+
 /**
- * The latest turn: a message still on its way, or the reply to it. `/compact` and its summary
- * are no turn. The daemon approves a plan by the same rule (`latestReviewTurns`).
+ * The latest turn: a message still on its way, or the reply to it. `/compact`, its summary and
+ * a plugin note are no turn. The daemon approves a plan by the same rule (`latestReviewTurns`).
  */
 export function latestReviewTurn(messages: readonly ChatMessage[]): ChatMessage | undefined {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i]!;
     const compacts = message.compaction || (message.role === 'user' && message.content.trim() === CONVERSATION_COMPACT_COMMAND);
-    if (!compacts && !isSteeredMessage(message)) return message;
+    if (!compacts && !isSteeredMessage(message) && !isPluginNote(message)) return message;
   }
   return undefined;
 }

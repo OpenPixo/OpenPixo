@@ -1,15 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { PLUGIN_SHARE_ACTION_PLUGIN_IDS } from '@openpixo/contracts';
-import { upsertMessage } from '../db.js';
-import { emittedRenderableQuestionForm } from '../question-form-detect.js';
 import { execGhBuffered } from '../services/login-shell.js';
 import {
   detectSkillPluginCandidate,
   insertSkillPluginCandidate,
-  listSkillPluginCandidates,
 } from './index.js';
 
 type JsonRecord = Record<string, unknown>;
@@ -44,18 +40,6 @@ export interface RunLike {
 
 export interface RunWaiter {
   wait(run: RunLike): Promise<{ status: string; cancelOrigin?: string | null }>;
-}
-
-export interface SkillPluginCandidateLike {
-  id: string;
-  projectId: string;
-  conversationId?: string | null;
-  status: string;
-  assistantMessageId?: string | null;
-  title?: string | null;
-  description?: string | null;
-  confidence?: number | null;
-  draftPath?: string | null;
 }
 
 export interface SkillPluginCandidateInput {
@@ -303,28 +287,10 @@ export async function hasGeneratedPluginArtifacts(projectRoot: string | null | u
   }
 }
 
-function assistantMessageEmittedQuestionForm(
-  db: Database.Database,
-  assistantMessageId: string | null | undefined,
-): boolean {
-  if (!assistantMessageId) return false;
-  const row = db.prepare(`SELECT content FROM messages WHERE id = ?`).get(assistantMessageId) as { content?: string | null } | undefined;
-  return emittedRenderableQuestionForm(row?.content);
-}
-
-function deferredSkillPluginCandidateForRun(
-  db: Database.Database,
-  run: RunLike,
-): SkillPluginCandidateLike | null {
-  if (!run.projectId || !run.conversationId) return null;
-  return (listSkillPluginCandidates(db, run.projectId) as SkillPluginCandidateLike[])
-    .find((candidate) =>
-      candidate.status !== 'dismissed' &&
-      !candidate.assistantMessageId &&
-      candidate.conversationId === run.conversationId,
-    ) ?? null;
-}
-
+/**
+ * Remembers skill material a successful run was given, for the plugin routes. It writes nothing into
+ * the chat: the card for it is retired, and a message nobody sees would still count as the latest turn.
+ */
 export function detectSkillPluginCandidateOnRunSuccess(
   db: Database.Database,
   runs: RunWaiter,
@@ -339,7 +305,6 @@ export function detectSkillPluginCandidateOnRunSuccess(
     .wait(run)
     .then(async (finalStatus) => {
       if (finalStatus.status !== 'succeeded') return;
-      const pausedForQuestion = assistantMessageEmittedQuestionForm(db, run.assistantMessageId);
       const message = input?.message ?? input?.currentPrompt;
       const detected = await detectSkillPluginCandidate({
         projectId,
@@ -350,83 +315,11 @@ export function detectSkillPluginCandidateOnRunSuccess(
         ...(input?.attachments !== undefined ? { attachments: input.attachments } : {}),
         projectRoot,
       });
-      const candidate = detected ? insertSkillPluginCandidate(db, detected) as SkillPluginCandidateLike : null;
-      if (pausedForQuestion) return;
-      const candidateToShow = candidate ?? deferredSkillPluginCandidateForRun(db, run);
-      if (!candidateToShow || candidateToShow.status === 'dismissed') return;
-      upsertSkillPluginCandidateAssistantMessage(db, run, candidateToShow);
+      if (detected) insertSkillPluginCandidate(db, detected);
     })
     .catch((err: Error) => {
       console.warn('[plugins] skill candidate detection failed', err);
     });
-}
-
-export function upsertSkillPluginCandidateAssistantMessage(
-  db: Database.Database,
-  run: RunLike,
-  candidate: SkillPluginCandidateLike,
-): string | null {
-  if (!run.conversationId) return null;
-  const currentMessagePosition = run.assistantMessageId
-    ? ((db.prepare(`SELECT position FROM messages WHERE id = ?`).get(run.assistantMessageId) as { position?: number | null } | undefined)?.position ?? null)
-    : null;
-  const existingMessagePosition = candidate.assistantMessageId
-    ? ((db.prepare(`SELECT position FROM messages WHERE id = ?`).get(candidate.assistantMessageId) as { position?: number | null } | undefined)?.position ?? null)
-    : null;
-  if (
-    typeof currentMessagePosition === 'number' &&
-    typeof existingMessagePosition === 'number' &&
-    existingMessagePosition > currentMessagePosition
-  ) {
-    return null;
-  }
-  const canReuseExistingMessage = Boolean(
-    candidate.assistantMessageId &&
-    candidate.assistantMessageId !== run.assistantMessageId &&
-    typeof existingMessagePosition === 'number',
-  );
-  const messageId = canReuseExistingMessage ? candidate.assistantMessageId as string : randomUUID();
-  const shouldMoveReusedMessage =
-    canReuseExistingMessage &&
-    typeof currentMessagePosition === 'number' &&
-    typeof existingMessagePosition === 'number' &&
-    existingMessagePosition <= currentMessagePosition;
-  if (
-    candidate.assistantMessageId &&
-    candidate.assistantMessageId !== messageId &&
-    candidate.assistantMessageId !== run.assistantMessageId
-  ) {
-    db.prepare(`DELETE FROM messages WHERE id = ?`).run(candidate.assistantMessageId);
-  }
-  const now = Date.now();
-  upsertMessage(db, run.conversationId, {
-    id: messageId,
-    role: 'assistant',
-    content: `OpenPixo found reusable skill material that can become a plugin: ${candidate.title}`,
-    events: [{
-      kind: 'plugin_candidate',
-      candidateId: candidate.id,
-      title: candidate.title,
-      description: candidate.description,
-      confidence: candidate.confidence,
-      draftPath: candidate.draftPath ?? null,
-    }],
-    createdAt: now,
-    endedAt: now,
-    ...(run.agentId ? { agentId: run.agentId } : {}),
-  });
-  if (shouldMoveReusedMessage) {
-    const max = (db
-      .prepare(`SELECT COALESCE(MAX(position), -1) AS m FROM messages WHERE conversation_id = ?`)
-      .get(run.conversationId) as { m?: number | null } | undefined)?.m ?? -1;
-    db.prepare(`UPDATE messages SET position = ? WHERE id = ?`).run(Number(max) + 1, messageId);
-  }
-  db.prepare(
-    `UPDATE skill_plugin_candidates
-        SET assistant_message_id = ?, updated_at = ?
-      WHERE id = ?`,
-  ).run(messageId, now, candidate.id);
-  return messageId;
 }
 
 function parseJsonObject(raw: string): JsonRecord {
