@@ -429,8 +429,10 @@ Still missing: Town = the wall, the wooden gate, two carts
   left out. Writing the lines takes no new replay and is no change of the plan. A stage finished before
   2026-12-29 is left alone. One that is finished again after that needs them.
 - A line names what the user, with the picture beside the game, would miss or find plainer. What the AI
-  added is no gap, and neither is what a later stage brings. What differs for a reason goes in the `Built:` note.
-- Every building turn is told the names of the screens it has to say something about.
+  added is no gap, and neither is what a later stage brings or that another hero, item or moment shows.
+  What differs for a reason goes in the `Built:` note.
+- Every building turn is told the names of the screens it has to say something about. It is also
+  told which screens of finished stages still lack something, so that it takes off their lines what it brings.
 - The AI makes what is missing before it calls the stage complete. If that takes art that nobody has
   approved, it first asks for all of it. After a no, the lines stay as they are and the stage can close.
 - The offer of the next stage names the first things that the screen with the biggest gap lacks and says how many

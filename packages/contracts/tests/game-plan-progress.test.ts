@@ -63,6 +63,22 @@ describe('where the plan stands, as a turn is told', () => {
     expect(note({ states: { s1: 'done', s2: 'ready' } }, { document })).toContain('bring its `Built:` and `Still missing:` lines up to date');
   });
 
+  // 堕天, 2026-12-29: stage 3 built the shop's sorting, try-on and buy-back, and the plan went on telling the user that the shop lacked them.
+  it('names the earlier screens whose line the stage may have made untrue', () => {
+    const document = built('s1');
+    document.stages[0]!.body += '\n\nScreen target: Shop = concept/shop.png\nScreen target: Orchard = concept/orchard.png\nScreen target: Title = concept/title.png';
+    document.stages[0]!.built = 'It opens.\nStill missing: Shop = sorting, buy-back\nStill missing: Orchard = nothing';
+    document.stages[1]!.body += '\n\nScreen target: Map = concept/map.png';
+    const facts: PlanViewFacts = { states: { s1: 'done', s2: 'doing' } };
+    expect(note(facts, { document })).toContain('Once the stage is built, take off the `Still missing:` lines of earlier screens what it has brought: "Shop" of stage 1.');
+    for (const quiet of [note(facts, { document, readOnly: 'none' }), note(facts, { document, anotherChatBuilds: true })]) expect(quiet).not.toContain('earlier screens');
+    // A stage without a picture of its own can still build what an earlier screen lacked.
+    document.stages[1]!.body = document.stages[1]!.body.replace(/\n\nScreen target:.*/u, '');
+    expect(note(facts, { document })).toContain('of earlier screens what it has brought: "Shop" of stage 1.');
+    document.stages[0]!.built = 'It opens.\nStill missing: Shop = nothing';
+    expect(note(facts, { document })).not.toContain('earlier screens');
+  });
+
   // The redo of that game's level select, 2026-12-27: its plan was older than the lines, so nothing was compared.
   it('names pictures that may show a screen while no stage names one', () => {
     const facts: PlanViewFacts = { states: { s1: 'done', s2: 'doing' } }, loosePictures = ['concept/refs/ref-03.jpg', 'concept/refs/ref-06.jpg'];
@@ -518,6 +534,8 @@ describe('the rules for keeping the plan true', () => {
   it('asks how each stage came out before it is called complete, in either language', () => {
     expect(rules).toMatch(/before the completion line in your reply: a line starting `Built:` \(`做出来：` in a Chinese plan\)/u);
     expect(rules).toMatch(/`Still missing: World map = [^`]+`[^\n]+does not count a stage as built without them and the `Built:` line/u);
+    // Its lines called another floor, another hero and another item on the card missing.
+    expect(rules).toMatch(/`Still missing: World map = [^\n]+nor that another hero, item or moment shows/u);
     // The marks it names are the ones the file reader knows.
     expect(rules).toContain('`<!-- s2 -->`');
   });
