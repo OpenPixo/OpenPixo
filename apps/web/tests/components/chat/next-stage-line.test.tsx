@@ -74,6 +74,19 @@ describe('the next-stage offer', () => {
     expect(screen.getByTestId('next-stage-line').className).not.toContain(' open');
   });
 
+  // 堕天, 2026-12-29: "start stage 1 in a new conversation" stood there while stage 1 was already built.
+  it('offers no made-up stage while it is closed, and closes with the one it offered', () => {
+    const line = (streaming: boolean, latestReply: string) => <NextStageLine projectId="p1" conversationId="c1" messageId="turn" plan={approved} latestReply={latestReply} streaming={streaming} onStart={vi.fn(async () => true)} />;
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stageReview: { messageId: 'turn', status: 'ready' } })));
+    const { rerender } = render(line(false, 'The rain is heavier now.'));
+    expect(screen.queryByTestId('next-stage-start')).toBeNull();
+    rerender(line(false, reply));
+    expect(screen.getByTestId('next-stage-start').textContent).toBe('Continue stage 3 of 4 in a new conversation');
+    rerender(line(true, ''));
+    expect(screen.getByTestId('next-stage-line').className).not.toContain(' open');
+    expect(screen.getByTestId('next-stage-start').textContent).toBe('Continue stage 3 of 4 in a new conversation');
+  });
+
   it('says so when the conversation could not be opened', async () => {
     renderLine({ onStart: vi.fn(async () => false) });
     await waitFor(() => expect(screen.getByTestId('next-stage-start').hasAttribute('disabled')).toBe(false));
@@ -161,16 +174,19 @@ describe('for a plan the app keeps', () => {
   });
 
   // 堕天, 2026-12-29: the user could go on without ever hearing that the town had no wall, gate or trees.
-  it('names what the screens still lack, and has the AI add it on a click', async () => {
+  // Its first real lines filled the strip with the title screen's small differences and never reached the town.
+  it('names the biggest gap in a line, and has the AI add what is missing on a click', async () => {
     const pair = { check: 'compared' as const, faults: 0 };
-    const screens = [{ name: 'Town', target: 'concept/town.png', ...pair, lacks: 'the wall, a cart' }, { name: 'Bag', target: 'concept/bag.png', ...pair, lacks: '' }, { name: 'Shop', target: 'concept/shop.png', ...pair, lacks: 'the sign.' }];
-    const onAsk = vi.fn(async () => {});
-    renderLine({ view: at({ state: 'ready', screens }), onAsk });
-    expect(line().textContent).toContain('the game still lacks this from your pictures. Town: the wall, a cart. Shop: the sign.');
+    const screens = [{ name: 'Town', target: 'concept/town.png', ...pair, lacks: 'the wall, a cart', gap: 2 }, { name: 'Bag', target: 'concept/bag.png', ...pair, lacks: '' }, { name: 'Shop', target: 'concept/shop.png', ...pair, lacks: 'the sign.', gap: 1 }];
+    const onAsk = vi.fn(async () => {}), onSeeLacks = vi.fn();
+    renderLine({ view: at({ state: 'ready', screens }), onAsk, onSeeLacks });
+    expect(line().textContent).toContain('Beside your picture, Shop still lacks: the sign. One more screen lacks something.');
+    fireEvent.click(screen.getByRole('button', { name: 'See all' }));
+    expect(onSeeLacks).toHaveBeenCalledOnce();
     // The user may leave it as it is.
     expect(start()).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: en['chat.nextStage.makeLacks'] }));
-    await waitFor(() => expect(onAsk.mock.calls).toEqual([[en['chat.nextStage.askLacks'].replace('{list}', 'Town: the wall, a cart. Shop: the sign.')]]));
+    await waitFor(() => expect(onAsk.mock.calls).toEqual([[en['chat.nextStage.askLacks'].replace('{stage}', '3')]]));
     cleanup();
     renderLine({ view: at({ state: 'ready', screens: screens.slice(1, 2) }), onAsk });
     expect(line().textContent).toContain(en['chat.nextStage.hint']);

@@ -293,6 +293,10 @@ project event tells open pages to read it again. The three routes for the user's
 use [requireUserApproval](hosted-media-and-art-budget.md#who-is-the-user) and wait until
 this project has no run.
 
+A yes starts nothing. Where the AI is next, the line above the message box that took the yes then has a
+button that sends "go on" in the user's name (`GamePlanChangeLine.tsx`), as the Plan page has. It stays
+while something agreed for the stage the user is trying is not in the game yet.
+
 | Decision | Route under `/api/projects/:id/game-plan` | Command |
 |---|---|---|
 | Say yes to a change or take it back | `POST /changes/:changeId` | `pixo game plan change approve\|take-back <changeId>` |
@@ -409,7 +413,7 @@ eye.
 
 A comparison measures sizes and frames. It cannot say that a town has no wall. So a stage that is
 called complete says it, in its section of the plan file under the `Built:` line, one line for each
-of its screens that has a picture:
+of its screens that has a picture, the biggest gap first:
 
 ```md
 Built: The town can be walked through, and everyone in it talks.
@@ -424,15 +428,23 @@ Still missing: Town = the wall, the wooden gate, two carts
   not ready to try, as without a `Built:` line (`built-note`), and the next turn is told which screens it
   left out. Writing the lines takes no new replay and is no change of the plan. A stage finished before
   2026-12-29 is left alone. One that is finished again after that needs them.
+- A line names what the user, with the picture beside the game, would miss or find plainer. What the AI
+  added is no gap, and neither is what a later stage brings. What differs for a reason goes in the `Built:` note.
 - Every building turn is told the names of the screens it has to say something about.
-- The Plan page shows each line under its picture, `pixo game plan` prints it, and the offer of the
-  next stage names them all. Both places have a button that asks the AI in the chat to add what is
-  missing. It approves no art: the AI first says which pictures that takes and how many.
+- The AI makes what is missing before it calls the stage complete. If that takes art that nobody has
+  approved, it first asks for all of it. After a no, the lines stay as they are and the stage can close.
+- The offer of the next stage names the first things that the screen with the biggest gap lacks and says how many
+  other screens lack something. Its link opens the Plan page at the stage's screens, where each line stands under its
+  picture, the biggest gap first (`gap`). `pixo game plan` prints them too.
+- Both places have a button that asks the AI in the chat to add what is missing. It approves no art: the
+  AI first says which pictures that takes and how many.
 - The app cannot tell whether a line is true. The checker answers for every screen with a picture too.
 
 In 堕天 (2026-12-29) the town had come out without its wall, gate, trees and carts. The AI wrote "the
 details of the town are simplified", its project notes said that all approved art was made, and the
-user was never asked for more.
+user was never asked for more. The first real lines, a few hours later, named the town's gaps and also
+everything else that differed, in the order of the plan. The offer showed them all, cut off after four rows, and
+never got to the town.
 
 ### Pictures inside a design document
 

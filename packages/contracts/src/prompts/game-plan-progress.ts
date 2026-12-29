@@ -21,9 +21,10 @@ export function renderGamePlanFileRules(): string[] {
     `- When the user asks for something that makes the plan wrong, edit \`${GAME_PLAN_FILE}\` first, then build it unless it has to wait for their yes (below). Change only what they asked for and leave the rest word for word. Tell the user in a line what you changed in the plan. A question is not a request for a change: answer it and leave the plan alone.`,
     ...renderGamePlanEditRules(true),
     '- A screen that has a picture to match (a layout image, or one the user gave) has a line in the stage that builds it: `Screen target: World map = concept/screen-map.png` (`界面目标：大地图 = …`). Add the line when you make or get such a picture. When you change a screen that has one, compare it again before you call it done. The app then shows the user which screens were compared with their picture and what was found.',
-    `- When a stage is built, add how it came out at the end of its section in the file, before the completion line in your reply: a line starting \`Built:\` (\`做出来：\` in a Chinese plan), then what differs from the plan and why, and the names or numbers the next stage has to match. When nothing differs, say that in one line.`,
+    `- When a stage is built, add how it came out at the end of its section, before the completion line in your reply: a line starting \`Built:\` (\`做出来：\` in a Chinese plan), then what differs from the plan and why, and the names or numbers the next stage has to match. When nothing differs, say so.`,
     // 堕天, 2026-12-29: a town without its wall, gate, trees and carts was reported as "details simplified", and nobody was asked for the art.
-    '- Below it goes a line for each of its screens with a picture: `Still missing: World map = the lighthouse, two ships, the fog` (`还缺：大地图 = …`), or `= nothing`. Look at the picture again and name each thing the game lacks, has plainer or shows something else for. The app shows the user these lines, and does not count a stage as built without them and the `Built:` line. Offer in the closing form to make what is missing, with the number of pictures, also when the project notes call the art finished.',
+    // Its first such lines then listed every difference, its own additions and later stages included, and called the stage complete while asking for the art.
+    '- Below it goes a line for each of its screens with a picture, the biggest gap first: `Still missing: World map = the lighthouse, two ships` (`还缺：大地图 = …`), or `= nothing`. Name in plain words what the user, with the picture beside the game, would miss or find plainer, not what you added or a later stage brings. The app shows them these lines, and does not count a stage as built without them and the `Built:` line. Make what is missing before the completion line. Ask first for all the art that takes, with the number of pictures, also when the project notes call the art finished.',
   ];
 }
 
@@ -162,7 +163,7 @@ function currentStage({ view, readOnly }: GamePlanProgressInput, stage: GameStag
     if (!builds) return readOnly ? tried + agreed : tried;
     const last = stage.number === total ? ' It is the last stage.' : approved.every(item => item === stage || item.state === 'done') ? ' All other stages are finished.' : '';
     const finishing = last && !agreed && !toDrop(stage) ? ' When the user says they are happy with it, tell them they can mark it as finished on the Plan page (计划 in the Chinese app). You cannot mark it yourself.' : '';
-    const finish = `start your reply with ${label(stage)} and finish the stage again in the same turn (${replay}check its \`Built:\`${stage.screens.length ? ' and `Still missing:` lines' : ' line'}, write the completion line)`;
+    const finish = `start your reply with ${label(stage)} and finish the stage again in the same turn (${replay}bring its \`Built:\`${stage.screens.length ? ' and `Still missing:` lines' : ' line'} up to date, write the completion line)`;
     return tried + (toDrop(stage) ? askAboutDrop('it') : agreed ? `${agreed} Build that first: ${finish}.` : ` If they ask for a change to it, ${finish}. Otherwise the app no longer counts it as built.`)
       + (approved.some(item => item.state === 'done') ? ` A fix to a finished stage takes no stage label${view.checkedByUser ? '' : ', and the game still has to be played after it'}.` : '')
       + (!next ? last + finishing : toDrop(next) ? askAboutDrop(`the next stage, "${next.title}"`)
@@ -208,7 +209,7 @@ export function renderGamePlanProgressNote(input: GamePlanProgressInput): string
   // Named with every turn that builds: what the rules say once is long gone when a stage of many hours closes.
   const toSay = !builds ? [] : [current, ...(current?.state === 'ready' ? [approved.find(stage => stage.state === 'todo')] : [])]
     .flatMap(stage => stage && !stage.missing.includes('built-note') && unsaidScreens(stage) ? [`stage ${stage.number}: ${unsaidScreens(stage)}`] : []);
-  if (toSay.length) lines.push(`When you finish the stage, write under its \`Built:\` line what each of these screens still lacks beside its picture, a \`Still missing:\` line each: ${toSay.join('; ')}.`);
+  if (toSay.length) lines.push(`When you finish the stage, write under its \`Built:\` line what the user would still miss on each of these screens with its picture beside it, a \`Still missing:\` line each, the biggest gap first: ${toSay.join('; ')}.`);
   const unfinished = approved.filter(stage => stage.state !== 'todo' && stage.state !== 'done' && stage.id !== current?.id);
   if (unfinished.length) {
     lines.push(`Begun earlier and not finished: ${unfinished.map(stage => `stage ${stage.number}, "${stage.title}"${stage.missing.length ? ` (${missingText(stage)})` : ''}`).join('; ')}. Tell the user when it matters.`);

@@ -1,6 +1,6 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button, VisuallyHidden } from '@openpixo/components';
-import { gameStageLacksText, gameStageTextWithoutScreens, type GamePlanChange, type GamePlanView, type GameStageView } from '@openpixo/contracts';
+import { gameStageGaps, gameStageTextWithoutScreens, type GamePlanChange, type GamePlanView, type GameStageView } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { chatImageSrc } from '../../runtime/chat/chat-image-src';
 import { Icon } from '../Icon';
@@ -24,6 +24,8 @@ interface StagesProps {
   primaryChangeId: string | null;
   /** Sends the AI a message the app wrote, on the user's click. */
   onAsk?: ((message: string) => void) | undefined;
+  /** Goes up when the user asks to see the current stage's screens. */
+  screensRequest?: number;
 }
 
 /** The changes whose words stand right above them, at the waiting stage before: one message can ask for several. */
@@ -45,7 +47,7 @@ export function PlanStages({ view, ...rest }: StagesProps) {
   );
 }
 
-function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewerOnly, running, primaryChangeId, onAsk }: StagesProps & { stage: GameStageView; current: boolean; quoted: boolean }) {
+function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewerOnly, running, primaryChangeId, onAsk, screensRequest = 0 }: StagesProps & { stage: GameStageView; current: boolean; quoted: boolean }) {
   const t = useT();
   const id = useId();
   const change = stage.waiting ? view.changes.find((item) => item.id === stage.waiting!.changeId) ?? null : null;
@@ -61,7 +63,17 @@ function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewe
   const text = stage.screens.length ? gameStageTextWithoutScreens(stage.text, stage.screens) : stage.text.trim();
   const built = gameStageTextWithoutScreens(stage.built ?? '', stage.screens);
   // While a stage is being built its lines are from before, or half done.
-  const lacks = stage.state === 'ready' || stage.state === 'done' ? gameStageLacksText(stage, view.locale) : '';
+  const gaps = stage.state === 'ready' || stage.state === 'done' ? gameStageGaps(stage) : [];
+  // What is missing comes first, the biggest gap at the top.
+  const screens = [...gaps, ...stage.screens.filter((screen) => !gaps.some((gap) => gap === screen))];
+  const screensBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!screensRequest || !current) return;
+    setChosen(null);
+    const box = screensBox.current, page = box?.closest('[data-plan-scroll]');
+    // Not `scrollIntoView`: that can also move the panes around the page.
+    if (box && page) page.scrollTop += box.getBoundingClientRect().top - page.getBoundingClientRect().top - 16;
+  }, [screensRequest, current]);
   const stateShown = Boolean(stage.waiting) || current || stage.state === 'ready' || stage.state === 'doing';
 
   return (
@@ -89,10 +101,10 @@ function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewe
             </>
           ) : null}
           {stage.screens.length ? (
-            <div data-testid="game-plan-screens">
+            <div ref={screensBox} data-testid="game-plan-screens">
               <p className={styles.label}>{t('gamePlan.screens')}</p>
               <ul className={styles.screens}>
-                {stage.screens.map((screen) => (
+                {screens.map((screen) => (
                   <li key={`${screen.name} ${screen.target}`} data-check={screen.check}>
                     {screen.check === 'no-picture' ? null : <PlanScreenPicture name={screen.name} target={screen.target} scope={scope} />}
                     <span>{screen.name}</span>
@@ -102,8 +114,8 @@ function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewe
                   </li>
                 ))}
               </ul>
-              {lacks && onAsk && !viewerOnly ? (
-                <Button {...lock} size="sm" variant="secondary" className={styles.stageAction} data-testid="game-plan-ask-lacks" onClick={() => onAsk(t('chat.nextStage.askLacks', { list: lacks }))}>
+              {gaps.length && onAsk && !viewerOnly ? (
+                <Button {...lock} size="sm" variant="secondary" className={styles.stageAction} data-testid="game-plan-ask-lacks" onClick={() => onAsk(t('chat.nextStage.askLacks', { stage: stage.number! }))}>
                   {t('chat.nextStage.makeLacks')}
                 </Button>
               ) : null}
@@ -158,7 +170,7 @@ const DECISION_KEYS = {
 } as const;
 
 /** A change that waits for the user's yes, decided at the stage it is about. */
-function PlanDecision({ change, stage, plan, act, lock, scope, viewerOnly, primary, quoted }: Omit<StagesProps, 'view' | 'running' | 'primaryChangeId' | 'onAsk'> & {
+function PlanDecision({ change, stage, plan, act, lock, scope, viewerOnly, primary, quoted }: Omit<StagesProps, 'view' | 'running' | 'primaryChangeId' | 'onAsk' | 'screensRequest'> & {
   change: GamePlanChange;
   stage: GameStageView;
   primary: boolean;

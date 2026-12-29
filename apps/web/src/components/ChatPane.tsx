@@ -116,7 +116,7 @@ import { GamePlanChangeLine } from './chat/GamePlanChangeLine';
 import { NextStageLine } from './chat/NextStageLine';
 import { ArtBudgetLine } from './chat/ArtBudgetLine';
 import { useGamePlan } from './game-plan/useGamePlan';
-import { PANEL_PLAN_ROOT } from './panel/panel-nav';
+import { PANEL_PLAN_ROOT, PANEL_PLAN_SCREENS } from './panel/panel-nav';
 import { useProjectRunActive } from '../hooks/useProjectRunStatuses';
 import { useRunSilentSince } from '../hooks/useRunSilentSince';
 import { lastArtRequest } from '../runtime/chat/art-request';
@@ -3517,6 +3517,8 @@ export function ChatPane({
       plan={gamePlan}
       quiet={planHeld || nextStageOffered}
       onSeePlan={onRequestOpenFile ? () => onRequestOpenFile(PANEL_PLAN_ROOT) : undefined}
+      // An art card waits for its own answer; "go on" would pass it over.
+      onGoOn={sendDisabled || viewerOnly || artAsks || !planKnown ? undefined : () => sendForUser(t('gamePlan.goOn'))}
     />
     <NextStageLine
       plan={planKnown ? projectMetadata?.gamePlan : null}
@@ -3530,6 +3532,7 @@ export function ChatPane({
       viewerOnly={viewerOnly}
       onStart={onStartNextStageConversation}
       onAsk={sendDisabled ? undefined : sendForUser}
+      onSeeLacks={onRequestOpenFile ? () => onRequestOpenFile(PANEL_PLAN_SCREENS) : undefined}
     />
     {guideActive ? null : <ArtBudgetLine
       projectId={projectId}
