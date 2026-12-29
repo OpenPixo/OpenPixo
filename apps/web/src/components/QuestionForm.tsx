@@ -2881,19 +2881,19 @@ export function parseSubmittedAnswers(
   if (!header) return null;
   const lines = header.body.split('\n').map((line) => line.trim());
   const answers: Record<string, string | string[]> = {};
-  const labelToId = new Map<string, string>();
-  for (const q of form.questions) labelToId.set(q.label.toLowerCase(), q.id);
   const uploadSummaryIndex = lines.findIndex((line) => /^\[uploaded design files\]$/i.test(line));
   const answerLines = uploadSummaryIndex === -1 ? lines : lines.slice(0, uploadSummaryIndex);
+  const given: Array<{ q: QuestionForm['questions'][number]; text: string }> = [];
   for (const line of answerLines) {
-    const m = /^[-*]\s*([^:]+):\s*(.*)$/.exec(line);
-    if (!m) continue;
-    const labelKey = m[1]!.trim().toLowerCase();
-    const value = m[2]!.trim();
-    const id = labelToId.get(labelKey);
-    if (!id) continue;
-    const q = form.questions.find((x) => x.id === id);
-    if (!q) continue;
+    const bullet = /^[-*]\s*(.*)$/.exec(line)?.[1];
+    const q = bullet === undefined ? undefined : askedQuestion(form, bullet);
+    if (q) given.push({ q, text: bullet!.slice(q.label.trim().length).replace(/^\s*:\s*/, '') });
+    // An answer in the user's own words can run over several lines, some of them lists.
+    else if (given.length) given[given.length - 1]!.text += `\n${line}`;
+  }
+  for (const { q, text } of given) {
+    const id = q.id;
+    const value = text.trim();
     if (q.type === 'checkbox') {
       answers[id] = value
         .split(',')
@@ -2905,6 +2905,17 @@ export function parseSubmittedAnswers(
     }
   }
   return Object.keys(answers).length > 0 ? answers : null;
+}
+
+/** The question an answer line repeats. A label can hold a colon, or begin with another one's. */
+function askedQuestion(form: QuestionForm, line: string): QuestionForm['questions'][number] | undefined {
+  const text = line.toLowerCase();
+  return form.questions
+    .filter((q) => {
+      const label = q.label.trim().toLowerCase();
+      return text.startsWith(label) && /^\s*:/.test(text.slice(label.length));
+    })
+    .sort((a, b) => b.label.length - a.label.length)[0];
 }
 
 function parseSubmittedOptionToken(raw: string): string {

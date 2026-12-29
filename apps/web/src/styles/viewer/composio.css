@@ -3651,6 +3651,8 @@ legend.qf-color-legend {
 .answered b {
   color: var(--text-strong);
   font-weight: inherit;
+  /* 自己填的回答可以有好几段。 */
+  white-space: pre-line;
 }
 .answered .al {
   margin: 0;

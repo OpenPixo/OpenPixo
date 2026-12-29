@@ -8,7 +8,7 @@ export function renderGamePlanEditRules(builds: boolean): string[] {
     '- An idea of your own is never a change. Ask first, and edit the plan only when the user says yes.',
     '- Keep each stage\'s heading with its `<!-- s2 -->` mark. Lines that start with `> OpenPixo:` and the list of changes at the end are written by the app: do not edit them, and do not write that a stage is finished or approved.',
     `- A small fix to a stage that is already finished: ${builds ? 'make it, and correct its text in the plan if that is now wrong' : 'correct its text in the plan, and the next turn that builds makes it'}. Anything bigger becomes a new stage after the current one, with a heading like the others and no mark. Do not rewrite what a finished stage was meant to be.`,
-    `- A plan has at most ${GAME_STAGE_MAX} stages. A new stage, a dropped stage, or more pictures than the plan says (its \`Pictures:\` or \`图片：\` line, kept as one plain number) waits for the user's yes in the app, above the message box. A yes in chat is not enough. Say so${builds ? ', and while the note lists it as waiting, build only what was approved' : ''}.`,
+    `- A plan has at most ${GAME_STAGE_MAX} stages. A new stage, a dropped stage, or more pictures than the plan says (its \`Pictures:\` or \`图片：\` line, kept as one plain number) waits for the user's yes in the app, above the message box. A yes in chat is not enough, so do not ask there too. Say so${builds ? ', and while the note lists it as waiting, build only what was approved' : ''}.`,
   ];
 }
 

@@ -240,7 +240,7 @@ describe('a turn that changes the plan', () => {
 
   it('keeps what the user added while the agent worked, and only the start of a long request', async () => {
     await open();
-    const turn = await game.begin('[form answers — storm]\nMore wind please');
+    const turn = await game.begin('[form answers — storm]\n- What next: More wind please [value: wind]');
     game.say('and make the lamp flicker');
     await game.finish(turn, { plan: text => text.replace('Wind pushes every jump.', 'Wind pushes every jump. The lamp flickers.') });
     // Said after the turn, so it is not why the plan changed.

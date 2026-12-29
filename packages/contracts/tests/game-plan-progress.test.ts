@@ -507,6 +507,8 @@ describe('the rules for keeping the plan true', () => {
     expect(plan).toMatch(/Keep each stage's heading with its `<!-- s2 -->` mark/u);
     expect(plan).toMatch(/A small fix to a stage that is already finished: correct its text in the plan, and the next turn that builds makes it\. Anything bigger becomes a new stage/u);
     expect(plan).toMatch(/at most 12 stages\. A new stage, a dropped stage, or more pictures .* waits for the user's yes in the app/u);
+    // A user who answers a question about the same thing thinks that was the yes.
+    expect(plan).toMatch(/A yes in chat is not enough, so do not ask there too/u);
     expect(plan).not.toMatch(/build only|then build it|`Built:`|completion line/u);
     // Everything else is word for word what a building turn is told.
     expect(renderGamePlanEditRules(true).filter(line => renderGamePlanEditRules(false).includes(line))).toHaveLength(2);

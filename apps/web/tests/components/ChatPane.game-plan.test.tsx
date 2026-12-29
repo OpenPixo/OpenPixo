@@ -289,6 +289,15 @@ describe('a message passed into the running turn', () => {
     expect(answer()).toBeDisabled();
   });
 
+  // It stands below the reply that already dealt with it, and above the next one.
+  it('says that the turn above took it in', () => {
+    show({ messages: [...reply('It rains, with thunder.'), remark] });
+    expect(within(screen.getByText('and thunder').closest('[data-testid="user-message"]') as HTMLElement).getByText(en['chat.steeredInto'])).toBeVisible();
+    cleanup();
+    show({ messages: [...reply('It rains.'), { ...remark, steeredRunId: undefined }] });
+    expect(screen.queryByText(en['chat.steeredInto'])).toBeNull();
+  });
+
   it('leaves the art card and the next stage on offer', async () => {
     const art = 'I would draw these:\n<art-request credits="12">\n- Rain\n</art-request>';
     show({ messages: [...reply(art), remark], onSubmitQuestionForm: vi.fn() });

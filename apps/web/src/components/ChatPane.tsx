@@ -86,6 +86,7 @@ import {
 } from '../runtime/chat/attachment-nav';
 import type { Dict } from '../i18n/types';
 import { copyToClipboard } from '../lib/copy-to-clipboard';
+import { SteeredNote } from './chat/SteeredNote';
 import { UserMessageEditor } from './chat/UserMessageEditor';
 import type { ComposerSlashAction } from './ChatComposer';
 import type { EditUserMessageOutcome } from '../state/conversation-rewind';
@@ -6026,6 +6027,7 @@ const UserMessage = memo(UserMessageImpl);
       </div>
       {message.content && !(editing && onEdit) ? (
         <div className="user-actions">
+          {isSteeredMessage(message) ? <SteeredNote t={t} /> : null}
           {/* 稿子**渲染出来**是「时间 → 复制 → 重试」(它的说明文字写的是「时间在最右」,
               和自己的 DOM 打架;用户 2026-08-26 指认以渲染为准)。
               时间不是动作,所以不给按钮那套 30px 命中框。 */}
