@@ -331,6 +331,17 @@ function axisLines([x0, x1, y0, y1, z0, z1]: IsoBox, at: Point, B: number): Guid
   return lines;
 }
 
+/** Parts whose underside is within this of the lowest one stand on the ground, in cells. */
+const ON_GROUND = 0.05;
+/** A thing stands on a narrow foot when its parts on the ground cover at most this share of the floor below all of it. */
+const NARROW_FOOT = 0.3;
+/** The floor under the parts that stand on the ground. */
+function groundOf(parts: readonly SolvedPart[], space: IsoBox): IsoBox {
+  const low = parts.map(part => part.bounds).filter(bounds => bounds[2] <= space[2] + ON_GROUND);
+  const least = (k: number) => Math.min(...low.map(bounds => bounds[k]!)), most = (k: number) => Math.max(...low.map(bounds => bounds[k]!));
+  return [least(0), most(1), space[2], most(3), least(4), most(5)];
+}
+
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 function parseColour(value: unknown): string {
@@ -378,19 +389,22 @@ export function layOutScene(input: unknown): LaidOutScene {
     let parts = piece.parts.map((part, p) => solvePart(part, `${piece.name}.parts[${p}]`));
     const lo = (k: number) => Math.min(...parts.map(part => part.bounds[k]!));
     const hi = (k: number) => Math.max(...parts.map(part => part.bounds[k]!));
-    // A loose guide keeps only the space the parts fill; the painting replaces it, like a marker.
-    if (guide !== 'exact') {
-      const bounds: IsoBox = [lo(0), hi(1), lo(2), hi(3), lo(4), hi(5)];
-      parts = [{ faces: boxFaces(bounds), bounds, marker: true, box: true }];
-    }
-    const marker = parts.some(part => part.marker);
-    let anchor: Vec3 = [(lo(0) + hi(1)) / 2, lo(2), (lo(4) + hi(5)) / 2];
+    const space: IsoBox = [lo(0), hi(1), lo(2), hi(3), lo(4), hi(5)], ground = groundOf(parts, space);
+    const narrow = guide === 'axis' && (ground[1] - ground[0]) * (ground[5] - ground[4]) <= NARROW_FOOT * (space[1] - space[0]) * (space[5] - space[4]);
+    const middle = narrow ? ground : space;
+    let anchor: Vec3 = [(middle[0] + middle[1]) / 2, space[2], (middle[4] + middle[5]) / 2];
     if (piece.anchor !== undefined) {
       if (!Array.isArray(piece.anchor) || piece.anchor.length !== 3) throw new Error(`${piece.name}.anchor must be [x, y, z]`);
       anchor = piece.anchor.map(v => finite(v, `${piece.name}.anchor`)) as Vec3;
     }
+    // A lamp placed by the wall it hangs on does not stand on its lower end.
+    const foot = narrow && Math.abs(anchor[1] - space[2]) <= ON_GROUND && anchor[0] >= ground[0] && anchor[0] <= ground[1] && anchor[2] >= ground[4] && anchor[2] <= ground[5];
+    // A loose guide keeps only the space the parts fill; the painting replaces it, like a marker.
+    if (foot) parts = parts.map(part => ({ ...part, marker: true }));
+    else if (guide !== 'exact') parts = [{ faces: boxFaces(space), bounds: space, marker: true, box: true }];
+    const marker = parts.some(part => part.marker), stands = foot ? ground : space;
     const cut: IsoCutMode = piece.cut ?? (piece.run ? 'nearest' : marker ? 'whole' : 'grown');
-    return { piece, id: index + 1, parts, marker, at, anchor, cut, guide, boxOnly: parts.every(part => part.box && !part.marker) };
+    return { piece, id: index + 1, parts, marker, at, anchor, cut, guide, foot, stands: [stands[0], stands[1], space[2], space[3], stands[4], stands[5]] as IsoBox, boxOnly: parts.every(part => part.box && !part.marker) };
   });
 
   // Groups that stand together: a run's pieces share one placement; any other piece stands alone.
@@ -468,14 +482,14 @@ export function layOutScene(input: unknown): LaidOutScene {
       }
     }
     for (const member of group.members) {
-      if (member.guide === 'axis') lines.push(...axisLines(member.parts[0]!.bounds, group.at, B));
+      if (member.guide === 'axis') lines.push(...axisLines(member.stands, group.at, B));
       const points = member.parts.flatMap(part => visible(part).flatMap(face => face.points.map(p => project(p, group.at, B))));
       const left = Math.floor(Math.min(...points.map(p => p[0]))), top = Math.floor(Math.min(...points.map(p => p[1])));
       const right = Math.ceil(Math.max(...points.map(p => p[0]))), bottom = Math.ceil(Math.max(...points.map(p => p[1])));
       const anchorPx = project(member.anchor, group.at, B);
       pieces.push({ name: member.piece.name, id: member.id, cut: member.cut, guide: member.guide, ...(member.piece.run ? { run: member.piece.run } : {}),
         ...(member.piece.front ? { front: member.piece.front } : {}), boxOnly: member.boxOnly, origin: group.at,
-        anchor: member.anchor, anchorPx: [round2(anchorPx[0]), round2(anchorPx[1])],
+        anchor: member.anchor, anchorPx: [round2(anchorPx[0]), round2(anchorPx[1])], ...(member.foot ? { foot: 'narrow' as const } : {}),
         rect: { left, top, width: right - left, height: bottom - top } });
     }
   }

@@ -138,7 +138,7 @@ function printIsoDetail(op: AssetOpName, detail: Record<string, unknown>): void 
   for (const piece of cut.pieces) {
     const inner = Object.entries(piece.faces).filter(([, stats]) => stats?.medianSlope != null).map(([face, stats]) => `${face} ${stats!.medianSlope}`).join(', ');
     if (piece.guide !== 'exact') {
-      console.log(`  ${piece.name}\t${piece.guide}\tsize ${piece.sizeRatio}\tbase ${piece.base ? piece.base.join(',') : '-'}\tgrid x ${piece.grid.x.medianSlope ?? '-'} z ${piece.grid.z.medianSlope ?? '-'}`);
+      console.log(`  ${piece.name}\t${piece.guide}\tsize ${piece.sizeRatio}\tbase ${piece.base ? piece.base.join(',') : '-'}\t${piece.foot ? `foot ${piece.foot.off.join(',')} (${piece.foot.width} px wide)\t` : ''}grid x ${piece.grid.x.medianSlope ?? '-'} z ${piece.grid.z.medianSlope ?? '-'}`);
       continue;
     }
     console.log(`  ${piece.name}\t${piece.cut}\tIoU ${piece.iou}\tcoverage ${piece.coverage}\toutline ${piece.outline.medianSlope ?? '-'}\tinside ${inner || '-'}\tgrid x ${piece.grid.x.medianSlope ?? '-'} z ${piece.grid.z.medianSlope ?? '-'}`);

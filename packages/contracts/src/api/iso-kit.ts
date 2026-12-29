@@ -69,6 +69,7 @@ export type IsoCutMode =
  * - `axis`: no volume, only the floor footprint as a tile grid and a vertical axis to the top of the bounds; the model
  *   builds the thing standing on the footprint, as tall as the axis (cut `whole`, judged by size and base). For trees,
  *   props and round or tall things: wide buildings with long walls often come out turned, so give them `box`.
+ *   With a narrow part on the ground and wider ones above it (a trunk and its crown), the footprint is the narrow one's.
  */
 export type IsoGuide = 'exact' | 'box' | 'axis';
 
@@ -137,6 +138,8 @@ export interface IsoLayoutPiece {
   origin: [number, number];
   anchor: [number, number, number];
   anchorPx: [number, number];
+  /** The scene gives it a narrow part on the ground and wider ones above: a trunk and its crown, a post and its sign. */
+  foot?: 'narrow';
   rect: { left: number; top: number; width: number; height: number };
 }
 
@@ -177,6 +180,12 @@ export interface IsoCutPieceReport {
    * sprite anchor is moved by it, so the painting stands where it was painted to stand.
    */
   base: [number, number] | null;
+  /**
+   * The narrow foot it stands on, such as a trunk or a post: how far its middle is painted from the marked one, and its
+   * width, in pixels. An axis piece's sprite anchor is put there. Null when it stands on its whole base or on legs, for
+   * box pieces (buildings) and for what hangs.
+   */
+  foot: { off: [number, number]; width: number } | null;
   outline: IsoLineStats;
   /**
    * The painting's long straight edges along the two ground directions, whatever the guide: `x` runs down-right
