@@ -1,3 +1,4 @@
+import { MEDIA_OVERVIEW_MAX_TASKS, type MediaOverviewResponse } from '@openpixo/contracts';
 import { mediaStillRunningMessage } from './wait-hint.js';
 
 /** How long `media generate` waits for its file before it hands the task back. */
@@ -5,6 +6,7 @@ export const MEDIA_GENERATE_WAIT_SECONDS = 25;
 /** How long one `media wait` blocks: just under the 2 minutes several agents' shells allow a command by default. */
 export const MEDIA_WAIT_SECONDS = 110;
 const MAX_WAIT_SECONDS = 3600;
+const OVERVIEW_TIMEOUT_MS = 30_000;
 
 /** `--wait <seconds>` of `media generate` and `media wait`. */
 export function parseMediaWaitSeconds(value: string | undefined, fallback: number, min = 0): number {
@@ -23,9 +25,27 @@ interface TaskSnapshot {
   error?: Record<string, unknown>;
 }
 
+/**
+ * The small copies of what these tasks made (`routes/media-overview.ts`), or none: a command that has its
+ * pictures never fails for want of a copy. Outside a run nobody says which game it is.
+ */
+export async function mediaOverview(input: { daemonUrl: string; projectId?: string | undefined; taskIds: readonly string[]; headers?: Record<string, string> | undefined; fetchImpl?: typeof fetch | undefined }): Promise<string[]> {
+  if (!input.projectId || !input.taskIds.length) return [];
+  try {
+    const response = await (input.fetchImpl ?? fetch)(`${input.daemonUrl.replace(/\/$/u, '')}/api/projects/${encodeURIComponent(input.projectId)}/media/overview`, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...input.headers },
+      body: JSON.stringify({ taskIds: input.taskIds.slice(0, MEDIA_OVERVIEW_MAX_TASKS) }), signal: AbortSignal.timeout(OVERVIEW_TIMEOUT_MS),
+    });
+    const { pictures } = response.ok ? await response.json() as Partial<MediaOverviewResponse> : {};
+    return Array.isArray(pictures) ? pictures.filter((file) => typeof file === 'string') : [];
+  } catch { return []; }
+}
+
 export interface MediaTasksWaitInput {
   daemonUrl: string;
   taskIds: readonly string[];
+  /** The game the pictures belong to; without it there is no overview. */
+  projectId?: string | undefined;
   waitMs: number;
   headers?: Record<string, string>;
   stdout: (text: string) => void;
@@ -41,7 +61,8 @@ export interface MediaTasksWaitInput {
  * re-read went to requests that only asked whether one picture was finished. An agent that
  * ordered six pictures now asks once. Each task prints one line when it ends, always with its
  * `taskId`, so the chat can put every outcome on the right picture. Progress lines are left
- * out: they would only be read again with every later request.
+ * out: they would only be read again with every later request. The last line names small copies of all
+ * that was finished, so that the agent opens those and not every file (`overview.ts`).
  *
  * 0: every file is written. 2: some are still being made. 3: the daemon cannot be reached.
  * 5: nothing is running any more and at least one failed.
@@ -52,7 +73,7 @@ export async function waitForMediaTasks(input: MediaTasksWaitInput): Promise<num
   const startedAt = Date.now();
   const deadline = startedAt + input.waitMs;
   const taskIds = [...new Set(input.taskIds)];
-  const unfinished = new Set<string>();
+  const unfinished = new Set<string>(), made = new Set<string>();
   let failed = 0, unreachable = false;
   const print = (value: Record<string, unknown>) => input.stdout(`${JSON.stringify(value)}\n`);
 
@@ -80,6 +101,7 @@ export async function waitForMediaTasks(input: MediaTasksWaitInput): Promise<num
         }
         // A stand-in file is no result, whatever the task's status says.
         if (file.providerError) failed++;
+        else made.add(taskId);
         print({ taskId, status: 'done', file });
         return;
       }
@@ -94,8 +116,10 @@ export async function waitForMediaTasks(input: MediaTasksWaitInput): Promise<num
   }
   // In the order asked for, not the order the last polls happened to return in.
   const running = taskIds.filter(taskId => unfinished.has(taskId));
-  if (!running.length) return failed ? 5 : 0;
   for (const taskId of running) print({ taskId, status: 'running' });
+  const overview = await mediaOverview({ ...input, taskIds: taskIds.filter(taskId => made.has(taskId)) });
+  if (overview.length) print({ overview });
+  if (!running.length) return failed ? 5 : 0;
   input.stderr(`${mediaStillRunningMessage({
     taskId: running.join(' '), elapsedSeconds: Math.round((Date.now() - startedAt) / 1000),
     stillRunningExitCode: 2, platform: input.platform ?? process.platform,

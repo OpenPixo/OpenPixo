@@ -54,24 +54,28 @@ export const IMAGE_SIZE_CLI_HELP = [
   '                            daemon keys out a flat background). Same as --background transparent.',
 ].join('\n');
 
-export const IMAGE_SHEET_CLI_STRING_FLAGS = ['sheet', 'names', 'match'] as const;
-export const IMAGE_SHEET_CLI_BOOLEAN_FLAGS = ['frames'] as const;
+export const IMAGE_SHEET_CLI_STRING_FLAGS = ['sheet', 'names', 'match', 'clips', 'fps'] as const;
+export const IMAGE_SHEET_CLI_BOOLEAN_FLAGS = ['frames', 'no-loop'] as const;
 
 /**
  * `--sheet 3x2 --names coin,heart,key` makes several images in one render and cuts
- * it; `--frames` makes the cells one animation's frames. Validation is the daemon's
+ * it; `--frames` makes the cells one animation's frames and `--clips` joins them for the engine. Validation is the daemon's
  * (`validateMediaImageSheet`), so the CLI and the UI refuse the same sheets.
  */
-export function imageSheetCliRequestOptions(flags: { sheet?: string | undefined; names?: string | undefined; match?: string | undefined; frames?: boolean | undefined }): Pick<MediaGenerationRequest, 'sheet'> {
+export function imageSheetCliRequestOptions(flags: { sheet?: string | undefined; names?: string | undefined; match?: string | undefined; clips?: string | undefined; fps?: string | undefined;
+  frames?: boolean | undefined; 'no-loop'?: boolean | undefined }): Pick<MediaGenerationRequest, 'sheet'> {
   if (flags.sheet === undefined) {
-    if (flags.names !== undefined || flags.match !== undefined || flags.frames === true) throw new ImageSizeCliError('--names, --frames and --match go with --sheet <columns>x<rows>');
+    if (flags.names !== undefined || flags.match !== undefined || flags.frames === true || flags.clips !== undefined || flags.fps !== undefined || flags['no-loop'] === true) {
+      throw new ImageSizeCliError('--names, --frames, --match, --clips, --fps and --no-loop go with --sheet <columns>x<rows>');
+    }
     return {};
   }
   const grid = parseMediaSheetGrid(flags.sheet);
   if (!grid) throw new ImageSizeCliError('--sheet must be <columns>x<rows>, e.g. 3x2');
   const list = (value: string | undefined) => (value === undefined ? undefined : value.split(',').map((name) => name.trim()).filter(Boolean));
-  const names = list(flags.names), match = list(flags.match);
-  const sheet = { ...grid, ...(names ? { names } : {}), ...(flags.frames === true ? { frames: true } : {}), ...(match ? { match } : {}) };
+  const names = list(flags.names), match = list(flags.match), clips = list(flags.clips);
+  const sheet = { ...grid, ...(names ? { names } : {}), ...(flags.frames === true ? { frames: true } : {}), ...(match ? { match } : {}),
+    ...(clips ? { clips } : {}), ...(flags.fps === undefined ? {} : { fps: Number(flags.fps) }), ...(flags['no-loop'] === true ? { loop: false } : {}) };
   const validated = validateMediaImageSheet(sheet);
   if (!validated.ok) throw new ImageSizeCliError(validated.message);
   return { sheet };
@@ -89,4 +93,7 @@ export const IMAGE_SHEET_CLI_HELP = [
   '  --match a.png,b.png,...   With --frames: finished frames of the same character (its idle), one per cell in the',
   '                            same order. The new frames show it at that size; without this every sheet comes out at',
   '                            its own size and the character grows and shrinks between states.',
+  '  --clips run               With --frames: also join the frames into the sheet the engine loads, <sheet>-clips.png',
+  '                            and its files, one clip per equal run of frames (--clips idle,run: half each).',
+  '                            --fps <n> (default 8) and --no-loop (plays once) say how they play.',
 ].join('\n');

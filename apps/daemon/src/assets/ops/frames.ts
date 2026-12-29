@@ -355,18 +355,21 @@ function spread(values: { frame: number; value: number }[]): { size: number; low
 /** Two poses of one drawing differ by a few percent in surface; from here on the eye sees a jump. */
 const MATCH_TOLERANCE_PERCENT = 6;
 
-/** Whether a set of frames will play as one steady animation, in numbers and in sentences. */
-export function summarizeFrames(measures: FrameMeasure[], match?: FrameMatch): FramesSummary {
+/**
+ * Whether a set of frames will play as one steady animation, in numbers and in sentences. `faulty: false`
+ * leaves the empty and cut-off frames out of the sentences, for a caller that names those itself.
+ */
+export function summarizeFrames(measures: FrameMeasure[], match?: FrameMatch, { faulty = true }: { faulty?: boolean } = {}): FramesSummary {
   const issues: string[] = [];
   const sizes = [...new Set(measures.map((measure) => `${measure.width}x${measure.height}`))];
   const sameCanvas = sizes.length === 1;
   if (!sameCanvas) issues.push(`The frames are different sizes (${sizes.join(', ')}); align them so they share one canvas.`);
   const emptyFrames = measures.flatMap((measure, index) => (measure.empty ? [index + 1] : []));
-  for (const frame of emptyFrames) issues.push(`Frame ${frame} is empty.`);
+  if (faulty) for (const frame of emptyFrames) issues.push(`Frame ${frame} is empty.`);
   // Feet on the bottom edge are where an aligned sprite stands; the other three edges cut it off.
   const edgeFrames = measures.flatMap((measure, index) => (measure.bounds && (measure.bounds.left === 0 || measure.bounds.top === 0
     || measure.bounds.left + measure.bounds.width === measure.width) ? [index + 1] : []));
-  for (const frame of edgeFrames) issues.push(`Frame ${frame} touches its top or side edge, so part of the drawing may be cut off.`);
+  if (faulty) for (const frame of edgeFrames) issues.push(`Frame ${frame} touches its top or side edge, so part of the drawing may be cut off.`);
   const drawn = measures.map((measure, index) => ({ measure, frame: index + 1 })).filter((entry) => entry.measure.bounds);
   const canvasHeight = Math.max(...measures.map((measure) => measure.height));
   const canvasWidth = Math.max(...measures.map((measure) => measure.width));

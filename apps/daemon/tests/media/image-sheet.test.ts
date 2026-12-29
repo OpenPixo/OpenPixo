@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -133,7 +133,7 @@ describe('generate --sheet', () => {
     const frames = await Promise.all(result.pieces!.map(async (piece) => measureFrame(await readRgba(await readFile(path.join(projectsRoot, 'game', piece.name))))));
     expect(frames.every((frame) => frame.width === 48 && frame.height === 96)).toBe(true);
     expect(summarizeFrames(frames)).toMatchObject({ baselineSpreadPx: 0, sameCanvas: true });
-    expect(result.note).toMatch(/cut into 4 frames of 48x96\. Another sheet of this character comes out at another size unless it is made with --match/);
+    expect(result.note).toMatch(/cut into 4 frames of 48x96\. Measured: every frame is there, whole and steady\. Another sheet of this character comes out at another size unless it is made with --match/);
   });
 
   it('draws the next sheet of a character at the size of its finished frames', async () => {
@@ -159,7 +159,7 @@ describe('generate --sheet', () => {
     const result = await make({ width: 48, height: 96 });
     const swing = measureFrame(await readRgba(await readFile(path.join(game, 'assets/hero/swing-1.png'))));
     expect(swing).toMatchObject({ width: 48, height: 96, bounds: { width: 20, height: 60 }, bottomGap: 0 });
-    expect(result.note).toMatch(/4 frames of 48x96\. The character is as large as in the 2 matched frames\.$/);
+    expect(result.note).toMatch(/4 frames of 48x96\. Measured: [^.]+\. The character is as large as in the 2 matched frames\.$/);
     // Too small a frame grows; the hero does not shrink into it.
     const grown = await make({ width: 48, height: 48 });
     expect(grown.pieces![0]).toMatchObject({ width: 48, height: 61 });
@@ -197,6 +197,51 @@ describe('generate --sheet', () => {
     const web = await make('public/assets/hero/run-sheet.png');
     await expect(stat(path.join(game, 'public/assets/hero/run-sheet.png.import'))).rejects.toThrow();
     expect(web.note).toMatch(/public\/assets\/hero\/run-sheet\.png ships with the game .*outside public\//);
+  });
+
+  // Test round of 2026-12-29: after its pictures were painted the art worker checked, measured and joined them in
+  // separate steps, and each step waited for its agent.
+  it('measures the frames as it cuts them and joins them for the engine in the same call', async () => {
+    const game = path.join(projectsRoot, 'game');
+    const make = async (blocks: Parameters<typeof sheetRender>[0], sheet: Record<string, unknown> = {}) => {
+      stubProvider(await sheetRender(blocks));
+      const resolved = resolveSheetRequest({ surface: 'image', model: 'custom-image', prompt: 'Hero', output: 'public/assets/hero/hero-sheet.png', width: 48, height: 96,
+        sheet: { columns: 2, rows: 2, frames: true, ...sheet } }, 'openai');
+      if (!resolved.ok) throw new Error(resolved.message);
+      return generateMedia({ projectRoot, projectsRoot, projectId: 'game', surface: 'image', model: 'custom-image',
+        prompt: resolved.body.prompt as string, output: 'public/assets/hero/hero-sheet.png', background: 'transparent', sheet: resolved.plan });
+    };
+    await mkdir(game, { recursive: true });
+    await writeFile(path.join(game, 'package.json'), JSON.stringify({ dependencies: { phaser: '3.90.0' } }));
+    const even = [1, 2, 4, 5].map((cell) => ({ cell, left: 200, top: 100, width: 100, height: 300 }));
+    const good = await make(even, { clips: ['idle', 'run'], fps: 12, loop: false });
+    const base = 'public/assets/hero/hero-clips';
+    expect(good.sheet).toMatchObject({ steady: true, clips: { names: ['idle', 'run'], framesEach: 2, fps: 12, loop: false,
+      files: [`${base}.png`, `${base}.phaser.json`, `${base}.animations.json`, `${base}.sheet.json`] } });
+    expect(await sharp(path.join(game, `${base}.png`)).metadata()).toMatchObject({ width: 96, height: 192 });
+    expect(JSON.parse(await readFile(path.join(game, `${base}.sheet.json`), 'utf8'))).toMatchObject({ animations: ['idle', 'run'], columns: 2, fps: 12, loop: false, cell: { width: 48, height: 96 } });
+    expect(good.note).toContain(`Joined for the engine as ${base}.png, ${base}.phaser.json`);
+    expect(good.note).toContain('clips idle, run of 2 frames at 12 a second, played once.');
+    expect(good.warnings ?? []).toEqual([]);
+
+    // One frame drawn at half the height: said in words, and made again it replaces the files it left before.
+    const bad = await make([...even.slice(0, 3), { cell: 5, left: 200, top: 250, width: 100, height: 150 }], { clips: ['run'] });
+    expect(bad.sheet).toMatchObject({ steady: false, clips: { names: ['run'], framesEach: 4, fps: 8, loop: true } });
+    expect(bad.warnings).toEqual([expect.stringMatching(/height changes by \d+(?:\.\d+)?% \(frame 4 shortest/)]);
+    expect(bad.note).not.toContain('Measured');
+    expect(await sharp(path.join(game, `${base}.png`)).metadata()).toMatchObject({ width: 192, height: 96 });
+    expect((await readdir(path.join(game, 'public/assets/hero'))).filter((name) => name.includes('.tmp'))).toEqual([]);
+    // Without the flag nothing is joined.
+    expect((await make(even)).sheet).not.toHaveProperty('clips');
+  });
+
+  it('takes the clips from the command line and refuses what cannot be joined', () => {
+    expect(imageSheetCliRequestOptions({ sheet: '4x2', frames: true, clips: 'idle, run', fps: '12', 'no-loop': true })).toEqual({ sheet: { columns: 4, rows: 2, frames: true, clips: ['idle', 'run'], fps: 12, loop: false } });
+    expect(() => imageSheetCliRequestOptions({ sheet: '4x2', clips: 'run' })).toThrow('clips goes with frames');
+    expect(() => imageSheetCliRequestOptions({ sheet: '4x2', frames: true, clips: 'a,b,c' })).toThrow('8 frames cannot be split evenly into 3 clips');
+    expect(() => imageSheetCliRequestOptions({ sheet: '4x2', frames: true, clips: 'run', fps: 'fast' })).toThrow('fps');
+    expect(() => imageSheetCliRequestOptions({ sheet: '4x2', frames: true, fps: '8' })).toThrow('go with clips');
+    expect(() => imageSheetCliRequestOptions({ clips: 'run' })).toThrow('--sheet');
   });
 
   it('names a frame it cannot match before anything is generated', async () => {

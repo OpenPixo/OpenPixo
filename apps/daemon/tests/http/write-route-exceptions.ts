@@ -32,6 +32,7 @@ export const ALLOWED_WHILE_PLANNING: Readonly<Record<string, string>> = {
   'PUT /api/projects/:id/art-style': 'Choosing the style is a step of the plan',
   'PUT /api/projects/:id/style-reference': 'Picking a sample picture is a step of the plan',
   'POST /api/projects/:id/media/generate': 'Concept images belong to the plan; conceptImageGuard refuses everything else',
+  'POST /api/projects/:id/media/overview': EXPORT,
   'POST /api/projects/:id/archive/batch': EXPORT,
   'POST /api/projects/:id/export': EXPORT,
   'POST /api/projects/:id/export/html': EXPORT,

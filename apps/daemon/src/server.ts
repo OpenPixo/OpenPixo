@@ -508,6 +508,7 @@ import { registerProjectChatArtifactRoutes } from './routes/project/chat-artifac
 import { registerProjectEngineRoutes } from './routes/project/engine.js';
 import { registerProjectAssetRoutes } from './routes/project-assets.js';
 import { registerAssetOpRoutes } from './routes/asset-ops.js';
+import { registerMediaOverviewRoutes } from './routes/media-overview.js';
 import { createChatArtifactBlobStore } from './chat-artifacts/blob-store.js';
 import { resolveChatArtifactQuota } from './chat-artifacts/quota.js';
 import {
@@ -2994,6 +2995,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   registerProjectCheckpointRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper), refreshGamePreview: stopGameRuns.control.refresh, onListChanged: emitCheckpointsChanged });
   registerConversationRewindRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, publicFileMutations, isProjectBusy: checkpointProjectBusyReader(design.runs), planRestored: gamePlanKeeper.restored.bind(gamePlanKeeper), planKept: gamePlanKeeper.keeps.bind(gamePlanKeeper), refreshGamePreview: stopGameRuns.control.refresh, onListChanged: emitCheckpointsChanged });
   registerAssetOpRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest });
+  registerMediaOverviewRoutes(app, { db, http: httpDeps, paths: pathDeps, media: { getLiveMediaTask: mediaTaskStore.getLiveMediaTask }, authorizeProjectRequest, authorizeProjectToolRequest });
   registerProjectExtensionRoutes(app, {
     db,
     http: httpDeps,

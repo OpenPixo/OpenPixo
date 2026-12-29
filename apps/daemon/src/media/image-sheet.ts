@@ -1,8 +1,11 @@
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ImageOutputSize, MediaSheetPiece, MediaSheetResult, ProjectMetadata } from '@openpixo/contracts';
+import { mediaSheetStem, type ImageOutputSize, type MediaSheetClips, type MediaSheetPiece, type MediaSheetResult, type ProjectMetadata } from '@openpixo/contracts';
 import { resolveProjectWritePath } from '../projects.js';
-import { alignFrames, cropRgba, cutDrawings, encodePng, fitPiece, measureFrame, readRgba, sheetCells, type FrameMatch, type Rgba } from '../assets/ops/frames.js';
+import { alignFrames, cropRgba, cutDrawings, encodePng, fitPiece, measureFrame, readRgba, sheetCells, summarizeFrames, type FrameMatch, type Rgba } from '../assets/ops/frames.js';
+import { planSpritesheet } from '../assets/ops/export-spritesheet.js';
+import { detectEngineProfile } from '../game/engine-detect.js';
 import { coverCropTrim } from './image-output.js';
 import { leaveOutOfGodotGame } from '../game/godot-leave-out.js';
 
@@ -19,6 +22,8 @@ export interface ImageSheetPlan {
   pixelArt: boolean;
   /** Finished frames whose size these take over, read before generation. */
   match?: FrameMatch;
+  /** Join the frames into the engine's sheet, one clip per equal run of them. */
+  clips?: { names: string[]; fps: number; loop: boolean };
 }
 
 export interface CutSheet {
@@ -60,8 +65,10 @@ export async function cutImageSheet(bytes: Buffer, plan: ImageSheetPlan): Promis
     if (touchesEdge) warnings.push(`cell ${index + 1} (${plan.names[index]}) runs into the drawing next to it or off the sheet, so part of it is missing or not its own`);
     pieces.push({ cell: index + 1, name: plan.names[index]!, bytes: await encodePng(shaped[index]!), width: shaped[index]!.width, height: shaped[index]!.height, empty, touchesEdge });
   }
+  if (plan.frames) warnings.push(...summarizeFrames(shaped.map(measureFrame), plan.match, { faulty: false }).issues);
   return {
-    sheet: { columns: plan.columns, rows: plan.rows, frames: plan.frames, cellWidth: cells[0]?.width ?? 0, cellHeight: cells[0]?.height ?? 0, ...(matched ? { matched } : {}) },
+    sheet: { columns: plan.columns, rows: plan.rows, frames: plan.frames, cellWidth: cells[0]?.width ?? 0, cellHeight: cells[0]?.height ?? 0, ...(matched ? { matched } : {}),
+      ...(plan.frames ? { steady: warnings.length === 0 } : {}) },
     pieces,
     warnings,
   };
@@ -95,7 +102,34 @@ export async function writeImageSheetPieces(input: {
   // From here on the game shows the pieces.
   const projectRoot = path.resolve(source, ...input.sheetName.split('/').map(() => '..'));
   const leftOut = await leaveOutOfGodotGame(projectRoot, source);
-  return { sheet: leftOut ? { ...cut.sheet, leftOut } : cut.sheet, pieces, warnings: cut.warnings };
+  const warnings = [...cut.warnings];
+  let clips: MediaSheetClips | undefined;
+  if (input.plan.clips) {
+    try { clips = await joinClips(input, projectRoot, pieces, input.plan.clips); }
+    // The frames are there and paid for; only the joining is missing.
+    catch (error) { warnings.push(`the frames were not joined into clips: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+  return { sheet: { ...cut.sheet, ...(leftOut ? { leftOut } : {}), ...(clips ? { clips } : {}) }, pieces, warnings };
+}
+
+/**
+ * What `pixo asset export-spritesheet` makes of the same frames, in the one command that ordered them. A
+ * sheet made again replaces its clips, as it replaces its frames.
+ */
+async function joinClips(input: { projectsRoot: string; projectId: string; metadata?: ProjectMetadata | undefined; sheetName: string }, projectRoot: string,
+  pieces: readonly MediaSheetPiece[], { names, fps, loop }: NonNullable<ImageSheetPlan['clips']>): Promise<MediaSheetClips> {
+  const located = (name: string) => resolveProjectWritePath(input.projectsRoot, input.projectId, name, input.metadata);
+  const frames = await Promise.all(pieces.map(async ({ name, width, height }) => ({ source: name, file: await located(name), width, height })));
+  const framesEach = frames.length / names.length;
+  const plan = planSpritesheet(frames, { columns: framesEach, fps, loop, animations: names, name: `${mediaSheetStem(input.sheetName)}-clips` },
+    path.posix.dirname(input.sheetName), detectEngineProfile(projectRoot, { resolveOnPath: () => null }).engine);
+  const targets = await Promise.all(plan.outputs.map(located));
+  const made = targets.map((target) => `${target}.pixo-${randomUUID()}.tmp${path.extname(target)}`);
+  try {
+    await plan.produce(made);
+    for (let index = 0; index < targets.length; index++) await rename(made[index]!, targets[index]!);
+  } finally { await Promise.all(made.map((file) => rm(file, { force: true }))); }
+  return { files: plan.outputs, names, framesEach, fps, loop };
 }
 
 /**
@@ -124,7 +158,9 @@ export function imageGenerationNote(file: {
       : ` The character is as large as in the ${file.sheet.matched.frames} matched frames.${file.sheet.matched.grown ? ' These frames are larger than asked, because the pose needs more room at that size: show them at their own size, with the feet (bottom centre) on the same spot.' : ''}`;
     const sheet = file.sheet.leftOut ? ` Godot leaves the uncut ${file.name} out of the game. To show the sheet itself, delete ${file.name}.import.`
       : file.name?.startsWith('public/') ? ` The uncut ${file.name} ships with the game as long as it is there. Keep it in a folder outside public/ once the ${file.sheet.frames ? 'frames' : 'pieces'} are right.` : '';
-    return `${parts.join(', ')}.${size}${sheet}`;
+    const { clips } = file.sheet;
+    const joined = clips ? ` Joined for the engine as ${clips.files.join(', ')}: ${clips.names.length === 1 ? `clip ${clips.names[0]}` : `clips ${clips.names.join(', ')}`} of ${clips.framesEach} frames at ${clips.fps} a second${clips.loop ? '' : ', played once'}.` : '';
+    return `${parts.join(', ')}.${file.sheet.steady ? ' Measured: every frame is there, whole and steady.' : ''}${joined}${size}${sheet}`;
   }
   if (!rendered && !cost) return undefined;
   // An opaque image of another shape lost edges to the crop; the agent should know which.
