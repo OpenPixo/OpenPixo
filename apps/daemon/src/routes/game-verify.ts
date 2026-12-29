@@ -10,6 +10,7 @@ import { detectEngineProfile } from '../game/engine-detect.js';
 import { writeFontCache } from '../game/font-cache.js';
 import { gameDependenciesInstalled, resolveGameCommandDirectory } from '../game/install-deps.js';
 import { gameLocalUrl, gameToolResolver, verifyGame, type GameWebCapture } from '../game/verify.js';
+import { gameFrozenDir } from '../game/frozen-copy.js';
 import { firstScreenReview, gameVerifyArtifact, gameVerifyArtifactDir, gameVerifyImage, onlyLatestPicture, registerGameVerifyResult, withLatestPicture } from '../game/verify-store.js';
 import { authorizeProjectCaller } from '../http/project-caller.js';
 import { isAgentToken } from '../http/tool-request-auth.js';
@@ -82,7 +83,7 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
     const config = await readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
     const toolPaths = config.gameEnginePaths ?? {};
     return { profile: detectEngineProfile(projectDir, { enginePaths: toolPaths }), projectDir, runtimeDataDir: ctx.paths.RUNTIME_DATA_DIR,
-      artifactDir: gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, id), toolPaths,
+      artifactDir: gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, id), frozenDir: gameFrozenDir(ctx.paths.ARTIFACTS_DIR, id), toolPaths,
       ...(project.metadata?.templateId === 'phaser3-vite' && project.metadata.gamePlan?.visualTarget
         ? { visualTarget: project.metadata.gamePlan.visualTarget } : {}),
       webCaptureAvailable: typeof ctx.captureGameWeb === 'function', ...(grant ? { runId: grant.runId } : {}) };

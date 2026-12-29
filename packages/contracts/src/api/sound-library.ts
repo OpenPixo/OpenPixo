@@ -187,6 +187,13 @@ export interface SoundLibraryAddedFile {
   loop: boolean;
 }
 
+/** A file of a free library that did not arrive, and why. */
+export interface FreeLibraryFailedFile {
+  id: string;
+  title: string;
+  message: string;
+}
+
 export interface SoundLibraryAddResponse {
   projectId: string;
   signedIn: boolean;
@@ -194,6 +201,8 @@ export interface SoundLibraryAddResponse {
   notice: SoundLibraryNotice | null;
   message: string | null;
   added: SoundLibraryAddedFile[];
+  /** What did not arrive while the rest did. An `add` that brings nothing answers with an error instead. */
+  failed: FreeLibraryFailedFile[];
   /** Say this when the files are used in a release; see {@link SOUND_LIBRARY_TERMS_NOTE}. */
   termsNote: string;
 }

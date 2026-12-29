@@ -69,7 +69,13 @@ Without `--folder`, each kind goes to the engine's usual folder
 An engine in a subfolder of the project gets the same folder inside it. A named folder
 must be inside the game and outside build output and engine caches. The file is
 `<id>.mp3`. A file already there is left alone and reported as `alreadyPresent`.
-Every file is downloaded and checked as MP3 before the first one is written.
+Every file is checked as MP3 before it is written.
+
+A download that fails for a passing reason (no answer, a busy server) is tried twice
+more, after one second and after four. A sound that still does not arrive is listed in
+`failed`, and the others are added. The CLI then prints the command that asks for only
+the missing ones and exits 1. When nothing arrives, the request fails and the game is
+left as it was.
 
 Each folder gets a `sound-library.json` (`SoundLibraryRecord`). It lists each file's
 id, kind, titles, file name, the address it came from and when it was added.

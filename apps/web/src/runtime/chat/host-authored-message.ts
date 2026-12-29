@@ -1,5 +1,5 @@
 import type { ChatMessage } from '../../types';
-import { isSteeredMessage } from './review-turn';
+import { isPluginNote, isSteeredMessage } from './review-turn';
 
 /**
  * Saved conversations may contain auxiliary assistant notices without a physical
@@ -8,6 +8,8 @@ import { isSteeredMessage } from './review-turn';
  */
 export function assistantMessageNeverHadARun(message: ChatMessage): boolean {
   if (message.role !== 'assistant') return false;
+  // Stored with an end time, unlike other notices.
+  if (isPluginNote(message)) return true;
   return (
     message.runId === undefined
     && message.runStatus === undefined

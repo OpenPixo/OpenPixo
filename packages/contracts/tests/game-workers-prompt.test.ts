@@ -75,6 +75,17 @@ describe('what a worker is told', () => {
     expect(guide).not.toContain('# Checker');
   });
 
+  // Test round of 2026-12-29: 25 pictures ordered five at a time, and full-size files opened until each step took two minutes.
+  it('has the art worker order everything at once and judge it on the small overview', () => {
+    const guide = renderGameWorkerGuide('art', { waitNote: WAIT });
+    expect(guide).toMatch(/order every picture that does not depend on another at once, not group by group/);
+    expect(guide).toMatch(/Judge the finished pictures on the `overview` that `media wait` ends with/);
+    expect(guide).toMatch(/Open a full-size file only for a doubt the overview leaves/);
+    expect(guide).not.toContain('Look at each finished picture');
+    const main = composeOpenPixoGamePrompt({ workers, waitNote: WAIT });
+    expect(main).toContain('put in those that are there without waiting for the last one');
+  });
+
   it('keeps the checker on the copy and away from the game', () => {
     const guide = renderGameWorkerGuide('checker', { waitNote: WAIT });
     expect(guide).toContain('Add `--frozen <id>` to every `game verify` and `game playtest`');

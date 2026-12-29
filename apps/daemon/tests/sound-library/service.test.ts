@@ -15,9 +15,11 @@ let signedIn: boolean;
 let account: SoundLibraryAccount & { audioLibrary: ReturnType<typeof vi.fn> };
 let download: ReturnType<typeof vi.fn<(url: string, init: RequestInit) => Promise<Response>>>;
 
+/** The waits between two tries, not really waited. */
+const pause = vi.fn(async (_ms: number) => {});
 const phaser = { engine: 'phaser', assetRoots: ['public/', 'assets/', 'src/assets/'] } as EngineProfile;
 const resolvePath = (rel: string) => resolveSafeReal(projectDir, rel);
-const service = (now = () => new Date('2026-12-17T10:00:00Z')) => new SoundLibraryService({ dir: cacheDir, account, fetch: download, now });
+const service = (now = () => new Date('2026-12-17T10:00:00Z')) => new SoundLibraryService({ dir: cacheDir, account, fetch: download, now, pause });
 
 beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'openpixo-sound-library-'));
@@ -164,6 +166,25 @@ describe('add', () => {
     expect(await readdir(projectDir)).toEqual([]);
   });
 
+  it('tries again after a hiccup of the network', async () => {
+    pause.mockClear();
+    download.mockRejectedValueOnce(new TypeError('fetch failed')).mockResolvedValueOnce(new Response('busy', { status: 503 }));
+    const result = await service().add({ ids: ['ui-soft-tap'], engine: phaser, resolvePath });
+    expect(result).toMatchObject({ added: [{ id: 'ui-soft-tap', alreadyPresent: false }], failed: [] });
+    expect(download).toHaveBeenCalledTimes(3);
+    expect(pause.mock.calls.flat()).toEqual([1000, 4000]);
+  });
+
+  it('keeps what arrived and names only what did not', async () => {
+    const answer = download.getMockImplementation()!;
+    download.mockImplementation(async (url, init) => { if (url.includes('rain')) throw new TypeError('fetch failed'); return answer(url, init); });
+    const result = await service().add({ ids: ['ui-soft-tap', 'ambience-rain-on-roof', 'character-step-grass-1'], engine: phaser, resolvePath });
+    expect(result.added.map(file => file.id)).toEqual(['ui-soft-tap', 'character-step-grass-1']);
+    expect(result.failed).toEqual([{ id: 'ambience-rain-on-roof', title: 'Rain on a Roof', message: 'the library did not answer.' }]);
+    expect((await record('public/assets/audio/sfx')).files.map(entry => entry.id)).toEqual(['ui-soft-tap', 'character-step-grass-1']);
+    expect((await readdir(path.join(projectDir, 'public/assets/audio/sfx'))).sort()).toEqual(['character-step-grass-1.mp3', 'sound-library.json', 'ui-soft-tap.mp3']);
+  });
+
   it('refuses an unknown id, a folder outside the game or in build output, and anything that is not an MP3', async () => {
     const library = service();
     await expect(library.add({ ids: ['ui-missing'], engine: phaser, resolvePath })).rejects.toMatchObject({ status: 404 });
@@ -172,8 +193,11 @@ describe('add', () => {
     }
     download.mockResolvedValueOnce(new Response('<html>Not found</html>', { headers: { 'content-type': 'text/html' } }));
     await expect(library.add({ ids: ['ui-soft-tap'], engine: phaser, resolvePath })).rejects.toBeInstanceOf(SoundLibraryError);
+    download.mockClear();
     download.mockResolvedValueOnce(new Response('gone', { status: 404 }));
     await expect(library.add({ ids: ['ui-soft-tap'], engine: phaser, resolvePath })).rejects.toMatchObject({ status: 502 });
+    // A file that is not there will not be there in a second either.
+    expect(download).toHaveBeenCalledTimes(1);
     expect(await readdir(projectDir)).toEqual([]);
   });
 });

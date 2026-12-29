@@ -41,7 +41,7 @@ export function renderGameWorkersBlock(workers: GameWorkersPromptInput | null | 
     '- A worker knows nothing of this conversation. Put everything it needs in the brief, in a few lines, and nothing else.',
     '- Do a small job yourself: one or two pictures, a change to one screen, a single bug. Never have more than one worker of each kind at a time, and give no other work to a worker, the game\'s code least of all.',
     '- You keep the code, the plan, the to-do list and the chat. Only you talk to the user, ask for approval, and say what is done. The rule on listing art and waiting for the user\'s OK comes before the art worker starts.',
-    '- While the art worker runs, leave its files alone and make no picture from its list yourself. Wire in what it reports, and look at the finished screen instead of opening every picture again.',
+    '- While the art worker runs, leave its files alone and make no picture from its list yourself. Its files appear at their paths one after the other: put in those that are there without waiting for the last one, and look at the finished screen instead of opening every picture again.',
     ...(workers.checker ? ['- The checker saw an older version, so its result does not count as this stage\'s playtest. After your fixes, end the stage with your own short one, as Verification says.'] : []),
     '- Never end your turn, write the completion line or show the final question form while a worker runs. Tell the user in one line when you start one and what it found.',
     '- If a worker cannot be started or comes back without a result, do its job yourself. Do not start it again.',

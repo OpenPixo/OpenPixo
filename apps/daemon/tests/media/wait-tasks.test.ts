@@ -15,15 +15,19 @@ let url = '';
 let tasks: Record<string, Snapshot[]> = {};
 let ordered = 0;
 let authorization: string | undefined;
+let overviewAsked: unknown[] = [];
+let overview: { status: number; body: unknown } = { status: 404, body: {} };
 
 beforeEach(async () => {
-  tasks = {}; ordered = 0; authorization = undefined;
+  tasks = {}; ordered = 0; authorization = undefined; overviewAsked = []; overview = { status: 404, body: {} };
   server = http.createServer((req, res) => {
-    req.resume();
+    let sent = '';
+    req.on('data', chunk => { sent += chunk; });
     req.on('end', () => {
       authorization = req.headers.authorization;
       const json = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
       if (req.url?.endsWith('/media/generate')) { ordered++; json(202, { taskId: 't1', status: 'queued' }); return; }
+      if (req.url === '/api/projects/p1/media/overview') { overviewAsked.push(JSON.parse(sent)); json(overview.status, overview.body); return; }
       const id = /\/tasks\/([^/]+)\/wait$/u.exec(req.url ?? '')?.[1];
       const states = id ? tasks[id] : undefined;
       if (!states) { json(404, { error: 'task not found' }); return; }
@@ -38,9 +42,9 @@ afterEach(async () => { await new Promise<void>(resolve => server.close(() => re
 const running = { status: 'running', progress: ['still drawing'], nextSince: 1 };
 const done = (name: string, more: Snapshot = {}) => ({ status: 'done', file: { name, ...more } });
 
-async function wait(taskIds: string[], waitMs = 5_000) {
+async function wait(taskIds: string[], waitMs = 5_000, projectId?: string) {
   let out = '', err = '';
-  const code = await waitForMediaTasks({ daemonUrl: url, taskIds, waitMs, platform: 'win32',
+  const code = await waitForMediaTasks({ daemonUrl: url, taskIds, waitMs, projectId, platform: 'win32',
     headers: { authorization: 'Bearer tool' }, stdout: text => { out += text; }, stderr: text => { err += text; } });
   return { code, err, lines: out.trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as Snapshot) };
 }
@@ -81,6 +85,28 @@ describe('waiting for several pictures at once', () => {
     expect(err).toContain('& $env:PIXO_NODE_BIN $env:PIXO_BIN media wait b c`');
   });
 
+  // Test round of 2026-12-29: art workers opened every sheet and piece at full size, 50 MB and more, and
+  // their agents sent all of it again with each step. One small picture of everything replaces that.
+  it('ends with the small copies of what was finished, once and only for that', async () => {
+    overview = { status: 200, body: { pictures: ['C:/data/look.jpg'] } };
+    tasks = { a: [done('a.png')], b: [{ status: 'failed', error: {} }], c: [running], d: [running, done('d.png')] };
+    const { code, lines } = await wait(['d', 'a', 'b', 'c'], 900, 'p1');
+    expect(code).toBe(2);
+    expect(lines.at(-1)).toEqual({ overview: ['C:/data/look.jpg'] });
+    expect(overviewAsked).toEqual([{ taskIds: ['d', 'a'] }]);
+  });
+
+  it('never fails a finished picture for want of a copy', async () => {
+    tasks = { a: [done('a.png')], b: [done('b.png')] };
+    expect(await wait(['a', 'b'], 5_000, 'p1')).toMatchObject({ code: 0, lines: [{ taskId: 'a' }, { taskId: 'b' }] });
+    overview = { status: 200, body: { pictures: [] } };
+    expect((await wait(['a', 'b'], 5_000, 'p1')).lines).toHaveLength(2);
+    // Nobody said which game it is.
+    overviewAsked = [];
+    await wait(['a', 'b']);
+    expect(overviewAsked).toEqual([]);
+  });
+
   it('says so when the daemon is gone', async () => {
     const { code } = { code: await waitForMediaTasks({ daemonUrl: 'http://127.0.0.1:1', taskIds: ['a', 'b'], waitMs: 1_000, stdout: () => {}, stderr: () => {} }) };
     expect(code).toBe(3);
@@ -113,6 +139,14 @@ describe('--wait', () => {
     expect(code).toBe(0);
     expect(JSON.parse(stdout.trim().split('\n').at(-1)!)).toMatchObject({ taskId: 't1', status: 'running' });
     expect(stderr).not.toContain('still running after');
+  });
+
+  it('puts the copy beside the file, on the one line scripts read', async () => {
+    overview = { status: 200, body: { pictures: ['C:/data/look.jpg'] } };
+    tasks = { t1: [done('a.png')] };
+    const { code, stdout } = await cli([...order, '--wait', '20']);
+    expect(code).toBe(0);
+    expect(JSON.parse(stdout.trim().split('\n').at(-1)!)).toEqual({ file: { name: 'a.png' }, overview: ['C:/data/look.jpg'] });
   });
 
   it('orders nothing when the wait makes no sense', async () => {

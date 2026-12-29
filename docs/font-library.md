@@ -69,6 +69,9 @@ and checked against their SHA-256 before anything is written, and the licence is
 first, so a game never holds a font without it. `font-library.json` records the id,
 family, licence, source address and date.
 
+A failed download is tried again and reported as in the
+[sound library](sound-library.md#files-in-the-game).
+
 ## Licence
 
 Every font is under the SIL Open Font License 1.1. It may go into a free or sold game as

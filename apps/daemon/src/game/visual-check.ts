@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { GAME_PICTURE_ASSET_DIR, GAME_VISUAL_FILE, PRODUCT_CLI_NAME, isGamePictureName, parseGameCompareTarget, type GamePictureScene, type GameVisualReport } from '@openpixo/contracts';
+import { GAME_PICTURE_ASSET_DIR, GAME_VISUAL_FILE, PRODUCT_CLI_NAME, isGamePictureName, parseGameCompareTarget, type GameDrawing, type GamePictureScene, type GameVisualReport } from '@openpixo/contracts';
 import { cutScreenFiles } from './picture/screen.js';
 
 type Dict = Record<string, unknown>;
@@ -42,8 +42,19 @@ async function baselineSpread(image: ReturnType<typeof sharp>, frameWidth: numbe
   return Math.max(...bottoms) - Math.min(...bottoms);
 }
 
+/**
+ * Whether the starter's visual kit drew this screen. It then measured the report's `issues`. A game that
+ * writes the report itself has measured nothing, whatever its list says. The kit's textures are named
+ * `visual/<screen>/<part>/<state>`, which shows from outside, so the game's word is not needed.
+ */
+function drawnByKit(drawing: GameDrawing, screen: string, parts: readonly string[]): boolean {
+  const names = drawing.items.filter(item => item.kind === 'picture').map(item => item.name);
+  // The outside look leaves out what is nearly transparent, so not every part has to be found.
+  return parts.filter(part => names.some(name => name.startsWith(`visual/${screen}/${part}/`))).length * 2 > parts.length;
+}
+
 export async function auditVisualScreen(projectDir: string, probe: string | undefined, compare?: string,
-  requiredTarget?: string): Promise<GameVisualReport | undefined> {
+  requiredTarget?: string, drawing: GameDrawing | null = null): Promise<GameVisualReport | undefined> {
   const root = await realpath(projectDir);
   const issues: string[] = [];
   const issue = (message: string) => { if (issues.length < 20) issues.push(message.slice(0, 240)); };
@@ -54,8 +65,8 @@ export async function auditVisualScreen(projectDir: string, probe: string | unde
   let partsReached = false;
   const feed = (part: 'inventory' | 'target' | 'images', data: string | Buffer) => { hash.update(data); parts[part]?.update(data); };
   let screen = 'unknown', target = compare ?? requiredTarget ?? '';
-  let rendered: string[] = [];
-  const report = (): GameVisualReport => ({ screen, target, visible: rendered, issues, revision: hash.digest('hex'),
+  let rendered: string[] = [], measured: boolean | undefined;
+  const report = (): GameVisualReport => ({ screen, target, visible: rendered, issues, ...(measured === undefined ? {} : { measured }), revision: hash.digest('hex'),
     ...(partsReached ? { parts: { inventory: parts.inventory.digest('hex'), ...(parts.target ? { target: parts.target.digest('hex') } : {}),
       images: parts.images.digest('hex') } } : {}) });
   try {
@@ -100,6 +111,8 @@ export async function auditVisualScreen(projectDir: string, probe: string | unde
         for (const name of cutScreenFiles(cut, scene)) feed('images', await read(name));
       } catch { issue(`The cut picture ${cut} is incomplete. Run "${PRODUCT_CLI_NAME} game picture ${cut}" again.`); }
     }
+    // The parts of a cut picture are compared with it from outside. Elsewhere only the kit knows its own layout.
+    if (drawing) measured = cut !== null || drawnByKit(drawing, screen, components.flatMap(item => record(item) && id(item.id) && visible.has(item.id) ? [item.id] : []));
     const seen = new Set<string>();
     let bytes = 0, files = 0;
     for (const item of components) {
@@ -162,12 +175,14 @@ export function checkedVisualReport(input: unknown): GameVisualReport {
     throw new Error('Invalid visual report');
   }
   if (!Array.isArray(input.visible) || input.visible.length > 128 || !input.visible.every(id)) throw new Error('Invalid component IDs');
+  if (input.measured !== undefined && typeof input.measured !== 'boolean') throw new Error('Invalid visual report');
   const hex = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
   const parts = input.parts;
   if (parts !== undefined && (!record(parts) || !hex(parts.inventory) || !hex(parts.images) || (parts.target !== undefined && !hex(parts.target))
     || Object.keys(parts).some(key => !['inventory', 'target', 'images'].includes(key)))) throw new Error('Invalid visual report');
   return { screen: input.screen, revision: input.revision, issues: input.issues, visible: input.visible,
     target: input.target === '' && input.issues.length ? '' : parseGameCompareTarget(input.target),
+    ...(input.measured === undefined ? {} : { measured: input.measured }),
     ...(record(parts) ? { parts: { inventory: parts.inventory as string, ...(parts.target !== undefined ? { target: parts.target as string } : {}),
       images: parts.images as string } } : {}) };
 }

@@ -65,7 +65,8 @@ interface ReviewTurn {
 /**
  * The latest turn of each of the project's chats, the newest chat first. Read it before
  * checking eligibility, and never fall back past a failed turn. A message passed into a
- * running turn belongs to that turn, and `/compact` is no turn of its own.
+ * running turn belongs to that turn. `/compact` is no turn of its own, nor is the note about
+ * plugin material that earlier versions stored below a reply and no version shows any more.
  * `latestReviewTurn` in the web app's `runtime/chat/review-turn.ts` keeps the same rule.
  */
 export function latestReviewTurns(db: Database.Database, projectId: string, conversationId?: string): ReviewTurn[] {
@@ -77,6 +78,7 @@ export function latestReviewTurns(db: Database.Database, projectId: string, conv
       AND m.steered_run_id IS NULL
       AND NOT (m.role = 'user' AND TRIM(m.content) = '/compact')
       AND m.id NOT IN (SELECT message_id FROM conversation_compactions)
+      AND NOT (m.role = 'assistant' AND m.run_id IS NULL AND COALESCE(m.events_json, '') LIKE '[{"kind":"plugin_candidate"%')
     GROUP BY m.conversation_id ORDER BY newest DESC`).all(projectId, conversationId ?? null, conversationId ?? null) as ReviewTurn[];
 }
 

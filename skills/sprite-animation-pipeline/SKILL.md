@@ -37,8 +37,8 @@ This workflow wires ordered frames, sprite sheets, recipe outputs (`sprite-walk/
 
 ## Quick path
 
-1. Inspect the sheet or frames with `pixo asset info <path> --json` and `pixo asset frames check <frames...> --json` (plus `pixo look` (text-only runs; otherwise open the image yourself) on the sheet).
-2. Prefer `pixo asset export-spritesheet` (`--format godot`, `--format phaser`, or `--format aseprite`) over `asset pack` when building character clips: `export-spritesheet` preserves uniform cells, named animations, FPS, and `--no-loop` one-shots without nested-path frame keys.
+1. Frames you order with `media generate --sheet <C>x<R> --frames --clips <state,...> --fps <n>` arrive measured, aligned and joined into the sheet the engine loads: go on at 3. For any others, inspect the sheet or frames with `pixo asset info <path> --json` and `pixo asset frames check <frames...> --json` (plus `pixo look` (text-only runs; otherwise open the image yourself) on the sheet).
+2. For frames that are not joined yet, prefer `pixo asset export-spritesheet` (`--format godot`, `--format phaser`, or `--format aseprite`) over `asset pack` when building character clips: `export-spritesheet` preserves uniform cells, named animations, FPS, and `--no-loop` one-shots without nested-path frame keys.
 3. Integrate on a bottom-centered visual anchor (`setOrigin(0.5, 1)` / `offset`) while keeping gameplay collision hitboxes fixed in size and grounded.
 4. Run `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity) and `pixo game playtest`, checking `playtest.overview.path` with `pixo look` (text-only runs; otherwise open the image yourself).
 
@@ -50,12 +50,12 @@ An image model draws the same person at another size in every sheet, so the hero
 
 ```sh
 # 1. The idle comes first. Its frames (hero-idle-1.png, hero-idle-2.png, …) are the measure for every other state.
-pixo media generate --project "$PIXO_PROJECT_ID" --surface image --model <model-id> --output public/assets/hero/hero-idle-sheet.png --sheet 2x2 --frames --size 128x128 --image public/assets/hero/hero.png --prompt "<idle, frame by frame>"
+pixo media generate --project "$PIXO_PROJECT_ID" --surface image --model <model-id> --output public/assets/hero/hero-idle-sheet.png --sheet 2x2 --frames --clips idle --fps 6 --size 128x128 --image public/assets/hero/hero.png --prompt "<idle, frame by frame>"
 # 2. A new state that already fits.
-pixo media generate … --output public/assets/hero/hero-walk-sheet.png --sheet 3x2 --frames --size 128x128 --image public/assets/hero/hero.png --match public/assets/hero/hero-idle-1.png,public/assets/hero/hero-idle-2.png --prompt "<walk, frame by frame>"
+pixo media generate … --output public/assets/hero/hero-walk-sheet.png --sheet 3x2 --frames --clips walk --fps 10 --size 128x128 --image public/assets/hero/hero.png --match public/assets/hero/hero-idle-1.png,public/assets/hero/hero-idle-2.png --prompt "<walk, frame by frame>"
 # 3. Frames you already have, without a new picture.
 pixo asset frames align <walk frames in order...> --match <idle frames, comma-separated> --out public/assets/hero-walk --json
-# 4. Is it right? summary.issues says it in a sentence per problem.
+# 4. Are they right? summary.issues says it in a sentence per problem. A sheet from step 1 or 2 says it in file.note and file.warnings.
 pixo asset frames check <walk frames in order...> --match <idle frames, comma-separated> --json
 ```
 
@@ -71,7 +71,7 @@ A sheet holds up to 16 frames, so a character seen from above does not need a pi
 - Name the cells of every direction, how the body is seen, and add an arrow: "4 facings with 4 consecutive frames each, row-major order. Cells 1 through 4: west, strict left profile ←. Cells 5 through 8: northwest, three-quarter back facing away upper left ↖. Cells 9 through 12: north, rear view, back only ↑. …"
 - Then the poses once: "Repeat these consecutive poses in every direction: 1 relax, 2 shoulders lift, 3 weight rocks, 4 settle. Uniform proportions, consistent scale, feet bottom center."
 - A character that looks the same from both sides needs five directions; draw the other three mirrored. A shield, a one-handed weapon or an eye patch changes hands in a mirror, so give such a character all eight.
-- Look at the sheet before you cut on: two rows may show the same direction, or a row the wrong one.
+- Look at the `overview` before you go on: two rows may show the same direction, or a row the wrong one.
 
 ## Recipe & multi-direction rules (critical)
 
@@ -87,7 +87,8 @@ A sheet holds up to 16 frames, so a character seen from above does not need a pi
 | Regular grid needs separate frames | `pixo asset slice --cell WxH` or `--grid CxR` with an input path | Margin, spacing and expected coverage |
 | Frames wobble, slide or differ in size | `pixo asset frames check`, then `frames align` | Input order, one scale for every frame |
 | A character is another size in another state | `frames align --match <idle frames>`, as above | The idle's size |
-| Generated state frames to the sheet the engine loads | `export-spritesheet <frames...> --columns <n> --fps <n> --out <asset root>` | Play order; `--no-loop` for a one-shot |
+| Frames to order for the engine | `--clips <state,...> --fps <n>` on the `--sheet --frames` call | One clip per equal run of cells; `--no-loop` for a one-shot; `file.sheet.clips.files` are what the engine loads |
+| Frames you already have to the sheet the engine loads | `export-spritesheet <frames...> --columns <n> --fps <n> --out <asset root>` | Play order; `--no-loop` for a one-shot |
 | Ordered PNGs for Godot | `pack --format godot-tres` | Input order; keep PNG and TRES together |
 | Ordered PNGs for Phaser | `pack --format texturepacker-json` | Input order, actual descriptor keys |
 | Sheet or frames for Unity | Import as Sprite and slice in Unity; `pack` has no Unity output | Pivot, Pixels Per Unit, existing `.meta` |

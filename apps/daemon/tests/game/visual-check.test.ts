@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { captureWithBrowserFallback } from '../../src/game/browser-capture.js';
-import { auditVisualScreen } from '../../src/game/visual-check.js';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { withPlayerNotes } from '../../src/game/cli-report.js';
+import { auditVisualScreen, checkedVisualReport } from '../../src/game/visual-check.js';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -92,6 +93,39 @@ describe('visual verification', () => {
       expect((await auditVisualScreen(dir, clean, 'concept.png'))?.issues.length).toBeGreaterThan(0);
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
+});
+
+// Six of seven Phaser games of a test round wrote the report by hand with a fixed `issues: []`, and the agents
+// passed it on as "zero visual issues" (2026-12-30).
+it('says that nothing was measured when the game wrote the report itself', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'visual-own-'));
+  try {
+    await mkdir(path.join(dir, 'public')); await mkdir(path.join(dir, 'src'));
+    await sharp({ create: { width: 32, height: 32, channels: 4, background: '#fff' } }).png().toFile(path.join(dir, 'public/a.png'));
+    await writeFile(path.join(dir, 'src/visuals.json'), JSON.stringify({ version: 1, width: 320, height: 240, screens: [{ id: 'fight', target: 'concept.png',
+      components: ['hero', 'panel'].map(id => ({ id, bounds: [0, 0, 32, 32], fit: 'contain', states: { normal: 'a.png' } })) }] }));
+    const probe = JSON.stringify({ screen: 'fight', visible: ['hero', 'panel'], issues: [] });
+    const shown = (...names: string[]) => ({ width: 320, height: 240, items: names.map(name => ({ kind: 'picture' as const, name, box: [0, 0, 0.1, 0.1] as [number, number, number, number], scale: [1, 1] as [number, number], source: [32, 32] as [number, number] })) });
+    const audit = async (drawing: ReturnType<typeof shown> | null) => (await auditVisualScreen(dir, probe, undefined, undefined, drawing))!;
+    expect(await audit(shown('hero-idle', 'gold-panel'))).toMatchObject({ issues: [], measured: false });
+    // The names the starter's kit gives to what it draws.
+    expect(await audit(shown('visual/fight/hero/normal', 'visual/fight/panel/normal/sliced'))).toMatchObject({ issues: [], measured: true });
+    // A single part drawn with the kit does not vouch for the others.
+    expect((await audit(shown('visual/fight/hero/normal', 'gold-panel', 'visual/bag/panel/normal'))).measured).toBe(false);
+    // The page could not be looked into: nothing is known either way.
+    expect(await audit(null)).not.toHaveProperty('measured');
+    expect(checkedVisualReport(await audit(shown('hero-idle'))).measured).toBe(false);
+    expect(await readFile(new URL('../../../../game-templates/phaser3-vite/files/src/visual-kit.ts', import.meta.url), 'utf8'))
+      .toContain("'visual/' + screen + '/' + id + '/' + state");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+it('tells the agent so in words, before the empty list', () => {
+  const visual = { screen: 'fight', target: 'concept.png', visible: ['hero'], issues: [], revision: 'a'.repeat(64) };
+  const told = withPlayerNotes({ visual: { ...visual, measured: false } });
+  expect(Object.keys(told)[0]).toBe('notes');
+  expect(told).toMatchObject({ notes: [expect.stringMatching(/not measured.*src\/visual-kit\.ts/su)] });
+  expect(withPlayerNotes({ visual: { ...visual, measured: true } })).not.toHaveProperty('notes');
 });
 
 it('accepts a BOM inventory and refuses a button that reuses the same file for four states', async () => {

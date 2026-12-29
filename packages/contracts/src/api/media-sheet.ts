@@ -32,7 +32,39 @@ export interface MediaImageSheetRequest {
    * read before anything is generated.
    */
   match?: string[];
+  /**
+   * With `frames`: also join the frames into the sheet the game's engine loads, one named clip per
+   * equal run of frames. One name is one clip of all of them.
+   */
+  clips?: string[];
+  /** With `clips`: frames a second, 8 when absent. */
+  fps?: number;
+  /** With `clips`: false for a clip that plays once. */
+  loop?: boolean;
 }
+
+/** The engine sheet the daemon joined from a frame sheet's frames. */
+export interface MediaSheetClips {
+  /** Project-relative: the picture first, then what the engine reads beside it. */
+  files: string[];
+  names: string[];
+  framesEach: number;
+  fps: number;
+  loop: boolean;
+}
+
+/**
+ * Small copies of the finished pictures of one command, for an agent to look at. A picture an agent
+ * opens is sent again with each of its later requests. An art worker of 2026-12-29 had opened 45
+ * generated files at full size, over 50 MB, and from then on each of its steps took two minutes.
+ */
+export interface MediaOverviewResponse {
+  /** Absolute paths, in the order the pictures were asked for. */
+  pictures: string[];
+}
+
+/** Tasks one overview can be asked for. */
+export const MEDIA_OVERVIEW_MAX_TASKS = 64;
 
 /** One piece the daemon cut from a sheet, on the task file (`file.pieces`). */
 export interface MediaSheetPiece {
@@ -60,9 +92,14 @@ export interface MediaSheetResult {
   matched?: { frames: number; grown: boolean };
   /** The uncut sheet was marked so that Godot leaves it out of the game. */
   leftOut?: true;
+  /** Frames only: measured after the cut, and none is empty, cut off or of another height. What is wrong is in the file's `warnings`. */
+  steady?: boolean;
+  clips?: MediaSheetClips;
 }
 
 const SAFE_PIECE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u;
+const SAFE_CLIP_NAME = /^[A-Za-z0-9_-]{1,80}$/u;
+const MAX_CLIP_FPS = 60;
 
 /** `4x2` → `{ columns: 4, rows: 2 }`, or null when it is not a grid. */
 export function parseMediaSheetGrid(value: string): { columns: number; rows: number } | null {
@@ -71,13 +108,13 @@ export function parseMediaSheetGrid(value: string): { columns: number; rows: num
 }
 
 export type MediaSheetValidation =
-  | { ok: true; sheet: { columns: number; rows: number; names: string[] | undefined; frames: boolean; match?: string[] } }
+  | { ok: true; sheet: { columns: number; rows: number; names: string[] | undefined; frames: boolean; match?: string[]; clips?: { names: string[]; fps: number; loop: boolean } } }
   | { ok: false; message: string };
 
 /** The one validation rule for a sheet, shared by the CLI and the daemon. */
 export function validateMediaImageSheet(sheet: unknown): MediaSheetValidation {
   if (!sheet || typeof sheet !== 'object' || Array.isArray(sheet)) return { ok: false, message: 'sheet must be an object with columns and rows' };
-  const { columns, rows, names, frames, match: matchFiles } = sheet as Record<string, unknown>;
+  const { columns, rows, names, frames, match: matchFiles, clips: clipNames, fps, loop } = sheet as Record<string, unknown>;
   for (const [key, value] of [['columns', columns], ['rows', rows]] as const) {
     if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MEDIA_SHEET_MAX_SIDE) {
       return { ok: false, message: `sheet ${key} must be a whole number from 1 to ${MEDIA_SHEET_MAX_SIDE}` };
@@ -93,7 +130,22 @@ export function validateMediaImageSheet(sheet: unknown): MediaSheetValidation {
     return { ok: false, message: `sheet match must list 1 to ${MEDIA_SHEET_MAX_CELLS} frame files` };
   }
   if (matchFiles !== undefined && frames !== true) return { ok: false, message: 'match goes with frames: it keeps a character the same size in every state' };
-  const match = matchFiles === undefined ? {} : { match: (matchFiles as string[]).map((file) => file.trim()) };
+  if (clipNames === undefined && (fps !== undefined || loop !== undefined)) return { ok: false, message: 'fps and loop go with clips: they say how the joined clips play' };
+  if (clipNames !== undefined) {
+    if (frames !== true) return { ok: false, message: 'clips goes with frames: it joins the frames into the sheet the engine loads' };
+    if (!Array.isArray(clipNames) || !clipNames.length || clipNames.some((name) => typeof name !== 'string' || !SAFE_CLIP_NAME.test(name.trim()))) {
+      return { ok: false, message: 'sheet clips must be names of letters, digits, "_" or "-"' };
+    }
+    if (new Set(clipNames.map((name) => (name as string).trim())).size !== clipNames.length) return { ok: false, message: 'clip names must be different' };
+    const used = Array.isArray(names) ? names.length : cells;
+    if (used % clipNames.length) return { ok: false, message: `${used} frames cannot be split evenly into ${clipNames.length} clips` };
+    if (fps !== undefined && (typeof fps !== 'number' || !Number.isFinite(fps) || fps < 1 || fps > MAX_CLIP_FPS)) return { ok: false, message: `sheet fps must be 1 to ${MAX_CLIP_FPS}` };
+    if (loop !== undefined && typeof loop !== 'boolean') return { ok: false, message: 'sheet loop must be true or false' };
+  }
+  const extra = {
+    ...(matchFiles === undefined ? {} : { match: (matchFiles as string[]).map((file) => file.trim()) }),
+    ...(clipNames === undefined ? {} : { clips: { names: (clipNames as string[]).map((name) => name.trim()), fps: (fps as number | undefined) ?? 8, loop: loop !== false } }),
+  };
   if (names !== undefined) {
     if (!Array.isArray(names) || names.length < 1 || names.some((name) => typeof name !== 'string')) {
       return { ok: false, message: 'sheet names must be a list of file names' };
@@ -103,16 +155,21 @@ export function validateMediaImageSheet(sheet: unknown): MediaSheetValidation {
     const bad = trimmed.find((name) => !SAFE_PIECE_NAME.test(name));
     if (bad !== undefined) return { ok: false, message: `piece name "${bad}" must be a plain file name: letters, digits, ".", "_" or "-", no folder` };
     if (new Set(trimmed.map((name) => name.toLowerCase())).size !== trimmed.length) return { ok: false, message: 'piece names must be different' };
-    return { ok: true, sheet: { columns: columns as number, rows: rows as number, names: trimmed, frames: frames === true, ...match } };
+    return { ok: true, sheet: { columns: columns as number, rows: rows as number, names: trimmed, frames: frames === true, ...extra } };
   }
-  return { ok: true, sheet: { columns: columns as number, rows: rows as number, names: undefined, frames: frames === true, ...match } };
+  return { ok: true, sheet: { columns: columns as number, rows: rows as number, names: undefined, frames: frames === true, ...extra } };
+}
+
+/** `hero-run-sheet.png` is the sheet of `hero-run`. */
+export function mediaSheetStem(sheetOutput: string): string {
+  const base = sheetOutput.split('/').pop() ?? 'sheet';
+  return base.replace(/\.[^.]+$/u, '').replace(/[-_]?sheet$/iu, '') || 'piece';
 }
 
 /** Piece names for every used cell: the given names, or the sheet's name numbered. */
 export function mediaSheetPieceNames(sheet: { columns: number; rows: number; names?: readonly string[] | undefined }, sheetOutput: string): string[] {
   if (sheet.names?.length) return [...sheet.names];
-  const base = sheetOutput.split('/').pop() ?? 'sheet';
-  const stem = base.replace(/\.[^.]+$/u, '').replace(/[-_]?sheet$/iu, '') || 'piece';
+  const stem = mediaSheetStem(sheetOutput);
   return Array.from({ length: sheet.columns * sheet.rows }, (_, index) => `${stem}-${index + 1}`);
 }
 

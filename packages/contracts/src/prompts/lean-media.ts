@@ -13,13 +13,13 @@ export const LEAN_MEDIA_INVOCATION = `Images, audio, video and 3D models for the
 \`\`\`bash
 ${CLI} media generate --project "$PIXO_PROJECT_ID" --surface <image|video|audio|model3d> --model <model-id> \\
   --output <project-relative path inside an asset root> (--prompt "<one-line prompt>" | --prompt-file - <<'EOF' … EOF) \\
-  [--size <W>x<H>] [--transparent | --background scene] [--sheet <C>x<R> --names a,b,... [--frames [--match <a.png,b.png,...>]]] [--image <path>]...
+  [--size <W>x<H>] [--transparent | --background scene] [--sheet <C>x<R> --names a,b,... [--frames [--match <a.png,b.png,...>] [--clips <state,...> --fps <n>]]] [--image <path>]...
 \`\`\`
 
 PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN media generate ...\`. \`media generate --help\` lists every option. If the \`PIXO_*\` variables are unset you are running outside ${PRODUCT_NAME}: say so and skip media generation.
 A prompt longer than one line, or with any quote in it, goes on stdin with \`--prompt-file -\`: in bash a quoted here-document, in PowerShell a single-quoted here-string piped straight into the command, after \`$OutputEncoding = [Text.UTF8Encoding]::new($false)\`. Windows PowerShell ends a \`--prompt\` argument at the first double quote inside it. Never splice unquoted user text into the command, and do not replace the dispatcher with curl, provider SDKs or your own scripts.
 
-It prints \`{"file":{...}}\` or, for a slow render, \`{"taskId":"...","nextSince":n}\`. Then repeat \`${CLI} media wait <taskId> --since <nextSince>\`: exit \`0\` is done, \`2\` still running, \`5\` failed. Read \`file.note\`: it says what was rendered and what it cost. Never say a render started or finished unless the command returned that.`;
+It prints \`{"file":{...}}\` or, for a slow render, \`{"taskId":"...","nextSince":n}\`. Then repeat \`${CLI} media wait <taskId> --since <nextSince>\`: exit \`0\` is done, \`2\` still running, \`5\` failed. Read \`file.note\`: it says what was rendered and what it cost. Look at its small \`overview\`, not the file: each later request sends opened pictures again. Never say a render started or finished unless the command returned that.`;
 
 export function leanArtRules(heading: string): string {
   return `${heading}
@@ -50,7 +50,7 @@ A character or enemy the player watches move has real frames for every state the
 - First the design: one full-body image in the idle pose. Every sheet copies it with \`--image <design>\`, or repeats its description word for word.
 ${canLoop ? LEAN_LOOP_RECIPES : LEAN_SHEETS_ONLY}
 - ${canLoop ? 'Any other state is one sheet' : 'A state is one sheet'}, the price of one image: \`--sheet 3x2 --frames --size 128x128 --image <design>\` (4 frames as 2x2, 6 as 3x2, 8 as 4x2), with the motion described frame by frame.
-- A character keeps its size and its footing in every state, although the model draws it at another size in every sheet. Make the idle first: the host measures it and gives the other states its size (\`--match\`, \`${CLI} asset frames\`). Read the \`sprite-animation-pipeline\` skill before the first sheet. It has the commands for that, for checking and joining frames, and for each engine.
+- A character keeps its size and its footing in every state, although the model draws it at another size in every sheet. Make the idle first: the host measures it and gives the other states its size (\`--match\`, \`${CLI} asset frames\`). Read the \`sprite-animation-pipeline\` skill before the first sheet. It has the commands for that and for each engine. The host measures the frames; \`--clips\` joins them.
 - Switch clips from the character's state in code and watch them in a playtest: a still cannot show an animation.
 
 When you list art for the user, name each moving character's states and count the images ("hero: design, idle, run, jump, hurt: 5 images").`;

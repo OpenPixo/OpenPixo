@@ -5,6 +5,7 @@ import {
   PRODUCT_CLI_NAME, type ApiErrorResponse, type FontLibraryAddRequest, type FontLibraryAddResponse, type FontLibrarySearchResponse,
 } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
+import { missingFileLines } from '../free-library/missing.js';
 
 const USAGE = `${PRODUCT_CLI_NAME} font search [words...] [--style <key>] [--language zh|en] [--json]
 ${PRODUCT_CLI_NAME} font add <id or style> [<id or style> ...] [--text <text> | --text-file <path|->]
@@ -29,7 +30,7 @@ function formatSearch(result: FontLibrarySearchResponse): string {
   return lines.join('\n');
 }
 
-function formatAdded(result: FontLibraryAddResponse): string {
+function formatAdded(result: FontLibraryAddResponse, folder: string | undefined): string {
   if (result.message) return result.message;
   const lines = result.added.flatMap(font => [
     `${font.alreadyPresent ? 'Already there' : 'Added'}: ${font.id} → ${font.path}`,
@@ -38,7 +39,7 @@ function formatAdded(result: FontLibraryAddResponse): string {
     ...(font.missingCount ? [`  It lacks ${font.missingCount} character${font.missingCount === 1 ? '' : 's'} of that text: ${font.missing}${font.missingCount > [...font.missing ?? ''].length ? ' …' : ''}`] : []),
     ...(font.missing === '' ? ['  It has every character of that text.'] : []),
   ]);
-  lines.push(result.licenseNote);
+  lines.push(result.licenseNote, ...missingFileLines(result.failed, { command: 'font', projectId: result.projectId, folder }));
   return lines.join('\n');
 }
 
@@ -78,7 +79,9 @@ export async function runFontCli(args: string[]): Promise<void> {
     const result = await response.json().catch(() => ({})) as (FontLibrarySearchResponse & FontLibraryAddResponse) & ApiErrorResponse;
     if (!response.ok) throw new Error(result.error?.message ?? `Request failed (${response.status})`);
     if (json) console.log(JSON.stringify(result, null, 2));
-    else console.log(command === 'add' ? formatAdded(result) : formatSearch(result));
+    else console.log(command === 'add' ? formatAdded(result, values.folder) : formatSearch(result));
+    // Something is still missing, so a script does not take this for done.
+    if (command === 'add' && result.failed.length) process.exitCode = 1;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (json) console.log(JSON.stringify({ error: { message } }));

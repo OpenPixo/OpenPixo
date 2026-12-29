@@ -54,7 +54,7 @@ export function resolveSheetRequest(body: Record<string, unknown>, provider: str
     if (error instanceof ImageOutputSizeError) return { ok: false, message: error.message };
     throw error;
   }
-  const { columns, rows, frames } = validated.sheet;
+  const { columns, rows, frames, clips } = validated.sheet;
   const names = mediaSheetPieceNames(validated.sheet, output);
   const sheetFile = (output.split('/').pop() ?? '').replace(/\.[^.]+$/u, '').toLowerCase();
   if (names.some((name) => name.toLowerCase() === sheetFile)) {
@@ -64,7 +64,7 @@ export function resolveSheetRequest(body: Record<string, unknown>, provider: str
   const { width: _width, height: _height, sheet: _sheet, ...rest } = body;
   return {
     ok: true,
-    plan: { columns, rows, frames, names, pieceSize, transparent, pixelArt: false },
+    plan: { columns, rows, frames, names, pieceSize, transparent, pixelArt: false, ...(clips ? { clips } : {}) },
     body: {
       ...rest,
       prompt: mediaSheetPrompt(prompt, { columns, rows, frames }, names),

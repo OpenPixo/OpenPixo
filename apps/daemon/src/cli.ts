@@ -5,7 +5,7 @@ import { basename } from 'node:path';
 import { CODEX_IMAGE_CLI_STRING_FLAGS, CODEX_IMAGE_CLI_HELP, codexImageCliModel, codexImageCliRequestOptions } from './media/codex-image-cli.js';
 import { IMAGE_SHEET_CLI_BOOLEAN_FLAGS, IMAGE_SHEET_CLI_HELP, IMAGE_SHEET_CLI_STRING_FLAGS, IMAGE_SIZE_CLI_BOOLEAN_FLAGS, IMAGE_SIZE_CLI_HELP, IMAGE_SIZE_CLI_STRING_FLAGS, imageSheetCliRequestOptions, imageSizeCliRequestOptions } from './media/image-size-cli.js';
 import { mediaStillRunningMessage } from './media/wait-hint.js';
-import { MEDIA_GENERATE_WAIT_SECONDS, MEDIA_WAIT_SECONDS, parseMediaWaitSeconds, waitForMediaTasks } from './media/wait-tasks.js';
+import { MEDIA_GENERATE_WAIT_SECONDS, MEDIA_WAIT_SECONDS, mediaOverview, parseMediaWaitSeconds, waitForMediaTasks } from './media/wait-tasks.js';
 import { confirmOpenPixoHosted, describeQuote, isOpenPixoHostedModel, OPENPIXO_CLI_HELP, OPENPIXO_CLI_STRING_FLAGS, requestOpenPixoQuote } from './media/openpixo-hosted-cli.js';
 import { GAME_SETUP_CLI_FLAGS, runProjectGameSetupCli } from './game/setup-cli.js';
 import { splitResearchSubcommand } from './research/cli-args.js';
@@ -1188,6 +1188,7 @@ async function runMediaGenerate(rawArgs) {
   console.error(`task ${taskId} queued (${accepted.status || 'queued'})`);
   await pollUntilDoneOrBudget(daemonUrl, taskId, 0, {
     totalBudgetMs: waitSeconds * 1000,
+    projectId,
     stillRunningExitCode: 0,
     requestHeaders: token
       ? { authorization: `Bearer ${token}` }
@@ -1282,7 +1283,7 @@ async function runMediaWait(rawArgs) {
   const requestHeaders = token ? { authorization: `Bearer ${token}` } : {};
   if (taskIds.length > 1) {
     await flushStreamsAndExit(await waitForMediaTasks({
-      daemonUrl, taskIds, waitMs, headers: requestHeaders,
+      daemonUrl, taskIds, projectId: process.env.PIXO_PROJECT_ID, waitMs, headers: requestHeaders,
       stdout: (text) => process.stdout.write(text), stderr: (text) => process.stderr.write(text),
     }));
   }
@@ -1377,7 +1378,9 @@ async function pollUntilDoneOrBudget(daemonUrl, taskId, sinceStart, options = {}
           'WARN: surface this verbatim to the user. Do NOT claim the stub is the final result.',
         );
       }
-      process.stdout.write(JSON.stringify({ file }) + '\n');
+      // On the same line: scripts read the last one for the file.
+      const overview = file.providerError ? [] : await mediaOverview({ daemonUrl, projectId: options.projectId ?? process.env.PIXO_PROJECT_ID, taskIds: [taskId], headers: requestHeaders });
+      process.stdout.write(JSON.stringify({ file, ...(overview.length ? { overview } : {}) }) + '\n');
       await flushStreamsAndExit(file.providerError ? 5 : 0);
     }
     if (snap.status === 'failed') {
@@ -1601,6 +1604,8 @@ Output: a single line of JSON: {"file": { name, size, kind, mime, width, height,
   Images carry their final pixel width/height; transparent is true for a --transparent cutout.
   note says what the service rendered, what it became and, for credits, what it cost.
   A --sheet also carries pieces: [{ cell, name, width, height, empty?, touchesEdge? }].
+  Beside "file", "overview" lists small copies made for looking: a sheet is shown by its cut pieces.
+  Open those, not the files: a picture an agent opens is sent again with each of its later requests.
   Slow models return {"taskId": "...", "nextSince": n} with exit 0 instead —
   a successful queued handoff, not a failure. Poll with \`media wait\`:
   exit 0 = done ({"file": ...} on stdout), exit 2 = still running (re-run
@@ -1608,7 +1613,8 @@ Output: a single line of JSON: {"file": { name, size, kind, mime, width, height,
   --wait <seconds> sets how long \`media generate\` (default ${MEDIA_GENERATE_WAIT_SECONDS}) and \`media wait\`
   (default ${MEDIA_WAIT_SECONDS}) block. To order several files, start each with --wait 0 and wait
   for all of them with one \`media wait <taskId> <taskId> …\`: it prints one JSON
-  line per task, {"taskId", "status", "file"} or {"taskId", "status", "error"}.
+  line per task, {"taskId", "status", "file"} or {"taskId", "status", "error"}, and at the
+  end {"overview": [...]} with all finished pictures of the call together.
   Standalone wait calls accept the same Workspace pair. Tool-token calls retain
   their injected authorization proof automatically through every poll.
 

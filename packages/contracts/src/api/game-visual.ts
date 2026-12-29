@@ -6,6 +6,11 @@ export interface GameVisualReport {
   target: string;
   issues: string[];
   visible: string[];
+  /**
+   * False when the game wrote the report itself: `issues` and `visible` are then only its own word.
+   * Absent when that could not be seen, and in older results.
+   */
+  measured?: boolean;
   /** Fingerprint of the reference, component definitions and source images. */
   revision: string;
   /** The revision's parts, so a stale comparison can say what changed. Absent in older results. */
@@ -18,6 +23,10 @@ export interface GameVisualRevisionParts {
   target?: string;
   images: string;
 }
+
+/** For the agent, when {@link GameVisualReport.measured} is false. */
+export const GAME_VISUAL_NOT_MEASURED = 'Layout not measured: the game writes this screen\'s report itself, so an empty "issues" says nothing. '
+  + 'Do not report the layout as checked. Look for parts out of place, stretched art and cut-off text in the picture, or draw the screen with src/visual-kit.ts, which measures them.';
 
 /** Both capture hosts run this fixed expression in the game's isolated renderer. */
 export const GAME_VISUAL_PROBE = `(() => {

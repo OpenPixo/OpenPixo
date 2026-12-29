@@ -391,6 +391,13 @@ art and small parts of a level are left out. Other engines get the close-ups alo
 is measured there. A passed comparison says that nothing was measured as wrong. Whether the
 screen looks like its picture is still for the user to say.
 
+A Phaser screen also reports on itself (`window.openpixoVisuals()`): which parts are there, and
+which left their place, lost their proportions or hold text that is too long. Only the starter's
+visual kit measures that. In a test round on 2026-12-30 six of seven games wrote the report by hand
+with a fixed empty list, and their agents called it "zero visual issues". The capture now sees from
+outside whether the kit drew the screen (`visual.measured`). When it did not, the result starts with
+a note that the layout was not measured.
+
 A Godot game is measured from its scene tree
 ([playtest-godot-drawing.ts](../apps/daemon/src/game/playtest-godot-drawing.ts)), only beside a
 picture, and at every compared capture of a replay too, which reports the faults and does not fail:

@@ -5,7 +5,7 @@
  * it came from. See docs/font-library.md.
  */
 
-import type { SoundLibraryNotice } from './sound-library.js';
+import type { FreeLibraryFailedFile, SoundLibraryNotice } from './sound-library.js';
 
 /** A font's id: lowercase words joined by hyphens, as the site names its files. */
 export const FONT_LIBRARY_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
@@ -157,6 +157,8 @@ export interface FontLibraryAddResponse {
   notice: FontLibraryNotice | null;
   message: string | null;
   added: FontLibraryAddedFont[];
+  /** What did not arrive while the rest did. An `add` that brings nothing answers with an error instead. */
+  failed: FreeLibraryFailedFile[];
   licenseNote: string;
 }
 

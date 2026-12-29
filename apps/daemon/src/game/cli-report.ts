@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { gameFreezeText, gameShippingNoteText, type GamePlaytestFreeze, type GameShippingNote } from '@openpixo/contracts';
+import { GAME_VISUAL_NOT_MEASURED, gameFreezeText, gameShippingNoteText, type GamePlaytestFreeze, type GameShippingNote, type GameVisualReport } from '@openpixo/contracts';
 
 /**
  * `--report <file>` on `pixo game verify` and `pixo game playtest`: the command saves the
@@ -28,12 +28,13 @@ async function writeReport(file: string, value: unknown): Promise<string> {
 }
 
 /**
- * A result with what players would notice said in words, first in the JSON. Agents ask for JSON, and
+ * A result with what players would notice, and what was not checked, said in words, first in the JSON. Agents ask for JSON, and
  * there a setting or a number alone does not say what is wrong with it or what to do.
  */
-export function withPlayerNotes<Result extends { shipping?: GameShippingNote[]; playtest?: { freezes?: GamePlaytestFreeze[] } }>(result: Result): Result | { notes: string[] } & Result {
+export function withPlayerNotes<Result extends { shipping?: GameShippingNote[]; playtest?: { freezes?: GamePlaytestFreeze[] }; visual?: GameVisualReport }>(result: Result): Result | { notes: string[] } & Result {
   const { shipping = [], playtest } = result, freezes = playtest?.freezes ?? [];
-  const notes = [...shipping.map(gameShippingNoteText), ...(freezes.length ? [gameFreezeText(freezes)] : [])];
+  const notes = [...shipping.map(gameShippingNoteText), ...(freezes.length ? [gameFreezeText(freezes)] : []),
+    ...(result.visual?.measured === false ? [GAME_VISUAL_NOT_MEASURED] : [])];
   return notes.length ? { notes, ...result } : result;
 }
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,10 +17,8 @@ import {
   insertSkillPluginCandidate,
   listSkillPluginCandidates,
 } from '../src/plugins/skill-candidates.js';
-import {
-  detectSkillPluginCandidateOnRunSuccess,
-  upsertSkillPluginCandidateAssistantMessage,
-} from '../src/plugins/share-helpers.js';
+import { detectSkillPluginCandidateOnRunSuccess } from '../src/plugins/share-helpers.js';
+import { latestReviewTurn } from '../src/routes/game-plan.js';
 
 let tmpDir: string;
 let projectRoot: string;
@@ -209,156 +207,21 @@ describe('skill plugin candidates', () => {
     expect(listMessages(db, 'conv_1').map((message) => message.id)).toContain('assistant_card_1');
   });
 
-  it('reuses and reanchors an existing candidate assistant message', () => {
+  it('records what a run was given without writing into the chat, so the reply stays the latest turn', async () => {
     const db = openDatabase(tmpDir, { dataDir: path.join(tmpDir, 'data') });
-    insertProject(db, {
-      id: 'proj_1',
-      name: 'Candidate project',
-      skillId: null,
-      pendingPrompt: null,
-      metadata: { kind: 'prototype' },
-      createdAt: 1,
-      updatedAt: 1,
-    });
-    insertConversation(db, {
-      id: 'conv_1',
-      projectId: 'proj_1',
-      title: 'Candidate conversation',
-      createdAt: 1,
-      updatedAt: 1,
-    });
-    upsertMessage(db, 'conv_1', {
-      id: 'assistant_1',
-      role: 'assistant',
-      content: 'first run',
-      createdAt: 1,
-      endedAt: 1,
-    });
+    insertProject(db, { id: 'proj_1', name: 'Game', skillId: null, pendingPrompt: null, metadata: { kind: 'prototype' }, createdAt: 1, updatedAt: 1 });
+    insertConversation(db, { id: 'conv_1', projectId: 'proj_1', title: null, createdAt: 1, updatedAt: 1 });
+    upsertMessage(db, 'conv_1', { id: 'plan', role: 'assistant', content: 'The plan.', runId: 'run_1', runStatus: 'succeeded' });
+    // A game design that says "skill" often is enough to be taken for one.
+    await writeFile(path.join(projectRoot, 'design.md'), `# Tower path\n\nEvery hero has one skill. ${'Merge three towers and pick a skill. '.repeat(8)}`, 'utf8');
 
-    const candidate = insertSkillPluginCandidate(db, {
-      projectId: 'proj_1',
-      runId: 'run_1',
-      conversationId: 'conv_1',
-      assistantMessageId: null,
-      title: 'Reusable Skill',
-      description: 'A reusable skill.',
-      confidence: 0.9,
-      sourceRefs: [{ kind: 'file', value: 'SKILL.md' }],
-      provenance: { summary: 'test', detectedAt: 1 },
-      fingerprint: 'fingerprint_1',
-      draftPath: null,
-    })!;
+    detectSkillPluginCandidateOnRunSuccess(db, { wait: async () => ({ status: 'succeeded' }) }, {
+      id: 'run_1', projectId: 'proj_1', conversationId: 'conv_1', assistantMessageId: 'plan', agentId: 'agent_1',
+    }, { message: 'Build this game.', attachments: ['design.md'] }, projectRoot);
 
-    const firstCardId = upsertSkillPluginCandidateAssistantMessage(db, {
-      id: 'run_1',
-      conversationId: 'conv_1',
-      assistantMessageId: 'assistant_1',
-      agentId: 'agent_1',
-    }, candidate);
-    upsertMessage(db, 'conv_1', {
-      id: 'assistant_2',
-      role: 'assistant',
-      content: 'second run',
-      createdAt: 2,
-      endedAt: 2,
-    });
-
-    const reloadedCandidate = listSkillPluginCandidates(db, 'proj_1')[0]!;
-    const secondCardId = upsertSkillPluginCandidateAssistantMessage(db, {
-      id: 'run_2',
-      conversationId: 'conv_1',
-      assistantMessageId: 'assistant_2',
-      agentId: 'agent_1',
-    }, reloadedCandidate);
-
-    expect(secondCardId).toBe(firstCardId);
-    expect(listMessages(db, 'conv_1').filter((message) =>
-      message.events?.some((event: { kind?: string }) => event.kind === 'plugin_candidate'),
-    )).toHaveLength(1);
-    expect(listSkillPluginCandidates(db, 'proj_1')[0]?.assistantMessageId).toBe(firstCardId);
-    expect(listMessages(db, 'conv_1').map((message) => message.id)).toEqual([
-      'assistant_1',
-      'assistant_2',
-      firstCardId,
-    ]);
-  });
-
-  it('defers the CTA when the matching run only asks a question form', async () => {
-    const db = openDatabase(tmpDir, { dataDir: path.join(tmpDir, 'data') });
-    insertProject(db, {
-      id: 'proj_1',
-      name: 'Candidate project',
-      skillId: null,
-      pendingPrompt: null,
-      metadata: { kind: 'prototype' },
-      createdAt: 1,
-      updatedAt: 1,
-    });
-    insertConversation(db, {
-      id: 'conv_1',
-      projectId: 'proj_1',
-      title: 'Candidate conversation',
-      createdAt: 1,
-      updatedAt: 1,
-    });
-    upsertMessage(db, 'conv_1', {
-      id: 'assistant_question',
-      role: 'assistant',
-      content: [
-        'I need one detail first.',
-        '<question-form id="task-type" title="Choose task type">',
-        '{"questions":[{"id":"kind","type":"single-choice","label":"What?","options":["Slide deck"]}]}',
-        '</question-form>',
-      ].join('\n'),
-      createdAt: 1,
-      endedAt: 1,
-    });
-
-    const runs = { wait: async () => ({ status: 'succeeded' }) };
-    detectSkillPluginCandidateOnRunSuccess(db, runs, {
-      id: 'run_question',
-      projectId: 'proj_1',
-      conversationId: 'conv_1',
-      assistantMessageId: 'assistant_question',
-      agentId: 'agent_1',
-    }, {
-      message: 'Use https://github.com/foo/bar/blob/main/SKILL.md for this run.',
-    }, projectRoot);
-    await flushSkillCandidateHook();
-
-    const deferred = listSkillPluginCandidates(db, 'proj_1')[0];
-    expect(deferred?.assistantMessageId).toBeNull();
-    expect(listMessages(db, 'conv_1').map((message) => message.id)).toEqual(['assistant_question']);
-
-    upsertMessage(db, 'conv_1', {
-      id: 'assistant_final',
-      role: 'assistant',
-      content: 'Done. Created the deck.',
-      createdAt: 2,
-      endedAt: 2,
-    });
-    detectSkillPluginCandidateOnRunSuccess(db, runs, {
-      id: 'run_final',
-      projectId: 'proj_1',
-      conversationId: 'conv_1',
-      assistantMessageId: 'assistant_final',
-      agentId: 'agent_1',
-    }, {
-      message: '[form answers -- task-type]\n- What?: Slide deck',
-    }, projectRoot);
-    await flushSkillCandidateHook();
-
-    const shown = listSkillPluginCandidates(db, 'proj_1')[0];
-    expect(shown?.assistantMessageId).toBeTruthy();
-    expect(listMessages(db, 'conv_1').map((message) => message.id)).toEqual([
-      'assistant_question',
-      'assistant_final',
-      shown?.assistantMessageId,
-    ]);
+    await vi.waitFor(() => { expect(listSkillPluginCandidates(db, 'proj_1')).toHaveLength(1); });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(listMessages(db, 'conv_1').map((message) => message.id)).toEqual(['plan']);
+    expect(latestReviewTurn(db, 'proj_1')?.id).toBe('plan');
   });
 });
-
-async function flushSkillCandidateHook() {
-  await Promise.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-}

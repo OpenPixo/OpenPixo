@@ -283,20 +283,18 @@ const GAME_ANIMATION_SHEET_STEPS = `1. Design: one full-body image of the charac
    The model draws the character at another size in every sheet, so it would grow
    and shrink between states. Make the idle first and give every later sheet
    \`--match <idle frames, comma-separated, in the same cell order>\`.
-3. Check each state with \`"$PIXO_NODE_BIN" "$PIXO_BIN" asset frames check <frames in order...> --json\`.
-   Its \`summary\` measures whether the feet move, the character slides or changes
-   size, or a frame is empty, and \`summary.issues\` says each problem in a
-   sentence, so you can judge frames without seeing them. \`asset frames align
-   <frames...> --canvas <W>x<H>\` puts loose frames on one canvas and one line
-   (\`--match-height\` when the same pose came out at different sizes), and with
-   \`--match <idle frames>\` both commands compare or copy the character's size in
-   another state. Remake a
-   sheet once when a frame is empty or shows a different character.
-4. Join each state into the sheet the engine loads with
-   \`asset export-spritesheet <frames...> --columns <n> --fps <n>\` (\`--no-loop\`
-   for a one-shot; see \`--help\` for names and formats; \`asset pixelate\` the
-   frames first for pixel art). Asset tools write under \`derived/\` unless you
-   pass \`--out\`, so give the engine sheet an \`--out\` inside the asset root.
+3. The host measures the frames as it cuts them. \`file.note\` says when they are
+   whole and steady, and \`file.warnings\` names each frame that is empty, cut off
+   or of another height, so they need no check of their own. Remake a sheet once
+   when a frame is empty or shows a different character. Frames that came another
+   way are measured with \`"$PIXO_NODE_BIN" "$PIXO_BIN" asset frames check <frames in order...> --json\`
+   (\`summary.issues\` says each problem in a sentence) and put on one canvas and
+   one line with \`asset frames align <frames...> --canvas <W>x<H>\`.
+4. \`--clips run --fps 10\` on the same call also joins the frames into the sheet the
+   engine loads, \`hero-run-clips.png\` and the files named beside it in
+   \`file.sheet.clips\`. \`--clips idle,run\` makes two clips of half the frames each,
+   \`--no-loop\` a one-shot. Pixel art first goes through \`asset pixelate\`, then
+   \`asset export-spritesheet <frames...> --columns <n> --fps <n> --out <asset folder>\`.
 5. Load each state as its own clip and switch clips from the character's state in
    code: idle when still, run when moving, jump in the air. The
    sprite-animation-pipeline skill has the engine details. Watch it move in a
@@ -313,9 +311,8 @@ This game is 3D. Its characters are models, or shapes built in code, and they mo
 through the model's own clips or in code. Draw no pose or walk sheets for them,
 not even as a guide. Only a flat character standing in the 3D world is drawn as
 sprites: design it once, make one sheet per state and direction with
-\`--sheet <C>x<R> --frames --image <design>\`, check each with
-\`"$PIXO_NODE_BIN" "$PIXO_BIN" asset frames check <frames in order...> --json\` and load the
-states as clips you switch in code.`;
+\`--sheet <C>x<R> --frames --clips <state> --image <design>\` (the result says whether the
+frames are whole and steady) and load the states as clips you switch in code.`;
 
 function gameCharacterRules({ threeDimensional, modelCatalog }: GameMediaContractInput): string {
   if (threeDimensional) return GAME_3D_CHARACTER_RULES;
@@ -705,7 +702,7 @@ ${gameAssetRootsLine(input.engineProfile)}
 - Put it in the subfolder where assets of the same kind already live, and match the existing naming: case, separators, prefixes, size or frame suffixes, and the format the loader expects.
 - Never write outside the project, or into build output and caches (\`dist/\`, \`build/\`, \`.godot/\`, \`Library/\`, \`node_modules/\`).
 - Do not overwrite an existing asset unless the user asked to replace it; pick a new name instead.
-${sidecar ? `${sidecar}\n` : ''}- Size, transparency and a sheet's grid are flags, not prompt words. Put other exact needs in the prompt: tileable edges, loopable audio. Do not read the generated binary back into your context; the returned \`file.width\` / \`file.height\` are the written size.
+${sidecar ? `${sidecar}\n` : ''}- Size, transparency and a sheet's grid are flags, not prompt words. Put other exact needs in the prompt: tileable edges, loopable audio. The returned \`file.width\` / \`file.height\` are the written size. To see what was made, open the \`overview\` the command names, not the file: a picture you open is sent again with each of your later requests.
 
 ${GAME_ART_DECISION_RULES}
 
@@ -738,7 +735,8 @@ read again, so wait with as few as you can:
   (PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN media wait <taskId> <taskId> …\`).
 
 \`media wait\` blocks until every file named is written, for up to 2 minutes. Exit \`0\` is
-done, with a \`{"file":{...}}\` line for each. Exit \`2\` is still running and not an error:
+done, with a \`{"file":{...}}\` line for each and a last line \`{"overview":[...]}\`: small
+copies of all of them, a sheet shown by its cut pieces with the bad ones marked. Exit \`2\` is still running and not an error:
 run it again for the unfinished ones. Exit \`5\` means at least one failed, and its line has
 the \`error\`. Never wait by listing the output folder, and never say a render started or
 finished unless the command ran and returned that.
