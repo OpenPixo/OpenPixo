@@ -293,15 +293,22 @@ function lacksOf({ name }: SaidLacks, screens: readonly GameScreenTarget[]): Gam
 }
 
 /** A screen a stage adds, with what the stage says it still lacks beside its picture: null when it says nothing about it, empty when nothing is missing. */
-export interface GameScreenLacks extends GameScreenTarget { lacks: string | null }
+export interface GameScreenLacks extends GameScreenTarget {
+  lacks: string | null;
+  /** The place of its line among the others, from 1: the agent writes the biggest gap first. Only where something is missing. */
+  gap?: number;
+}
 
 /** Each screen of a stage with what its `Still missing:` line says. The agent writes them with the note on how the stage came out. */
 export function gameStageScreenLacks(stage: Pick<GamePlanStage, 'body' | 'built'>): GameScreenLacks[] {
   const screens = gameStageScreens(stage), names = new Set(screens.map(screen => gameStageTitleKey(screen.name)));
   const lines = lacksSaid(`${stage.body}\n${stage.built ?? ''}`), exact = ({ name }: SaidLacks) => names.has(gameStageTitleKey(name));
   // The last line about a screen counts, and one with its very name before any other.
-  const said = new Map([...lines.filter(line => !exact(line)), ...lines.filter(exact)].map(line => [lacksOf(line, screens), line.lacks]));
-  return screens.map(screen => ({ ...screen, lacks: said.get(screen) ?? null }));
+  const said = new Map([...lines.filter(line => !exact(line)), ...lines.filter(exact)].map(line => [lacksOf(line, screens), line]));
+  return screens.map(screen => {
+    const line = said.get(screen);
+    return { ...screen, lacks: line?.lacks ?? null, ...(line?.lacks ? { gap: lines.indexOf(line) + 1 } : {}) };
+  });
 }
 
 /** A stage's text for a page that shows its `screens` as pictures, each with what it still lacks. A line that could not be read as one stays. */

@@ -36,11 +36,20 @@
   white-space: normal;
 }
 
-/* Fourteen screens can each lack something. The Plan page has the whole list. */
-.list {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 5;
+/* Fourteen screens can each lack something: the Plan page has them all. */
+/* It stands left of the buttons. */
+.see {
+  margin-right: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--chat-text-strong);
+  font: inherit;
+  font-size: var(--chat-t-mini);
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 
 .line > button {

@@ -33,6 +33,8 @@ export interface PlanViewProps {
   onGoOn?: ((newStage: boolean) => void | Promise<void>) | undefined;
   /** Sends a message the app wrote in the chat for the user. */
   onAsk?: ((message: string) => void | Promise<void>) | undefined;
+  /** Goes up when the chat asks to see the current stage's screens. */
+  screensRequest?: number;
 }
 
 /**
@@ -40,7 +42,7 @@ export interface PlanViewProps {
  * next, the stages, the changes with the message each came from, and what only the user
  * decides. The daemon keeps all of it (`GamePlanView`); nothing here is worked out twice.
  */
-export function PlanView({ projectId, hidden, plan, running, viewerOnly = false, files = EMPTY_FILES, resolvedDir, onOpenItem, onGoOn, onAsk }: PlanViewProps) {
+export function PlanView({ projectId, hidden, plan, running, viewerOnly = false, files = EMPTY_FILES, resolvedDir, onOpenItem, onGoOn, onAsk, screensRequest = 0 }: PlanViewProps) {
   const t = useT();
   const nextId = useId();
   const [sending, setSending] = useState(false);
@@ -74,7 +76,7 @@ export function PlanView({ projectId, hidden, plan, running, viewerOnly = false,
 
   return (
     <div className={toolbar.view} hidden={hidden} data-testid="panel-plan-view">
-      <div className={plans.scroll}>
+      <div className={plans.scroll} data-plan-scroll>
         <div className={plans.page}>
           <header className={plans.head}>
             <h2 ref={heading} tabIndex={-1} className={plans.progress} data-testid="game-plan-progress">{planProgressText(t, view)}</h2>
@@ -93,7 +95,7 @@ export function PlanView({ projectId, hidden, plan, running, viewerOnly = false,
             <PlanDisclosure label={t('gamePlan.about')} testId="game-plan-about"><PlanText text={view.about} scope={scope} /></PlanDisclosure>
           ) : null}
           {/* One filled button on the page: what to do about the file comes before the first change. */}
-          <PlanStages {...shared} running={running} onAsk={onAsk ? (message) => { void say(() => onAsk(message)); } : undefined} primaryChangeId={fileFirst ? null : view.stages.find((stage) => stage.waiting)?.waiting?.changeId ?? null} />
+          <PlanStages {...shared} running={running} screensRequest={screensRequest} onAsk={onAsk ? (message) => { void say(() => onAsk(message)); } : undefined} primaryChangeId={fileFirst ? null : view.stages.find((stage) => stage.waiting)?.waiting?.changeId ?? null} />
           {view.rest.trim() ? (
             <PlanDisclosure label={t('gamePlan.rest')} testId="game-plan-rest"><PlanText text={view.rest} scope={scope} /></PlanDisclosure>
           ) : null}

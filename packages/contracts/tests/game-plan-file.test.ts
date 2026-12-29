@@ -201,6 +201,8 @@ describe('gamePlanDocument', () => {
     it('goes by the last line about a screen', () => {
       expect(lacks('还缺：圣辉城 = 城墙\n还缺：圣辉城 = 没有')[0]).toBe('');
       expect(lacks('还缺：圣辉城 = 城墙\n还缺：圣辉城战斗 = 没有')[0]).toBe('城墙');
+      // The agent writes the biggest gap first, whatever the order of the plan.
+      expect(gameStageScreenLacks({ body, built: '还缺：商会出售 = 右侧分类栏\n还缺：商会购买 = 没有\n还缺：圣辉城 = 城墙' }).map(screen => screen.gap)).toEqual([3, undefined, 1]);
     });
 
     it('asks nothing of a stage without pictures to match', () => {

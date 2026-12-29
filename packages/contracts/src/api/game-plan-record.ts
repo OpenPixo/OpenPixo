@@ -74,6 +74,8 @@ export interface GameScreenView extends GameScreenTarget {
   faults: number;
   /** What the agent wrote that it still lacks beside its picture. Empty: nothing. Left out while it has not said. */
   lacks?: string;
+  /** Where that is something: its place among the stage's gaps as the agent ordered them, the biggest first. */
+  gap?: number;
 }
 
 export interface GameStageView {
@@ -206,10 +208,9 @@ export function gameStageLabel(stage: Pick<GameStageView, 'number' | 'title'>, t
   return locale === 'zh-CN' ? `阶段 ${stage.number} / 共 ${total}：${stage.title}` : `Stage ${stage.number} of ${total}: ${stage.title}`;
 }
 
-/** The screens of a stage that lack something, in one line: `Town: the wall, a cart. Shop: the sign.` Empty when none does. */
-export function gameStageLacksText(stage: Pick<GameStageView, 'screens'>, locale: GamePlanLocale): string {
-  const zh = locale === 'zh-CN';
-  return stage.screens.filter(screen => screen.lacks).map(({ name, lacks }) => `${name}${zh ? '：' : ': '}${lacks!.replace(/[.。]$/u, '')}${zh ? '。' : '.'}`).join(zh ? '' : ' ');
+/** The screens of a stage that lack something beside their picture, the biggest gap first. */
+export function gameStageGaps(stage: Pick<GameStageView, 'screens'>): Array<GameScreenView & { lacks: string }> {
+  return stage.screens.filter((screen): screen is GameScreenView & { lacks: string } => Boolean(screen.lacks)).sort((a, b) => (a.gap ?? 0) - (b.gap ?? 0));
 }
 
 export const approvedGameStages = (view: Pick<GamePlanView, 'stages'>) => view.stages.filter(stage => stage.number !== null);

@@ -40,6 +40,15 @@ export function startsNextStage(view: GamePlanView): boolean {
   return currentGameStage(view)?.state === 'todo' && approvedGameStages(view).some((stage) => stage.state === 'done');
 }
 
+/** The first things a screen lacks, as many whole ones as a short line holds. `more`: some are left out. */
+export function firstLacks(lacks: string): { list: string; more: boolean } {
+  const text = lacks.trim().replace(/[.。]$/u, '');
+  const max = /[\u3400-\u9fff]/u.test(text) ? 30 : 64;
+  if (text.length <= max) return { list: text, more: false };
+  const end = [...text.slice(0, max + 1).matchAll(/[、，；。]|[,;.](?=\s)/gu)].at(-1)?.index;
+  return end ? { list: text.slice(0, end), more: true } : { list: `${text.slice(0, max).trimEnd()}…`, more: false };
+}
+
 function nextPlanStage(view: GamePlanView): NextGameStage | null {
   // What the plan asks the user comes first: the answer can change which stage is next.
   if (planQuestion(view, false)) return null;

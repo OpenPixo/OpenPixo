@@ -7,17 +7,18 @@
  * Shown under a finished reply when a next stage waits (`nextStageOffer`); the click asks
  * the daemon to open the conversation and sends its first message there, which names the stage.
  * While a check is missing the line says which, and one more button has the agent do it. It also
- * names what the stage's screens still lack beside their pictures, before the user leaves it behind.
+ * names what the screen with the biggest gap still lacks beside its picture, before the user leaves
+ * the stage behind. The Plan page has every screen.
  * Lives in `ChatPane`'s `composerNode` like `GamePlanBar`, so it is on the pane's
  * ResizeObserver list already. Always mounted so the collapse animates.
  */
 import { useEffect, useState } from 'react';
 import { fetchStageReview } from '../../state/game-plan';
 import { Button } from '@openpixo/components';
-import { gameStageLacksText, type GameFirstScreenReview, type GamePlanState, type GamePlanView, type GameStageReview } from '@openpixo/contracts';
+import { gameStageGaps, type GameFirstScreenReview, type GamePlanState, type GamePlanView, type GameStageReview } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { firstScreenChangedText } from '../game/first-screen-text';
-import { currentGameStage, nextStageOffer, planStageReview } from '../../runtime/chat/next-stage';
+import { currentGameStage, firstLacks, nextStageOffer, planStageReview } from '../../runtime/chat/next-stage';
 import styles from './NextStageLine.module.css';
 
 export function NextStageLine({
@@ -31,6 +32,7 @@ export function NextStageLine({
   viewerOnly,
   onStart,
   onAsk,
+  onSeeLacks,
 }: {
   plan: GamePlanState | null | undefined;
   /** How far each stage is. Null for a plan without numbered stages, where the reply says it. */
@@ -44,6 +46,8 @@ export function NextStageLine({
   onStart?: (() => Promise<boolean>) | undefined;
   /** Sends the agent a message the app wrote, on the user's click. */
   onAsk?: ((message: string) => void | Promise<void>) | undefined;
+  /** Opens the Plan page at the stage's screens, each with what it lacks. */
+  onSeeLacks?: (() => void) | undefined;
 }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
@@ -77,8 +81,10 @@ export function NextStageLine({
   const stale = status === 'needs-comparison' && current?.firstScreen?.status === 'stale' ? current.firstScreen : null;
   const staleWords = stale ? { screen: stale.screen ? t('chat.nextStage.screenName', { screen: stale.screen }) : '', changed: firstScreenChangedText(t, stale.changed) } : undefined;
   const stage = view && status === 'ready' ? currentGameStage(view) : null;
-  const lacks = stage?.state === 'ready' ? gameStageLacksText(stage, view!.locale) : '';
-  const hint = lacks ? t('chat.nextStage.lacks', { list: lacks })
+  const gaps = stage?.state === 'ready' ? gameStageGaps(stage) : [], lacks = gaps.length > 0;
+  const first = lacks ? firstLacks(gaps[0]!.lacks) : null, others = gaps.length - 1;
+  const hint = first ? t(first.more ? 'chat.nextStage.lacksMore' : 'chat.nextStage.lacks', { screen: gaps[0]!.name, list: first.list })
+    + (others > 1 ? t('chat.nextStage.lacksOthers', { n: others }) : others ? t('chat.nextStage.lacksOther') : '')
     : status === 'ready' ? t('chat.nextStage.hint')
     : stale ? t('chat.nextStage.compareStale', staleWords)
     : status === 'needs-comparison' ? t('chat.nextStage.compare')
@@ -90,10 +96,10 @@ export function NextStageLine({
     : status === 'needs-comparison' ? t('chat.nextStage.askCompare')
     : status === 'needs-record' ? t('chat.nextStage.askRecord')
     : status === 'needs-replay' ? t('chat.nextStage.askReplay')
-    : lacks ? t('chat.nextStage.askLacks', { list: lacks }) : null;
+    : lacks ? t('chat.nextStage.askLacks', { stage: stage!.number! }) : null;
 
   const asksAgent = Boolean(request && onAsk);
-  const whole = blocked || failed || lacks !== '';
+  const whole = blocked || failed || lacks;
 
   async function finish(message: string) {
     if (!onAsk || busy || !open) return;
@@ -120,9 +126,12 @@ export function NextStageLine({
     <div className={`${styles.collapsible} accordion-collapsible${open ? ' open' : ''}`} aria-hidden={!open} data-testid="next-stage-line">
       <div className="accordion-collapsible-inner">
         <div className={asksAgent || status === 'missing' ? `${styles.line} ${styles.stacked}` : styles.line}>
-          <p className={[styles.hint, whole ? styles.full : '', lacks && !failed ? styles.list : ''].filter(Boolean).join(' ')} title={whole && !lacks ? undefined : hint}>
+          <p className={whole ? `${styles.hint} ${styles.full}` : styles.hint} title={whole ? undefined : hint}>
             {failed ? <span role="alert">{t('chat.nextStage.failed')}</span> : hint}
           </p>
+          {lacks && open && onSeeLacks ? (
+            <button type="button" className={styles.see} data-testid="next-stage-see-lacks" onClick={onSeeLacks}>{t('chat.nextStage.seeLacks')}</button>
+          ) : null}
           {request && open && onAsk ? (
             // The user may well go on without what is missing, so that is no more urgent than the next stage.
             <Button size="sm" variant={lacks ? 'secondary' : 'primary'} disabled={busy} data-testid="next-stage-finish" onClick={() => { void finish(request); }}>
