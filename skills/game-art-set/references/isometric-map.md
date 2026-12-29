@@ -161,7 +161,7 @@ Then run the same command again, until it says `ready`. It joins the sections, w
 
 ## In the game
 
-`pixo game map <name>` puts a reader into the game: `maps/pixo_map.gd` for Godot, `src/pixo-map.ts` (or `.js`) for Phaser, Three.js and plain web. Build on it instead of writing your own collision, path finding or sorting. For another engine the file is plain JSON, and the reader shows how it is read. Names below are Godot's, and in TypeScript they are the same in camelCase.
+`pixo game map <name>` puts a reader into the game: `maps/pixo_map.gd` for Godot, `src/pixo-map.ts` (or `.js`) for Phaser, Three.js and plain web. Build on it instead of writing your own collision, line of attack, path finding or sorting. For another engine the file is plain JSON, and the reader shows how it is read. Names below are Godot's, and in TypeScript they are the same in camelCase.
 
 | | |
 | --- | --- |
@@ -169,6 +169,7 @@ Then run the same command again, until it says `ready`. It joins the sections, w
 | `things`, `find_thing(id)`, `data` | Every thing with all its kind says and your own keys, such as `opens`. `covers` and `use` are cells of the map here. `data` is the whole file: people, spawns, exits, pictures. |
 | `to_screen(cell, up)`, `to_cell(point)` | Between cells and pixels, a point being `Vector2` in Godot and `{ x, y }` in TypeScript. Sprites stand with their anchor on `to_screen(thing.at)`, ground pictures at their `left` and `top`. |
 | `slide(cell, step, radius)` | Where a body gets to. It never enters anything solid, glides along walls, and lets out whoever a closing door caught. |
+| `reaches(from, to, up, radius)` | Whether a blow, a shot or a look gets from one cell to another. A candle stand, a coffin or a low wall stops feet only. In the way is what stands at least `up` cells high, 2 if you leave it out: walls, pillars, closed doors, and of a statue with `parts` the figure, not the plinth. So give each kind its true `height`. Reaching somebody's side is enough (`radius`, 0.25). For an arrow in flight, ask from where it was shot, with a `radius` of 0. |
 | `way(from, to, radius)` | The way around everything, as points to walk to in straight lines. When no way leads there it goes as near as it gets, so compare its last point with where you wanted to go. |
 | `set_solid(id, false)` | A door opens, a barrel breaks. `true` closes it again, or shuts what stood open. |
 | `order(bodies, view)` | Everything from far to near, with whoever moves in between. Call it every frame and set the depth from it. |

@@ -10,7 +10,7 @@ import type { PixoMap as Reader } from '../../../../../game-sdk/openpixo-map/web
 import { installMapReader, mapReader } from '../../../src/game/map/reader.js';
 import { Floor } from '../../../src/game/map/walk.js';
 import { viewMap } from '../../../src/game/map/view.js';
-import { cellar, halls, yard } from './places.js';
+import { arena, cellar, halls, wings, yard } from './places.js';
 
 const sdkDir = path.resolve(import.meta.dirname, '../../../../../game-sdk');
 const { PixoMap } = await import(pathToFileURL(path.join(sdkDir, 'openpixo-map/web/pixo-map.ts')).href) as { PixoMap: new (data: GameMap) => Reader };
@@ -160,6 +160,88 @@ describe('the walls of a room', () => {
   });
 });
 
+describe('a blow, a shot or a look', () => {
+  type Cell = [number, number];
+  const west: Cell = [4.4, 5], east: Cell = [7.6, 5], over = (place: GameMap, ...more: number[]) => new PixoMap(place).reaches(west, east, ...more);
+
+  it('gets over what only feet go around', () => {
+    // A test game asked one question for both, and every candle stand and coffin took the blows meant for somebody behind it.
+    for (const kind of ['stand', 'coffin']) {
+      expect(new PixoMap(arena(kind)).hasRoom([6, 5], 0.1), kind).toBe(false);
+      expect(over(arena(kind)), kind).toBe(true);
+    }
+    expect(over(arena('pillar'))).toBe(false);
+    // Something that flies low is stopped by less.
+    expect(over(arena('coffin'), 0.5)).toBe(false);
+    expect(over(arena('pillar'), 2.5)).toBe(true);
+    // Whoever stands in between is for the game to decide.
+    expect(over({ ...arena('stand'), people: [{ id: 'guard', at: [6, 5], solid: true }] }, 0.1, 0)).toBe(false);
+    expect(over(cellar({ people: [{ id: 'guard', at: [6, 5], solid: true }] }), 0)).toBe(true);
+    expect(over(arena('pillar', { solid: false }))).toBe(true);
+  });
+
+  it('stops at a closed door and goes through an open one', () => {
+    const map = new PixoMap(arena('door'));
+    expect(map.reaches(west, east)).toBe(false);
+    map.setSolid('it', false);
+    expect(map.reaches(west, east)).toBe(true);
+    map.setSolid('it', true);
+    expect(map.reaches(west, east)).toBe(false);
+    const banner = new PixoMap(arena('pillar', { solid: false }));
+    banner.setSolid('it', true);
+    expect(banner.reaches(west, east)).toBe(false);
+  });
+
+  it('goes through an arch where one walks through it, and minds what a thing looks like up there', () => {
+    const past = (kind: string, z: number, change = {}) => new PixoMap(arena(kind, change)).reaches([4.4, z], [7.6, z]);
+    expect(past('arch', 5)).toBe(true);
+    expect(past('arch', 6.15)).toBe(false);
+    // A statue is as tall as a wall, its plinth is not.
+    expect(past('statue', 5.4)).toBe(false);
+    expect(past('statue', 4.5)).toBe(true);
+    expect(new PixoMap(arena('statue', { flip: true })).reaches([6.4, 3.4], [6.4, 6.6])).toBe(false);
+    expect(new PixoMap(arena('statue', { flip: true })).reaches([5.5, 3.4], [5.5, 6.6])).toBe(true);
+    // The arm of a lamp hangs over whoever fights under it.
+    expect(new PixoMap(arena('lamp')).reaches([7.3, 3.5], [7.3, 6.5])).toBe(true);
+  });
+
+  it('reaches somebody who shows beside a corner, and an arrow does not cut it', () => {
+    const map = new PixoMap(arena('pillar')), hero: Cell = [5.1, 4.8], enemy: Cell = [5.8, 4.1];
+    expect(map.hasRoom(hero, 0.28) && map.hasRoom(enemy, 0.28)).toBe(true);
+    expect(map.reaches(hero, enemy)).toBe(true);
+    expect(map.reaches(hero, enemy, 2, 0)).toBe(false);
+  });
+
+  it('gets over the low wall at a corner of the room, but not through rock into the next one', () => {
+    const map = new PixoMap(wings());
+    expect(map.hasRoom([6.2, 10.2], 0.1)).toBe(false);
+    expect(map.reaches([4.6, 10.8], [5.8, 9.6])).toBe(true);
+    // Only low walls lie on this line. They are drawn low so that one sees into the room.
+    expect(map.reaches([5.5, 6.5], [7.5, 4.5])).toBe(false);
+    expect(map.reaches([3, 9], [8.5, 3.5])).toBe(false);
+    // From the next room straight across the tall wall.
+    expect(map.reaches([8.5, 3], [8.5, 8.5])).toBe(false);
+    expect(map.reaches([2, 7], [8.5, 9.5])).toBe(true);
+    // Water stops feet only.
+    expect(new PixoMap(cellar()).reaches([7.5, 2.4], [9.7, 4.6])).toBe(true);
+  });
+
+  it.each(Object.entries(rooms))('is stopped exactly by what stands on its line, both ways: %s', (_name, room) => {
+    const map = new PixoMap(room), all = points(1200), kinds = room.ground.kinds, tall = map.things.filter(thing => thing.solid && thing.height >= 2).flatMap(thing => thing.covers);
+    let stopped = 0;
+    for (let i = 0; i < all.length - 1; i++) {
+      const a = all[i]!, b = all[i + 1]!, long = Math.hypot(b[0] - a[0], b[1] - a[1]), line = Array.from({ length: 401 }, (_, n): Cell => [a[0] + (b[0] - a[0]) * n / 400, a[1] + (b[1] - a[1]) * n / 400]);
+      const inside = (by: number) => line.some(([x, z]) => tall.some(([x0, z0, x1, z1]) => x > x0 - by && x < x1 + by && z > z0 - by && z < z1 + by)), rock = line.filter(cell => kinds[map.groundAt(cell)]?.wall).length / 401 * long;
+      const free = map.reaches(a, b, 2, 0);
+      expect(map.reaches(b, a, 2, 0)).toBe(free);
+      expect(map.reaches(b, a)).toBe(map.reaches(a, b));
+      if (free) expect(map.reaches(a, b), `${a} to ${b}`).toBe(true);
+      if (inside(-0.001) || rock > 1.3) { stopped++; expect(free, `${a} to ${b}`).toBe(false); } else if (!inside(0.02) && rock < 0.7) expect(free, `${a} to ${b}`).toBe(true);
+    }
+    expect(stopped).toBeGreaterThan(50);
+  });
+});
+
 describe('putting it into a game', () => {
   let dir: string;
   beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'pixo-map-')); });
@@ -195,7 +277,8 @@ describe('putting it into a game', () => {
     await writeFile(path.join(dir, 'project.godot'), 'config_version=5\n');
     await writeFile(path.join(dir, 'maps', 'yard.json'), JSON.stringify(place));
     await writeFile(path.join(dir, 'cells.json'), JSON.stringify(cells));
-    await writeFile(path.join(dir, 'rooms.json'), JSON.stringify(rooms));
+    const asked: Record<string, GameMap> = { ...rooms, wings: wings(), ...Object.fromEntries(['stand', 'pillar', 'door', 'arch', 'statue', 'lamp'].map(kind => [kind, arena(kind, kind === 'statue' ? { flip: true } : {})])) };
+    await writeFile(path.join(dir, 'rooms.json'), JSON.stringify(asked));
     await writeFile(path.join(dir, 'ask.gd'), `extends SceneTree
 func _init() -> void:
 	var map = load("res://maps/pixo_map.gd").new("res://maps/yard.json")
@@ -207,7 +290,7 @@ func _init() -> void:
 		var room: bool = map.has_room(a, 0.28)
 		var there: Vector2 = map.slide(a, (b - a) * 0.1, 0.28)
 		var way: PackedVector2Array = map.way(a, b) if room else PackedVector2Array()
-		said.append([room, snappedf(there.x, 0.01), snappedf(there.y, 0.01), way.is_empty(), map.order([{ "cell": a }, { "cell": b }])])
+		said.append([room, snappedf(there.x, 0.01), snappedf(there.y, 0.01), way.is_empty(), map.order([{ "cell": a }, { "cell": b }]), map.reaches(a, b), map.reaches(a, b, 1.0, 0.0)])
 	said.append([map.camera.position.x, map.camera.position.y, map.camera.end.x, map.camera.end.y])
 	FileAccess.open("res://said.json", FileAccess.WRITE).store_string(JSON.stringify(said))
 	var built := {}
@@ -217,26 +300,34 @@ func _init() -> void:
 		var list := []
 		for thing in room.things:
 			list.append([thing.id, thing.kind, thing.get("wall"), thing.solid, thing.covers.map(func(box): return [box.position.x, box.position.y, box.end.x, box.end.y])])
-		built[name] = [list, room.order([{ "cell": Vector2(7.5, 2.4) }])]
+		var reached := ""
+		for i in cells.size() - 1:
+			reached += "1" if room.reaches(Vector2(cells[i][0], cells[i][1]), Vector2(cells[i + 1][0], cells[i + 1][1])) else "0"
+		if name == "door":
+			room.set_solid("it", false)
+			reached += "1" if room.reaches(Vector2(4.4, 5), Vector2(7.6, 5)) else "0"
+		built[name] = [list, room.order([{ "cell": Vector2(7.5, 2.4) }]), reached]
 	FileAccess.open("res://built.json", FileAccess.WRITE).store_string(JSON.stringify(built))
 	quit()
 `);
     await promisify(execFile)(process.env.PIXO_TEST_GODOT!, ['--headless', '--path', dir, '-s', 'ask.gd'], { env: { ...process.env, APPDATA: path.join(dir, 'user') }, windowsHide: true });
-    const said = JSON.parse(await readFile(path.join(dir, 'said.json'), 'utf8')) as Array<[boolean, number, number, boolean, unknown[]]>;
-    const built = JSON.parse(await readFile(path.join(dir, 'built.json'), 'utf8')) as Record<string, [Array<[string, string, string | null, boolean, number[][]]>, unknown[]]>;
-    for (const [name, room] of Object.entries(rooms)) {
-      const same = new PixoMap(room), [list, order] = built[name]!;
+    const said = JSON.parse(await readFile(path.join(dir, 'said.json'), 'utf8')) as Array<[boolean, number, number, boolean, unknown[], boolean, boolean]>;
+    const built = JSON.parse(await readFile(path.join(dir, 'built.json'), 'utf8')) as Record<string, [Array<[string, string, string | null, boolean, number[][]]>, unknown[], string]>;
+    for (const [name, room] of Object.entries(asked)) {
+      const same = new PixoMap(room), [list, order, reached] = built[name]!;
       expect(list.map(([id, kind, wall, solid]) => [id, kind, wall, solid]), name).toEqual(same.things.map(({ id, kind, wall, solid }) => [id, kind, wall ?? null, solid]));
       list.forEach(([id, , , , boxes], i) => boxes.flat().forEach((value, n) => expect(value, `${name} ${id}`).toBeCloseTo(same.things[i]!.covers.flat()[n]!, 3)));
       expect(order, name).toEqual(same.order([{ cell: [7.5, 2.4] }]));
+      expect(reached, name).toBe(cells.slice(1).map((to, i) => same.reaches(cells[i]!, to) ? '1' : '0').join('') + (name === 'door' ? '1' : ''));
     }
     const { left, top, right, bottom } = map.camera!;
     expect(said.pop()).toEqual([left, top, right, bottom]);
     expect(said).toHaveLength(cells.length - 1);
-    said.forEach(([room, x, z, stuck, order], i) => {
+    said.forEach(([room, x, z, stuck, order, struck, low], i) => {
       const a = cells[i]!, b = cells[i + 1]!;
       expect(room, a.join()).toBe(map.hasRoom(a, 0.28));
       expect(order).toEqual(map.order([{ cell: a }, { cell: b }]));
+      expect([struck, low], `${a} to ${b}`).toEqual([map.reaches(a, b), map.reaches(a, b, 1, 0)]);
       const there = map.slide(a, [(b[0] - a[0]) * 0.1, (b[1] - a[1]) * 0.1], 0.28);
       expect(Math.hypot(there[0] - x, there[1] - z), a.join()).toBeLessThan(0.02);
       if (!room) return;

@@ -12,7 +12,7 @@ solid, buildings repeated in rows and the small map was a line. Laid out by hand
 | The agent | lays the place out in `maps/<name>.json` (`GameMap`) from its picture, and writes the game |
 | The command | checks the file, draws it, lays the trips of a wild area, prepares and joins the painted ground, installs the reader |
 | The image model | paints the pieces over the isometric kit's guide (`pixo asset iso`) and the ground over the command's guide |
-| The reader | `game-sdk/openpixo-map`, installed into the game: solid things, ways, draw order, small map |
+| The reader | `game-sdk/openpixo-map`, installed into the game: solid things, ways, how far a blow or a look gets, draw order, small map |
 | The app | the 场景 row of the game view shows each place with its drawing and what is wrong with it |
 
 The agent's guide is [isometric-map.md](../skills/game-art-set/references/isometric-map.md).
@@ -67,6 +67,13 @@ button for laying out or painting, because both are the agent's reading of a pic
   tall wall, post. With a cell of rock between two rooms, the low wall of the one behind and the tall wall of the one
   in front share that cell, and by their boxes alone the low one could be drawn across the tall one.
   `reader.test.ts` lays every piece on the others in the reader's order and compares that with the depth picture.
+- **Feet and blows are two questions.** 堕天 asked one for both (2026-12-29), so candle stands, coffins and plinths took
+  the swings meant for the enemy behind them, about one in ten on two trips. `reaches` in the readers answers the second:
+  only what stands two cells high is in the way. In that game's rooms candle stands are 1.7 high and pillars 2.4 or more.
+  Height alone still lost swings at the corners of pillars, so it is enough to reach the side of a body. The low wall
+  towards the player stands for a tall one, drawn low so that one sees into the room. So a blow gets over a corner of
+  it, and nothing gets through a cell of rock, or the enemies next door would see the hero. The command does not need
+  this rule, so it exists in the two readers only.
 - **A floor that ends in nothing is a problem also when the file never says that it is a room.** Nothing is ground
   without a colour, or as good as black. Outdoors such ground may lie behind the houses, so a place that says nothing
   about walls and is closed for the most part only gets a note. `"open": true` is for an abyss.

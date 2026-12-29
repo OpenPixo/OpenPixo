@@ -1,6 +1,7 @@
 /**
- * Reads a map file of an isometric game (`maps/<name>.json`): what is solid, ways through, what stands in
- * front of what, and the small map. It draws nothing, so it works with Phaser, Three.js or a plain canvas.
+ * Reads a map file of an isometric game (`maps/<name>.json`): what is solid, ways through, how far a blow or a
+ * look gets, what stands in front of what, and the small map. It draws nothing, so it works with Phaser,
+ * Three.js or a plain canvas.
  * Cells: x runs down-right on screen, z down-left, heights up.
  */
 export type Cell = [x: number, z: number];
@@ -32,7 +33,8 @@ export interface Thing { id: string; kind: string; at: Cell; flip: boolean; cove
 /** Somebody who moves, for the draw order. */
 export interface Body { cell: Cell; radius?: number; height?: number }
 
-type Solid = { id: string; box: Box };
+/** `tops`: how high it stands on which part of its box. */
+type Solid = { id: string; box: Box; tops: Array<[box: Box, height: number]> };
 /** One cell long, where the floor meets the ground its walls stand on. */
 interface Edge { x: number; z: number; alongX: boolean; far: boolean; wall: NonNullable<MapData['ground']['kinds'][string]['wall']> }
 type Block = [x0: number, x1: number, z0: number, z1: number, y0: number, y1: number];
@@ -52,6 +54,8 @@ export class PixoMap {
   /** What the camera ever shows, in pixels. Stop it at this edge. Undefined when the map does not say. */
   readonly camera: Rect | undefined;
   private readonly near: Solid[][];
+  /** By ground: how tall the walls are that stand on it. */
+  private readonly rock = new Map<string, number>();
   private readonly open = new Set<string>();
   private readonly walls = new Set<string>();
   /** The pieces that close a low wall. */
@@ -72,8 +76,9 @@ export class PixoMap {
       this.camera = { left, top, right: left + width, bottom: top + height };
     }
     this.near = Array.from({ length: this.width * this.depth }, () => []);
-    for (const thing of this.things) if (thing.solid) for (const box of thing.covers) this.addSolid({ id: thing.id, box });
-    for (const { id, at, solid } of data.people ?? []) if (solid && at) this.addSolid({ id, box: [at[0] - 0.25, at[1] - 0.25, at[0] + 0.25, at[1] + 0.25] });
+    for (const thing of this.things) if (thing.solid) this.addThing(thing);
+    for (const { id, at, solid } of data.people ?? []) if (solid && at) this.addSolid({ id, box: [at[0] - 0.25, at[1] - 0.25, at[0] + 0.25, at[1] + 0.25], tops: [] });
+    for (const [key, { wall }] of Object.entries(data.ground.kinds)) if (wall) this.rock.set(key, Math.max(0, ...[wall.far].flat().map(kind => data.kinds[kind]!.height)));
     this.drawn = this.things.map(thing => {
       const parts = thing.covers.map(([x0, z0, x1, z1]): Block => [x0, x1, z0, z1, 0, thing.height]);
       const whole: Block = [Math.min(...parts.map(p => p[0])), Math.max(...parts.map(p => p[1])), Math.min(...parts.map(p => p[2])), Math.max(...parts.map(p => p[3])), 0, thing.height];
@@ -105,7 +110,7 @@ export class PixoMap {
   /** A door opens, a barrel breaks: what is not solid any more lets bodies through, until it is again. */
   setSolid(id: string, solid: boolean): void {
     const thing = solid && !this.walls.has(id) ? this.findThing(id) : undefined;
-    if (thing) { for (const box of thing.covers) this.addSolid({ id, box }); this.grids.clear(); }
+    if (thing) { this.addThing(thing); this.grids.clear(); }
     if (solid ? this.open.delete(id) : !this.open.has(id) && this.open.add(id)) this.grids.clear();
   }
 
@@ -149,6 +154,24 @@ export class PixoMap {
       i = j;
     }
     return out;
+  }
+
+  // ---- blows, shots and looks ----
+
+  /**
+   * Does a blow, a shot or a look get from here to there? What stops feet is not in its way, only what stands at least
+   * `up` cells high: a wall, a pillar, a closed door. It is enough when it gets to a side of somebody, `radius` from
+   * their middle. For an arrow in flight, ask from where it was shot, with a `radius` of 0. Whom it meets on the
+   * way is for the game to say. Something tall that is struck itself is in its own way, so ask for a spot before it.
+   */
+  reaches(from: Cell, to: Cell, up = 2, radius = 0.25): boolean {
+    const [dx, dz] = [to[0] - from[0], to[1] - from[1]], long = Math.hypot(dx, dz), tall: Box[] = [];
+    // Whatever stands within two cells is known to each cell, so every second one is asked.
+    for (let i = 0, n = Math.ceil(long / 2); i < n; i++) for (const { tops } of this.solidsNear([from[0] + dx * (i + 0.5) / n, from[1] + dz * (i + 0.5) / n])) for (const [box, height] of tops) if (height >= up) tall.push(box);
+    return [0, radius, -radius].some(by => {
+      const x = from[0] - dz / (long || 1) * by, z = from[1] + dx / (long || 1) * by;
+      return !tall.some(box => through(x, z, dx, dz, box)) && this.rockOn(x, z, dx, dz, up) <= 1;
+    });
   }
 
   // ---- drawing ----
@@ -213,6 +236,22 @@ export class PixoMap {
     this.walls.add(solid.id);
     const [x0, z0, x1, z1] = solid.box;
     for (let z = Math.max(0, Math.floor(z0) - 2); z < Math.min(this.depth, Math.ceil(z1) + 2); z++) for (let x = Math.max(0, Math.floor(x0) - 2); x < Math.min(this.width, Math.ceil(x1) + 2); x++) this.near[z * this.width + x]!.push(solid);
+  }
+  private addThing({ id, at, flip, covers, height, parts = [] }: Thing): void {
+    const shape = parts.map(part => partBox(part, at, flip));
+    for (const box of covers) {
+      // A statue stands as high as a wall, the plinth around it does not.
+      const tops = shape.map(([x0, x1, z0, z1, , y1]): [Box, number] => [[Math.max(x0, box[0]), Math.max(z0, box[1]), Math.min(x1, box[2]), Math.min(z1, box[3])], y1]).filter(([[x0, z0, x1, z1]]) => x0 < x1 && z0 < z1);
+      this.addSolid({ id, box, tops: tops.length ? tops : [[box, height]] });
+    }
+  }
+  /** How many cells of a line lead through rock as tall as this. The low wall towards the player only leaves the view open: one reaches over a corner of it, not into the next room. */
+  private rockOn(x: number, z: number, dx: number, dz: number, up: number): number {
+    if (!this.rock.size) return 0;
+    const long = Math.hypot(dx, dz), n = Math.ceil(long * 4);
+    let rock = 0;
+    for (let i = 0; i < n; i++) if ((this.rock.get(this.groundAt([x + dx * (i + 0.5) / n, z + dz * (i + 0.5) / n])) ?? -1) >= up) rock++;
+    return rock * long / n;
   }
   private solidsNear([x, z]: Cell): Solid[] {
     if (x < 0 || z < 0 || x >= this.width || z >= this.depth) return [];
@@ -353,20 +392,34 @@ export class PixoMap {
 }
 
 const clamp = ([x, z]: Cell, [x0, z0, x1, z1]: Box): Cell => [Math.min(Math.max(x, x0), x1), Math.min(Math.max(z, z0), z1)];
+/** Whether a line on the floor leads through a box. Touching it does not count. */
+function through(x: number, z: number, dx: number, dz: number, [x0, z0, x1, z1]: Box): boolean {
+  let first = 0, last = 1;
+  for (const [at, by, low, high] of [[x, dx, x0, x1], [z, dz, z0, z1]] as const) {
+    if (Math.abs(by) < 1e-6) { if (at <= low || at >= high) return false; continue; }
+    first = Math.max(first, Math.min((low - at) / by, (high - at) / by)); last = Math.min(last, Math.max((low - at) / by, (high - at) / by));
+  }
+  return last - first > 1e-6;
+}
 /** Whether two pieces stand on the same bit of floor. */
 const crosses = (a: Block, b: Block) => Math.min(a[1], b[1]) - Math.max(a[0], b[0]) > 1e-3 && Math.min(a[3], b[3]) - Math.max(a[2], b[2]) > 1e-3;
 const meets = (a: Rect, b: Rect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
 /** Its picture is wider than its foot: eaves, a crown, a banner. `parts` say how far it reaches. */
-function reachOf({ at: [x, z], flip, parts }: Thing, whole: Block): Block {
+function reachOf({ at, flip, parts }: Thing, whole: Block): Block {
   const out = [...whole] as Block;
   for (const part of parts ?? []) {
-    const s = (part.roof ?? part.cylinder ?? part.arch ?? part.archway ?? {}) as { x?: Cell; z?: Cell; y?: Cell; at?: Cell; r?: number };
-    const [a, b] = s.at ?? [0, 0], r = s.r ?? 0, [x0, x1, , y1, z0, z1] = part.box ?? [...(s.x ?? [a - r, a + r]), 0, s.y?.[1] ?? b + r, ...(s.z ?? (s.x ? [a - r, a + r] : [b - r, b + r]))] as number[];
-    const [p0, p1, q0, q1] = flip ? [z0!, z1!, x0!, x1!] : [x0!, x1!, z0!, z1!];
-    out[0] = Math.min(out[0], x + p0); out[1] = Math.max(out[1], x + p1); out[2] = Math.min(out[2], z + q0); out[3] = Math.max(out[3], z + q1); out[5] = Math.max(out[5], y1!);
+    const box = partBox(part, at, flip);
+    for (const i of [0, 2]) { out[i] = Math.min(out[i]!, box[i]!); out[i + 1] = Math.max(out[i + 1]!, box[i + 1]!); }
+    out[5] = Math.max(out[5], box[5]);
   }
   return out;
+}
+/** The box around a part of a thing's shape, from the floor up, where the thing stands. */
+function partBox(part: Part, [x, z]: Cell, flip: boolean): Block {
+  const s = (part.roof ?? part.cylinder ?? part.arch ?? part.archway ?? {}) as { x?: Cell; z?: Cell; y?: Cell; at?: Cell; r?: number };
+  const [a, b] = s.at ?? [0, 0], r = s.r ?? 0, [x0, x1, , y1, z0, z1] = (part.box ?? [...(s.x ?? [a - r, a + r]), 0, s.y?.[1] ?? b + r, ...(s.z ?? (s.x ? [a - r, a + r] : [b - r, b + r]))]) as [number, number, number, number, number, number];
+  return flip ? [x + z0, x + z1, z + x0, z + x1, 0, y1] : [x + x0, x + x1, z + z0, z + z1, 0, y1];
 }
 
 /** Whether `a` stands before `b`: apart along one axis first, then above, then by the middle. */
