@@ -4,6 +4,7 @@ import { detectEngineProfile } from '../game/engine-detect.js';
 import { drawMap } from '../game/map/draw.js';
 import { lookAtMap, mapFolder, MapWatch } from '../game/map/files.js';
 import { mapReader } from '../game/map/reader.js';
+import { drawSide } from '../game/map/side/draw.js';
 import { projectCallerRoute, type ProjectCaller } from '../http/project-caller.js';
 import { resolveProjectDir } from '../projects.js';
 import type { RouteDeps } from '../server-context.js';
@@ -37,15 +38,20 @@ export function registerGameMapRoutes(app: Express, ctx: RegisterGameMapRoutesDe
     res.json({ maps } satisfies GameMapsResponse);
   }));
 
-  app.get('/api/projects/:id/game/maps/reader', requireLocalDaemonRequest, projectCallerRoute(ctx, access, async (_req, res, caller) => {
+  app.get('/api/projects/:id/game/maps/reader', requireLocalDaemonRequest, projectCallerRoute(ctx, access, async (req, res, caller) => {
     const { dir, profile } = game(caller);
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ reader: await mapReader(dir, ctx.sdkDir, profile) } satisfies GameMapReaderResponse);
+    res.json({ reader: await mapReader(dir, ctx.sdkDir, profile, req.query.for === 'side' ? 'side' : 'iso') } satisfies GameMapReaderResponse);
   }));
 
   /** The drawing of a place, or of the first trip through a wild area. */
   app.get('/api/projects/:id/game/maps/:map/drawing', requireLocalDaemonRequest, projectCallerRoute(ctx, access, async (req, res, caller) => {
     const { dir, profile } = game(caller), name = String(req.params.map), looked = isGameMapName(name) ? await lookAtMap(dir, await mapFolder(dir, profile), name, 'first') : null;
+    if (looked?.side) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('png').send(await drawSide(looked.side, looked.report.findings));
+      return;
+    }
     const one = looked?.trips?.[0] ?? looked;
     if (!one?.map || !one.checked?.floor) { sendApiError(res, 404, 'NOT_FOUND', 'There is no such map to draw'); return; }
     res.setHeader('Cache-Control', 'no-store');

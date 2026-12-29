@@ -15,6 +15,8 @@ solid, buildings repeated in rows and the small map was a line. Laid out by hand
 | The reader | `game-sdk/openpixo-map`, installed into the game: solid things, ways, how far a blow or a look gets, draw order, small map |
 | The app | the 场景 row of the game view shows each place with its drawing and what is wrong with it |
 
+A file with `"side": 1` is a place of a side-view game: [side-view maps](side-view-maps.md).
+
 The agent's guide is [isometric-map.md](../skills/game-art-set/references/isometric-map.md).
 
 ## What is checked

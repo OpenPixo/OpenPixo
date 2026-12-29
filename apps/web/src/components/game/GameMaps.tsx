@@ -11,7 +11,7 @@ const NO_HEADERS: Record<string, string> = {};
 const mends = ({ level, kind }: GameMapFinding) => level === 'problem' && kind !== 'open-room' && kind !== 'off-wall';
 interface Maps { projectId: string; maps: GameMapReport[] }
 
-/** The places of an isometric game that are laid out in map files. Most games have none, and then nothing shows. */
+/** The places of an isometric or a side-view game that are laid out in map files. Most games have none, and then nothing shows. */
 export function useGameMaps(projectId: string, enabled: boolean, refreshKey: number): Maps | null {
   const [state, setState] = useState<Maps | null>(null);
   useEffect(() => {
@@ -66,6 +66,12 @@ function findingText(t: ReturnType<typeof useT>, found: GameMapFinding): string 
     case 'unlike': return found.what === 'bare' ? t('gameMaps.finding.unlikeBare', { than: found.than })
       : t(found.what === 'height' ? 'gameMaps.finding.unlikeHeight' : 'gameMaps.finding.unlikeFull', { is: found.is, than: found.than, wanted: found.wanted });
     case 'stray-field': return t('gameMaps.finding.strayField', { field: found.field, like: found.like });
+    case 'off-floor': return found.gap === null ? t('gameMaps.finding.offFloorGap', { name: found.id }) : t(found.gap > 0 ? 'gameMaps.finding.offFloorAbove' : 'gameMaps.finding.offFloorBelow', { name: found.id, n: Math.abs(found.gap) });
+    case 'steep': return t('gameMaps.finding.steep', { n: found.degrees });
+    case 'thin-ground': return t('gameMaps.finding.thinGround', { n: found.width, least: found.least });
+    case 'low-ledge': return t('gameMaps.finding.lowLedge', { name: found.id });
+    case 'too-far': return t('gameMaps.finding.tooFar', { name: found.id });
+    case 'old-pictures': return t('gameMaps.finding.oldPictures');
     case 'few-trips': return t('gameMaps.finding.fewTrips', { n: found.found, wanted: found.wanted });
   }
 }

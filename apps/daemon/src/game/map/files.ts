@@ -2,10 +2,11 @@ import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
-import { GAME_MAP_DIR, GAME_MAP_TRIPS, gameMapAreaFaults, gameMapFaults, gameMapThings, isGameMapArea, isGameMapName, PRODUCT_CLI_NAME, type EngineProfile, type GameMap, type GameMapArea, type GameMapReport } from '@openpixo/contracts';
+import { GAME_MAP_DIR, GAME_MAP_TRIPS, gameMapAreaFaults, gameMapFaults, gameMapThings, isGameMapArea, isGameMapName, isGameSideMap, PRODUCT_CLI_NAME, type EngineProfile, type GameMap, type GameMapArea, type GameMapReport, type GameSideMap } from '@openpixo/contracts';
 import { isWebProject, webProjectCwd } from '../../publish/web-project.js';
 import { checkMap as check, type CheckedMap } from './check.js';
 import { unlike } from './rooms.js';
+import { checkSide } from './side/check.js';
 import { layTrips } from './trips.js';
 
 const MOST_BYTES = 8 * 1024 * 1024;
@@ -62,7 +63,15 @@ export function formatMap(map: GameMap): string {
       : key === 'kinds' ? named(value as object) : Array.isArray(value) && value.some(item => item && typeof item === 'object' && !Array.isArray(item)) ? list(value) : JSON.stringify(value)}`).join(',\n')}\n}\n`;
 }
 
-export interface LookedAt { report: GameMapReport; map?: GameMap; checked?: CheckedMap; area?: GameMapArea; trips?: Array<{ map: GameMap; checked: CheckedMap }>; /** The map this one is held against. */ like?: string }
+/** The same for a place seen from the side: a line for each line of its ground. */
+export function formatSideMap(map: GameSideMap): string {
+  const list = (items: readonly unknown[], by: string) => `[\n${items.map(item => `${by}  ${JSON.stringify(item)}`).join(',\n')}\n${by}]`;
+  const pictures = (all: object) => `{\n${Object.entries(all).map(([key, value]) => `    ${JSON.stringify(key)}: ${Array.isArray(value) && value.length ? list(value, '    ') : JSON.stringify(value)}`).join(',\n')}\n  }`;
+  return `{\n${Object.entries(map).filter(([, value]) => value !== undefined).map(([key, value]) => `  ${JSON.stringify(key)}: ${
+    key === 'pictures' ? pictures(value as object) : Array.isArray(value) && value.some(item => item && typeof item === 'object') ? list(value, '  ') : JSON.stringify(value)}`).join(',\n')}\n}\n`;
+}
+
+export interface LookedAt { report: GameMapReport; map?: GameMap; /** A place seen from the side. */ side?: GameSideMap; checked?: CheckedMap; area?: GameMapArea; trips?: Array<{ map: GameMap; checked: CheckedMap }>; /** The map this one is held against. */ like?: string }
 
 /** What came of a file nobody expected, such as one that only looks like a map, is a fault of that file. The others are still told. */
 function checkMap(value: unknown): CheckedMap {
@@ -75,6 +84,12 @@ export async function lookAtMap(projectDir: string, folder: string, name: string
   let value: unknown;
   try { value = await readMapFile(projectDir, folder, name); } catch (error) { return broken([message(error)]); }
   if (value === null) return null;
+  if (isGameSideMap(value)) {
+    try {
+      const report = { id: name, file, ...checkSide(value) };
+      return { report, ...(report.faults.length ? {} : { side: value }) };
+    } catch (error) { return broken([message(error)], String(value.name ?? name)); }
+  }
   if (!isGameMapArea(value)) {
     const checked = checkMap(value);
     if (!checked.floor) return { report: { id: name, file, ...checked.report }, checked };

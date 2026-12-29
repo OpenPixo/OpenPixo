@@ -55,6 +55,7 @@ When the task is one of these, also read the file named here before building. It
 
 | Project state | Choose | Boundary |
 | --- | --- | --- |
+| Side-view level in a painted style, not pixel art | One map file for each stretch, `pixo game map <name>`: it checks every jump and lays painted ground along the slopes. Read `references/side-view-map.md` of the `game-art-set` skill | No solid ceilings. Phaser, other web games and Godot 4.3+ |
 | Small hand-placed level | Edit positions or its level-data array | A new editor dependency may cost more than the change |
 | Godot 4.3+ TileMapLayer | One node per layer using the existing TileSet | Older TileMap overloads include a layer index; do not mix signatures |
 | Godot 4.0–4.2 TileMap | Its existing layer-index APIs | TileMapLayer is unavailable in these versions |

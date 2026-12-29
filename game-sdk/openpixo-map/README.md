@@ -14,3 +14,14 @@ command, so a way that the command finds is one the hero can walk.
 
 The guide for agents, with the format of the file, is
 [isometric-map.md](../../skills/game-art-set/references/isometric-map.md).
+
+## Side-view places
+
+A file with `"side": 1` is a place of a platformer, a runner or a side-scroller. It has readers of its own:
+
+- `web/pixo-side.ts` tells how high the ground is, moves a body over slopes, walls and ledges, gives the light at a
+  point, and lists every picture with its spot, speed and depth.
+- `godot/pixo_side.gd` gives the same answers, and `build()` makes the place as a node with pictures, layers behind and
+  solid ground. It needs Godot 4.3.
+
+The guide is [side-view-map.md](../../skills/game-art-set/references/side-view-map.md).
