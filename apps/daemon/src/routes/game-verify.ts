@@ -7,6 +7,7 @@ import { GAME_VERIFY_STEPS, type EngineProfile, type GameInstallDepsResult, type
 import { readAppConfig } from '../app-config.js';
 import { getProject } from '../db.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
+import { writeFontCache } from '../game/font-cache.js';
 import { gameDependenciesInstalled, resolveGameCommandDirectory } from '../game/install-deps.js';
 import { gameLocalUrl, gameToolResolver, verifyGame, type GameWebCapture } from '../game/verify.js';
 import { firstScreenReview, gameVerifyArtifact, gameVerifyArtifactDir, gameVerifyImage, onlyLatestPicture, registerGameVerifyResult, withLatestPicture } from '../game/verify-store.js';
@@ -92,6 +93,8 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
       const auth = await authorize(req, res, true); if (!auth) return;
       const body = await context(req, auth.grant);
       await mkdir(body.artifactDir, { recursive: true });
+      // The commands that ask for this draw words into their pictures, inside the agent's sandbox.
+      await writeFontCache();
       res.setHeader('Cache-Control', 'no-store'); res.json(body);
     } catch (caught) { error(res, caught); }
   });

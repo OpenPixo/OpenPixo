@@ -93,7 +93,7 @@ export interface IsoScene {
   B: number;
   /** Canvas `[width, height]`, 64–4096 px each; defaults to `[1536, 1024]`. */
   canvas?: [number, number];
-  /** Flat background colour; defaults to `#212e3b`. */
+  /** Flat background colour; defaults to `#212e3b`. Only a strong one (`#ff00ff`, `#00ff00`) lets `iso-cut` open what one sees through. */
   background?: string;
   /** Default `guide` of every piece. */
   guide?: IsoGuide;

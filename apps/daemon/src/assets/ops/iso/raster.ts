@@ -139,6 +139,26 @@ export function keepTouching(mask: Uint8Array, seeds: Uint8Array, width: number)
   return out;
 }
 
+/** The pixels of each 4-connected part of a mask. */
+export function partsOf(mask: Uint8Array, width: number): number[][] {
+  const left = mask.slice(), parts: number[][] = [];
+  for (let start = 0; start < mask.length; start++) {
+    if (!left[start]) continue;
+    const part: number[] = [];
+    const push = (i: number) => { if (left[i]) { left[i] = 0; part.push(i); } };
+    push(start);
+    for (let k = 0; k < part.length; k++) {
+      const i = part[k]!, x = i % width;
+      if (x > 0) push(i - 1);
+      if (x < width - 1) push(i + 1);
+      if (i >= width) push(i - width);
+      if (i < mask.length - width) push(i + width);
+    }
+    parts.push(part);
+  }
+  return parts;
+}
+
 /**
  * For every pixel, the label of the nearest labelled pixel (`labels` > 0), by an 8-neighbour
  * chamfer distance (3 straight, 4 diagonal): close to Euclidean, exact on ties only up to a pixel.

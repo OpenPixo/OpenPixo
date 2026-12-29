@@ -12,6 +12,7 @@ import { godotNeedsImport } from '../../src/game/godot-import.js';
 import { onlyLatestPicture, firstScreenReview, firstScreenReviewStatus, gameScreenStates, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult, withLatestPicture } from '../../src/game/verify-store.js';
 import { pruneGameVerifyArtifacts, saveGameFrame } from '../../src/game/frame-store.js';
 import { playtestGame } from '../../src/game/playtest.js';
+import { writeFontCache } from '../../src/game/font-cache.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from '../../src/routes/game-verify.js';
 import { registerGamePlaytestRoutes } from '../../src/game/playtest-routes.js';
 import { sendApiError } from '../../src/http/api-errors.js';
@@ -20,6 +21,8 @@ import { firstScreenLine, runGameCli } from '../../src/game/verify-cli.js';
 import { requireLocalDaemonRequest } from '../../src/http/local-daemon-request.js';
 import { closeDatabase, insertProject, openDatabase } from '../../src/db.js';
 import { godotMovieBytes } from './fixtures/godot-movie.js';
+
+vi.mock('../../src/game/font-cache.js', () => ({ writeFontCache: vi.fn(async () => undefined) }));
 
 let root: string, projectDir: string, artifactDir: string;
 // A PNG a real decoder accepts: frames are re-encoded, not stored byte for byte.
@@ -518,6 +521,8 @@ it('returns the same actionable unavailable host reason from the HTTP capture en
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ status: 'unavailable', reasonCode: 'SCREENSHOT_HOST_UNAVAILABLE', message: expect.stringContaining('OpenPixo desktop app') });
     expect(await (await fetch(`${base}/context`)).json()).toMatchObject({ webCaptureAvailable: false });
+    // The commands that ask for it draw words where the font cache cannot be written.
+    expect(writeFontCache).toHaveBeenCalled();
     for (const viewport of [{ width: 100, height: 960 }, '540x960', { width: 540, height: 960, scale: 2 }]) {
       const refused = await fetch(`${base}/capture`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: 'http://127.0.0.1:5199/', timeoutMs: 1000, waitMs: 0, viewport }) });
