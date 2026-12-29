@@ -166,6 +166,39 @@ describe('generate --sheet', () => {
     expect(grown.note).toMatch(/These frames are larger than asked/);
   });
 
+  // 堕天, 2026-12-29: 403 uncut sheets shipped beside the 4,637 frames cut from them. The export was 813 MB instead of 246.
+  it('leaves the uncut sheet out of a Godot game, and says so', async () => {
+    const game = path.join(projectsRoot, 'game'), marker = path.join(game, 'art/hero/run-sheet.png.import');
+    const make = async (output = 'art/hero/run-sheet.png') => {
+      stubProvider(await sheetRender([1, 2, 4, 5].map(cell => ({ cell, left: 200, top: 100, width: 100, height: 300 }))));
+      const resolved = resolveSheetRequest({ surface: 'image', model: 'custom-image', prompt: 'Hero running', output, width: 48, height: 96, sheet: { columns: 2, rows: 2, frames: true } }, 'openai');
+      if (!resolved.ok) throw new Error(resolved.message);
+      return generateMedia({ projectRoot, projectsRoot, projectId: 'game', surface: 'image', model: 'custom-image',
+        prompt: resolved.body.prompt as string, output, background: 'transparent', sheet: resolved.plan });
+    };
+    await mkdir(game, { recursive: true });
+    const settings = (version: string) => writeFile(path.join(game, 'project.godot'), `config_version=5\n[application]\nconfig/features=PackedStringArray("${version}")\n`);
+    // Older editors do not know the marker and would report an error instead.
+    await settings('4.2');
+    expect((await make()).sheet).not.toHaveProperty('leftOut');
+    await expect(stat(marker)).rejects.toThrow();
+
+    await settings('4.7');
+    const left = await make();
+    expect(await readFile(marker, 'utf8')).toBe('[remap]\n\nimporter="skip"\n');
+    expect(left.sheet).toMatchObject({ leftOut: true });
+    expect(left.note).toMatch(/Godot leaves the uncut art\/hero\/run-sheet\.png out of the game/);
+    // Someone who shows the sheet itself has told Godot so.
+    await writeFile(marker, '[remap]\n\nimporter="texture"\n');
+    expect((await make()).sheet).not.toHaveProperty('leftOut');
+    expect(await readFile(marker, 'utf8')).toContain('importer="texture"');
+    // Nobody else reads such a file. What a web game serves ships whole, so there it is said.
+    await rm(path.join(game, 'project.godot'));
+    const web = await make('public/assets/hero/run-sheet.png');
+    await expect(stat(path.join(game, 'public/assets/hero/run-sheet.png.import'))).rejects.toThrow();
+    expect(web.note).toMatch(/public\/assets\/hero\/run-sheet\.png ships with the game .*outside public\//);
+  });
+
   it('names a frame it cannot match before anything is generated', async () => {
     const sheet = { columns: 2, rows: 1, frames: true, match: ['assets/hero/none.png'] };
     const resolved = resolveSheetRequest({ surface: 'image', model: 'custom-image', prompt: 'Hero', output: 'hero-sheet.png', sheet }, 'openai');

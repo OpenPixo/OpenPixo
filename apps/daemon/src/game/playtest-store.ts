@@ -1,4 +1,4 @@
-import { GAME_ASSERTION_LIMITS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, gameFastStateFields, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot,
+import { GAME_ASSERTION_LIMITS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, checkedGameFreezes, gameFastStateFields, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot,
   parseGamePlayerPath, parseGameUrlQuery, parseGameViewport, type GameAssertionReport, type GameFastState, type GameSnapshot,
   type GamePlaytestComparison, type GamePlaytestReport, type GameVerifyScreenshot } from '@openpixo/contracts';
 
@@ -89,11 +89,13 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
     catch { return invalid(); }
   }
   if ((value.snapshots === undefined) !== (value.assertions === undefined)) return invalid();
+  const freezes = value.freezes === undefined ? undefined : checkedGameFreezes(value.freezes);
+  if (freezes === null) return invalid();
   const snapshots = checkedSnapshots(value.snapshots ?? []);
   return { completed: value.completed, inputSupported: value.inputSupported, durationMs: value.durationMs,
     ...(typeof value.inputReplayed === 'boolean' ? { inputReplayed: value.inputReplayed && value.completed && value.inputSupported } : {}),
     ...(value.assertions !== undefined ? { snapshots, assertions: checkedAssertions(value.assertions, snapshots) } : {}),
-    frames, console: messages, pageErrors: value.pageErrors, fps: fps ? { min: fps.min, avg: fps.avg, samples: fps.samples } : null,
+    frames, console: messages, pageErrors: value.pageErrors, fps: fps ? { min: fps.min, avg: fps.avg, samples: fps.samples } : null, ...(freezes ? { freezes } : {}),
     ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}), ...(bursts.length ? { bursts } : {}), ...(comparisons?.length ? { comparisons } : {}),
     ...(value.preset !== undefined ? { preset: value.preset } : {}), ...(seeded ? { seed: value.seed! } : {}),
     ...(viewport ? { viewport } : {}), ...(query ? { query } : {}), ...fast };

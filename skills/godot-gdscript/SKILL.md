@@ -165,7 +165,7 @@ Compare the two frames in `playtest.overview.path`. A successful replay alone ca
 
 ## Pixel art display and readable text
 
-Menus and CJK fonts stay sharp when `project.godot` draws at the size the game is made for, with `window/stretch/mode="canvas_items"`: the starter's 1280x720, or more when the design or its pictures are bigger (1920x1080). Do not shrink `viewport_width` to `480x270` for pixel art. Zoom the 2D gameplay world with `Camera2D` instead:
+Menus and CJK fonts stay sharp when `project.godot` draws at the size the game is made for, with `window/stretch/mode="canvas_items"`: the starter's 1280x720, or more when the design or its pictures are bigger (1920x1080). Players see the whole game, as large as their screen allows: `window/stretch/scale_mode="integer"` breaks that, because a 1920x1080 game is cut off on a 1366x768 laptop and sits in a wide black border at 2560x1440. Do not shrink `viewport_width` to `480x270` for pixel art. Zoom the 2D gameplay world with `Camera2D` instead:
 
 ```gdscript
 # On the gameplay root Node2D and Camera2D:

@@ -1,6 +1,7 @@
 import { GAME_ASSERTION_LIMITS, isGameSnapshot, type GameSnapshot } from './game-assertions.js';
 import type { GamePlaytestButton, GamePlaytestPoint, ParsedGamePlaytestRequest } from './game-project.js';
 import { GAME_BURST, gameBurstLabel, gameBurstTimes, gamePlaytestHostSteps, parseGameBurst, type GamePlaytestBurst } from './game-playtest-burst.js';
+import { GAME_FREEZE_MS, GAME_FREEZE_START_MS, gamePlaytestFreezes, type GamePlaytestFreeze } from './game-freeze.js';
 import type { GameViewport } from './game-viewport.js';
 
 /**
@@ -53,6 +54,8 @@ export interface GameFastRun {
   snapshots: GameSnapshot[];
   /** The moments the player asked to film. */
   bursts: GamePlaytestBurst[];
+  /** When one frame took so much real time that a player sees the game hang. */
+  freezes: GamePlaytestFreeze[];
 }
 
 /** What a capture host has to do for a fast run. */
@@ -170,6 +173,8 @@ export const GAME_FAST_CLOCK = `(() => {
   });
   // One frame: its due timers, then its animation callbacks. Each call runs one of them; next is 0 between frames.
   let next = 0, turn = null, fired = 0;
+  // Real time the current frame has taken, with everything that waited for its callbacks.
+  let spent = 0; const stalls = [];
   const step = () => {
     if (!next) { next = now + STEP; fired = 0; }
     if (!turn) {
@@ -244,11 +249,15 @@ export const GAME_FAST_CLOCK = `(() => {
     run: (until, slice, playing, hands, base, from = 0) => new Promise(resolve => {
       if (!fast) throw new Error('The page was loaded again');
       seen = from;
-      const end = native.now() + slice;
-      const finish = extra => { job = null; resolve(JSON.stringify({ now: now - zero, ...extra })); };
+      const end = native.now() + slice; let since = 0;
+      const finish = extra => { job = null; resolve(JSON.stringify({ now: now - zero, ...extra, ...(stalls.length ? { stalls: stalls.splice(0) } : {}) })); };
       job = () => {
         busy = nesting = 0;
+        if (since) spent += native.now() - since;
+        since = 0;
         if (!next) {
+          if (spent >= ${GAME_FREEZE_MS} && stalls.length < 200) stalls.push([now - zero, spent]);
+          spent = 0;
           if (playing && player && now >= think) {
             think = now + ${THINK_MS};
             let wish; try { wish = ask(hands, base); } catch (error) { return finish({ error: say(error) }); }
@@ -256,8 +265,10 @@ export const GAME_FAST_CLOCK = `(() => {
           }
           if (now - zero >= until - 0.001 || native.now() >= end) return finish();
         }
+        since = native.now();
         step();
-        if (!next && loading()) native.set(() => channel.port2.postMessage(0), STEP); else channel.port2.postMessage(0);
+        // Waiting for a file is not the game's own time.
+        if (!next && loading()) { spent += native.now() - since; since = 0; native.set(() => channel.port2.postMessage(0), STEP); } else channel.port2.postMessage(0);
       };
       job();
     }),
@@ -313,7 +324,7 @@ export function gameFastStateFields(state: unknown): GameFastState['state'] {
 export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, host: GameFastHost, options: {
   viewport: GameViewport; keyName: (key: unknown) => string | null;
 }): Promise<GameFastRun> {
-  const states: GameFastState[] = [], snapshots: GameSnapshot[] = [], held = new Set<string>();
+  const states: GameFastState[] = [], snapshots: GameSnapshot[] = [], stalls: GamePlaytestFreeze[] = [], held = new Set<string>();
   const wantsSnapshots = Boolean(request.assertGenre || request.assertions), sampleMs = Math.max(1000, request.durationMs / 12);
   const seconds = (ms: number) => (ms / 1000).toFixed(1) + ' s';
   let now = 0, base = 0, reloads = 0, played = false, done = false, outOfTime = false, silent = false, problem: string | undefined;
@@ -409,7 +420,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
     const until = Math.min(target, request.durationMs);
     while (now < until - 0.5 && !done && !outOfTime) {
       if (host.remainingMs() < RESERVE_MS) { outOfTime = true; return; }
-      let reply: { now: number; wish?: unknown; error?: string };
+      let reply: { now: number; wish?: unknown; error?: string; stalls?: [number, number][] };
       try {
         // At most a second at once: console messages get the time of the slice they arrive in.
         const shot = Math.min(nextFrame, film[0]?.at ?? Infinity), goal = Math.min(until, shot, nextState, now + 1000) - base;
@@ -425,6 +436,8 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
         continue;
       }
       now = base + reply.now;
+      // The answer comes from the game's own page.
+      for (const [at, ms] of Array.isArray(reply.stalls) ? reply.stalls : []) if (Number.isFinite(at) && Number.isFinite(ms)) stalls.push({ atMs: base + at, ms });
       host.at(Math.round(now));
       if (reply.error) throw playerError(reply.error);
       const ending = now >= request.durationMs - 1;
@@ -475,5 +488,5 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
     await readState(); await picture('final');
   });
   return { durationMs: Math.round(now), completed: problem === undefined && (done || now >= request.durationMs - 1),
-    ...(problem === undefined ? {} : { problem }), played, states, snapshots, bursts };
+    ...(problem === undefined ? {} : { problem }), played, states, snapshots, bursts, freezes: gamePlaytestFreezes(stalls, GAME_FREEZE_START_MS.fast) };
 }

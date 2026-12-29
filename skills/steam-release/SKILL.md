@@ -89,7 +89,7 @@ Keep schema versions and backups. Give accurate error feedback when Cloud is dis
 | GodotSteam wrapper | Check whether `GodotSteam` GDExtension (`addons/godotsteam/`) or a custom build is installed; guard calls with `Engine.has_singleton("Steam")` so the game still boots offline without Steam running! |
 | Lifetime & callbacks | Initialize once (`Steam.steamInitEx(app_id, false)`) in a dedicated autoload and call `Steam.run_callbacks()` inside `_process` (`PROCESS_MODE_ALWAYS` so overlay and achievement callbacks fire while paused) |
 | Auto-Cloud root | Godot 4 `user://` maps to `%APPDATA%/Godot/app_userdata/<config/name>` on Windows (`WinAppDataRoaming`), `~/.local/share/godot/app_userdata/<config/name>` on Linux, and `~/Library/Application Support/Godot/app_userdata/<config/name>` on macOS (unless `use_custom_user_dir=true` sets a custom directory). Sync `save.json` / `endings.json`, not shader caches or logs |
-| Export filter & fonts | Include `*.pxmo` in `export_presets.cfg` `include_filter` when Pixo Motion portraits are used, keep `addons/story_files` enabled on Story Kits, bundle CJK `.ttf` fonts in `ui/theme.tres`, and exclude `steam_appid.txt` and `.godot/` from the shipping depot |
+| Export filter & fonts | Include `*.pxmo` in `export_presets.cfg` `include_filter` when Pixo Motion portraits are used, keep `addons/story_files` enabled on Story Kits, bundle CJK `.ttf` fonts in `ui/theme.tres`, and exclude `steam_appid.txt` and `.godot/` from the shipping depot. A Godot export takes every picture in the project: act on what `pixo game verify` says about uncut sheets and working folders, and keep `checks/`, `concept/` and `references/` out with `exclude_filter` or an empty `.gdignore` |
 
 ### Unity 6 integration
 

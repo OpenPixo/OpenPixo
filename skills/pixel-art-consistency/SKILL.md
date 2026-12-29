@@ -86,12 +86,13 @@ Different asset families may deliberately have different palettes or outlines.
 For a native 32 × 32 frame, palette-only remapping keeps its spatial resolution:
 
 ```sh
-pixo asset pixelate sprites/hero_idle.png --size 32 --palette art/palette.hex --dither none --out derived/hero-palette --dry-run --json
-pixo asset pixelate sprites/hero_idle.png --size 32 --palette art/palette.hex --dither none --out derived/hero-palette --json
-pixo asset resize sprites/hero_idle.png --scale 2 --filter nearest --out derived/hero-2x --json
-pixo asset slice public/assets/player.png --cell 32x32 --out derived/player-frames --json
+pixo asset pixelate sprites/hero_idle.png --size 32 --palette art/palette.hex --dither none --out sprites/hero-palette --dry-run --json
+pixo asset pixelate sprites/hero_idle.png --size 32 --palette art/palette.hex --dither none --out sprites/hero-palette --json
+pixo asset resize sprites/hero_idle.png --scale 2 --filter nearest --out sprites/hero-2x --json
+pixo asset slice public/assets/player.png --cell 32x32 --out public/assets/player-frames --json
 ```
 
+- `--out` is a folder of the game's own art for anything the game loads. `derived/`, the default, is for tries and may be cleared.
 - `--size` is the longest side of an intermediate image, enlarged back to original dimensions.
 - On a 192 × 32 sheet, `--size 32` shrinks the entire sheet. Slice first or use its actual longest side for palette-only work.
 - `pixo asset palette <image> --colors 16 --json` extracts GPL and HEX without applying them by default.

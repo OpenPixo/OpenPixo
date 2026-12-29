@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_POINTER_LOCK } from '@openpixo/contracts';
+import { GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_FREEZE_PROBE, GAME_FREEZE_READ, GAME_POINTER_LOCK } from '@openpixo/contracts';
 
 // No browser is started: the page below stands in for the one an installed Chrome or Edge would open.
 const mocks = vi.hoisted(() => ({ launch: vi.fn() }));
@@ -51,6 +51,16 @@ it('measures the screen it photographs, and says nothing when the page has nothi
   expect(scripts).toContain(GAME_DRAWING_HOOK);
   Object.assign(page, { evaluate: async (code: string) => code === GAME_DRAWING_PROBE ? '{"width":1280}' : null });
   expect(await capture()).toMatchObject({ status: 'passed', drawing: '{"width":1280}' });
+});
+
+it('says when the game stood still while it was played, but not while it started', async () => {
+  Object.assign(page, { evaluate: async (code: string) => code.includes('__pixoTimes.slice') ? [0, 16, 32]
+    : code === GAME_FREEZE_READ ? [[Date.now() - 100, 700], [Date.now() + 4000, 640]] : null });
+  const played = await capture({ playtest: { durationMs: 100, script: [] } });
+  expect(scripts).toContain(GAME_FREEZE_PROBE);
+  expect(played).toMatchObject({ status: 'passed', playtest: { freezes: [{ ms: 640 }] } });
+  Object.assign(page, { evaluate: async (code: string) => code.includes('__pixoTimes.slice') ? [0, 16, 32] : null });
+  expect((await capture({ playtest: { durationMs: 100, script: [] } }) as { playtest: object }).playtest).not.toHaveProperty('freezes');
 });
 
 it('does not blame the game for a file it does not need, and names one it does', async () => {

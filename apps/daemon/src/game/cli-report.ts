@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { gameFreezeText, gameShippingNoteText, type GamePlaytestFreeze, type GameShippingNote } from '@openpixo/contracts';
 
 /**
  * `--report <file>` on `pixo game verify` and `pixo game playtest`: the command saves the
@@ -24,6 +25,16 @@ async function writeReport(file: string, value: unknown): Promise<string> {
   await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, `${JSON.stringify(value, null, 2)}\n`);
   return target;
+}
+
+/**
+ * A result with what players would notice said in words, first in the JSON. Agents ask for JSON, and
+ * there a setting or a number alone does not say what is wrong with it or what to do.
+ */
+export function withPlayerNotes<Result extends { shipping?: GameShippingNote[]; playtest?: { freezes?: GamePlaytestFreeze[] } }>(result: Result): Result | { notes: string[] } & Result {
+  const { shipping = [], playtest } = result, freezes = playtest?.freezes ?? [];
+  const notes = [...shipping.map(gameShippingNoteText), ...(freezes.length ? [gameFreezeText(freezes)] : [])];
+  return notes.length ? { notes, ...result } : result;
 }
 
 /**

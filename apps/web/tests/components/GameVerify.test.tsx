@@ -442,3 +442,21 @@ it.each([
   const summary = await screen.findByTestId('game-verify-summary');
   expect(within(summary).getByText(new RegExp(text))).toBeTruthy();
 });
+
+// 堕天, 2026-12-29: every check passed, and the owner's own screen showed the game with black borders.
+it.each([
+  ['en', ['On a 1366×768 screen 49% of the game is cut off.', 'On a 2560×1440 screen the game fills only 56% of the space it could.',
+    '403 uncut picture sheets (803 MB) ship with the game beside the pictures cut from them.', 'The game loads files from working folders in 7 places, for example references/town.png. Tidying up there would break it.']],
+  ['zh-CN', ['在 1366×768 的屏幕上，画面有 49% 被切掉。', '在 2560×1440 的屏幕上，画面只占可用空间的 56%。',
+    '有 403 张没拆开的大图（803 MB）和拆好的小图一起放进了游戏，会让下载变大。', '游戏有 7 处在读取工作文件夹里的文件，例如 references/town.png。清理那里会让游戏缺图。']],
+] as const)('shows what players would notice in the finished game (%s)', async (locale, lines) => {
+  const latest: GameVerifyResult = { ...passed, shipping: [
+    { kind: 'window', setting: 'integer', cutOff: { screen: [1366, 768], percent: 49 }, small: { screen: [2560, 1440], percent: 56 } },
+    { kind: 'uncut-sheets', count: 403, megabytes: 803, example: 'art/a.png', pieces: 16 },
+    { kind: 'working-files', count: 7, examples: [{ file: 'game/town.gd', line: 12, path: 'references/town.png' }] }] };
+  vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest') ? Response.json(latest) : undefined));
+  renderGameView({}, locale);
+  const summary = await screen.findByTestId('game-verify-summary');
+  fireEvent.click(within(summary).getAllByRole('button', { expanded: false })[0]!);
+  expect(within(await within(summary).findByTestId('game-verify-shipping')).getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
+});

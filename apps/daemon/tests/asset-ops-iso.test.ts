@@ -245,6 +245,11 @@ describe('iso-layout and iso-cut ops', () => {
     expect(Object.keys(chest)).toEqual(['file', 'w', 'h', 'anchor']);
     const again = await runAssetOp(ctx(), { op: 'iso-cut', inputs: ['art/painted.png'], params: { layout: ref } });
     expect(again.results[0]!.status).toBe('skipped');
+    // Only the pieces belong in a Godot game, not the painting they were cut from.
+    await expect(readFile(path.join(root, 'art/painted.png.import'))).rejects.toThrow();
+    await writeFile(path.join(root, 'project.godot'), 'config_version=5\n');
+    await runAssetOp(ctx(), { op: 'iso-cut', inputs: ['art/painted.png'], out: 'art/props', params: { layout: ref } });
+    expect(await readFile(path.join(root, 'art/painted.png.import'), 'utf8')).toContain('importer="skip"');
   });
 
   it('cuts a connected run by nearest piece, each sprite reaching 2 px into its neighbours', async () => {

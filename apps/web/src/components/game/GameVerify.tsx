@@ -8,6 +8,7 @@ import { notifyStarterFactsChanged } from '../project-start/events';
 import styles from './GameVerify.module.css';
 import { DrawingFaults } from './DrawingFaults';
 import { GameFailure } from './GameFailure';
+import { ShippingNotes } from './ShippingNotes';
 import { gameRequestError, readGameResponse } from './GameRun.errors';
 import { GameStepPill, GameSummaryRow, stepStatus } from './GameSummaryRow';
 import { sendsViewport } from './GameViewportSelect';
@@ -206,6 +207,7 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
       {result.visual?.issues.length ? <ul>{result.visual.issues.map((issue, index) =>
         <li key={index}>{issue}</li>)}</ul> : null}
       <DrawingFaults faults={result.drawing} />
+      <ShippingNotes notes={result.shipping} />
       {result.steps.map(step => <StepLog key={step.logRef} step={step} url={`${base}/${step.logRef}`} headers={headers} />)}
       {result.screenshots.length ? <div className={styles.screenshots}>{result.screenshots.map((shot, index) =>
         <Screenshot key={shot.ref} index={index} url={`${base}/${shot.ref}`} headers={headers} />)}</div> : null}

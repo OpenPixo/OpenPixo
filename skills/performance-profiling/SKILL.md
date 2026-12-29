@@ -51,13 +51,14 @@ Commands use the task's `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 
 | Symptom | Measure first | Candidate change after attribution |
 | --- | --- | --- |
+| The game stands still for a moment | `playtest.freezes` of `pixo game playtest`: where in the round and for how long | Keep the scene the player comes back to instead of building it again, load ahead of the moment it is needed, spread building over frames behind a transition |
 | Hitches when spawning | CPU trace and allocations at spawn | Reduce initialization; pool only if spawning or allocation pressure warrants it |
 | Cost rises with bodies | Physics time, active bodies, collision masks | Narrow masks or simplify shapes without changing required contacts |
 | Script cost grows with actor count squared | Time in targeting, separation or proximity loops; pair checks per frame | Query the engine broadphase, or bucket actors in a uniform grid (see below) |
 | Periodic spike from batched work | Frame intervals around the spike and the call that owns it | Time-slice the batch under a per-frame allowance (see below) |
 | Cost rises with screen coverage | GPU and rendering time, overdraw, material switches | Reduce redundant passes and transparent layers; preserve visual intent |
 | Memory grows across restarts | Retained nodes and scenes, listeners, resources | Release the owner that retains them |
-| Slow cold start or large build | `pixo asset list --json` & `pixo asset info <path> --json` for oversized PNG/WAV/GLB files | Downsize oversized textures with `pixo asset resize` and convert WAV music to `.ogg` (`pixo asset audio convert --format ogg`) |
+| Slow cold start or large build | What `pixo game verify` says about uncut sheets, then `pixo asset list --json` & `pixo asset info <path> --json` for oversized PNG/WAV/GLB files | Downsize oversized textures with `pixo asset resize` and convert WAV music to `.ogg` (`pixo asset audio convert --format ogg`) |
 
 A 60 FPS budget is about 16.7 ms for the whole frame; use the project's target.
 Before optimizing, note what rendering, physics and script already spend, and give deferrable work an explicit allowance (for example 2 ms) instead of whatever is left.

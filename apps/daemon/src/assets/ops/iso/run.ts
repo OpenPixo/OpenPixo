@@ -7,6 +7,7 @@ import { assetRelPath } from '../../paths.js';
 import { assetPath, hashFile, OccupiedOutputError, occupied, publishFiles, writeNew } from '../files.js';
 import { planIsoCut } from './cut.js';
 import { planIsoLayout } from './layout.js';
+import { leaveOutOfGodotGame } from '../../../game/godot-leave-out.js';
 import { checkedIsoRefDir, ISO_FILES, newIsoRef } from './store.js';
 
 export interface IsoOpContext {
@@ -77,6 +78,8 @@ export async function runIsoOp(ctx: IsoOpContext, request: AssetOpRequest): Prom
         const check = path.join(await checkedIsoRefDir(ctx.workDir, params.layout), `check-${randomBytes(4).toString('hex')}.png`);
         await writeNew(check, plan.check);
         detail.check = check;
+        // The game shows the pieces. The painting stays for the next cut.
+        await leaveOutOfGodotGame(root, file);
       }
       result.detail = detail as unknown as Record<string, unknown>;
       result.status = 'succeeded';
