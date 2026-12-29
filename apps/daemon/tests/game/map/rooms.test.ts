@@ -10,7 +10,7 @@ import { lookAtMap } from '../../../src/game/map/files.js';
 import { groundWork } from '../../../src/game/map/ground.js';
 import { layTrips } from '../../../src/game/map/trips.js';
 import { Floor } from '../../../src/game/map/walk.js';
-import { cellar, piece, yard } from './places.js';
+import { cellar, halls, piece, yard } from './places.js';
 
 const found = (map: GameMap) => checkMap(map).report.findings.map(({ at: _at, ...one }) => one);
 const pieces = (map: GameMap, wall: string) => gameMapThings(map).filter(thing => thing.wall === wall).map(({ kind, at, flip }) => `${kind} ${at.join()}${flip ? ' z' : ''}`);
@@ -33,6 +33,8 @@ describe('a room closes itself', () => {
     const place = cellar({ ground: rows('########', '#......#', '#..##..#', '#..##..#', '#......#', '########') });
     expect(pieces(place, 'far')).toEqual(expect.arrayContaining(['niche 3,4', 'plain 4,4', 'niche 5,2 z', 'plain 5,3 z']));
     expect(pieces(place, 'near')).toEqual(expect.arrayContaining(['kerb 3,2', 'kerb 4,2', 'kerb 3,2 z', 'kerb 3,3 z']));
+    // Its corner in the back joins two low walls. At their other ends they run into the tall ones.
+    expect(pieces(place, 'near').filter(kerb => kerb.startsWith('cap')).sort()).toEqual(['cap 3,2', 'cap 7,5']);
     // Its one corner towards the player joins two walls, and one post covers it.
     expect(pieces(place, 'corner').filter(post => post === 'post 5,4')).toHaveLength(1);
   });
@@ -50,9 +52,32 @@ describe('a room closes itself', () => {
     expect(pieces(far, 'far')).not.toContain('niche 4,2');
     expect(pieces(far, 'far')).toHaveLength(13);
     expect(pieces(near, 'near').filter(kerb => kerb.endsWith('z'))).toEqual(['kerb 10,2 z', 'kerb 10,3 z', 'kerb 10,7 z']);
+    // The low wall shows an end on both sides of the way out, and none where it runs into a tall one.
+    expect(pieces(near, 'near').filter(kerb => kerb.startsWith('cap')).sort()).toEqual(['cap 10,3.7', 'cap 10,7', 'cap 10,8']);
     for (const map of [far, near]) expect(found(map)).toEqual([]);
     // One in the middle of the room is a stair or a hole, and the walls stay.
     expect(pieces(cellar({ exits: [{ id: 'hole', at: [6, 5.5] }] }), 'far')).toHaveLength(14);
+  });
+
+  it('shows an end wherever a wall stops, and asks for one when the map has none', () => {
+    const { ground } = cellar(), wall = (parts: object) => cellar({ ground: { ...ground, kinds: { ...ground.kinds, '#': { ...ground.kinds['#']!, wall: parts as never } } }, exits: [{ id: 'up', at: [4.5, 2.5], width: 1 }, { id: 'out', at: [9.5, 5.5] }] });
+    expect(found(wall({ far: 'plain', near: 'kerb', corner: 'post', nearCorner: 'cap' }))).toEqual([]);
+    expect(found(wall({ far: 'plain', near: 'kerb', corner: 'post' }))).toEqual([{ level: 'note', kind: 'bare-ends', part: 'nearCorner', count: 3 }]);
+    expect(found(wall({ far: 'plain', near: 'kerb' }))).toEqual([{ level: 'note', kind: 'bare-ends', part: 'corner', count: 5 }, { level: 'note', kind: 'bare-ends', part: 'nearCorner', count: 3 }]);
+    expect(checkMap(wall({ far: 'plain', near: 'kerb', corner: 'post' })).report.findings.map(gameMapFindingText)[0]).toMatch(/low wall.*3 places.*"nearCorner"/u);
+    // An end as deep as a post keeps to its own wall, so the way out stays as wide as it is.
+    const wide = { ...wall({ far: 'plain', near: 'kerb', corner: 'post', nearCorner: 'cap' }) };
+    wide.kinds = { ...wide.kinds, cap: { covers: [[0, 0, 0.4, 0.5]], height: 0.6 } };
+    expect(gameMapThings(wide).filter(({ kind }) => kind === 'cap').map(({ covers }) => covers[0]!.map(value => Math.round(value * 10) / 10))).toEqual(expect.arrayContaining([[10, 3.5, 10.4, 4], [10, 7, 10.4, 7.5], [10, 8, 10.4, 8.5]]));
+  });
+
+  it('closes both rooms where only a thin wall lies between them', () => {
+    for (const thick of [1, 2]) {
+      const place = halls(thick), z = 4 + thick;
+      expect(found(place).filter(({ kind }) => kind !== 'hidden-ground'), String(thick)).toEqual([]);
+      expect(pieces(place, 'near')).toEqual(expect.arrayContaining(['kerb 2,4', 'kerb 5,4', 'kerb 8,4', 'cap 8,4']));
+      expect(pieces(place, 'far')).toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(` 5,${z}$`, 'u')), expect.stringMatching(new RegExp(` 8,${z}$`, 'u'))]));
+    }
   });
 
   it('leaves room for what is built into the wall, and says when that does not close it', () => {
@@ -136,7 +161,7 @@ describe('a place that ends in the dark', () => {
   });
 
   it('needs an edge towards the player too, and none that the camera never shows', () => {
-    const { ground } = cellar(), wall = { far: 'plain' }, open = (change: object) => cellar({ ground: { ...ground, kinds: { ...ground.kinds, '#': { name: 'masonry', walk: false, wall, ...change } } } });
+    const { ground } = cellar(), wall = { far: 'plain', corner: 'post' }, open = (change: object) => cellar({ ground: { ...ground, kinds: { ...ground.kinds, '#': { name: 'masonry', walk: false, wall, ...change } } } });
     expect(found(open({}))).toEqual([{ level: 'problem', kind: 'open-room', far: 0, of: 14, near: 14, walls: true }]);
     expect(found(open({ color: '#4a4f58' }))).toEqual([]);
     expect(found({ ...open({}), camera: { at: [3.5, 3.5], size: [560, 300] } })).toEqual([]);

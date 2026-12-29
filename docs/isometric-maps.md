@@ -25,8 +25,9 @@ person is hidden or outside of what the `camera` shows, the hero is put where a 
 wild area is open where it has no exit, the floor of a room ends in nothing, a thing that belongs to a wall has
 none behind it, a trip stops before its end, an area makes fewer trips than it asks for.
 A **note** does not: ground hidden behind a house, a way narrower than a cell, a small closed corner, a wall that
-turns at every step, a view that is mostly empty, a room that falls short of the one it is `like`, a field that
-nothing reads and that looks like one that is read. Other fields belong to the game, and the report only lists them.
+turns at every step, one that stops without an end piece, a view that is mostly empty, a room that falls short of
+the one it is `like`, a field that nothing reads and that looks like one that is read. Other fields belong to the
+game, and the report only lists them.
 
 What is marked as a `door` counts as open, because the game opens it. Reaching something is judged with the
 body that walks there (`body`, 0.28 cells otherwise), on a grid of four steps a cell. Hiding is judged by a depth picture of the things' `parts`, at the height of a head and a chest.
@@ -58,6 +59,14 @@ button for laying out or painting, because both are the agent's reading of a pic
   Its picture showed a crypt between tall walls. Now the ground behind a floor names the pieces of its `wall`. The
   command and both readers build the same walls from it, so a changed floor never leaves an old wall behind. The rule
   exists in the contracts and in each reader, and `reader.test.ts` compares them piece by piece.
+- **Every wall that stops has an end.** In the first painted rooms the low walls ended in a slice at each doorway
+  (2026-12-29). As grey boxes that looked fine. So `nearCorner` stands wherever a low wall turns or stops, like
+  `corner` for the tall one. An end keeps within its own wall and leaves the doorway as wide as it is. A map that names
+  no end piece gets a note, not a problem, because trees and rocks need none.
+- **Pieces of a wall lie on each other in a fixed order** where they stand on the same bit of floor: low wall, its end,
+  tall wall, post. With a cell of rock between two rooms, the low wall of the one behind and the tall wall of the one
+  in front share that cell, and by their boxes alone the low one could be drawn across the tall one.
+  `reader.test.ts` lays every piece on the others in the reader's order and compares that with the depth picture.
 - **A floor that ends in nothing is a problem also when the file never says that it is a room.** Nothing is ground
   without a colour, or as good as black. Outdoors such ground may lie behind the houses, so a place that says nothing
   about walls and is closed for the most part only gets a note. `"open": true` is for an abyss.

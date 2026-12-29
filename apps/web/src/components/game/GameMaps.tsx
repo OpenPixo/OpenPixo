@@ -58,6 +58,7 @@ function findingText(t: ReturnType<typeof useT>, found: GameMapFinding): string 
     case 'closed-exit': return t('gameMaps.finding.closedExit', { name: found.id });
     case 'open-room': return found.ground ? t('gameMaps.finding.openFlat', { far: found.far, of: found.of, ground: found.ground }) : !found.far ? t('gameMaps.finding.openFront', { n: found.near }) : t(found.near ? 'gameMaps.finding.openBoth' : 'gameMaps.finding.openWalls', { far: found.far, of: found.of, near: found.near });
     case 'jagged-wall': return t('gameMaps.finding.jaggedWall', { turns: found.turns, cells: found.cells });
+    case 'bare-ends': return t(found.part === 'corner' ? 'gameMaps.finding.bareTallEnds' : 'gameMaps.finding.bareLowEnds', { n: found.count });
     case 'off-wall': return t('gameMaps.finding.offWall', { name: found.id });
     case 'empty-view': return t('gameMaps.finding.emptyView', { n: found.share });
     case 'unlike': return found.what === 'bare' ? t('gameMaps.finding.unlikeBare', { than: found.than })

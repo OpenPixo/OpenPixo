@@ -108,7 +108,7 @@ A whole room, with niches, a gate and candles:
       "parts": [{ "box": [0, 1, 0, 3.5, -0.5, -0.3] }, { "box": [0, 0.2, 0, 3.5, -0.5, 0] }, { "box": [0.8, 1, 0, 3.5, -0.5, 0] }, { "box": [0, 1, 0, 0.8, -0.5, 0] }, { "box": [0, 1, 2.4, 3.5, -0.5, 0] }] },
     "pier": { "covers": [[-0.6, -0.6, 0, 0]], "height": 3.8 },
     "ledge": { "covers": [[0, 0, 1, 0.5]], "height": 0.4 },
-    "ledge_end": { "covers": [[0, 0, 0.5, 0.5]], "height": 0.4 },
+    "ledge_end": { "covers": [[0, 0, 0.5, 0.5]], "height": 0.6 },
     "gate": { "covers": [[-1.5, -0.5, -1, 0], [1, -0.5, 1.5, 0]], "height": 3.5, "wall": "in",
       "parts": [{ "box": [-1.5, -1, 0, 2.6, -0.5, 0] }, { "box": [1, 1.5, 0, 2.6, -0.5, 0] }, { "box": [-1.5, 1.5, 2.6, 3.5, -0.5, 0] }] },
     "candle": { "covers": [[-0.2, 0, 0.2, 0.25]], "height": 1.9, "wall": "on", "color": "#f0a848", "parts": [{ "box": [-0.2, 0.2, 1.3, 1.9, 0, 0.25] }] },
@@ -127,7 +127,7 @@ A whole room, with niches, a gate and candles:
 }
 ```
 
-- **`wall`** belongs to the ground behind the floor. `far` is one cell of the tall wall, or several kinds that take turns. `near` is one cell of what ends the floor towards the player. `corner` stands where the far wall turns or stops, `nearCorner` where two low ones meet. Give them for the side that runs along x, with the foot on the line where wall and floor meet. The other side is the mirrored piece.
+- **`wall`** belongs to the ground behind the floor. `far` is one cell of the tall wall, or several kinds that take turns. `near` is one cell of what ends the floor towards the player. Every wall that turns or stops shows why: a post, a wall head, a door frame. Without one, a painted wall looks sliced off. `corner` closes the tall wall there, `nearCorner` the low one, and both stand by themselves. Give them for the side that runs along x, with the foot on the line where wall and floor meet. The other side is the mirrored piece.
 - **Draw rooms, not blobs.** A floor whose edge steps in at every cell gets a wall that folds like a paper screen. Straight stretches with a few deep corners read as masonry.
 - **Doorways.** The wall opens where an exit lies within a cell of it, `width` cells wide (3 without it).
 - **`"wall": "in"`** stands in place of the wall: a gate, a window, an altar niche two cells wide. **`"wall": "on"`** hangs on it: a candle, a banner, a shield. Their foot lies on the same line, and `"flip": true` puts them on the wall that runs along z.

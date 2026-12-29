@@ -58,7 +58,7 @@ Sorting by the foot's screen `y` alone (y-sort) works only while every object fi
 
 ## Walls from the floor
 
-- For rooms and dungeons, build walls from the floor's shape, not by hand. A map file does it for you: say what the walls are, and the drawing, the check and the reader all get them ([isometric-map.md](isometric-map.md#rooms)). In code of your own: a cell whose neighbour at `z − 1` is empty gets a wall along that far edge, a cell whose neighbour at `x − 1` is empty gets the other one. Add corner and end posts where runs meet or stop, de-duplicated.
+- For rooms and dungeons, build walls from the floor's shape, not by hand. A map file does it for you: say what the walls are, and the drawing, the check and the reader all get them ([isometric-map.md](isometric-map.md#rooms)). In code of your own: a cell whose neighbour at `z − 1` is empty gets a wall along that far edge, a cell whose neighbour at `x − 1` is empty gets the other one. Add corner and end posts where runs meet or stop, de-duplicated, to the low walls as well. A post is drawn after the wall it closes.
 - Near edges (`x + 1`, `z + 1` empty) get nothing tall, so the room's own walls never hide the player. The floor still ends in something there: the blocks' sides, the top of a low wall, rock, water.
 - A wall with walkable floor two or three cells beyond it (a wall between two rooms) fades to about a third of its opacity, so it cannot hide the player standing there.
 - Regenerate walls whenever the floor changes, including in a map editor.

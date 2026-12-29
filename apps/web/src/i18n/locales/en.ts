@@ -5401,6 +5401,8 @@ export const en = {
   'gameMaps.finding.openFlat': 'The floor ends in nothing: {far} of the {of} cells along the back have no wall, only flat, bare “{ground}”.',
   'gameMaps.finding.strayField': 'OpenPixo does not read “{field}” in the map file. “{like}” may be meant.',
   'gameMaps.finding.jaggedWall': 'The back wall turns {turns} times in {cells} cells, so it hardly reads as a wall.',
+  'gameMaps.finding.bareTallEnds': 'The tall wall turns or stops in {n} places without a post or a wall head.',
+  'gameMaps.finding.bareLowEnds': 'The low wall turns or stops in {n} places without an end piece.',
   'gameMaps.finding.offWall': '{name} belongs on a wall, and there is none behind it.',
   'gameMaps.finding.emptyView': '{n}% of what the camera shows is empty.',
   'gameMaps.finding.unlikeHeight': 'The walls are {is} cells high. In {than}, laid out from the picture, they are {wanted}.',
