@@ -192,6 +192,25 @@ export function nearestLabel(labels: Uint16Array, width: number, height: number)
   return near;
 }
 
+/**
+ * Spreads labels through a mask, from every labelled pixel at once (4-neighbour): a pixel of the mask gets the
+ * label that has the shortest way to it inside the mask, and none (0) when no label can reach it.
+ */
+export function spreadLabels(labels: Uint16Array, mask: Uint8Array, width: number): Uint16Array {
+  const out = labels.slice(), queue = new Uint32Array(mask.length);
+  let end = 0;
+  for (let i = 0; i < out.length; i++) if (out[i]) queue[end++] = i;
+  for (let k = 0; k < end; k++) {
+    const i = queue[k]!, x = i % width;
+    const go = (j: number) => { if (mask[j] && !out[j]) { out[j] = out[i]!; queue[end++] = j; } };
+    if (x > 0) go(i - 1);
+    if (x < width - 1) go(i + 1);
+    if (i >= width) go(i - width);
+    if (i < mask.length - width) go(i + width);
+  }
+  return out;
+}
+
 /** 3×3 box blur of a 0/1 mask into 0–255 alpha, for a soft one-pixel edge. */
 export function softAlpha(mask: Uint8Array, width: number, height: number): Uint8Array {
   const out = new Uint8Array(mask.length);

@@ -52,7 +52,10 @@ export type IsoPart = IsoBoxPart | IsoCylinderPart | IsoArchPart | IsoArchwayPar
 
 /** How `iso cut` takes a piece's pixels from the painting. */
 export type IsoCutMode =
-  /** Painted pixels inside the piece's ID mask grown by `grow` px that connect to the piece. */
+  /**
+   * Painted pixels joined to the piece and not nearer to another one. On a dull background, or with `grow`, only
+   * those up to `grow` px outside its ID mask.
+   */
   | 'grown'
   /** The whole connected painting at the piece (small items with a marker part); anchored at `anchor`. */
   | 'whole'

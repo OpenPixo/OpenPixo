@@ -8,13 +8,35 @@ import { hexRgb } from './layout.js';
 import { ISO_FILES, isoRefFile } from './store.js';
 import { readBackdrop, spritePixels, type Backdrop } from './backdrop.js';
 import { findLines, lineStats, thinEdges } from './lines.js';
-import { boundsOf, close, count, fillHoles, fillPolygonDepth, grow, keepTouching, nearestLabel, partsOf, shrink, softAlpha, windowAround, type Window } from './raster.js';
+import { boundsOf, cityDistance, close, count, fillHoles, fillPolygonDepth, grow, keepTouching, nearestLabel, partsOf, shrink, softAlpha, spreadLabels, windowAround, type Window } from './raster.js';
 
 /** A place inside a piece that looks like a dull background is named from this many tiles (B) squared on. */
 const DARK_PLACE = 1 / 64;
+/**
+ * And only when this much of it is the background's own flat colour. Measured 2026-12-29 on 35 such places in old
+ * paintings: real openings had 36–91 %, dark roof tiles and stones 0–19 %.
+ */
+const DARK_PLAIN = 0.3;
+/**
+ * How far a painting may reach past its shape, in pixels. On a strong background the colour tells what is paint, so
+ * all that is joined to the piece stays with it. On a dull one a shadow looks like paint, so it is cut here unless
+ * `--grow` says otherwise. The fit (IoU, outline, grid) is always measured within this reach: a wheel or an eave
+ * that sticks out is no drift.
+ */
+const REACH = 16;
+const MOST_REACH = 64;
+/** Below this overlap (IoU) with its exact shape a piece drifted. */
+const DRIFTED = 0.8;
+/** Lost paint counts in patches from this many tiles (B) squared on, and is named from this share of the shape on. */
+const LOST_PATCH = 1 / 128;
+const LOST = 0.01;
+/** Joined paint past the reach is asked about from this share of the shape on. */
+const MUCH = 0.5;
 /** Pixels a run's painting may reach past its shape, and how far each run piece reaches into its neighbours. */
 const RUN_REACH = 22;
 const RUN_OVERLAP = 2;
+/** Paint parted by a gap of up to twice this many pixels is one thing. */
+const GAP = 2;
 /** Outline width kept out of the inner-line measurement. */
 const INNER_INSET = 4;
 const CHECK_EDGE: [number, number, number] = [0, 255, 120];
@@ -78,14 +100,14 @@ function offGrid(stats: IsoLineStats, minLength: number): boolean {
 
 /**
  * `iso-cut`: a painting made over an `iso-layout` image → one sprite per piece, cut by the layout's
- * ID map (grown mask, whole painting for marker items, nearest piece for runs), `sprites.json` with
+ * ID map (the paint joined to its shape, whole for marker items, nearest piece for runs), `sprites.json` with
  * each sprite's foot anchor and `B` (the project outputs), a check image with every layout edge drawn
  * over the painting (`check`, stored beside the layout by the caller), and per piece the fit.
  */
 export async function planIsoCut(source: string, file: string, params: Record<string, unknown>, out: string, workDir: string): Promise<OpPlan & { check: Buffer }> {
   if (typeof params.layout !== 'string' || !params.layout) throw new Error('iso cut needs --layout <the ref: handle iso layout printed>');
   const meta = readMeta(await readFile(await isoRefFile(workDir, params.layout, ISO_FILES.data), 'utf8'));
-  const growBy = integerParam(params, 'grow', 16, 0, 64);
+  const growBy = integerParam(params, 'grow', REACH, 0, MOST_REACH);
   const background = params.background === undefined ? meta.background : String(params.background);
   if (!/^#?[0-9a-fA-F]{6}$/.test(background)) throw new Error('background must be a colour like #212e3b');
   const [width, height] = meta.canvas;
@@ -104,6 +126,26 @@ export async function planIsoCut(source: string, file: string, params: Record<st
   const scaledFrom: [number, number] | null = info.width === width && info.height === height ? null : [info.width, info.height];
   const paint = await (scaledFrom ? painted.resize(width, height, { fit: 'fill', kernel: 'lanczos3' }) : painted).ensureAlpha().raw().toBuffer();
   const backdrop = readBackdrop(paint, width, height, hexRgb(background), width / info.width), fg = backdrop.painted;
+  // Without --grow, paint on a strong background is followed as far as it goes.
+  const follow = backdrop.strong && params.grow === undefined;
+  const runReach = params.grow === undefined ? RUN_REACH : Math.max(RUN_REACH, growBy);
+  // Whose paint each pixel is: joined to a piece's shape, and to the nearer one where two are painted together. Then
+  // what only a gap of a few pixels parts from it.
+  const owner = spreadLabels(spreadLabels(ids.map((id, i) => fg[i] ? id : 0), fg, width), close(fg, width, height, GAP), width);
+  // A marker item or a loose guide has its whole joined painting on any background.
+  const whole = (piece: IsoLayoutPiece) => follow || piece.cut === 'whole', bounds = boundsByLabel(owner, width);
+  const owned = new Map(meta.pieces.map(piece => [piece.id, whole(piece) ? around(piece.rect, bounds.get(piece.id) ?? piece.rect) : piece.rect]));
+  /** Pixels a piece (or a run) may have: near its shape as before, further out only its own paint, and never another's. */
+  const areaOf = (mine: Set<number>, shape: Uint8Array, window: Window, reach: number, far: boolean): Uint8Array => {
+    const near = grow(shape, window.width, window.height, reach), out = new Uint8Array(near.length);
+    for (let i = 0; i < out.length; i++) {
+      const c = (window.top + Math.floor(i / window.width)) * width + window.left + i % window.width, id = ids[c]!, whose = owner[c]!;
+      if (id ? !mine.has(id) : whose && !mine.has(whose)) continue;
+      out[i] = near[i] || (far && (whose || !fg[c])) ? 1 : 0;
+    }
+    return out;
+  };
+  const used = new Uint8Array(n);
   const lum = new Float32Array(n);
   for (let i = 0; i < n; i++) lum[i] = 0.299 * paint[i * 4]! + 0.587 * paint[i * 4 + 1]! + 0.114 * paint[i * 4 + 2]!;
   // Which layout face shows at each pixel (nearer faces drawn last), and which way it looks.
@@ -147,18 +189,14 @@ export async function planIsoCut(source: string, file: string, params: Record<st
       const key = piece.run ?? `#${piece.id}`;
       let run = runCache.get(key);
       if (!run) {
-        const union = members.reduce((r, m) => ({ left: Math.min(r.left, m.rect.left), top: Math.min(r.top, m.rect.top),
-          right: Math.max(r.right, m.rect.left + m.rect.width), bottom: Math.max(r.bottom, m.rect.top + m.rect.height) }),
-        { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
-        const window = windowAround({ left: union.left, top: union.top, width: union.right - union.left, height: union.bottom - union.top }, RUN_REACH + 8, width, height);
+        const window = windowAround(members.map(m => owned.get(m.id)!).reduce(around), runReach + 8, width, height);
         const mine = new Set(members.map(m => m.id));
         const wIds = sub(ids, canvas, window, size => new Uint16Array(size));
         const runIds = wIds.map(id => mine.has(id) ? id : 0);
         const unionMask = Uint8Array.from(runIds, id => id ? 1 : 0);
-        const others = Uint8Array.from(wIds, id => id && !mine.has(id) ? 1 : 0);
-        const area = grow(unionMask, window.width, window.height, RUN_REACH).map((v, i) => v & (others[i]! ^ 1));
+        const area = areaOf(mine, unionMask, window, runReach, follow);
         let fgRun: Uint8Array = and(area, sub(fg, canvas, window, size => new Uint8Array(size)));
-        fgRun = fillHoles(close(fgRun, window.width, window.height, 2), window.width, window.height);
+        fgRun = fillHoles(close(fgRun, window.width, window.height, GAP), window.width, window.height);
         fgRun = keepTouching(fgRun, unionMask, window.width);
         run = { window, fgRun, nearest: nearestLabel(runIds, window.width, window.height), alpha: solidity(fgRun, area, window) };
         runCache.set(key, run);
@@ -170,26 +208,25 @@ export async function planIsoCut(source: string, file: string, params: Record<st
       const runAlpha = run.alpha;
       alpha = kept.map((v, i) => v ? runAlpha[i]! : 0);
     } else {
-      const margin = piece.cut === 'whole' ? Math.max(piece.rect.width, piece.rect.height) : growBy + 8;
-      w = windowAround(piece.rect, margin, width, height);
+      w = windowAround(owned.get(piece.id)!, growBy + 8, width, height);
       const wIds = sub(ids, canvas, w, size => new Uint16Array(size));
       const m = Uint8Array.from(wIds, id => id === piece.id ? 1 : 0);
-      const free = Uint8Array.from(wIds, id => id === 0 || id === piece.id ? 1 : 0);
       const wFg = sub(fg, canvas, w, size => new Uint8Array(size));
-      let area: Uint8Array;
-      if (piece.cut === 'grown') {
-        // Never another piece's pixels; models paint a little past the edges; stray paint elsewhere is dropped.
-        area = and(grow(m, w.width, w.height, growBy), free);
-      } else {
-        // A marker item: its whole connected painting, but no pixel nearer another piece.
-        const nearest = nearestLabel(wIds, w.width, w.height);
-        area = free.map((v, i) => v && nearest[i] === piece.id ? 1 : 0);
-      }
-      kept = fillHoles(close(and(area, wFg), w.width, w.height, 2), w.width, w.height);
+      const area = areaOf(new Set([piece.id]), m, w, growBy, whole(piece));
+      kept = fillHoles(close(and(area, wFg), w.width, w.height, GAP), w.width, w.height);
       kept = keepTouching(kept, and(kept, m), w.width);
       alpha = solidity(kept, area, w);
     }
-    reports.push(measurePiece(piece, w, kept, alpha, { B: meta.B, ids, fg, backdrop, background, facing, edges, minLength, canvas }, dir, spriteFile, sprites));
+    for (let i = 0; i < kept.length; i++) if (kept[i]) used[(w.top + Math.floor(i / w.width)) * width + w.left + i % w.width] = 1;
+    reports.push(measurePiece(piece, w, kept, alpha, { B: meta.B, ids, fg, backdrop, background, facing, edges, minLength, canvas, follow }, dir, spriteFile, sprites));
+  }
+  const lost = lostPaint(meta, { ids, owner, used, backdrop, canvas });
+  for (const [k, report] of reports.entries()) {
+    const { joined, beside, reach } = lost.get(meta.pieces[k]!.id)!, { name } = report;
+    // It has to be painted again anyway, and how to keep more of this painting would contradict that.
+    if (!report.sprite || (report.cut === 'grown' && report.guide === 'exact' && report.iou < DRIFTED)) continue;
+    if (joined) report.issues.push(`${name}: about ${joined} px of paint joined to it lie further than ${report.cut === 'nearest' ? runReach : growBy} px out of its shape and were cut off. If they are part of it, such as a wheel or an eave, cut the same painting again ${backdrop.strong ? 'without --grow' : `with --grow ${Math.min(MOST_REACH, Math.ceil(reach / 4) * 4)}`}; if they are a shadow or ground, leave them.`);
+    if (beside) report.issues.push(`${name}: about ${beside} px painted beside it were left out, because they are not joined to it. If they belong to it, paint it again in one piece.`);
   }
   for (const report of reports) issues.push(...report.issues);
 
@@ -225,7 +262,59 @@ export async function planIsoCut(source: string, file: string, params: Record<st
   };
 }
 
-interface Whole { B: number; ids: Uint16Array; fg: Uint8Array; backdrop: Backdrop; background: string; facing: Uint8Array; edges: Uint8Array; minLength: number; canvas: Canvas }
+/** The smallest rectangle around two. */
+const around = (a: Window, b: Window): Window => {
+  const left = Math.min(a.left, b.left), top = Math.min(a.top, b.top);
+  return { left, top, width: Math.max(a.left + a.width, b.left + b.width) - left, height: Math.max(a.top + a.height, b.top + b.height) - top };
+};
+
+/** The rectangle around the pixels of each label. */
+function boundsByLabel(labels: Uint16Array, width: number): Map<number, Window> {
+  const found = new Map<number, Window>();
+  for (let i = 0; i < labels.length; i++) {
+    const label = labels[i]!;
+    if (!label) continue;
+    const x = i % width, y = (i - x) / width, box = found.get(label);
+    if (!box) found.set(label, { left: x, top: y, width: 1, height: 1 });
+    else if (x < box.left || x >= box.left + box.width || y >= box.top + box.height) found.set(label, around(box, { left: x, top: y, width: 1, height: 1 }));
+  }
+  return found;
+}
+
+/**
+ * Paint that no sprite has, by piece and in solid pixels: `joined` to it, reaching `reach` px out of its shape, and
+ * parts that stand alone `beside` it. Specks, and what runs along the picture's edge, are nobody's.
+ */
+function lostPaint(meta: IsoLayoutMeta, all: { ids: Uint16Array; owner: Uint16Array; used: Uint8Array; backdrop: Backdrop; canvas: Canvas }) {
+  const { ids, owner, used, backdrop: { alpha }, canvas: { width, height } } = all, least = LOST_PATCH * meta.B ** 2;
+  const lost = new Map(meta.pieces.map(piece => [piece.id, { joined: 0, beside: 0, reach: 0 }]));
+  const solid = alpha.map((v, i) => v >= 128 && !used[i] ? 1 : 0), nearest = nearestLabel(ids, width, height);
+  for (const part of partsOf(solid, width)) {
+    if (part.length < least) continue;
+    const rim = part.some(i => i < width || i >= solid.length - width || i % width === 0 || i % width === width - 1);
+    for (const i of part) {
+      const piece = lost.get(owner[i] || nearest[i]!);
+      if (!piece || (!owner[i] && rim)) continue;
+      piece[owner[i] ? 'joined' : 'beside']++;
+    }
+  }
+  const sizes = new Map<number, number>();
+  for (const id of ids) if (id) sizes.set(id, (sizes.get(id) ?? 0) + 1);
+  for (const piece of meta.pieces) {
+    const found = lost.get(piece.id)!;
+    for (const kind of ['joined', 'beside'] as const) if (found[kind] < LOST * (sizes.get(piece.id) ?? 0)) found[kind] = 0;
+    if (!found.joined) continue;
+    const window = windowAround(piece.rect, MOST_REACH, width, height), shape = Uint8Array.from(sub(ids, all.canvas, window, size => new Uint16Array(size)), id => id === piece.id ? 1 : 0);
+    const away = cityDistance(shape, window.width, window.height);
+    for (let i = 0; i < away.length; i++) {
+      const c = (window.top + Math.floor(i / window.width)) * width + window.left + i % window.width;
+      if (solid[c] && owner[c] === piece.id) found.reach = Math.max(found.reach, away[i]!);
+    }
+  }
+  return lost;
+}
+
+interface Whole { B: number; ids: Uint16Array; fg: Uint8Array; backdrop: Backdrop; background: string; facing: Uint8Array; edges: Uint8Array; minLength: number; canvas: Canvas; follow: boolean }
 
 function measurePiece(piece: IsoLayoutPiece, w: Window, kept: Uint8Array, alpha: Uint8Array, whole: Whole, dir: string,
   spriteFile: IsoSpritesFile, sprites: Array<{ name: string; png: Promise<Buffer> }>): IsoCutPieceReport {
@@ -233,8 +322,10 @@ function measurePiece(piece: IsoLayoutPiece, w: Window, kept: Uint8Array, alpha:
   const m = Uint8Array.from(sub(whole.ids, canvas, w, size => new Uint16Array(size)), id => id === piece.id ? 1 : 0);
   const wFg = sub(whole.fg, canvas, w, size => new Uint8Array(size));
   const area = count(m);
-  const inter = count(and(kept, m));
-  const union = count(kept.map((v, i) => v | m[i]!));
+  // The fit is judged near the shape. What sticks out further is kept, but says nothing of a drift.
+  const body = piece.cut === 'whole' ? kept : and(kept, grow(m, w.width, w.height, piece.cut === 'nearest' ? RUN_REACH : REACH));
+  const inter = count(and(body, m));
+  const union = count(body.map((v, i) => v | m[i]!));
   const iou = union ? inter / union : 0;
   const coverage = area ? count(and(wFg, m)) / area : 0;
   const keptBox = boundsOf(kept, w.width), shapeBox = boundsOf(m, w.width);
@@ -245,9 +336,9 @@ function measurePiece(piece: IsoLayoutPiece, w: Window, kept: Uint8Array, alpha:
   const guide: IsoGuide = piece.guide ?? 'exact';
 
   // The outline: straight runs along the kept painting's own edge.
-  const core = shrink(kept, w.width, w.height, 1);
+  const core = shrink(body, w.width, w.height, 1);
   const rim: Array<[number, number]> = [];
-  for (let i = 0; i < kept.length; i++) if (kept[i] && !core[i]) rim.push([i % w.width, Math.floor(i / w.width)]);
+  for (let i = 0; i < body.length; i++) if (body[i] && !core[i]) rim.push([i % w.width, Math.floor(i / w.width)]);
   const outline = lineStats(findLines(rim, whole.minLength));
   // Inside: the painting's straight lines over the layout shape, away from its outline, by face direction.
   const inside = and(shrink(m, w.width, w.height, INNER_INSET), kept);
@@ -270,7 +361,7 @@ function measurePiece(piece: IsoLayoutPiece, w: Window, kept: Uint8Array, alpha:
   }
 
   // The ground directions: long edges anywhere in the painting, away from its cut edge.
-  const keptCore = shrink(kept, w.width, w.height, 3);
+  const keptCore = shrink(body, w.width, w.height, 3);
   const corePoints: Array<[number, number]> = [];
   for (let i = 0; i < keptCore.length; i++) {
     if (!keptCore[i]) continue;
@@ -299,10 +390,14 @@ function measurePiece(piece: IsoLayoutPiece, w: Window, kept: Uint8Array, alpha:
       const pixels = count(and(kept, sub(leftOver, canvas, w, size => new Uint8Array(size))));
       if (pixels) issues.push(`${piece.name}: about ${pixels} px of it still have the colour of the background, such as a shadow painted on it or paint of that colour. Look at them in the sprite. If they are wrong, paint it again without a shadow, or on a background with a colour it does not use.`);
     } else {
-      const largest = partsOf(kept.map((v, i) => v & (wFg[i]! ^ 1)), w.width).reduce((a, b) => b.length > a.length ? b : a, []);
-      if (largest.length >= DARK_PLACE * whole.B ** 2) issues.push(`${piece.name}: a place of ${largest.length} px inside it has the colour of the background (#${whole.background.replace('#', '').toLowerCase()}) and stays painted, because paint can look the same. If the player should see through there, lay the scene out with a strong "background" (#ff00ff, or #00ff00 for pink and violet things) and paint it again.`);
+      const plain = sub(whole.backdrop.plain, canvas, w, size => new Uint8Array(size));
+      const largest = partsOf(kept.map((v, i) => v & (wFg[i]! ^ 1)), w.width).filter(part => part.length >= DARK_PLACE * whole.B ** 2 && part.filter(i => plain[i]).length >= DARK_PLAIN * part.length)
+        .reduce((a, b) => b.length > a.length ? b : a, []);
+      if (largest.length) issues.push(`${piece.name}: a place of ${largest.length} px inside it has the colour of the background (#${whole.background.replace('#', '').toLowerCase()}) and stays painted, because paint can look the same. If the player should see through there, lay the scene out with a strong "background" (#ff00ff, or #00ff00 for pink and violet things) and paint it again.`);
     }
-    if (guide === 'exact' && piece.cut === 'grown' && iou < 0.8) issues.push(`${piece.name}: its painting overlaps its shape by only ${round(iou, 2)} (IoU; want 0.85–0.95). It drifted: remake it, do not crop it to fit.`);
+    const further = count(kept) - count(body);
+    if (whole.follow && further >= MUCH * area) issues.push(`${piece.name}: about ${further} px of paint joined to it lie outside its shape, ${percent(further / area)} of the shape's size. Look at the sprite. If they are not part of it, such as ground or a shadow painted under it, cut the same painting again with --grow ${REACH}, or paint it again without them.`);
+    if (guide === 'exact' && piece.cut === 'grown' && iou < DRIFTED) issues.push(`${piece.name}: its painting overlaps its shape by only ${round(iou, 2)} (IoU; want 0.85–0.95). It drifted: remake it, do not crop it to fit.`);
     if (piece.cut === 'nearest' && coverage < 0.99) issues.push(`${piece.name}: ${round(coverage * 100, 1)}% of its area is painted (want at least 99% in a run).`);
     if (guide !== 'exact') {
       const space = guide === 'box' ? 'its box' : 'the space its footprint and axis mark';
