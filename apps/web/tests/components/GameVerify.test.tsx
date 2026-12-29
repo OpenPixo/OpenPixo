@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameVerifyResult } from '@openpixo/contracts';
+import { takeProjectComposerPrefill } from '../../src/state/composer-prefill';
 import { callsTo, gameStatus, gameToolbar, renderGameView, routeFetch } from './game/game-view-harness';
 
 const { notifyStarterFactsChanged } = vi.hoisted(() => ({ notifyStarterFactsChanged: vi.fn() }));
@@ -457,6 +458,14 @@ it.each([
   vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest') ? Response.json(latest) : undefined));
   renderGameView({}, locale);
   const summary = await screen.findByTestId('game-verify-summary');
-  fireEvent.click(within(summary).getAllByRole('button', { expanded: false })[0]!);
-  expect(within(await within(summary).findByTestId('game-verify-shipping')).getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
+  // The row says 通过, so nobody would open it to look for them.
+  const row = within(summary).getAllByRole('button', { expanded: false })[0]!;
+  expect(row.textContent).toContain(locale === 'en' ? '4 things to improve' : '4 处可以改进');
+  fireEvent.click(row);
+  const notes = within(await within(summary).findByTestId('game-verify-shipping'));
+  expect(notes.getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
+  // The user knows what is wrong now, and has the words for it in the message box.
+  fireEvent.click(notes.getByRole('button', { name: locale === 'en' ? 'Have the AI fix this' : '让 AI 改好' }));
+  const asked = takeProjectComposerPrefill('game')!.text;
+  for (const line of lines) expect(asked).toContain(`- ${line}`);
 });
