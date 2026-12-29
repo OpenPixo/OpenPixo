@@ -189,6 +189,21 @@ it('refreshes checklist facts for an unsuccessful verification result but not an
   expect(notifyStarterFactsChanged).toHaveBeenCalledOnce();
 });
 
+it('says a Godot export was not tried for want of templates, and does not blame the game', async () => {
+  const step = (name: 'check' | 'build', rest: object) => ({ name, argv: [], exitCode: 0, durationMs: 1, logRef: `${name}-1`, timedOut: false, ...rest });
+  vi.stubGlobal('fetch', verifyWith(() => Response.json({ ...passed, steps: [step('check', { status: 'passed' }),
+    step('build', { status: 'skipped', exitCode: 1, reasonCode: 'EXPORT_TEMPLATES_MISSING', message: 'Not exported: for the agent' })] })));
+  renderGameView();
+  await flush();
+  fireEvent.click(verifyButton());
+  await flush();
+  const summary = within(screen.getByTestId('game-verify-summary'));
+  expect(summary.getByTitle('Build: Skipped')).toBeTruthy();
+  fireEvent.click(summary.getAllByRole('button')[0]!);
+  expect(summary.getByText(/Your game is not at fault/)).toBeTruthy();
+  expect(summary.queryByText(/for the agent/)).toBeNull();
+});
+
 it('localizes coded request errors and collapses unknown diagnostics', async () => {
   vi.stubGlobal('fetch', verifyWith(
     () => Response.json({ error: { code: 'MISSING_TOOL', message: 'raw engine lookup failure' } }, { status: 400 }),

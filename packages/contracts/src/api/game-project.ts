@@ -105,7 +105,8 @@ export interface GameVerifyStep {
   name: GameVerifyStepName;
   status?: 'passed' | 'failed' | 'unavailable' | 'skipped';
   message?: string;
-  reasonCode?: 'SCREENSHOT_HOST_UNAVAILABLE';
+  /** `EXPORT_TEMPLATES_MISSING`: a Godot export was skipped because its user has no export templates. The game is not at fault. */
+  reasonCode?: 'SCREENSHOT_HOST_UNAVAILABLE' | 'EXPORT_TEMPLATES_MISSING';
   argv: string[];
   exitCode: number | null;
   durationMs: number;

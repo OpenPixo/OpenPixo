@@ -69,7 +69,8 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     await gameVerifyArtifact(dir, step.logRef, 'log');
     result.steps.push({ name: step.name, argv: step.argv, exitCode: step.exitCode, durationMs: step.durationMs,
       logRef: step.logRef, timedOut: step.timedOut, ...(step.status ? { status: step.status } : {}),
-      ...(step.status === 'unavailable' && step.reasonCode === 'SCREENSHOT_HOST_UNAVAILABLE' ? { reasonCode: step.reasonCode } : {}),
+      ...((step.status === 'unavailable' && step.reasonCode === 'SCREENSHOT_HOST_UNAVAILABLE')
+        || (step.name === 'build' && step.status === 'skipped' && step.reasonCode === 'EXPORT_TEMPLATES_MISSING') ? { reasonCode: step.reasonCode } : {}),
       ...(typeof step.message === 'string' ? { message: step.message.slice(0, 2000) } : {}) });
   }
   for (const shot of value.screenshots) result.screenshots.push(await gameVerifyImage(dir, shot.ref));

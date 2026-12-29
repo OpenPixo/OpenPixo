@@ -87,6 +87,12 @@ async function copyNewerEditorSettings(source: string, target: string): Promise<
   }
 }
 
+/** Where Godot looks for export templates with these additions (`godotHomeEnv`). */
+export function godotTemplatesDir(additions: Record<string, string>, platform: NodeJS.Platform = process.platform): string | null {
+  const layout = godotLayout(platform), base = layout && additions[layout.data[0]];
+  return base ? path.join(base, layout.name, 'export_templates') : null;
+}
+
 /**
  * Environment additions that give a Godot process its own folders under `artifactDir`.
  * Empty when the platform keeps Godot's defaults or the folder cannot be made; Godot

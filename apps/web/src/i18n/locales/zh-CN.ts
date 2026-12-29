@@ -5411,6 +5411,7 @@ export const zhCN: Dict = {
   "panel.game.splitResizeHint": "拖动调整高度，双击恢复默认。",
   "gameVerify.stepUnavailableHint": "此步骤没有可安全执行的命令。请查看日志中的引擎说明，或使用项目已有的脚本。",
   "gameVerify.stepFailedHint": "此步骤未通过，请查看日志了解原因。",
+  "gameVerify.exportTemplatesMissing": "没有试着构建：这台电脑还没有安装 Godot 的导出模板。你的游戏没有问题。想做成可以下载的成品时，在 Godot 里打开“编辑器 > 管理导出模板”装一次就行。",
   "gameEngine.cocosCreatorPath": "Cocos Creator 可执行文件路径",
   "chat.errorAgentEmptyOutput":
     "AI 已运行完，但没有产生任何输出。模型或提供商可能返回了空响应，请查看运行日志中的上游错误。",

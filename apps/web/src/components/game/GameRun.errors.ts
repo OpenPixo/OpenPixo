@@ -14,7 +14,7 @@ const REASONS: Record<string, keyof Dict> = { ...RUN_REASONS,
 const VERIFICATION_REASONS: Record<string, keyof Dict> = {
   SCREENSHOT_HOST_UNAVAILABLE: 'gameVerify.screenshotHostUnavailable',
   RUN_COMMAND_UNAVAILABLE: 'gameVerify.stepUnavailableHint', DEPENDENCIES_MISSING: 'game.packagesMissing',
-  UNSUPPORTED_ENGINE: 'gameVerify.stepUnavailableHint',
+  UNSUPPORTED_ENGINE: 'gameVerify.stepUnavailableHint', EXPORT_TEMPLATES_MISSING: 'gameVerify.exportTemplatesMissing',
 };
 const PLAYTEST_REASONS: Record<string, keyof Dict> = {
   UNSUPPORTED_ENGINE: 'gamePlaytest.unsupported', RUN_COMMAND_UNAVAILABLE: 'gamePlaytest.noRun', DEPENDENCIES_MISSING: 'game.packagesMissing',
