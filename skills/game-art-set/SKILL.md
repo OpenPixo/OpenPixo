@@ -135,6 +135,7 @@ Look at each image yourself, or with `pixo look <path> --question "Does this mat
 
 - [ ] Beside the anchor and the approved images it looks like the same game: light, outline, texture, amount of detail.
 - [ ] Every feature you asked for is visible, and it still reads at the size the game shows it.
+- [ ] What the game gives a name looks like its name. In one build a "sapphire ring" was a plain iron band and a "blue stone necklace" a golden sun, because the list only asked for six rings and six necklaces. Say in the list what each one shows, then lay every picture beside the name the player will read and go through them all.
 - [ ] Each sheet cell holds its own whole subject. `file.pieces` flags `empty` and `touchesEdge`; check a recipe's sliced files too.
 - [ ] The cutout is clean on light and on dark, with no leftover shadow, ground, frame or text.
 - [ ] Loose frames pass `pixo asset frames check <frames in order...> --json`. A crouch may be shorter on purpose. `frames align` fixes good frames placed unevenly; a badly drawn one is made again.
