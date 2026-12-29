@@ -53,7 +53,7 @@ export async function runGameMapCli(args: string[]): Promise<void> {
     result.drawing = [];
     for (const one of drawn) {
       const file = path.posix.join(GAME_MAP_WORK_DIR, one.file);
-      await writeWhole(inProject(projectDir, file), await drawMap(one.map, one.checked.floor!, one.checked.view!, one.checked.report.findings));
+      await writeWhole(inProject(projectDir, file), await drawMap(one.map, one.checked.floor!, one.checked.view!, one.checked.report.findings, one.checked.open));
       result.drawing.push(file);
     }
     if (trips) await saveTrips(projectDir, folder, name, trips.filter(({ checked: { report: { ok } } }) => ok).map(trip => trip.map));

@@ -14,6 +14,13 @@ const town: GameMapReport = { id: 'town', file: 'maps/town.json', name: '圣辉�
 const road: GameMapReport = { id: 'old_road', file: 'maps/old_road.json', name: '旧路', ok: true, faults: [], findings: [], trips: 12 };
 const short: GameMapReport = { ...road, id: 'pass', ok: false, trips: 3, findings: [{ level: 'problem', kind: 'few-trips', found: 3, wanted: 12, at: [0, 0] }] };
 
+const crypt: GameMapReport = { ...town, id: 'crypt', name: '墓道', findings: [
+  { level: 'problem', kind: 'open-room', far: 97, of: 99, near: 89.1, walls: false, at: [36, 31] },
+  { level: 'problem', kind: 'off-wall', id: 'candle_2', at: [5, 5] },
+  { level: 'note', kind: 'jagged-wall', turns: 65, cells: 119, at: [70, 16] },
+  { level: 'note', kind: 'empty-view', share: 69, at: [44, 44] },
+  { level: 'note', kind: 'unlike', than: 'hall', what: 'height', is: 1.5, wanted: 4, at: [2, 2] }] };
+
 let maps: GameMapReport[];
 beforeEach(() => {
   vi.stubGlobal('fetch', routeFetch(url => url.endsWith('/game/maps') ? Response.json({ maps }) : url.includes('/drawing') ? new Response(new Blob(['png'])) : undefined));
@@ -39,6 +46,17 @@ it('shows each place with its drawing and what to mend, in the user\'s language'
   expect(row.textContent).toContain('12 条不同路线');
   expect(row.textContent).toContain('只能拼出 3 条不同路线，不够 12 条');
   expect(within(row).getByText('供参考（1）')).toBeTruthy();
+});
+
+it('says where a room is open, and how it differs from the one in the picture', async () => {
+  maps = [crypt];
+  renderGameView({}, 'zh-CN');
+  const row = await screen.findByTestId('game-maps');
+  fireEvent.click(within(row).getByRole('button'));
+  expect(row.textContent).toContain('靠里的 99 格边上有 97 格没有墙，靠近玩家的一侧有 89.1 格是空的。');
+  expect(row.textContent).toContain('candle_2 应该在墙上，但它后面没有墙。');
+  expect(row.textContent).toContain('镜头里有 69% 是空的。');
+  expect(row.textContent).toContain('墙高 1.5 格，照着图片布置的 hall 是 4 格。');
 });
 
 it('says why a file is no map, and draws nothing for it', async () => {

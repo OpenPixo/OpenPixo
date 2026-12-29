@@ -9,13 +9,13 @@ export interface Rect { left: number; top: number; right: number; bottom: number
 
 /** A piece of a thing's shape, in the isometric kit's words: `box`, or a `roof`, `cylinder`, `arch` or `archway`. */
 type Part = { box?: number[] } & Record<string, unknown>;
-interface Kind { covers: Box[]; height: number; parts?: Part[]; solid?: boolean; flat?: boolean; flip?: boolean; use?: Cell; [own: string]: unknown }
+interface Kind { covers: Box[]; height: number; parts?: Part[]; solid?: boolean; flat?: boolean; flip?: boolean; use?: Cell; wall?: 'in' | 'on'; [own: string]: unknown }
 export interface MapObject extends Partial<Kind> { id: string; kind: string; at: Cell }
 export interface MapPerson { id: string; at?: Cell; walk?: Cell[]; solid?: boolean; [own: string]: unknown }
-export interface MapExit { id: string; at: Cell; to?: string; arrive?: Cell; [own: string]: unknown }
+export interface MapExit { id: string; at: Cell; to?: string; arrive?: Cell; side?: string; width?: number; [own: string]: unknown }
 export interface MapData {
   name: string; tile: number; body?: number; start: Cell;
-  ground: { kinds: Record<string, { name: string; walk: boolean; color?: string }>; rows: string[] };
+  ground: { kinds: Record<string, { name: string; walk: boolean; color?: string; open?: boolean; wall?: { far: string | string[]; near?: string | string[]; corner?: string; nearCorner?: string } }>; rows: string[] };
   pictures?: Array<{ file: string; left: number; top: number; width: number; height: number }>;
   camera?: { at: Cell; size: [width: number, height: number] };
   kinds: Record<string, Kind>;
@@ -24,12 +24,17 @@ export interface MapData {
   [own: string]: unknown;
 }
 
-/** A thing with everything its kind says, the game's own keys as well. `covers` and `use` are cells of the map. */
-export interface Thing { id: string; kind: string; at: Cell; flip: boolean; covers: Box[]; height: number; solid: boolean; flat: boolean; use?: Cell; parts?: Part[]; [own: string]: unknown }
+/**
+ * A thing with everything its kind says, the game's own keys as well. `covers` and `use` are cells of the map.
+ * `wall` tells the pieces a room built for itself (`far`, `near`, `corner`) and what belongs `in` or `on` them.
+ */
+export interface Thing { id: string; kind: string; at: Cell; flip: boolean; covers: Box[]; height: number; solid: boolean; flat: boolean; use?: Cell; parts?: Part[]; wall?: 'far' | 'near' | 'corner' | 'in' | 'on'; [own: string]: unknown }
 /** Somebody who moves, for the draw order. */
 export interface Body { cell: Cell; radius?: number; height?: number }
 
 type Solid = { id: string; box: Box };
+/** One cell long, where the floor meets the ground its walls stand on. */
+interface Edge { x: number; z: number; alongX: boolean; far: boolean; wall: NonNullable<MapData['ground']['kinds'][string]['wall']> }
 type Block = [x0: number, x1: number, z0: number, z1: number, y0: number, y1: number];
 interface Drawn { thing: Thing; whole: Block; parts: Block[]; rect: Rect; behind: number[] }
 
@@ -59,6 +64,7 @@ export class PixoMap {
     this.width = data.ground.rows[0]!.length;
     this.depth = data.ground.rows.length;
     this.things = data.objects.map(object => this.thing(object));
+    this.things.push(...this.wallsOf(this.things));
     if (data.camera) {
       const { at, size: [width, height] } = data.camera, middle = this.toScreen(at), left = Math.round(middle.x - width / 2), top = Math.round(middle.y - height / 2);
       this.camera = { left, top, right: left + width, bottom: top + height };
@@ -198,7 +204,7 @@ export class PixoMap {
   private thing(object: MapObject): Thing {
     const one = { ...this.data.kinds[object.kind]!, ...object } as Kind & MapObject, { covers, solid, flat, use } = one, [x, z] = object.at, flip = one.flip === true;
     const point = ([px, pz]: Cell): Cell => flip ? [x + pz, z + px] : [x + px, z + pz];
-    return { ...one, flip, solid: solid !== false && flat !== true, flat: flat === true, ...(use ? { use: point(use) } : {}),
+    return { ...one, flip, solid: one.wall === 'on' ? solid === true : solid !== false && flat !== true, flat: flat === true, ...(use ? { use: point(use) } : {}),
       covers: covers.map(([x0, z0, x1, z1]) => [...point([x0, z0]), ...point([x1, z1])] as unknown as Box) };
   }
   private addSolid(solid: Solid): void {
@@ -258,6 +264,56 @@ export class PixoMap {
     for (let i: number | undefined = end; i !== undefined; i = before.get(i)) path.push(i);
     return path.reverse();
   }
+  /** The walls of a room, from the shape of its floor: tall on the far sides, low towards the player, open at its exits. The same rules as `pixo game map`. */
+  private wallsOf(things: Thing[]): Thing[] {
+    const { kinds, rows } = this.data.ground, edges: Edge[] = [], out: Thing[] = [];
+    if (!Object.values(kinds).some(kind => kind.wall)) return out;
+    const at = (x: number, z: number) => kinds[rows[z]?.[x] ?? ''], name = ({ x, z, alongX, far }: Edge, by = 0) => `${far} ${alongX} ${alongX ? x + by : x} ${alongX ? z : z + by}`;
+    const look = (x: number, z: number, alongX: boolean, far: boolean) => {
+      const here = at(x, z), step = far ? -1 : 1, wall = (alongX ? at(x, z + step) : at(x + step, z))?.wall;
+      if (here && wall && !here.wall && (here.walk || here.color || here.open)) edges.push({ x: alongX || far ? x : x + 1, z: alongX && !far ? z + 1 : z, alongX, far, wall });
+    };
+    for (const far of [true, false]) {
+      for (let z = 0; z < this.depth; z++) for (let x = 0; x < this.width; x++) look(x, z, true, far);
+      for (let x = 0; x < this.width; x++) for (let z = 0; z < this.depth; z++) look(x, z, false, far);
+    }
+
+    const opened = new Set<string>();
+    for (const { at: [x, z], side, width = 3 } of this.data.exits ?? []) if (!side) {
+      let best: Edge | undefined, least = Infinity;
+      for (const edge of edges) {
+        const away = Math.abs(edge.alongX ? z - edge.z : x - edge.x), beside = edge.alongX ? x - edge.x : z - edge.z, back = edge.far ? 1 : -2;
+        if (away > 1 || beside < 0 || beside >= 1) continue;
+        // At the end of a passage, the end is where one walks straight on.
+        const score = away + ((edge.alongX ? at(edge.x, edge.z + back) : at(edge.x + back, edge.z))?.walk ? 0 : 10);
+        if (score < least - 1e-9) { best = edge; least = score; }
+      }
+      if (best) for (let i = Math.round((best.alongX ? x : z) - width / 2), n = 0; n < width; n++) opened.add(name({ ...best, ...(best.alongX ? { x: i + n } : { z: i + n }) }));
+    }
+
+    const built = things.filter(thing => thing.wall === 'in' && !thing.shuts), closed = new Map<string, 'wall' | 'in' | 'open'>(), steps = new Map<string, number>();
+    const add = (id: string, wall: 'far' | 'near' | 'corner', kind: string, x: number, z: number, flip: boolean) => { out.push({ ...this.thing({ id: `${id}:${x},${z}${flip ? ':z' : ''}`, kind, at: [x, z], flip }), wall }); };
+    for (const edge of edges) {
+      const { x, z, alongX, far, wall } = edge, from = alongX ? x : z, step = (steps.get(name(edge, -1)) ?? -1) + 1, of = far ? wall.far : wall.near, list = typeof of === 'string' ? [of] : of ?? [];
+      steps.set(name(edge), step);
+      const filled = built.some(({ at: foot, flip, covers }) => flip !== alongX && Math.abs(flip ? foot[0] - x : foot[1] - z) <= 0.25
+        && Math.min(1, Math.max(...covers.map(box => box[flip ? 3 : 2])) - from) - Math.max(0, Math.min(...covers.map(box => box[flip ? 1 : 0])) - from) >= 0.5);
+      const state = filled ? 'in' : opened.has(name(edge)) ? 'open' : 'wall';
+      closed.set(name(edge), state);
+      if (state === 'wall' && list.length) add(far ? 'wall' : 'edge', far ? 'far' : 'near', list[step % list.length]!, x, z, !alongX);
+    }
+    const posts = new Set<string>();
+    for (const edge of edges) {
+      const { x, z, alongX, far, wall: { corner, nearCorner } } = edge, state = closed.get(name(edge)), before = closed.get(name(edge, -1)), after = closed.get(name(edge, 1));
+      if (!far && alongX && nearCorner && state === 'wall' && closed.get(name({ ...edge, alongX: false, x: x + 1, z: z - 1 })) === 'wall' && at(x + 1, z)?.wall) add('turn', 'near', nearCorner, x + 1, z, false);
+      if (!far || !corner || state === 'open') continue;
+      const post = (px: number, pz: number) => { if (!posts.has(`${px},${pz}`)) { posts.add(`${px},${pz}`); add('post', 'corner', corner, px, pz, false); } };
+      if (before === undefined && closed.has(name({ ...edge, alongX: !alongX })) && at(x - 1, z - 1)?.wall) post(x, z);
+      else if (state === 'wall' && (before === undefined || before === 'open')) post(alongX ? x + 0.5 : x, alongX ? z : z + 0.5);
+      if (state === 'wall' && (after === undefined || after === 'open')) post(alongX ? x + 1 : x, alongX ? z : z + 1);
+    }
+    return out;
+  }
   private rectOf([x0, x1, z0, z1, y0, y1]: Block): Rect {
     const { tile, rise } = this, more = 0.5; // a painter goes a little past the shape
     return { left: (x0 - z1 - more) * tile / 2, right: (x1 - z0 + more) * tile / 2, top: (x0 + z0) * tile / 4 - (y1 + more) * rise, bottom: (x1 + z1) * tile / 4 - y0 * rise + more * tile / 4 };
@@ -298,7 +354,7 @@ function nearer(a: Block, b: Block): boolean {
   if (b[2] >= a[3] - E && a[0] < b[1] - E) return false;
   if (a[4] >= b[5] - E) return true;
   if (b[4] >= a[5] - E) return false;
-  return a[0] + a[1] + a[2] + a[3] > b[0] + b[1] + b[2] + b[3];
+  return a[0] + a[1] + a[2] + a[3] > b[0] + b[1] + b[2] + b[3] + E;
 }
 /** Something curved is judged by its part at the other one's place on screen. */
 function partAt({ whole, parts }: Drawn, other: Block): Block {

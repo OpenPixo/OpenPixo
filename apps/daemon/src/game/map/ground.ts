@@ -4,6 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { GAME_MAP_WORK_DIR, gameMapCameraBox, type GameMap, type GameMapCell, type GameMapGroundWork, type GameMapPicture } from '@openpixo/contracts';
 import { hexRgb } from '../../assets/ops/iso/layout.js';
+import { groundShown } from './rooms.js';
 
 /** One painting, in pixels a side: a size every image model paints. */
 const SIDE = 1248;
@@ -60,9 +61,9 @@ const screen = ([x, z]: GameMapCell, tile: number): [number, number] => [(x - z)
 function groundBox(map: GameMap): Box {
   const shown = gameMapCameraBox(map);
   if (shown) return { left: shown.left, top: shown.top, right: shown.left + shown.width, bottom: shown.top + shown.height };
-  const box: Box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity }, past = isPiece(map) ? PAST : 0;
+  const box: Box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity }, past = isPiece(map) ? PAST : 0, seen = groundShown(map);
   map.ground.rows.forEach((row, z) => [...row].forEach((key, x) => {
-    if (!map.ground.kinds[key]!.color) return;
+    if (!map.ground.kinds[key]!.color || !seen(x, z)) return;
     for (const corner of [[x - past, z - past], [x + 1 + past, z - past], [x + 1 + past, z + 1 + past], [x - past, z + 1 + past]] as GameMapCell[]) {
       const [sx, sy] = screen(corner, map.tile);
       box.left = Math.min(box.left, sx); box.right = Math.max(box.right, sx); box.top = Math.min(box.top, sy); box.bottom = Math.max(box.bottom, sy);
@@ -102,21 +103,23 @@ function sectionsOf(map: GameMap, { scale, columns, rows }: Layout): Section[] {
 
 /** Flat colours by kind of ground: straight along the cells where it was laid by hand, wandering where it grew. */
 function drawGuide(map: GameMap, scale: number, x0: number, y0: number): { guide: Buffer; used: boolean } {
-  const { rows, kinds } = map.ground, guide = Buffer.alloc(SIDE * SIDE * 3), past = map.camera ? Infinity : isPiece(map) ? PAST : 0, wide = rows[0]!.length, deep = rows.length;
+  const { kinds } = map.ground, seen = groundShown(map), rows = map.ground.rows.map((row, z) => [...row].map((key, x) => seen(x, z) ? key : '')), guide = Buffer.alloc(SIDE * SIDE * 3), past = map.camera ? Infinity : isPiece(map) ? PAST : 0, wide = rows[0]!.length, deep = rows.length;
   const colors = new Map(Object.entries(kinds).map(([key, kind]) => [key, kind.color ? hexRgb(kind.color) : EMPTY]));
   // Where the camera sees past the last cell, the ground goes on as it is there.
   const at = (x: number, z: number): string => x < -past || z < -past || x >= wide + past || z >= deep + past ? '' : rows[Math.min(deep - 1, Math.max(0, Math.floor(z)))]![Math.min(wide - 1, Math.max(0, Math.floor(x)))]!;
   // Only where two kinds meet does an edge wander.
   const mixed = rows.map((row, z) => [...row].map((key, x) => [-1, 0, 1].some(dz => [-1, 0, 1].some(dx => (rows[z + dz]?.[x + dx] ?? key) !== key))));
   const near = (x: number, z: number) => mixed[Math.min(deep - 1, Math.max(0, Math.floor(z)))]![Math.min(wide - 1, Math.max(0, Math.floor(x)))]!;
+  // The foot of a wall runs along the cells, so the ground does too.
+  const straight = (key: string) => Boolean(kinds[key]!.straight || kinds[key]!.wall);
   let used = false;
   for (let y = 0; y < SIDE; y++) for (let x = 0; x < SIDE; x++) {
     const a = (x0 + x + 0.5) / scale / (map.tile / 2), b = (y0 + y + 0.5) / scale / (map.tile / 4), cx = (a + b) / 2, cz = (b - a) / 2;
     const exact = at(cx, cz);
     let key = exact;
-    if (key && !kinds[key]!.straight && near(cx, cz)) {
+    if (key && !straight(key) && near(cx, cz)) {
       const loose = at(cx + wander(cx, cz, 1), cz + wander(cx, cz, 2));
-      if (loose && !kinds[loose]!.straight) key = loose;
+      if (loose && !straight(loose)) key = loose;
     }
     const color = key ? colors.get(key)! : EMPTY;
     if (key && kinds[key]!.color) used = true;

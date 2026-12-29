@@ -53,7 +53,7 @@ When the task is one of these, also read the file named here before making or pl
 
 | Job | Read |
 | --- | --- |
-| Places in an isometric (2:1) game: the map file, `pixo game map` to check and draw it, the painted ground, solid things, ways, the small map. Read it before any other isometric work | [references/isometric-map.md](references/isometric-map.md) |
+| Places in an isometric (2:1) game: the map file, `pixo game map` to check and draw it, rooms and their walls, the painted ground, solid things, ways, the small map. Read it before any other isometric work | [references/isometric-map.md](references/isometric-map.md) |
 | Isometric (2:1) art: the `pixo asset iso` kit for blocks, walls and furniture, ground blocks, wall runs, props, characters at one scale | [references/isometric-kit.md](references/isometric-kit.md) |
 | Putting isometric sprites in the engine: foot anchors, solid cells, draw order, walls from the floor, light, facing | [references/isometric-world.md](references/isometric-world.md) |
 

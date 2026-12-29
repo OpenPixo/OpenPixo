@@ -103,9 +103,11 @@ describe('checking a place', () => {
 it('every map in the guide for agents is one the command takes', () => {
   const guide = readFileSync(path.resolve(import.meta.dirname, '../../../../../skills/game-art-set/references/isometric-map.md'), 'utf8');
   const blocks = [...guide.matchAll(/```json\r?\n([\s\S]*?)```/gu)].map(([, text]) => text!).filter(text => text.trim().startsWith('{')).map(text => JSON.parse(text) as Record<string, unknown>);
-  const [map, area] = blocks;
-  expect(gameMapFaults(map)).toEqual([]);
-  const { report } = checkMap(map);
-  expect(report.findings.filter(found => found.level === 'problem').map(gameMapFindingText)).toEqual([]);
-  expect(area).toHaveProperty('pieces');
+  const maps = blocks.filter(block => 'ground' in block);
+  expect(maps).toHaveLength(2);
+  for (const map of maps) {
+    expect(gameMapFaults(map)).toEqual([]);
+    expect(checkMap(map).report.findings.filter(found => found.level === 'problem').map(gameMapFindingText)).toEqual([]);
+  }
+  expect(blocks.filter(block => 'pieces' in block)).toHaveLength(1);
 });

@@ -12,6 +12,7 @@ var tile := 160.0
 var rise := 97.6
 var size := Vector2i.ZERO
 ## Every thing with all its kind says, `covers` as Rect2 in cells of the map and the game's own keys beside them.
+## `wall` tells the pieces a room built for itself ("far", "near", "corner") and what belongs "in" or "on" them.
 var things: Array[Dictionary] = []
 ## What the camera ever shows, in pixels. Stop it at this edge. Empty when the map does not say.
 var camera := Rect2()
@@ -36,8 +37,9 @@ func _init(source: Variant) -> void:
 	for i in size.x * size.y:
 		_near.append([])
 	for object in data.objects:
-		var thing := _thing(object)
-		things.append(thing)
+		things.append(_thing(object))
+	things.append_array(_walls_of())
+	for thing in things:
 		if thing.solid:
 			for box: Rect2 in thing.covers:
 				_add_solid(thing.id, box)
@@ -286,7 +288,121 @@ func _thing(object: Dictionary) -> Dictionary:
 	if one.has("use"):
 		one.use = foot + (Vector2(one.use[1], one.use[0]) if flip else cell(one.use))
 	one.merge({"at": foot, "flip": flip, "covers": covers, "flat": one.get("flat", false), "block": block, "blocks": blocks, "rect": _rect_of(_reach_of(one, foot, flip, block)), "behind": []}, true)
-	one.solid = one.get("solid", true) and not one.flat
+	one.solid = one.get("solid", one.get("wall") != "on") and not one.flat
+	return one
+
+
+## The walls of a room, from the shape of its floor: tall on the far sides, low towards the player, open at its
+## exits. The same rules as `pixo game map`.
+func _walls_of() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var kinds: Dictionary = data.ground.kinds
+	if not kinds.values().any(func(kind: Dictionary) -> bool: return kind.has("wall")):
+		return out
+	var edges: Array[Dictionary] = []      # one cell long, where the floor meets the ground its walls stand on
+	for far: bool in [true, false]:
+		for z in size.y:
+			for x in size.x:
+				_look(edges, x, z, true, far)
+		for x in size.x:
+			for z in size.y:
+				_look(edges, x, z, false, far)
+
+	var opened := {}
+	for exit: Dictionary in data.get("exits", []):
+		if exit.get("side"):
+			continue
+		var at := cell(exit.at)
+		var best := {}
+		var least := INF
+		for edge in edges:
+			var away := absf(at.y - edge.z if edge.along_x else at.x - edge.x)
+			var beside: float = at.x - edge.x if edge.along_x else at.y - edge.z
+			if away > 1 or beside < 0 or beside >= 1:
+				continue
+			# At the end of a passage, the end is where one walks straight on.
+			var back := 1 if edge.far else -2
+			if not (_ground(edge.x, edge.z + back) if edge.along_x else _ground(edge.x + back, edge.z)).get("walk", false):
+				away += 10
+			if away < least - 0.000000001:
+				best = edge
+				least = away
+		if best:
+			var width := int(exit.get("width", 3))
+			var first := floori((at.x if best.along_x else at.y) - width / 2.0 + 0.5)
+			for i in range(first, first + width):
+				opened[_edge_name({"x": i, "z": best.z, "along_x": true, "far": best.far} if best.along_x else {"x": best.x, "z": i, "along_x": false, "far": best.far})] = true
+
+	var built := things.filter(func(thing: Dictionary) -> bool: return thing.get("wall") == "in" and not thing.get("shuts"))
+	var closed := {}                       # by edge: "wall", "in" for something built into it, "open" at an exit
+	var steps := {}
+	for edge in edges:
+		var key := _edge_name(edge)
+		var step: int = steps.get(_edge_name(edge, -1), -1) + 1
+		steps[key] = step
+		closed[key] = "in" if built.any(_fills.bind(edge)) else "open" if opened.has(key) else "wall"
+		var of: Variant = edge.wall.get("far" if edge.far else "near", [])
+		var list: Array = [of] if of is String else of
+		if closed[key] == "wall" and list:
+			out.append(_piece("wall" if edge.far else "edge", "far" if edge.far else "near", list[step % list.size()], edge.x, edge.z, not edge.along_x))
+	var posts := {}
+	for edge in edges:
+		var corner: Variant = edge.wall.get("corner")
+		var state: String = closed[_edge_name(edge)]
+		if not edge.far and edge.along_x and edge.wall.has("nearCorner") and state == "wall" and _ground(edge.x + 1, edge.z).has("wall") \
+				and closed.get(_edge_name({"x": edge.x + 1, "z": edge.z - 1, "along_x": false, "far": false})) == "wall":
+			out.append(_piece("turn", "near", edge.wall.nearCorner, edge.x + 1, edge.z, false))
+		if not edge.far or not corner or state == "open":
+			continue
+		var before: Variant = closed.get(_edge_name(edge, -1))
+		var after: Variant = closed.get(_edge_name(edge, 1))
+		var ends: Array[Vector2] = []
+		var turned: Dictionary = edge.merged({"along_x": not edge.along_x}, true)
+		if before == null and closed.has(_edge_name(turned)) and _ground(edge.x - 1, edge.z - 1).has("wall"):
+			ends.append(Vector2(edge.x, edge.z))
+		elif state == "wall" and (before == null or before == "open"):
+			ends.append(Vector2(edge.x, edge.z) + (Vector2(0.5, 0) if edge.along_x else Vector2(0, 0.5)))
+		if state == "wall" and (after == null or after == "open"):
+			ends.append(Vector2(edge.x, edge.z) + (Vector2(1, 0) if edge.along_x else Vector2(0, 1)))
+		for at in ends:
+			if not posts.has(at):
+				posts[at] = true
+				out.append(_piece("post", "corner", corner, at.x, at.y, false))
+	return out
+
+
+func _ground(x: int, z: int) -> Dictionary:
+	return data.ground.kinds.get(ground_at(Vector2(x, z)), {})
+
+
+func _look(edges: Array[Dictionary], x: int, z: int, along_x: bool, far: bool) -> void:
+	var here := _ground(x, z)
+	if here.has("wall") or not (here.get("walk", false) or here.has("color") or here.get("open", false)):
+		return
+	var step := -1 if far else 1
+	var behind := _ground(x, z + step) if along_x else _ground(x + step, z)
+	if behind.has("wall"):
+		edges.append({"x": x if along_x or far else x + 1, "z": z + 1 if along_x and not far else z, "along_x": along_x, "far": far, "wall": behind.wall})
+
+
+static func _edge_name(edge: Dictionary, by := 0) -> String:
+	return "%s %s %d %d" % [edge.far, edge.along_x, edge.x + (by if edge.along_x else 0), edge.z + (0 if edge.along_x else by)]
+
+
+## Whether something built into the wall takes up at least half of this cell of it.
+static func _fills(thing: Dictionary, edge: Dictionary) -> bool:
+	if thing.flip == edge.along_x or absf(thing.at.x - edge.x if thing.flip else thing.at.y - edge.z) > 0.25:
+		return false
+	var from: float = thing.block[2] if thing.flip else thing.block[0]
+	var to: float = thing.block[3] if thing.flip else thing.block[1]
+	var start: int = edge.z if thing.flip else edge.x
+	return minf(1, to - start) - maxf(0, from - start) >= 0.5
+
+
+func _piece(id: String, wall: String, kind: String, x: float, z: float, flip: bool) -> Dictionary:
+	var text := func(v: float) -> String: return str(int(v)) if v == floorf(v) else str(v)
+	var one := _thing({"id": "%s:%s,%s%s" % [id, text.call(x), text.call(z), ":z" if flip else ""], "kind": kind, "at": [x, z], "flip": flip})
+	one.wall = wall
 	return one
 
 
@@ -365,7 +481,10 @@ static func _reach_of(one: Dictionary, foot: Vector2, flip: bool, block: Array) 
 
 func _pair_up() -> void:
 	var by := range(things.size())
-	by.sort_custom(func(a: int, b: int) -> bool: return things[a].rect.position.x < things[b].rect.position.x)
+	by.sort_custom(func(a: int, b: int) -> bool:
+		var left: float = things[a].rect.position.x
+		var other: float = things[b].rect.position.x
+		return left < other or (left == other and a < b))
 	for p in by.size():
 		var a := things[by[p]]
 		for q in range(p + 1, by.size()):
@@ -390,7 +509,7 @@ static func _nearer(a: Array, b: Array) -> bool:
 	if b[2] >= a[3] - E and a[0] < b[1] - E: return false
 	if a[4] >= b[5] - E: return true
 	if b[4] >= a[5] - E: return false
-	return a[0] + a[1] + a[2] + a[3] > b[0] + b[1] + b[2] + b[3]
+	return a[0] + a[1] + a[2] + a[3] > b[0] + b[1] + b[2] + b[3] + E
 
 
 ## Something curved is judged by its part at the other one's place on screen.

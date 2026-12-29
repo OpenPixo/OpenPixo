@@ -22,8 +22,10 @@ The agent's guide is [isometric-map.md](../skills/game-art-set/references/isomet
 A **problem** fails the command: something cannot be reached from the start, a door, exit or spawn point is
 blocked, two solid things stand in each other, three or more cells of open ground are closed off, an exit or a
 person is hidden or outside of what the `camera` shows, the hero is put where a body has no room, a piece of a
-wild area is open where it has no exit, a trip stops before its end, an area makes fewer trips than it asks for.
-A **note** does not: ground hidden behind a house, a way narrower than a cell, a small closed corner.
+wild area is open where it has no exit, the floor of a room ends in nothing, a thing that belongs to a wall has
+none behind it, a trip stops before its end, an area makes fewer trips than it asks for.
+A **note** does not: ground hidden behind a house, a way narrower than a cell, a small closed corner, a wall that
+turns at every step, a view that is mostly empty, a room that falls short of the one it is `like`.
 
 What is marked as a `door` counts as open, because the game opens it. Reaching something is judged with the
 body that walks there (`body`, 0.28 cells otherwise), on a grid of four steps a cell. Hiding is judged by a depth picture of the things' `parts`, at the height of a head and a chest.
@@ -33,6 +35,8 @@ body that walks there (`body`, 0.28 cells otherwise), on a grid of four steps a 
 All in `apps/daemon/src/game/map/`. Each knows only the ones before it.
 
 - `walk`: what is solid and how far one gets. `view`: what the camera sees of the things.
+- `rooms`: where a floor ends in nothing, and how a room differs from the one in the picture. The walls themselves
+  come from `gameMapThings` in the contracts, so whoever asks for the things of a map gets them.
 - `check` holds a map against both. `draw` makes the picture. `trips` joins the pieces of a wild area.
 - `ground`: guides for the image model, and the finished ground from what it painted.
 - `files` finds, reads and writes map files. `reader` installs the game's reader. `map-cli` is the command.
@@ -48,6 +52,14 @@ button for laying out or painting, because both are the agent's reading of a pic
 - **Rules for walking exist twice**, in `walk.ts` and in the reader. Code that ends up in games is Apache-2.0 and
   the app is not, so neither can import the other. `tests/game/map/reader.test.ts` holds them together. With
   `PIXO_TEST_GODOT` set to a Godot 4 executable it also compares the Godot reader with the web one.
+- **Walls are built from the floor, never written into the file.** The rooms of 堕天 (2026-12-29) were strips of floor
+  with boxes beside them, floating in the dark, and the command passed all 21, because everything could be reached.
+  Its picture showed a crypt between tall walls. Now the ground behind a floor names the pieces of its `wall`. The
+  command and both readers build the same walls from it, so a changed floor never leaves an old wall behind. The rule
+  exists in the contracts and in each reader, and `reader.test.ts` compares them piece by piece.
+- **A floor that ends in nothing is a problem also when the file never says that it is a room.** Nothing is ground
+  without a colour, or as good as black. Outdoors such ground may lie behind the houses, so a place that says nothing
+  about walls and is closed for the most part only gets a note. `"open": true` is for an abyss.
 - **Trips are laid when the map is made, not while the game runs.** Every trip a player can get was checked, and
   the game only picks a file. The price is a limited number, twelve unless the area says otherwise.
 - **The ground is one painting**, cut into parts of 2048 pixels for phones. Loose tiles show their repeat. Each

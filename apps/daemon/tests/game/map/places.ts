@@ -36,3 +36,20 @@ export function piece(name: string, sides: GameMapSide[], change: Partial<GameMa
     ...change,
   };
 }
+
+/** A cellar in the rock: a floor of 8 by 6 cells, water in its back corner, and walls that nobody has laid by hand. */
+export function cellar(change: Partial<GameMap> = {}): GameMap {
+  return {
+    map: 1, name: 'Cellar', tile: 128,
+    ground: { kinds: { '#': { name: 'masonry', walk: false, wall: { far: ['niche', 'plain'], near: 'kerb', corner: 'post', nearCorner: 'cap' } }, '.': { name: 'flagstones', walk: true, color: '#665544' }, '~': { name: 'water', walk: false, color: '#224455' } },
+      rows: ['############', '############', '##......~~##', '##......~~##', ...Array.from({ length: 4 }, () => '##........##'), '############', '############'] },
+    kinds: {
+      plain: { covers: [[0, -0.5, 1, 0]], height: 3 }, niche: { covers: [[0, -0.5, 1, 0]], height: 3.2 },
+      kerb: { covers: [[0, 0, 1, 0.3]], height: 0.3 }, post: { covers: [[-0.5, -0.5, 0, 0]], height: 3.4 }, cap: { covers: [[0, 0, 0.3, 0.3]], height: 0.4 },
+      window: { covers: [[-1, -0.5, 1, 0]], height: 3, wall: 'in' }, candle: { covers: [[-0.15, 0, 0.15, 0.15]], height: 1.8, wall: 'on' },
+      coffin: { covers: [[-1, -0.5, 1, 0.5]], height: 0.9 },
+    },
+    objects: [], start: [5.5, 5.5],
+    ...change,
+  };
+}

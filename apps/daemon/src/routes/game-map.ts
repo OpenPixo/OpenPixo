@@ -49,6 +49,6 @@ export function registerGameMapRoutes(app: Express, ctx: RegisterGameMapRoutesDe
     const one = looked?.trips?.[0] ?? looked;
     if (!one?.map || !one.checked?.floor) { sendApiError(res, 404, 'NOT_FOUND', 'There is no such map to draw'); return; }
     res.setHeader('Cache-Control', 'no-store');
-    res.type('png').send(await drawMap(one.map, one.checked.floor, one.checked.view!, one.checked.report.findings));
+    res.type('png').send(await drawMap(one.map, one.checked.floor, one.checked.view!, one.checked.report.findings, one.checked.open));
   }));
 }

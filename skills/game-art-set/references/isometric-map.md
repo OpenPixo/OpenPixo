@@ -13,7 +13,7 @@ So each place is **one file**, laid out by hand from its picture. The drawing, t
 
 ## Order of work
 
-1. **List what the picture shows**: ground, roads and squares, every building and prop, what lies in front, who is there, where one can leave. Add what play needs and the picture leaves out: ways around things, room to fight, something to find.
+1. **List what the picture shows**: ground, roads and squares, every building and prop, what lies in front, who is there, where one can leave. Add what play needs and the picture leaves out: ways around things, room to fight, something to find. An area of several places starts with the one in its picture.
 2. **Write `maps/<name>.json`**, in the folder the engine loads from (`res://maps` in Godot, `public/maps` in a web game with a build step).
 3. **Run `pixo game map <name>`.** It checks the file and draws the place in grey and flat colours, before any art is paid for. Open the drawing beside the picture and move things until both show the same place. Exit code 1 means a problem is left: something cannot be reached, a door or exit is blocked, two things stand in each other, an exit is hidden behind a roof. Each is named with its cell and numbered in the drawing.
 4. **Paint the pieces** with the kit, one for each kind in the file (below).
@@ -65,9 +65,64 @@ Everything is measured in floor cells: `x` runs down-right on screen, `z` down-l
 - **`group`**: things built into each other, such as pieces of one wall, share a group name.
 - **`walk: false`** ground is what the player sees and never enters: a hillside, water, the strip under the city wall. Give a `color` to all ground the camera ever shows.
 - **`camera`** is what the camera ever shows: the cell in its middle, and its size in pixels, at least one screen of the game. The drawing has a dashed frame around it. Exits and people have to lie inside, and only this much ground is painted and paid for. The town 圣辉城 is 1.6 screens each way and took two paintings with it, ten without. Past the last cell the ground goes on as it is there. Pieces of a wild area have none.
+- **`color`** on a kind tints it in the drawing: a red banner is found faster beside the picture when it is red here too.
 - `tile` is the `W` of the style sheet. Keys of your own (`opens`, `enemy`, `count`) are kept and handed to the game.
 
 Notes in the report are worth a look and may stay. A house that hides a few cells is what makes a place feel deep. A road that is hidden for long, or an enemy the player cannot see, is not.
+
+## Rooms
+
+Inside, the player should feel enclosed. Tall walls stand all along the far sides, with something on them to look at. Towards the player the floor ends in the top of a low wall, in rock or in water. Nowhere does it end in the dark, like a platform that floats.
+
+You draw the floor and say what its walls are built from. The walls follow the shape of the floor by themselves, in the drawing, in what is solid and in the game:
+
+```json
+{
+  "map": 1,
+  "name": "酒窖",
+  "tile": 160,
+  "ground": {
+    "kinds": {
+      ".": { "name": "worn flagstones", "walk": true, "color": "#565c66", "straight": true },
+      "~": { "name": "black water", "walk": false, "color": "#24405a", "straight": true },
+      "#": { "name": "masonry", "walk": false, "color": "#2b3038", "wall": { "far": ["plain", "plain", "niche"], "near": "ledge", "corner": "pier", "nearCorner": "ledge_end" } }
+    },
+    "rows": ["#############", "#############", "######.....##", "######.....##", "##.........##", "##.........##", "##~~~..~~~~##", "##.........##", "##.........##", "#############", "#############"]
+  },
+  "kinds": {
+    "plain": { "covers": [[0, -0.5, 1, 0]], "height": 3.5 },
+    "niche": { "covers": [[0, -0.5, 1, 0]], "height": 3.5,
+      "parts": [{ "box": [0, 1, 0, 3.5, -0.5, -0.3] }, { "box": [0, 0.2, 0, 3.5, -0.5, 0] }, { "box": [0.8, 1, 0, 3.5, -0.5, 0] }, { "box": [0, 1, 0, 0.8, -0.5, 0] }, { "box": [0, 1, 2.4, 3.5, -0.5, 0] }] },
+    "pier": { "covers": [[-0.6, -0.6, 0, 0]], "height": 3.8 },
+    "ledge": { "covers": [[0, 0, 1, 0.5]], "height": 0.4 },
+    "ledge_end": { "covers": [[0, 0, 0.5, 0.5]], "height": 0.4 },
+    "gate": { "covers": [[-1.5, -0.5, -1, 0], [1, -0.5, 1.5, 0]], "height": 3.5, "wall": "in",
+      "parts": [{ "box": [-1.5, -1, 0, 2.6, -0.5, 0] }, { "box": [1, 1.5, 0, 2.6, -0.5, 0] }, { "box": [-1.5, 1.5, 2.6, 3.5, -0.5, 0] }] },
+    "candle": { "covers": [[-0.2, 0, 0.2, 0.25]], "height": 1.9, "wall": "on", "color": "#f0a848", "parts": [{ "box": [-0.2, 0.2, 1.3, 1.9, 0, 0.25] }] },
+    "cask": { "covers": [[-0.8, -0.5, 0.8, 0.5]], "height": 1.2 }
+  },
+  "objects": [
+    { "id": "gate", "kind": "gate", "at": [8.5, 2] },
+    { "id": "candle_1", "kind": "candle", "at": [3.5, 4] },
+    { "id": "candle_2", "kind": "candle", "at": [2, 7.5], "flip": true },
+    { "id": "cask_1", "kind": "cask", "at": [4.9, 4.6] },
+    { "id": "cask_2", "kind": "cask", "at": [3.2, 8.2] }
+  ],
+  "camera": { "at": [6, 5], "size": [1920, 1080] },
+  "start": [7.5, 5.2],
+  "exits": [{ "id": "stairs", "at": [8.5, 2.5], "to": "tavern", "width": 2, "arrive": [8.5, 3.5] }]
+}
+```
+
+- **`wall`** belongs to the ground behind the floor. `far` is one cell of the tall wall, or several kinds that take turns. `near` is one cell of what ends the floor towards the player. `corner` stands where the far wall turns or stops, `nearCorner` where two low ones meet. Give them for the side that runs along x, with the foot on the line where wall and floor meet. The other side is the mirrored piece.
+- **Draw rooms, not blobs.** A floor whose edge steps in at every cell gets a wall that folds like a paper screen. Straight stretches with a few deep corners read as masonry.
+- **Doorways.** The wall opens where an exit lies within a cell of it, `width` cells wide (3 without it).
+- **`"wall": "in"`** stands in place of the wall: a gate, a window, an altar niche two cells wide. **`"wall": "on"`** hangs on it: a candle, a banner, a shield. Their foot lies on the same line, and `"flip": true` puts them on the wall that runs along z.
+- **The report says how much of the far side has no wall, and where,** and the drawing shows it in red. Where a floor is meant to end in nothing, over an abyss or under the stars, its ground gets `"open": true`.
+
+In the game the pieces are in `things` like everything else, with `wall` (`far`, `near`, `corner`, `in`, `on`) and `flip` beside their kind. Paint a stretch that turns a corner as one run and cut it by cell ([isometric-kit.md](isometric-kit.md#walls-and-edges)): the light on the two sides differs, so the mirrored side takes its own cuts. A far wall with floor behind it, between two rooms, fades while somebody stands there.
+
+**Several rooms, one picture.** Lay out the room in the picture first, as one of them, and stay with it until somebody who sees the drawing beside the picture says "yes, that room". Then lay out the others, and give each `"like": "<name of the first>"`. The command then says where a room falls short of it: walls too low, floor too empty, nothing on the walls. Another shape and other things are welcome, a poorer place is not.
 
 ## Pieces for the kinds
 
