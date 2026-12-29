@@ -1,5 +1,33 @@
 # Changelog
 
+## OpenPixo 1.1.4
+
+- **A plan you can change.** An approved plan is now a file in your game, `openpixo-plan.md`. The AI reads it before each turn and writes down how each stage came out. Ask for a change in the chat, or edit the file yourself. A new or dropped stage, or more pictures in a stage, waits for your yes. The plan shows each stage's screens as pictures.
+- **Start from what you already have.** A new game takes design documents (md, txt or html), up to 40 pictures, or a whole folder. The AI reads your main document to its end. If you give a picture the game should look like, planning takes the look from it and makes no style samples.
+- **Screens built from their picture.** In 2D Phaser games, the AI can cut a picture of a screen into parts and build the screen from them, so it starts out looking like the picture. Checks in web and Godot games compare a screen with its picture and name what is missing or out of shape.
+- **Isometric places.** Towns, rooms and wild areas are laid out in map files with `pixo game map`. It checks that everything can be reached and draws the place before any art is made. It works in Godot and web games.
+- **Free fonts for games.** The AI can add one of 50 free Chinese and English fonts to your game with its licence, without an approval box. You need to be signed in to OpenPixo.
+- **Checks closer to real play.** The AI can play a whole round of a Godot game in seconds, as it already could with web games. Checks also point out what players would notice, such as a window cut off on a laptop or a download that is larger than it needs to be, and a button asks the AI to fix it.
+- **You know when it is your turn.** OpenPixo tells you when a build waits for you or ends, in any game and on any page. Queued messages wait while the AI needs an answer, and after a turn that was stopped or failed.
+- **Codex.** OpenPixo no longer turns off Fast mode in your own Codex settings, and Regular now means regular speed. A chat goes on when the Codex app has it open too. Finished pictures are kept when Codex stalls, and a used-up plan says so.
+- **Shorter instructions.** Codex, Claude Code and Antigravity now work from a shorter set of rules, and can hand pictures and testing to a helper.
+- **Fixes.** A game keeps its best scores and settings between runs. Stop also ends pictures made with your own API key, recipes and videos rendered on your computer. An AI that works silently is no longer stopped as stuck. Undo works in games that contain a file named `nul`. An exported web game also plays from a subfolder. A window that turned blank comes back by itself. Turns and undo points start faster.
+
+This build is not code signed yet. Windows may show "Unknown publisher" the first time you run the installer; choose **More info**, then **Run anyway**. Windows with Smart App Control turned on will block it.
+
+- **可以修改的计划。** 批准后的计划会成为游戏里的一个文件 `openpixo-plan.md`。AI 每次动手前先读它，做完一个阶段会写下结果。想改计划，可以在对话里说，也可以自己改文件。增加或去掉阶段、给某个阶段加图片，都要等你同意。计划里会直接显示每个阶段的画面图。
+- **从已有的资料开始。** 新建游戏可以加入设计文档（md、txt、html）、最多 40 张图片，或者整个文件夹。AI 会把主要文档读完。如果你给了一张图，希望游戏就是这个样子，规划会直接按它定画风，不再另做样图。
+- **照着图搭画面。** 做 2D Phaser 游戏时，AI 可以把一张画面图拆成部件，再用这些部件搭出画面，一开始就和图一样。网页和 Godot 游戏的检查会把画面和图对照，指出缺了什么、哪里变形。
+- **等距视角的场景。** 城镇、房间和野外用 `pixo game map` 写成地图文件。它会检查每个地方都走得到，并在画素材之前先画出场景。Godot 和网页游戏都能用。
+- **免费游戏字体。** AI 可以把 50 个免费中英文字体中的任何一个连同许可证加进游戏，不会弹出批准框。需要登录 OpenPixo 账号。
+- **更接近真人游玩的检查。** AI 现在也能在几秒内玩完 Godot 游戏的一整局，和网页游戏一样。检查还会指出玩家会注意到的问题，比如窗口在笔记本上显示不全、下载体积过大，点一下按钮就能让 AI 去修。
+- **轮到你时会告诉你。** 制作停下来等你，或者已经结束时，不管你在哪个游戏、哪个页面都会收到通知。AI 等你回答时，以及任务被停止或失败后，排队的消息会先等着。
+- **Codex。** OpenPixo 不再关掉你自己 Codex 设置里的快速模式，选“常规”就是常规速度。Codex 应用同时开着同一个对话时，也能继续。Codex 卡住时会保留已经画好的图片，额度用完会直接说明。
+- **更短的说明。** Codex、Claude Code 和 Antigravity 改用更短的一套规则，也可以把画图和测试交给助手去做。
+- **修复。** 游戏的最高分和设置在两次运行之间会保留。按停止会同时结束用自己 API 密钥画的图片、配方和本机渲染的视频。安静工作的 AI 不再被当成卡住而停掉。游戏里有名为 `nul` 的文件时也能撤销。导出的网页游戏放在子文件夹里也能玩。变成空白的窗口会自己恢复。任务和撤销点启动更快。
+
+这个版本还没有代码签名。第一次运行安装包时，Windows 可能提示“未知发布者”，请点“更多信息”，再点“仍要运行”。开启了智能应用控制（Smart App Control）的 Windows 会直接拦截。
+
 ## OpenPixo 1.1.3
 
 - **Plans that get finished.** While planning, the AI can read OpenPixo's design and art guides again, and it looks at your style samples before it shows them to you. On Auto with OpenPixo credits, a plan carries on with DeepSeek V4.1 Flash when the stronger model is unavailable, instead of stopping after you confirm the engine. Planning works again with a Claude Code installed through npm.
