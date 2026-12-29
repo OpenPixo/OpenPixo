@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
   FONT_LIBRARY_LICENSE_NOTE, FONT_LIBRARY_MAX_MISSING, type EngineProfile, type FontLibraryAddedFont, type FontLibraryItem,
-  type FontLibraryNotice, type FontLibraryRecord, type FontLibraryRecordEntry, type FontLibrarySearchQuery, type FontLibrarySearchResponse,
+  type FontLibraryNotice, type FontLibraryRecord, type FontLibraryRecordEntry, type FontLibrarySearchQuery, type FontLibrarySearchResponse, type FreeLibraryFailedFile,
 } from '@openpixo/contracts';
-import { downloadFile, fileExists, mergedRecordEntries, sourceFolder, writeAtomic, type FreeLibraryFetch } from '../free-library/files.js';
+import { downloadFile, fileExists, LibraryFileError, loadEach, mergedRecordEntries, nothingArrived, sourceFolder, writeAtomic, type FreeLibraryFetch } from '../free-library/files.js';
 import { FreeLibraryList, type FreeLibraryAccount } from '../free-library/list.js';
 import { isFontFile, missingCharacters } from './characters.js';
 import { fontLibraryFolder } from './folders.js';
@@ -78,6 +78,8 @@ export class FontLibraryService {
     account: FontLibraryAccount;
     fetch?: FreeLibraryFetch;
     now?: () => Date;
+    /** Waits between two tries of a download. */
+    pause?: (ms: number) => Promise<void>;
   }) {
     this.list = new FreeLibraryList({
       dir: options.dir, account: options.account, now: () => this.now(),
@@ -114,8 +116,8 @@ export class FontLibraryService {
 
   /**
    * Adds fonts to a game. `resolvePath` turns a project-relative path into the absolute path to write,
-   * through the project's own boundary checks. Everything is downloaded and checked before the first
-   * file is written, so a failure leaves the game as it was.
+   * through the project's own boundary checks. A font whose file or licence does not arrive is named in
+   * `failed` and the others are added. When none arrives, it throws and the game stays as it was.
    */
   async add(input: {
     fonts: readonly string[];
@@ -123,11 +125,11 @@ export class FontLibraryService {
     text?: string | undefined;
     engine: Pick<EngineProfile, 'engine' | 'assetRoots'> | null | undefined;
     resolvePath: (projectRelative: string) => Promise<string>;
-  }): Promise<{ signedIn: boolean; notice: FontLibraryNotice | null; message: string | null; added: FontLibraryAddedFont[] }> {
+  }): Promise<{ signedIn: boolean; notice: FontLibraryNotice | null; message: string | null; added: FontLibraryAddedFont[]; failed: FreeLibraryFailedFile[] }> {
     const target = input.folder === undefined ? fontLibraryFolder(input.engine) : targetFolder(input.folder);
     const notice = await this.list.fresh();
     if (notice === 'signed-out' || notice === 'not-configured') {
-      return { signedIn: false, notice, message: FONT_LIBRARY_MESSAGES[notice], added: [] };
+      return { signedIn: false, notice, message: FONT_LIBRARY_MESSAGES[notice], added: [], failed: [] };
     }
     const library = this.list.current;
     if (!library) throw new FontLibraryError(503, FONT_LIBRARY_MESSAGES.unavailable);
@@ -135,7 +137,7 @@ export class FontLibraryService {
     const inGame = (relative: string) => input.resolvePath(relative)
       .catch(() => { throw new FontLibraryError(400, `${target} is not a folder inside the game.`); });
 
-    const planned = await Promise.all(chosen.map(async font => {
+    const { loaded, failed } = await loadEach(chosen, async font => {
       const path = `${target}/${font.id}.${font.format}`;
       const license = `${target}/${font.id}-LICENSE.txt`;
       const file = await inGame(path);
@@ -146,14 +148,15 @@ export class FontLibraryService {
       if (input.text !== undefined && !missing) throw new FontLibraryError(present ? 400 : 502, `${path} is not a font file that can be checked.`);
       return { font, path, license, file, licenseFile, present, bytes, missing,
         licenseBytes: await fileExists(licenseFile) ? null : await this.download(font, 'licence') };
-    }));
+    });
+    if (!loaded.size) throw new FontLibraryError(502, nothingArrived(failed));
     const recordPath = `${target}/${FONT_LIBRARY_RECORD}`;
     const recordFile = await inGame(recordPath);
 
     const addedAt = this.now().toISOString();
     const entries: FontLibraryRecordEntry[] = [];
     const added: FontLibraryAddedFont[] = [];
-    for (const { font, missing, ...entry } of planned) {
+    for (const { font, missing, ...entry } of loaded.values()) {
       // The licence first: a font never stands in a game without it.
       if (entry.licenseBytes) await writeAtomic(entry.licenseFile, entry.licenseBytes);
       if (!entry.present) await writeAtomic(entry.file, entry.bytes);
@@ -167,19 +170,15 @@ export class FontLibraryService {
     const record: FontLibraryRecord = { schema: 1, library: 'OpenPixo font library', license: FONT_LIBRARY_LICENSE_NOTE,
       files: await mergedRecordEntries(recordFile, entries) };
     await writeAtomic(recordFile, `${JSON.stringify(record, null, 2)}\n`);
-    return { signedIn: true, notice: null, message: null, added };
+    return { signedIn: true, notice: null, message: null, added, failed };
   }
 
   private async download(font: FontLibraryEntry, what: 'font' | 'licence'): Promise<Uint8Array> {
-    const fail = (message: string) => new FontLibraryError(502, `The ${what} of ${font.title} (${font.id}) could not be downloaded: ${message}`);
     const isFont = what === 'font';
-    let bytes: Uint8Array;
-    try {
-      bytes = await downloadFile(isFont ? font.url : font.licenseUrl, { fetch: this.options.fetch,
-        accept: isFont ? 'font/ttf, font/otf, application/octet-stream' : 'text/plain', maxBytes: isFont ? FONT_LIBRARY_MAX_BYTES : MAX_LICENSE_BYTES });
-    } catch (error) { throw fail(error instanceof Error ? error.message : String(error)); }
-    if (sha256(bytes) !== (isFont ? font.sha256 : font.licenseSha256)) throw fail('the file is not the one the library lists.');
-    if (isFont && !isFontFile(bytes)) throw fail('the answer was not a font file.');
+    const bytes = await downloadFile(isFont ? font.url : font.licenseUrl, { fetch: this.options.fetch, pause: this.options.pause,
+      accept: isFont ? 'font/ttf, font/otf, application/octet-stream' : 'text/plain', maxBytes: isFont ? FONT_LIBRARY_MAX_BYTES : MAX_LICENSE_BYTES });
+    if (sha256(bytes) !== (isFont ? font.sha256 : font.licenseSha256)) throw new LibraryFileError('the file is not the one the library lists.');
+    if (isFont && !isFontFile(bytes)) throw new LibraryFileError('the answer was not a font file.');
     return bytes;
   }
 }

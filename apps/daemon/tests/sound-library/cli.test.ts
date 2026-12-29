@@ -53,7 +53,7 @@ it('says how to sign in when signed out, without failing', async () => {
 it('adds ids to the project from --project or PIXO_PROJECT_ID, with an optional folder', async () => {
   vi.stubEnv('PIXO_PROJECT_ID', 'env-game');
   vi.stubEnv('PIXO_TOOL_TOKEN', 'agent-token');
-  const added = { projectId: 'env-game', signedIn: true, notice: null, message: null, termsNote: 'note',
+  const added = { projectId: 'env-game', signedIn: true, notice: null, message: null, termsNote: 'note', failed: [],
     added: [{ id: 'ui-soft-tap', kind: 'sfx', title: 'Soft Tap', path: 'public/assets/audio/sfx/ui-soft-tap.mp3',
       record: 'public/assets/audio/sfx/sound-library.json', alreadyPresent: false, seconds: 0.5, loop: false }] };
   const request = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(added));
@@ -77,6 +77,20 @@ it('needs a project to add to', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   await runSoundCli(['add', 'ui-soft-tap']);
   expect(request).not.toHaveBeenCalled();
+  expect(process.exitCode).toBe(1);
+});
+
+it('says which sounds did not arrive and how to ask for only those', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ projectId: 'game', signedIn: true, notice: null, message: null, termsNote: 'note',
+    added: [{ id: 'ui-soft-tap', kind: 'sfx', title: 'Soft Tap', path: 'audio/ui-soft-tap.mp3', record: 'audio/sound-library.json', alreadyPresent: false, seconds: 0.5, loop: false }],
+    failed: [{ id: 'ambience-rain-on-roof', title: 'Rain on a Roof', message: 'the library did not answer.' }] })));
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runSoundCli(['add', 'ui-soft-tap', 'ambience-rain-on-roof', '--project', 'game', '--folder', 'audio']);
+  const text = output.mock.calls.map(call => String(call[0])).join('\n');
+  expect(text).toContain('Added ui-soft-tap → audio/ui-soft-tap.mp3');
+  expect(text).toContain('Did not arrive: ambience-rain-on-roof (the library did not answer.)');
+  expect(text).toContain('pixo sound add ambience-rain-on-roof --project game --folder audio');
+  // Something is still missing, so a script must not take this for done.
   expect(process.exitCode).toBe(1);
 });
 

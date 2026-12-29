@@ -4,6 +4,7 @@ import {
   type SoundLibrarySearchResponse, type SoundLibraryVocabulary,
 } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
+import { missingFileLines } from '../free-library/missing.js';
 
 const USAGE = `${PRODUCT_CLI_NAME} sound search [words...] [--kind music|sfx] [--style <key>] [--genre <key>] [--category <key>]
     [--group <key>] [--feel <key> | --mood <key>] [--min-seconds <s>] [--max-seconds <s>] [--loop]
@@ -49,7 +50,7 @@ export function formatSoundFilters(vocabulary: SoundLibraryVocabulary): string {
   ].join('\n');
 }
 
-function formatAdded(result: SoundLibraryAddResponse): string {
+function formatAdded(result: SoundLibraryAddResponse, folder: string | undefined): string {
   if (result.message) return result.message;
   const lines = result.added.map(file => file.alreadyPresent
     ? `Already there: ${file.id} → ${file.path}`
@@ -57,7 +58,7 @@ function formatAdded(result: SoundLibraryAddResponse): string {
   const records = [...new Set(result.added.map(file => file.record))];
   lines.push(`Where each file came from: ${records.join(', ')}`);
   if (result.added.some(file => file.loop)) lines.push(`Loops are MP3: convert them with \`${PRODUCT_CLI_NAME} asset audio convert --format ogg\` before looping.`);
-  lines.push(result.termsNote);
+  lines.push(result.termsNote, ...missingFileLines(result.failed, { command: 'sound', projectId: result.projectId, folder }));
   return lines.join('\n');
 }
 
@@ -112,7 +113,9 @@ export async function runSoundCli(args: string[]): Promise<void> {
       return;
     }
     if (json) console.log(JSON.stringify(result, null, 2));
-    else console.log(command === 'add' ? formatAdded(result) : formatSoundSearch(result, Number(values.offset ?? 0) || 0));
+    else console.log(command === 'add' ? formatAdded(result, values.folder) : formatSoundSearch(result, Number(values.offset ?? 0) || 0));
+    // Something is still missing, so a script does not take this for done.
+    if (command === 'add' && result.failed.length) process.exitCode = 1;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (json) console.log(JSON.stringify({ error: { message } }));

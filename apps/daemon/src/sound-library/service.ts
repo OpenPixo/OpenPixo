@@ -1,9 +1,9 @@
 import {
   SOUND_LIBRARY_MAX_LIMIT, SOUND_LIBRARY_TERMS_NOTE, type EngineProfile, type SoundLibraryAddedFile, type SoundLibraryItem,
   type SoundLibraryKind, type SoundLibraryNotice, type SoundLibraryRecord, type SoundLibraryRecordEntry, type SoundLibrarySearchQuery,
-  type SoundLibrarySearchResponse, type SoundLibraryVocabulary,
+  type SoundLibrarySearchResponse, type SoundLibraryVocabulary, type FreeLibraryFailedFile,
 } from '@openpixo/contracts';
-import { downloadFile, fileExists, mergedRecordEntries, sourceFolder, writeAtomic, type FreeLibraryFetch } from '../free-library/files.js';
+import { downloadFile, fileExists, LibraryFileError, loadEach, mergedRecordEntries, nothingArrived, sourceFolder, writeAtomic, type FreeLibraryFetch } from '../free-library/files.js';
 import { FreeLibraryList, type FreeLibraryAccount } from '../free-library/list.js';
 import { soundLibraryFolder } from './folders.js';
 import { parseSoundLibraryCatalog, type ParsedSoundLibrary } from './wire.js';
@@ -88,6 +88,8 @@ export class SoundLibraryService {
     account: SoundLibraryAccount;
     fetch?: FreeLibraryFetch;
     now?: () => Date;
+    /** Waits between two tries of a download. */
+    pause?: (ms: number) => Promise<void>;
   }) {
     this.list = new FreeLibraryList({
       dir: options.dir, account: options.account, now: () => this.now(),
@@ -157,19 +159,19 @@ export class SoundLibraryService {
 
   /**
    * Adds library files to a game. `resolvePath` turns a project-relative path into the absolute path to
-   * write, through the project's own boundary checks. Every file is downloaded and checked before the
-   * first one is written, so a failure leaves the game as it was.
+   * write, through the project's own boundary checks. A sound that does not arrive is named in `failed`
+   * and the others are added. When none arrives, it throws and the game stays as it was.
    */
   async add(input: {
     ids: readonly string[];
     folder?: string | undefined;
     engine: Pick<EngineProfile, 'engine' | 'assetRoots'> | null | undefined;
     resolvePath: (projectRelative: string) => Promise<string>;
-  }): Promise<{ signedIn: boolean; notice: SoundLibraryNotice | null; message: string | null; added: SoundLibraryAddedFile[] }> {
+  }): Promise<{ signedIn: boolean; notice: SoundLibraryNotice | null; message: string | null; added: SoundLibraryAddedFile[]; failed: FreeLibraryFailedFile[] }> {
     const folder = input.folder === undefined ? undefined : soundLibraryTargetFolder(input.folder);
     const notice = await this.list.fresh();
     if (notice === 'signed-out' || notice === 'not-configured') {
-      return { signedIn: false, notice, message: SOUND_LIBRARY_MESSAGES[notice], added: [] };
+      return { signedIn: false, notice, message: SOUND_LIBRARY_MESSAGES[notice], added: [], failed: [] };
     }
     const cache = this.list.current;
     if (!cache) throw new SoundLibraryError(503, SOUND_LIBRARY_MESSAGES.unavailable);
@@ -187,14 +189,15 @@ export class SoundLibraryService {
       const record = await input.resolvePath(`${target}/${SOUND_LIBRARY_RECORD}`).catch(() => { throw new SoundLibraryError(400, `${target} is not a folder inside the game.`); });
       return { item, target, relative, file, record, present: await fileExists(file) };
     }));
-    const bodies = new Map<string, Uint8Array>();
-    for (const entry of planned) if (!entry.present) bodies.set(entry.item.id, await this.download(entry.item));
+    const { loaded: bodies, failed } = await loadEach(planned.filter(entry => !entry.present).map(entry => entry.item), item => this.download(item));
+    if (failed.length === planned.length) throw new SoundLibraryError(502, nothingArrived(failed));
 
     const addedAt = this.now().toISOString();
     const records = new Map<string, { path: string; entries: SoundLibraryRecordEntry[] }>();
     const added: SoundLibraryAddedFile[] = [];
     for (const entry of planned) {
       const body = bodies.get(entry.item.id);
+      if (!body && !entry.present) continue;
       if (body) await writeAtomic(entry.file, body);
       const record = records.get(entry.record) ?? { path: `${entry.target}/${SOUND_LIBRARY_RECORD}`, entries: [] };
       record.entries.push({ id: entry.item.id, kind: entry.item.kind, title: entry.item.title, titleZh: entry.item.titleZh,
@@ -204,15 +207,12 @@ export class SoundLibraryService {
         alreadyPresent: entry.present, seconds: entry.item.seconds, loop: entry.item.loop });
     }
     for (const [file, { entries }] of records) await this.writeRecord(file, entries);
-    return { signedIn: true, notice: null, message: null, added };
+    return { signedIn: true, notice: null, message: null, added, failed };
   }
 
   private async download(item: SoundLibraryItem): Promise<Uint8Array> {
-    const fail = (message: string) => new SoundLibraryError(502, `${item.title} (${item.id}) could not be downloaded: ${message}`);
-    let bytes: Uint8Array;
-    try { bytes = await downloadFile(item.url, { fetch: this.options.fetch, accept: 'audio/mpeg', maxBytes: MAX_FILE_BYTES }); }
-    catch (error) { throw fail(error instanceof Error ? error.message : String(error)); }
-    if (bytes.byteLength < 4 || !isMp3(bytes)) throw fail('the answer was not an MP3 file.');
+    const bytes = await downloadFile(item.url, { fetch: this.options.fetch, pause: this.options.pause, accept: 'audio/mpeg', maxBytes: MAX_FILE_BYTES });
+    if (bytes.byteLength < 4 || !isMp3(bytes)) throw new LibraryFileError('the answer was not an MP3 file.');
     return bytes;
   }
 

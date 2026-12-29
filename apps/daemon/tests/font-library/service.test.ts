@@ -19,7 +19,7 @@ let download: ReturnType<typeof vi.fn<(url: string, init: RequestInit) => Promis
 
 const godot = { engine: 'godot', assetRoots: ['.'] } as unknown as EngineProfile;
 const resolvePath = (relative: string) => resolveSafeReal(projectDir, relative);
-const service = () => new FontLibraryService({ dir: path.join(root, 'cache'), account, fetch: download, now: () => new Date('2026-12-29T10:00:00Z') });
+const service = () => new FontLibraryService({ dir: path.join(root, 'cache'), account, fetch: download, now: () => new Date('2026-12-29T10:00:00Z'), pause: async () => {} });
 const add = (fonts: string[], rest: { text?: string; folder?: string; engine?: EngineProfile } = {}) => service().add({ fonts, engine: godot, resolvePath, ...rest });
 const files = async (folder = 'ui/fonts') => (await readdir(path.join(projectDir, folder)).catch(() => [] as string[])).sort();
 
@@ -66,7 +66,7 @@ describe('search', () => {
 describe('add', () => {
   it('puts the font, its licence and a record of both into the game', async () => {
     const result = await add(['ma-shan-zheng'], { text: '堕天' });
-    expect(result).toEqual({ signedIn: true, notice: null, message: null, added: [{ id: 'ma-shan-zheng', title: 'Ma Shan Zheng', family: 'Ma Shan Zheng',
+    expect(result).toEqual({ signedIn: true, notice: null, message: null, failed: [], added: [{ id: 'ma-shan-zheng', title: 'Ma Shan Zheng', family: 'Ma Shan Zheng',
       style: 'brush', language: 'zh', weight: 400, body: false, path: 'ui/fonts/ma-shan-zheng.ttf', license: 'ui/fonts/ma-shan-zheng-LICENSE.txt',
       record: 'ui/fonts/font-library.json', alreadyPresent: false, bytes: BRUSH.byteLength, missing: '', missingCount: 0 }] });
     expect(await files()).toEqual(['font-library.json', 'ma-shan-zheng-LICENSE.txt', 'ma-shan-zheng.ttf']);
@@ -128,6 +128,14 @@ describe('add', () => {
     download.mockImplementation(answer);
     await expect(add(['brush'])).rejects.toMatchObject({ status: 502 });
     expect(await readdir(projectDir)).toEqual([]);
+  });
+
+  it('keeps the font that arrived and names the one that did not', async () => {
+    download.mockImplementation(async (url: string) => { if (url.includes('pixel')) throw new Error('offline'); return website(url); });
+    const result = await add(['brush', 'fusion-pixel-12px']);
+    expect(result.added.map(font => font.id)).toEqual(['ma-shan-zheng']);
+    expect(result.failed).toEqual([{ id: 'fusion-pixel-12px', title: expect.any(String), message: 'the library did not answer.' }]);
+    expect(await files()).toEqual(['font-library.json', 'ma-shan-zheng-LICENSE.txt', 'ma-shan-zheng.ttf']);
   });
 
   it('writes only inside the game and never into build output', async () => {
