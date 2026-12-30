@@ -65,7 +65,7 @@ beforeEach(async () => {
       if (process.env.PIXO_VERIFY_TEST_GAME_ERROR) {
         console.error('SCRIPT ERROR: Parse Error: The variable type is being inferred from a Variant value, so it will be typed as Variant. (Warning treated as error.)');
         console.error('   at: GDScript::reload (res://game/game.gd:583)');
-        console.log('PIXO_UNREADABLE_SCRIPT res://game/game.gd');
+        console.error('PIXO_UNREADABLE_SCRIPT res://game/game.gd');
       } else console.error('ERROR: 1 resources still in use at exit (run with --verbose for details).');
     } else if (mode === 'godotfont') {
       // Captured from Godot 4.7.1 inside the Codex sandbox (龙骨城, 2026-12-28): the theme names a font that is imported a moment later.

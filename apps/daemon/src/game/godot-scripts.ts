@@ -7,12 +7,13 @@ import path from 'node:path';
  * nobody but the builder ever saw the game beside its pictures (r3b, r3c and r3d, 2026-12-30). 24 whole projects load without a word in 3 to 6 s.
  */
 const MARK = 'PIXO_UNREADABLE_SCRIPT';
+// The names go where Godot's errors go. On the other stream one could land between an error and its line number.
 const LOADER = `extends SceneTree
 
 func _initialize() -> void:
 	for file in _scripts("res://"):
 		var script := load(file) as Script
-		if script == null or not (script.can_instantiate() or script.is_abstract()): print("${MARK} ", file)
+		if script == null or not (script.can_instantiate() or script.is_abstract()): printerr("${MARK} ", file)
 	quit()
 
 func _scripts(folder: String) -> PackedStringArray:
