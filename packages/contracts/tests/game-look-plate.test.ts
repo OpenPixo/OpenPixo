@@ -208,6 +208,10 @@ describe('what a page says about the plate under its words', () => {
     expect(see(near, thing({ type: 'Rectangle', isFilled: true, fillAlpha: 1 }, [300, 0, 0, 100, 100, 180], { one: { name: 'rectangle', mask: '', flags: 4 } }), text).texts[0]).not.toHaveProperty('plate');
     expect(see(thing({ type: 'Image' }, [30, 0, 0, 10, 0, 0]), text).texts[0]).not.toHaveProperty('plate');
     expect(see({ ...near, alpha: 0.3 }, text).texts[0]).not.toHaveProperty('plate');
+    // r3-escape-run, 2026-12-30: the clock stood on a piece of the forest as tall as the window. A bar from side to side still is a plate.
+    const from = (left: number, top: number, right: number, bottom: number) => thing({ type: 'Image' }, [(right - left) * 2, 0, 0, (bottom - top) * 2, (left - 10) * 2, (top - 20) * 2]);
+    expect(see(from(-0.4 * W, 0, 0.35 * W, H), text).texts[0]).not.toHaveProperty('plate'); expect(see(from(0, -0.2 * H, W, 0.6 * H), text).texts[0]).not.toHaveProperty('plate');
+    expect(see(from(0, 100, W, 180), text).texts[0]).toHaveProperty('plate');
     // A box the game draws itself is not in the list of what it draws, so the words may lie on that.
     const box = { type: 'Graphics', visible: true, commandBuffer: [1] }, own = { ...text, it: { ...text.it, parentContainer: { list: [] as object[] } } }; own.it.parentContainer.list.push(near.it, box, own.it); expect(see(near, own).texts[0]).not.toHaveProperty('plate');
     own.it.parentContainer.list.splice(0, 3, box, near.it, own.it); expect(see(near, own).texts[0]).toHaveProperty('plate');

@@ -8,6 +8,7 @@ import { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
  * Says where a line could be seen that should not be there, at the moment a picture of a Godot game is taken.
  * The same as `GAME_LOOKER` in `game-look-page.ts` for web games: change both together. It reads the list of what is
  * drawn that the watcher made (`playtest-godot-watch.ts`), and names only places. The picture decides, in `game-look.ts`.
+ * Only the thin line of a picture that repeats is not asked for: Godot repeats none unless it is told to.
  */
 const GODOT_LOOKER = `extends RefCounted
 
@@ -32,6 +33,7 @@ func see(frame: int, pictured: bool) -> Array:
         if not _repeats(index, thing, lines) and thing.one.mask != "" and thing.one.flags == 0:
             _in_rows(index, thing, rows)
             _cut(index, thing, lines)
+            _foot(index, thing, lines)
     for key in rows:
         _row(rows[key], lines)
     lines = lines.filter(func(line): return not line.open.is_empty())
@@ -191,8 +193,9 @@ func _drawn(thing: Dictionary, texture: Texture2D, part: Rect2, area: Rect2, cor
     var by: Transform2D = thing.canvas * node.get_global_transform()
     if absf(by.x.y) + absf(by.y.x) > 0.01 or by.x.x <= 0 or by.y.y <= 0 or texture is ViewportTexture or texture is GradientTexture1D or texture is GradientTexture2D:
         return {}
-    # A painting that fills the window is no plate, and a copy of it takes time.
-    if area.size.x * by.x.x >= watcher.window.x * 0.85 and area.size.y * by.y.y >= watcher.window.y * 0.85:
+    # A painting that fills the window is no plate, nor is a wide piece of one from its top to its bottom, and a copy of it takes time.
+    var share: Vector2 = Vector2(area.size.x * by.x.x, area.size.y * by.y.y) / watcher.window
+    if minf(share.x, share.y) >= 0.85 or maxf(share.x, share.y) >= 0.98 and minf(share.x, share.y) >= 0.35:
         return {}
     if not part.has_area():
         part = Rect2(Vector2.ZERO, texture.get_size())
@@ -317,11 +320,11 @@ func _open(from: float, to: float, free: Callable) -> Array:
         at += ${P.step}
     return found
 
-func _seam(lines: Array, index: int, name: String, axis: String, at: float, from: float, to: float, tile: float) -> void:
+func _seam(lines: Array, index: int, name: String, axis: String, at: float, from: float, to: float, tile: float, beside := "") -> void:
     var upright := axis == "x"
     if lines.size() >= ${P.lines} or at < ${P.border} or at > (watcher.window.x if upright else watcher.window.y) - ${P.border}:
         return
-    lines.append({"kind": "repeat", "name": name, "axis": axis, "at": snappedf(at, 0.1), "tile": snappedf(tile, 0.1),
+    lines.append({"kind": "repeat", "name": name, "beside": beside if beside != name else "", "axis": axis, "at": snappedf(at, 0.1), "tile": snappedf(tile, 0.1),
         "open": _open(maxf(0, from), minf(watcher.window.y if upright else watcher.window.x, to), func(other: float) -> bool: return not _above(index, Vector2(at, other) if upright else Vector2(other, at)))})
 
 # How often a mode is set nearer to the top counts for everything below it.
@@ -409,8 +412,13 @@ func _row(row: Array, lines: Array) -> void:
     for k in range(1, row.size()):
         var one: Dictionary = row[k]
         var before: Dictionary = row[k - 1]
-        if one.low - before.high > -4 and one.low - before.high < 3:
-            _seam(lines, maxi(one.index, before.index), one.name, one.axis, (one.low + before.high) / 2, maxf(one.from, before.from), minf(one.to, before.to), one.high - one.low)
+        var gap: float = one.low - before.high
+        var from := maxf(one.from, before.from)
+        var to := minf(one.to, before.to)
+        # Where one lies over the other a little, the line is at the end of the upper one. Cards lie over each other too, so that counts only for what fills the window.
+        var over: bool = gap <= -4 and gap > -0.2 * (one.high - one.low) and from <= 4 and to >= (watcher.window.y if one.axis == "x" else watcher.window.x) - 4
+        if over or gap > -4 and gap < 3:
+            _seam(lines, maxi(one.index, before.index), one.name, one.axis, (one.low + before.high) / 2 if not over else one.low if one.index > before.index else before.high, from, to, one.high - one.low, before.name)
 
 func _bit(mask: String, x: int, y: int) -> bool:
     var cell := y * N + x
@@ -437,7 +445,7 @@ func _cut(index: int, thing: Dictionary, lines: Array) -> void:
     var column: int = sides[0]
     var inner: float = (place[1].x - place[0].x) / N * (1 if sides[1] == "left" else -1)
     var x: float = place[0].x + (place[1].x - place[0].x) * (column + 0.5) / N
-    if x < ${P.border} or x > window.x - ${P.border}:
+    if x < ${P.end} or x > window.x - ${P.end}:
         return
     var high: float = place[1].y - place[0].y
     # Beyond the line there has to be what also lies behind the picture. Something that only begins there covers the cut or belongs to it.
@@ -454,6 +462,83 @@ func _cut(index: int, thing: Dictionary, lines: Array) -> void:
         lines.append({"kind": "cut", "name": one.name, "axis": "x", "at": snappedf(x, 0.1), "tile": snappedf(thing.box.size.x, 0.1), "copy": copy, "side": sides[1],
             "place": [snappedf(place[0].x, 0.1), snappedf(place[1].x, 0.1), snappedf(place[0].y, 0.1), snappedf(place[1].y, 0.1)],
             "open": _open(maxf(0, minf(place[0].y, place[1].y)), minf(window.y, maxf(place[0].y, place[1].y)), free)})
+
+# A figure painted only down to a straight line: its lowest painted row is wide and its topmost one is not. Small ones
+# count too, a bust in a ring is 48 px high.
+func _foot(index: int, thing: Dictionary, lines: Array) -> void:
+    var node: CanvasItem = thing.node
+    var window: Vector2 = watcher.window
+    if lines.size() >= ${P.lines} or not (node is Sprite2D or node is AnimatedSprite2D or node is TextureRect) or (node is Sprite2D and node.region_enabled) or thing.box.size.y < window.y * 0.06 or thing.box.size.x < window.x * 0.035 or thing.box.size.x > window.x * 1.5:
+        return
+    var one: Dictionary = thing.one
+    if not one.has("foot"):
+        one.foot = _lowest(one.mask)
+    var lowest: int = one.foot
+    if lowest < 0:
+        return
+    var parent := node.get_parent()
+    while parent:
+        if (parent is Control and parent.clip_contents) or (parent is CanvasItem and parent.clip_children != CanvasItem.CLIP_CHILDREN_DISABLED):
+            return
+        parent = parent.get_parent()
+    var first: Vector2 = thing.canvas * thing.from
+    var second: Vector2 = thing.canvas * (thing.from + thing.across + thing.down)
+    if node is TextureRect:
+        # A picture that is cut by its own box, or laid out as tiles, ends there on purpose.
+        var part := _shown(node)
+        if int(node.stretch_mode) == TextureRect.STRETCH_TILE or not Rect2(Vector2.ZERO, node.size).grow(1).encloses(part):
+            return
+        var by: Transform2D = thing.canvas * node.get_global_transform()
+        first = by * Vector2(part.end.x if node.flip_h else part.position.x, part.end.y if node.flip_v else part.position.y)
+        second = by * Vector2(part.position.x if node.flip_h else part.end.x, part.position.y if node.flip_v else part.end.y)
+    var row := (second.y - first.y) / N
+    var y := first.y + row * (lowest + 0.5)
+    if row <= 0 or y < ${P.end} or y > window.y - ${P.end}:
+        return
+    var inner := maxf(row, 4)
+    # Only what lies near the line is asked about each of its points. In a full scene that saves most of the time.
+    var strip := Rect2(minf(first.x, second.x), y - inner * 1.5, absf(second.x - first.x), inner * 3).grow(1)
+    var over := []
+    var under := []
+    for other in watcher.order.size():
+        if other != index and watcher.order[other].box.intersects(strip):
+            if other < index:
+                under.push_front(watcher.order[other])
+            elif watcher.order[other].alpha >= 0.9:
+                over.append(watcher.order[other])
+    var free := func(x: float) -> bool:
+        var column := floori((x - first.x) / (second.x - first.x) * N)
+        if column < 0 or column >= N or not _bit(one.mask, column, lowest):
+            return false
+        for other in over:
+            if _there(other, Vector2(x, y - inner)) or _there(other, Vector2(x, y + inner)):
+                return false
+        for other in under:
+            if _there(other, Vector2(x, y - inner * 1.5)):
+                return _there(other, Vector2(x, y + inner * 1.5))
+        return true
+    var pieces := _open(maxf(0, minf(first.x, second.x)), minf(window.x, maxf(first.x, second.x)), free)
+    if pieces.is_empty():
+        return
+    var copy := _copy(node, one)
+    if copy > 0:
+        lines.append({"kind": "cut", "name": one.name, "axis": "y", "at": snappedf(y, 0.1), "tile": snappedf(thing.box.size.y, 0.1), "copy": copy, "side": "bottom",
+            "place": [snappedf(first.x, 0.1), snappedf(second.x, 0.1), snappedf(first.y, 0.1), snappedf(second.y, 0.1)], "open": pieces})
+
+func _lowest(mask: String) -> int:
+    var rows := []
+    var columns := {}
+    for y in N:
+        var sum := 0
+        for x in N:
+            if _bit(mask, x, y):
+                sum += 1
+                columns[x] = true
+        rows.append(sum)
+    var filled := range(N).filter(func(y): return rows[y] > 1)
+    if filled.size() < 4 or rows[filled[-1]] * 2 < columns.size() or rows[filled[0]] * 2 > columns.size():
+        return -1
+    return filled[-1]
 
 func _sides(mask: String) -> Array:
     var columns := []
@@ -480,7 +565,7 @@ func _sides(mask: String) -> Array:
 func _copy(node: CanvasItem, one: Dictionary) -> int:
     if sent.has(one.id):
         return sent[one.id]
-    var texture: Texture2D = node.texture if node is Sprite2D else node.sprite_frames.get_frame_texture(node.animation, node.frame)
+    var texture: Texture2D = node.texture if node is Sprite2D or node is TextureRect else node.sprite_frames.get_frame_texture(node.animation, node.frame)
     var size := texture.get_size() / (Vector2(node.hframes, node.vframes) if node is Sprite2D else Vector2.ONE)
     return _small(one.id, texture, Rect2(size * Vector2(node.frame_coords) if node is Sprite2D else Vector2.ZERO, size))
 
