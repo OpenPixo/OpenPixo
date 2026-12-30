@@ -1,9 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Browser, Page } from 'playwright-core';
 import { GAME_ASSERTION_LIMITS, GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_FAST_CLOCK, GAME_FREEZE_PROBE, GAME_FREEZE_READ, GAME_PLAYTEST_LIMITS as limits, GAME_POINTER_LOCK, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
-  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, gameBurstOf, gameCaptureConditionDeadline, gameFreezesSince, gameLoadFailure, gamePageErrorText, gamePlaytestFps, gamePlaytestHostSteps, gamePlaytestKey, isGameSnapshot,
+  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, GameReloads, gameBurstOf, gameCaptureConditionDeadline, gameFreezesSince, gameLoadFailure, gamePageErrorText, gamePlaytestFps, gamePlaytestFreezes, gamePlaytestHostSteps, gamePlaytestKey, isGameSnapshot,
   parseGameCaptureCondition, parseGameCaptureWait, parseGamePlaytestRequest, waitForGameCaptureCondition,
-  parseGameViewport, runGameFastPlaytest, sameGameViewport, type GamePlaytestConsole, type GameSnapshot, type GameWebPlaytestCapture,
+  parseGameViewport, runGameFastPlaytest, sameGameViewport, type GamePlaytestConsole, type GamePlaytestFreeze, type GameSnapshot, type GameWebPlaytestCapture,
   type ParsedGamePlaytestRequest, type GameWebCaptureResult } from '@openpixo/contracts';
 import type { GameWebCapture } from './verify.js';
 import { gameLocalUrl } from './verify-process.js';
@@ -93,7 +93,7 @@ const browserCapture: GameWebCapture = async input => {
       if (script) {
         const playtest = await replay(page, input.url, script, () => end - Date.now());
         // No layout is checked on the fast clock, and a page that stopped answering would hold the reply.
-        const visualProbe: unknown = script.fast ? null : await page.evaluate(GAME_VISUAL_INPUT_PROBE);
+        const visualProbe: unknown = script.fast || playtest.problem !== undefined ? null : await page.evaluate(GAME_VISUAL_INPUT_PROBE);
         return { status: 'passed', playtest, ...(typeof visualProbe === 'string' ? { visualProbe } : {}) };
       }
       watch = await watchPage(page);
@@ -123,9 +123,10 @@ const browserCapture: GameWebCapture = async input => {
 async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest, remainingMs: () => number): Promise<GameWebPlaytestCapture> {
   const snapshots: GameSnapshot[] = [];
   const frames: GameWebPlaytestCapture['frames'] = [];
-  let start = Date.now(), bytes = 0, pending = 1 + script.script.filter(s => 'capture' in s).length;
+  /** In real time the clock stands still while the game is closed. */
+  let start = Date.now(), closedAt: number | null = null, bytes = 0, pending = 1 + script.script.filter(s => 'capture' in s).length;
   let gameTime = 0, shown = 0, filming = 0;
-  const elapsed = () => script.fast ? gameTime : Date.now() - start;
+  const elapsed = () => script.fast ? gameTime : (closedAt ?? Date.now()) - start;
   const { console: messages, pageErrors } = await watchPage(page, elapsed);
   if (!script.fast) await page.addInitScript(GAME_FREEZE_PROBE);
   if (script.walk) await page.addInitScript(GAME_DRAWING_HOOK);
@@ -145,16 +146,20 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
     if (!film) shown++;
     frames.push({ ...page.viewportSize()!, atMs: elapsed(), imageBase64, ...(label ? { label } : {}) });
   };
+  const browser = { evaluate: (code: string) => page.evaluate(code), delay: (ms: number) => delay(ms), remainingMs, reload: async (first: string) => {
+    if (first) await page.addInitScript(first);
+    await page.reload({ waitUntil: 'commit' });
+  } };
   if (script.fast) {
     const run = await runGameFastPlaytest(script, {
-      evaluate: code => page.evaluate(code), delay, remainingMs,
+      ...browser,
       at: ms => { gameTime = ms; },
       key: (name, down) => page.keyboard[down ? 'down' : 'up'](name),
       mouse: (type, point, button) => type === 'move' ? page.mouse.move(...point) : page.mouse[type]({ button: button ?? 'left' }),
       frame: (atMs, label) => { gameTime = atMs; return frame(label); },
     }, { viewport: page.viewportSize()!, keyName: gamePlaytestKey });
     return { completed: run.completed, frames, durationMs: run.durationMs, fps: null, console: messages, pageErrors, states: run.states, freezes: run.freezes,
-      ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.walk ? { walk: run.walk } : {}), ...(run.watch ? { watch: run.watch } : {}), ...(run.look ? { look: run.look } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
+      ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.reloads ? { reloads: run.reloads } : {}), ...(run.walk ? { walk: run.walk } : {}), ...(run.watch ? { watch: run.watch } : {}), ...(run.look ? { look: run.look } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
   }
   let next = script.captureIntervalMs;
   const wait = async (ms: number) => {
@@ -166,6 +171,25 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
     }
     await delay(Math.max(0, until - elapsed()));
   };
+  // Frame times and long tasks belong to one page, so they are read before it closes. A gap keeps the two apart.
+  const times: number[] = [], stood: GamePlaytestFreeze[] = [], held = new Set<string>(); let openedAt = start, measured = false;
+  const measure = async () => {
+    const seen: unknown = await page.evaluate('window.__pixoTimes.slice(0,10000)');
+    if (Array.isArray(seen)) times.push(...times.length ? [NaN] : [], ...seen);
+    const freezes = gameFreezesSince(await page.evaluate(GAME_FREEZE_READ), start, openedAt);
+    if (freezes) { measured = true; stood.push(...freezes); }
+  };
+  const key = async (name: string, down: boolean) => { if (down) held.add(name); else held.delete(name); await page.keyboard[down ? 'down' : 'up'](name); };
+  const reloader = new GameReloads(browser);
+  const reopen = async () => {
+    for (const name of [...held]) await key(name, false);
+    closedAt = Date.now();
+    await measure(); await reloader.again(elapsed());
+    openedAt = Date.now(); start += openedAt - closedAt; closedAt = null;
+    await page.evaluate('window.__pixoTimes=[]');
+  };
+  const reloads = () => reloader.all.length ? { reloads: reloader.all } : {};
+  if (script.script.some(step => 'reload' in step)) await reloader.begin();
   await frame();
   for (const step of gamePlaytestHostSteps(script.script)) {
     if ('wait' in step) {
@@ -179,10 +203,18 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
       filming += Date.now() - began;
     }
     else if ('key' in step) {
-      if ('down' in step) await page.keyboard[step.down ? 'down' : 'up'](step.key);
-      else { await page.keyboard.down(step.key); await wait(step.holdMs ?? 80); await page.keyboard.up(step.key); }
+      if ('down' in step) await key(step.key, step.down);
+      else { await key(step.key, true); await wait(step.holdMs ?? 80); await key(step.key, false); }
     } else if ('click' in step) await page.mouse.click(...step.click, { button: step.button ?? 'left' });
     else if ('move' in step) await page.mouse.move(...step.move);
+    else if ('reload' in step) {
+      try { await reopen(); } catch (error) {
+        if (!reloader.lost) throw error;
+        // The page may never answer again. What was seen before is still worth something.
+        await Promise.race([frame('final').catch(() => {}), delay(3000)]);
+        return { completed: false, frames, durationMs: elapsed(), fps: null, console: messages, pageErrors, ...reloads(), problem: (error as Error).message, ...(snapshots.length ? { snapshots } : {}) };
+      }
+    }
     else if ('mouseDown' in step) { await page.mouse.move(...step.mouseDown); await page.mouse.down({ button: step.button ?? 'left' }); }
     else if ('mouseUp' in step) { await page.mouse.move(...step.mouseUp); await page.mouse.up({ button: step.button ?? 'left' }); }
     else if ('drag' in step) {
@@ -216,8 +248,7 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
   }
   await wait(script.durationMs);
   await frame('final');
-  const times: unknown = await page.evaluate('window.__pixoTimes.slice(0,10000)');
-  const freezes = gameFreezesSince(await page.evaluate(GAME_FREEZE_READ), start);
-  return { completed: true, frames, durationMs: elapsed(), fps: gamePlaytestFps(Array.isArray(times) ? times : []),
-    console: messages, pageErrors, ...(freezes ? { freezes } : {}), ...(snapshots.length ? { snapshots } : {}) };
+  await measure();
+  return { completed: true, frames, durationMs: elapsed(), fps: gamePlaytestFps(times.slice(0, 10_000)),
+    console: messages, pageErrors, ...(measured ? { freezes: gamePlaytestFreezes(stood, 0) } : {}), ...reloads(), ...(snapshots.length ? { snapshots } : {}) };
 }

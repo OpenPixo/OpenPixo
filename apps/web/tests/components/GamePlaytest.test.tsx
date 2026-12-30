@@ -307,6 +307,17 @@ it.each([['en', 'The game stood still 2 times, for up to 0.8 s: 0.8 s at 3:12, 0
   expect(within(screen.getByTestId('game-playtest-summary')).getByText(line)).toBeTruthy();
 });
 
+it.each([['en', 'At 0:12 the game was closed and opened again as the same player. Still there: coins 12, volume 0.4.', 'At 0:30 the game was closed and opened again as the same player. Nothing that had changed was still there.'],
+  ['zh-CN', '0:12 关掉游戏，再以同一个玩家重新打开。 还在的：coins 12、volume 0.4。', '0:30 关掉游戏，再以同一个玩家重新打开。 之前改变过的内容都没有留下。']] as const)('says what a player found again after the game was closed (%s)', async (locale, ...lines) => {
+  const coins = { name: 'coins', opened: 0, before: 12, after: 12 }, score = { name: 'score', opened: 0, before: 40, after: 0 };
+  vi.stubGlobal('fetch', playtestFetch(() => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
+    playtest: report({ frames: [{ ref: 'a.png', width: 32, height: 32, atMs: 0 }], reloads: [{ atMs: 12_400, tookMs: 900, still: 1, fields: [coins, { name: 'volume', opened: 1, before: 0.4, after: 0.4 }, score] }, { atMs: 30_000, tookMs: 900, still: 3, fields: [score] }] }) })));
+  renderGameView({}, locale);
+  openMenu(locale === 'en' ? 'Playtest' : '试玩');
+  await act(async () => { fireEvent.click(menuItem(locale === 'en' ? 'Observe for 5 seconds' : '只观察 5 秒')); });
+  for (const line of lines) expect(within(screen.getByTestId('game-playtest-summary')).getByText(line)).toBeTruthy();
+});
+
 it('sends the hero everywhere from the menu and shows where it went, without touching the script', async () => {
   const shot = (ref: string) => ({ ref, width: 32, height: 32 }), sent: unknown[] = [];
   const walk = { ended: 'everywhere', hero: { name: 'tina', size: [40, 80] }, way: 'all', crossed: [{ name: 'table1', count: 4 }, { name: 'counter', count: 1 }], stoppedBy: [], touched: [], lostApart: 0, unseen: 0, steps: 9, stops: 2, lost: 0, image: shot('walk'), hits: shot('hits') };

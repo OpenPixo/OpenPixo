@@ -13,6 +13,7 @@ import { parseGameViewport, type GameViewport } from './game-viewport.js';
 import { parseGameUrlQuery } from './game-capture.js';
 import { parseGamePlayerPath, type GameFastState } from './game-fast-playtest.js';
 import { GAME_BURST, GAME_BURST_FIELDS, gameBurstTimes, parseGameBurst, type GamePlaytestBurst } from './game-playtest-burst.js';
+import { GAME_RELOAD } from './game-reload.js';
 import { GAME_WALK_LIMITS } from './game-walk.js';
 import { GAME_LOOK_LIMITS } from './game-look.js';
 import { parseGameMoment, type GameMomentClaim } from './game-moments.js';
@@ -463,7 +464,9 @@ export type GamePlaytestStep = { wait: number } | { key: string; down: boolean }
   /** Press/release for hold gestures; the capture host releases a still-held button at the end. */
   | { mouseDown: GamePlaytestPoint; button?: GamePlaytestButton } | { mouseUp: GamePlaytestPoint; button?: GamePlaytestButton }
   /** Left-button drag: press at `from`, move smoothly for `durationMs`, release at `to`. */
-  | { drag: { from: GamePlaytestPoint; to: GamePlaytestPoint; durationMs?: number } };
+  | { drag: { from: GamePlaytestPoint; to: GamePlaytestPoint; durationMs?: number } }
+  /** Web games: closes the game and opens it again as the same player (`game-reload.ts`). It takes no time of the script. */
+  | { reload: true };
 /** One-click scripts shared by the UI picker, the CLI `--preset` flag and the JSON editor. */
 export const GAME_PLAYTEST_PRESET_IDS = ['observe', 'runJump', 'wasd', 'clickGrid', 'drag', 'random', 'monkey'] as const;
 export type GamePlaytestPresetId = typeof GAME_PLAYTEST_PRESET_IDS[number];
@@ -522,7 +525,9 @@ export interface GameWebPlaytestCapture {
   states?: GameFastState[];
   /** Fast clock only: the script or the player sent any input. */
   played?: boolean;
-  /** Fast clock only: what ended the round early. The frames and states up to then are valid. */
+  /** Every time the script or the player closed the game and opened it again. */
+  reloads?: import('./game-reload.js').GamePlaytestReload[];
+  /** What ended the replay early, on the fast clock or because the game did not come back after a reload. The frames and states up to then are valid. */
   problem?: string;
   /** Fast clock only: the moments the player asked to film. A script's own are in the request. */
   bursts?: GamePlaytestBurst[];
@@ -677,11 +682,11 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   if (raw.length > GAME_PLAYTEST_LIMITS.steps || JSON.stringify(raw).length > GAME_PLAYTEST_LIMITS.scriptBytes) {
     return fail(`A playtest script has up to ${GAME_PLAYTEST_LIMITS.steps} steps and ${GAME_PLAYTEST_LIMITS.scriptBytes} characters.`);
   }
-  let elapsed = 0, captures = 0, filmedUntil = 0;
+  let elapsed = 0, captures = 0, filmedUntil = 0, reloads = 0;
   const pressed = new Set<'left' | 'right'>(), bursts = new Set<string>();
   const script = raw.map((item: unknown, index): GamePlaytestStep => {
     const wrong = (why: string): never => fail(`Step ${index + 1} of the playtest script, ${(JSON.stringify(item) ?? 'undefined').slice(0, 120)}: ${why}`);
-    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp; add "button":"right" for the right button), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"} (add "compare":"concept/screen-bag.png" to put it beside a picture) and {"burst":"swing"} (films the next moment close up; add "seconds", "around":[x,y] and "zoom"). A capture and a burst take "moment":"The ritual", the plan\'s name for what they show.';
+    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp; add "button":"right" for the right button), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"} (add "compare":"concept/screen-bag.png" to put it beside a picture) and {"burst":"swing"} (films the next moment close up; add "seconds", "around":[x,y] and "zoom") and {"reload":true} (closes a web game and opens it again as the same player). A capture and a burst take "moment":"The ritual", the plan\'s name for what they show.';
     const point = (at: unknown): GamePlaytestPoint => gamePlaytestPoint(at, viewport) ?? wrong(`a point is [x, y] inside the ${viewport.width}x${viewport.height} window.`);
     const gesture = (ms: unknown, fallback: number): number => {
       const value = ms ?? fallback;
@@ -708,6 +713,12 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
       if (bursts.size >= GAME_BURST.perPlaytest) return wrong(`a playtest films up to ${GAME_BURST.perPlaytest} bursts.`);
       bursts.add(burst.burst); filmedUntil = Math.max(filmedUntil, elapsed + gameBurstTimes(burst).at(-1)!);
       return burst;
+    }
+    if (only === 'reload') {
+      if (step.reload !== true) return wrong('it is {"reload":true}, and nothing else.');
+      released('left'); released('right');
+      if (++reloads > GAME_RELOAD.perPlaytest) return wrong(`a playtest closes and opens the game up to ${GAME_RELOAD.perPlaytest} times.`);
+      return { reload: true };
     }
     if (only === 'move') return { move: point(step.move) };
     if (only === 'click') { released(button); return { click: point(step.click), ...which }; }

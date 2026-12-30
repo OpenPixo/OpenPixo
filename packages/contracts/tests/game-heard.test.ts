@@ -128,7 +128,7 @@ describe('what a player hears in a round', () => {
     expect(heard).toMatchObject({ sounds: [{ name: 'beep()', times: 20 }], made: true, over: [], repeats: [] }); expect(gameHeardLines(heard)[0]).toBe('Sound: beep() x20. What is made in code is not measured.');
   });
   it('counts a page that was loaded again on its own', () => {
-    const round = new Round({}).play('blow.mp3', 1000); round.listener.add(round.notes); round.listener.again(); round.notes = [['k', 1, 'gem.mp3', 0], ['a', 1, 1, 5000, 5500, 0, 1, 0], ['v', 1, 5000, 1]];
+    const round = new Round({}).play('blow.mp3', 1000); round.listener.add(round.notes); round.listener.again(4000); round.notes = [['k', 1, 'gem.mp3', 0], ['a', 1, 1, 5000, 5500, 0, 1, 0], ['v', 1, 5000, 1]];
     expect(round.report().sounds).toEqual([{ name: 'blow.mp3', times: 1 }, { name: 'gem.mp3', times: 1 }]);
   });
   it('ignores notes that are none', () => {

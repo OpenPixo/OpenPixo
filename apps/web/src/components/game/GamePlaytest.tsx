@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Input, Select, Tag, Textarea } from '@openpixo/components';
-import { GAME_ASSERTION_GENRES, gameAssertionsFor, gameFreezeClock, gameFreezeSeconds, gameStarterPlaytest, GAME_VIEWPORT_DEFAULT, gameViewportText, isGamePlaytestSeed,
+import { GAME_ASSERTION_GENRES, gameAssertionsFor, gameFreezeClock, gameFreezeSeconds, gameReloadKinds, gameStarterPlaytest, GAME_RELOAD, GAME_VIEWPORT_DEFAULT, gameViewportText, isGamePlaytestSeed,
   parseGamePlaytestRequest, type GamePlaytestPresetId, type GamePlaytestResult, type GameViewport } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { GAME_PLAYTEST_PRESETS, PLAYTEST_INPUT_COPY, PLAYTEST_PRESET_COPY, gamePlaytestPreset, gamePlaytestPresetInfo,
@@ -376,6 +376,11 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
       {report.freezes?.length ? <p>{t('gamePlaytest.freezes', { count: report.freezes.length,
         longest: gameFreezeSeconds(Math.max(...report.freezes.map(freeze => freeze.ms))),
         list: report.freezes.map(({ atMs, ms }) => t('gamePlaytest.freeze', { seconds: gameFreezeSeconds(ms), time: gameFreezeClock(atMs) })).join(t('gamePlaytest.freezeSeparator')) })}</p> : null}
+      {report.reloads?.map(reload => {
+        const kept = gameReloadKinds(reload).kept.slice(0, GAME_RELOAD.listed).map(({ name, before }) => `${name} ${String(before)}`);
+        return <p key={reload.atMs}>{t('gamePlaytest.reload', { time: gameFreezeClock(reload.atMs) })}{' '}
+          {kept.length ? t('gamePlaytest.reloadKept', { list: kept.join(t('gamePlaytest.freezeSeparator')) }) : reload.fields.length ? t('gamePlaytest.reloadNothing') : null}</p>;
+      })}
       {report.fps ? <p>{t('gamePlaytest.fps', { avg: report.fps.avg.toFixed(1), min: report.fps.min.toFixed(1), n: report.fps.samples })}</p>
         : report.completed && !report.fast ? <p>{t('gamePlaytest.fpsUnavailable')}</p> : null}
       {report.frames.length > 0 && (!report.inputSupported || result.steps.some(step => step.argv.includes('--write-movie'))) ? <p>{t('gamePlaytest.movieHint')}</p> : null}
