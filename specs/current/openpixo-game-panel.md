@@ -99,7 +99,7 @@ Where an open lands:
 ## 4. 游戏 view
 
 ```
-toolbar: [▶ 运行 | ■ 停止]  [验证]  [试玩 ▾preset]          status text
+toolbar: [▶ 运行 | ■ 停止]  [指给 AI 看]  [验证]  [试玩 ▾preset]          status text
 ┌───────────────────────────────────────────────┐
 │ stage                                         │
 │  · web engine running  → live iframe          │
@@ -152,6 +152,18 @@ toolbar: [▶ 运行 | ■ 停止]  [验证]  [试玩 ▾preset]          status
   after an agent run: it waits while the frame has the keys or a controller is in
   use. A page loaded after `GameRunStatus.filesChangedAt` already shows the run's
   changes and is left alone. A value saved in 调参 is shown at once.
+- **指给 AI 看** (`GameMark.tsx`) is for somebody who sees what is wrong and
+  cannot name it. One press holds the picture of this moment in place of the
+  stage. They draw on it, write their wish right below and send, and what they
+  were writing in the message box stays there. A message that cannot go out
+  joins it. The button shows wherever the stage shows the game: a running web
+  game needs the desktop, which alone can take a picture of another origin. It
+  is absent while the plan is made and for viewers who may not write. The frame
+  stays in the tree, moved out of sight, where Chromium draws no frames for it.
+  So most games stand still, though music may go on. The view tells the game's
+  page to `hold`, so no newer version replaces it meanwhile. The file's name
+  (`marked-game-….png`) makes the daemon add to the message that the red line is
+  the user's, not the game's (`gameMarkNote`).
 - **Run / Verify / Playtest** keep their behaviour and daemon calls; only
   their container changes from `Dialog` to inline sections. Dependency
   install, missing-tool guidance and error details render inline under the

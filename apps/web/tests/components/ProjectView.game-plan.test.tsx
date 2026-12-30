@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectView } from '../../src/components/ProjectView';
 import { useIframeKeepAlivePool } from '../../src/components/IframeKeepAlivePool';
+import type { ShowAi } from '../../src/components/game/GameMark';
+import { STAGE_ATTACHMENT_EVENT } from '../../src/runtime/chat/project-file-reference';
 import type {
   AgentInfo,
   AppConfig,
@@ -200,7 +202,7 @@ const file = (name: string, mtime: number): ProjectFile => ({
 });
 const PLAN = 'openpixo-plan.md';
 
-const workspace = () => fileWorkspaceSpy.mock.calls.at(-1)![0] as { files: ProjectFile[]; filesRefreshKey: number; gamePlanApproved: boolean; onPlanGoOn?: (newStage: boolean) => Promise<void>; onPlanAsk?: (message: string) => void | Promise<void> };
+const workspace = () => fileWorkspaceSpy.mock.calls.at(-1)![0] as { files: ProjectFile[]; filesRefreshKey: number; gamePlanApproved: boolean; onPlanGoOn?: (newStage: boolean) => Promise<void>; onPlanAsk?: (message: string) => void | Promise<void>; onShowAi?: ShowAi };
 const chat = () => chatPaneSpy.mock.calls.at(-1)![0] as {
   messages: ChatMessage[]; composerDraftSignal?: unknown; activeConversationId: string | null; streaming: boolean;
   queuedItems: Array<{ id: string }>; queueHold: string | null; onStartNextStageConversation?: (note?: string) => Promise<boolean>;
@@ -253,6 +255,27 @@ describe('the plan and the game the user is playing', () => {
     await waitFor(() => expect(workspace().onPlanAsk).toBeTypeOf('function'));
     await act(async () => { await workspace().onPlanAsk!('Add the wall.'); });
     await waitFor(() => expect(chat().messages.filter((message) => message.role === 'user').map((message) => message.content)).toEqual(['Add the wall.']));
+  });
+
+  // From the 游戏 page. What the user was writing in the message box is not touched.
+  it('sends a picture of the game with its words, and hands both to the message box when nobody can take them', async () => {
+    const marked = [{ path: 'marked-game-20261230-141502.png', name: 'marked-game-20261230-141502.png', kind: 'image' as const, size: 3 }];
+    const handed: unknown[] = [], hear = (event: Event) => handed.push((event as CustomEvent).detail);
+    window.addEventListener(STAGE_ATTACHMENT_EVENT, hear);
+    try {
+      cleanup();
+      renderProjectView({ config: { ...config, mode: 'daemon', agentId: 'codex' }, agents: [{ id: 'codex', name: 'Codex', available: true } as AgentInfo] });
+      await waitFor(() => expect(workspace().onPlanAsk).toBeTypeOf('function'));
+      await act(async () => { await workspace().onShowAi!('Lower.', marked); });
+      await waitFor(() => expect(chat().messages.filter((message) => message.role === 'user')).toEqual([expect.objectContaining({ content: 'Lower.', attachments: marked })]));
+      expect(handed).toEqual([]);
+      cleanup();
+      renderProjectView({ config: { ...config, mode: 'daemon' } });
+      await waitFor(() => expect(workspace().onShowAi).toBeTypeOf('function'));
+      await act(async () => { await workspace().onShowAi!('Lower.', marked); });
+      expect(handed).toEqual([{ attachments: marked, prompt: 'Lower.', revealChat: true }]);
+      expect(chat().composerDraftSignal).toBeUndefined();
+    } finally { window.removeEventListener(STAGE_ATTACHMENT_EVENT, hear); }
   });
 
   it('builds a stage that has not begun in a conversation of its own, with what was written beside "go on"', async () => {

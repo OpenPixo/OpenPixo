@@ -96,6 +96,7 @@
 .status {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 1000;
   gap: 6px;
   min-width: 0;
   color: var(--text-muted);
@@ -192,8 +193,13 @@
 /* Screen size for playtests and Run + screenshot: a compact select at the toolbar's 28px button height. */
 .viewport {
   width: auto;
+  /* In a narrow panel this gives way first, as its list says it in full, then the status and "Show the AI", which keeps its
+     pen, and the other buttons last. */
+  flex-shrink: 1000000000;
+  min-width: 56px;
   max-width: 190px;
   height: 28px;
+  text-overflow: ellipsis;
   padding-top: 0;
   padding-bottom: 0;
   font: var(--shell-meta-font);

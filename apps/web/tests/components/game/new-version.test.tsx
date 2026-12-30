@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameRunStatus, GameTuningParameter } from '@openpixo/contracts';
+import { installMockOpenPixoHost } from '@openpixo/host/testing';
 import { renderGameView, routeFetch, type GameViewProps } from './game-view-harness';
 
 const parameter = { id: 'jump', key: 'jump', label: 'jump', group: 'Player', owner: '', type: 'int', source: 'web-json', value: 460,
@@ -15,6 +16,9 @@ vi.mock('../../../src/components/tuning/tuning-api', () => ({
   TuningRequestError: class extends Error { code = 'x'; },
 }));
 vi.mock('../../../src/providers/publish', () => ({ fetchProjectEngine: vi.fn(async () => 'phaser') }));
+vi.mock('../../../src/components/game/game-mark', async (original) => ({
+  ...(await original<object>()), takeGamePicture: async () => ({ src: 'data:image/png;base64,', width: 800, height: 600 }),
+}));
 
 let run: GameRunStatus;
 const frame = () => screen.getByTestId('panel-game-frame') as HTMLIFrameElement;
@@ -111,6 +115,28 @@ describe('a newer version of the game', () => {
       expect(frame()).toBe(played);
       expect(note()).toBeTruthy();
     } finally { Reflect.deleteProperty(navigator, 'getGamepads'); }
+  });
+
+  // They circle something in it, so nobody touches the game itself.
+  it('waits for somebody who shows the AI a picture of it', async () => {
+    const restore = installMockOpenPixoHost();
+    try {
+      await show({ onShowAi: vi.fn() });
+      await wait(5_000);
+      const played = frame(), told = listen();
+      fireEvent.click(screen.getByTestId('game-mark'), { detail: 1 });
+      await wait(0);
+      runEnds();
+      await wait(5_000);
+      expect(frame()).toBe(played);
+      expect(note()).toBeTruthy();
+      fireEvent.keyDown(screen.getByTestId('game-mark-words'), { key: 'Escape' });
+      await wait(5_000);
+      // They are back in it, with the keys.
+      expect(frame()).toBe(played);
+      expect(note()).toBeTruthy();
+      expect(told).toEqual(['hold', 'changed', 'free']);
+    } finally { restore(); }
   });
 
   it('is left to a page that knows by itself whether it is played', async () => {

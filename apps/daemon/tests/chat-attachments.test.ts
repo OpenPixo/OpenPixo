@@ -44,6 +44,13 @@ describe('resolveSafeProjectAttachments', () => {
       ].join('\n'),
     );
   });
+
+  // Otherwise the AI looks for a red ring in the game, or paints one.
+  it('says which line in a picture is the hand of the user', () => {
+    const hint = formatProjectAttachmentHint(['marked-game-20261230-141502.png', 'shown-game-20261230-141502.png', 'marked.png']);
+    expect(hint).toMatch(/1\. `marked-game-20261230-141502\.png`: the game as the user saw it\. They drew the red line .+ That line is not part of the game\.\n/u);
+    expect(hint).toContain('2. `shown-game-20261230-141502.png`: the game as the user saw it.\n3. `marked.png`\n');
+  });
 });
 
 describe('formatDesignFilesWorkspaceHint', () => {

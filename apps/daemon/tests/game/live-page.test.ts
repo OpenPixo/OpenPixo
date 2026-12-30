@@ -143,6 +143,23 @@ describe('the page of a running game', () => {
     expect(said).toEqual(['taking', 'waiting']);
   });
 
+  // The user draws on a picture of the game, and it has neither the keys nor the pointer.
+  it('waits while the view holds it, and gives them a moment to come back', async () => {
+    const { live, reload, said, press, focus, hear, wait } = page();
+    press(); focus(false); hear('hold', {}); live.change();
+    await wait(18_000);
+    expect(reload).toHaveBeenCalledOnce();
+    hear('hold'); live.change();
+    await wait(300_000);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(said.at(-1)).toBe('waiting');
+    hear('free');
+    await wait(14_000);
+    expect(reload).toHaveBeenCalledOnce();
+    await wait(3000);
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
   // Tuning: the user drags a slider right after playing and wants to see it.
   it('shows a value the user saved without waiting', async () => {
     const { live, reload, press, hear, wait } = page();

@@ -1,6 +1,9 @@
 /* The picture a user draws on in the 游戏 view (GameMark.tsx). It covers the
    stage exactly, so the toolbar above and the rows below stay where they are. */
 .button { flex-shrink: 0; gap: 6px; }
+/* In a narrow panel the words go into a second row, which the button cuts off: the pen stays. */
+.open { flex: 0 1000 auto; flex-wrap: wrap; align-content: flex-start; min-width: var(--shell-control-size); padding-block: 0; overflow: hidden; }
+.open > span { display: inline-flex; align-items: center; height: calc(var(--shell-control-size) - 2px); white-space: nowrap; }
 
 .sheet {
   position: absolute;

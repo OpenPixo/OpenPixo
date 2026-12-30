@@ -84,9 +84,9 @@ export function useGameMark({ projectId, content, held, onShowAi }: {
 export function GameMarkButton({ mark }: { mark: GameMark }) {
   const t = useT();
   if (!mark.available) return null;
-  return <Button ref={mark.button} size="sm" variant="secondary" className={styles.button} disabled={mark.taking} aria-pressed={mark.picture !== null}
+  return <Button ref={mark.button} size="sm" variant="secondary" className={`${styles.button} ${styles.open}`} disabled={mark.taking} aria-pressed={mark.picture !== null}
     title={t('panel.game.markTip')} data-testid="game-mark" onClick={mark.toggle}>
-    <Icon name="pencil" size={13} />{t('panel.game.mark')}
+    <span><Icon name="pencil" size={13} /></span><span>{t('panel.game.mark')}</span>
   </Button>;
 }
 
