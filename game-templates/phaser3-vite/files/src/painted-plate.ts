@@ -1,57 +1,124 @@
 import Phaser from 'phaser';
 
 /**
- * Painted panels and buttons for Phaser, and words that stay inside their frame. The picture is measured: how far its corners reach
- * and where its free middle begins, so there are no numbers to guess.
+ * A painted plate, such as a panel, a sign, a pill or a key cap, and what lies on it. The plate keeps the size it has in the design and its
+ * painted shape. What lies on it gets smaller until it is clear of the frame. The picture is measured, so there are no numbers to guess.
  *
- *   const panel = plate(this, 640, 360, 'panel', 520, 300);          // its corners keep their size, the plain middle grows (WebGL)
- *   const button = this.add.image(640, 640, 'button');               // or a picture as it was painted
- *   const label = words(this, button, 'Start', { fontFamily, fontSize: 32, color: '#fff' });
- *   label.setText('Start the next night');                           // too long: the letters get smaller, the button stays
+ *   const day = plate(this, 640, 40, 'pill', 'Day 1', { width: 144, height: 52, style: { fontFamily, fontSize: 28 } });  // always this size
+ *   day.text!.setText('Day 100');
+ *   const goods = plate(this, 160, 100, 'pill', [wood, count, stone, stones], { height: 36 });   // pictures and texts in a row: always
+ *                                                                                                  // this high, as wide as they need
+ *   const page = plate(this, 640, 360, 'panel', [title, lines], { down: true });                  // as large as what is in it
+ *   const start = plate(this, 640, 640, 'button', 'Start', { width: 220, height: 64 }).setInteractive({ useHandCursor: true });
  */
-type Plate = Phaser.GameObjects.Image | Phaser.GameObjects.NineSlice;
-
-/** A painted panel of any size. `shown` is how big its border is drawn: 0.5 suits a picture painted at twice the size. */
-export function plate(scene: Phaser.Scene, x: number, y: number, key: string, width: number, height: number, shown = 1): Phaser.GameObjects.NineSlice {
-  const texture = scene.textures.get(key), { corners } = measured(texture.get());
-  return scene.add.nineslice(x, y, key, undefined, width / shown, height / shown, corners.left, corners.right, corners.top, corners.bottom).setScale(shown);
+export interface PlateWish {
+  /** The size in the design. A side that is left out follows what lies on the plate. */
+  width?: number; height?: number;
+  /** For a single text. Its `fontSize` is as large as the letters may get. */
+  style?: Phaser.Types.GameObjects.Text.TextStyle;
+  /** Between two things, below each other with `down`. */
+  gap?: number; down?: boolean;
 }
+type Thing = Phaser.GameObjects.Image | Phaser.GameObjects.Text | Phaser.GameObjects.Container;
+export type Plate = Phaser.GameObjects.Container & { /** The single text. */ text?: Phaser.GameObjects.Text; /** After a change the plate cannot see, such as another picture. */ refit(): void };
 
-/**
- * Words in the free middle of a plate. `fontSize` is the size of their letters when there is room enough, `least` the smallest a player
- * can read: a text that needs smaller ones has to be shorter, and the console says so. Words and plate move together in one Container.
- */
-export function words(scene: Phaser.Scene, on: Plate, says: string, style: Phaser.Types.GameObjects.Text.TextStyle = {}, least = 16): Phaser.GameObjects.Text {
-  const largest = Math.round(parseFloat(String(style.fontSize ?? 28))), text = scene.add.text(0, 0, says, { align: 'center', ...style, fontSize: largest }).setOrigin(0.5).setDepth(on.depth);
-  on.parentContainer?.add(text);
-  const set = text.setText, fit = (): void => {
-    const { room } = measured(on.frame), wide = on.displayWidth - (room.left + room.right) * on.scaleX, high = on.displayHeight - (room.top + room.bottom) * on.scaleY;
-    // A line is a third higher than its letters, and that rim may lie on the frame.
-    const fits = (width: number | null, smallest: number): boolean => {
-      text.setWordWrapWidth(width, true);
-      for (let size = largest; size >= Math.min(smallest, largest); size--) { text.setFontSize(size); if (text.width <= wide && text.height - size * 0.35 <= high) return true; }
-      return false;
-    };
-    // In one line as long as the letters stay two thirds as large, then in as many as there is room for.
-    if (!fits(null, Math.max(least, (largest * 2) / 3)) && !fits(wide, least)) console.warn(`"${text.text}" does not fit its plate with letters of ${least} px. Make it shorter or the plate larger.`);
-    text.setPosition(on.x + (0.5 - on.originX) * on.displayWidth + ((room.left - room.right) / 2) * on.scaleX, on.y + (0.5 - on.originY) * on.displayHeight + ((room.top - room.bottom) / 2) * on.scaleY);
+/** Smaller letters are hard to read, and the console says so. */
+const LEAST = 16;
+/** What stays free between the frame and what lies on the plate, as a part of its height. */
+const AIR = { x: 0.15, y: 0.02 };
+
+export function plate(scene: Phaser.Scene, x: number, y: number, key: string, on: string | Thing[], { width = 0, height = 0, style = {}, gap = 8, down = false }: PlateWish = {}): Plate {
+  const { image, found: { room, corners } } = measured(scene.textures.get(key).get()), tall = image.height, text = typeof on === 'string' ? scene.add.text(0, 0, on, { align: 'center', fontSize: 28, ...style }).setOrigin(0.5) : undefined;
+  const things: Thing[] = text ? [text] : on as Thing[], back = scene.add.image(0, 0, key), inside = scene.add.container(0, 0, things), whole = scene.add.container(x, y, [back, inside]) as Plate;
+  const largest = text ? parseFloat(String(text.style.fontSize)) : 0, edge = { x: room.left + room.right + 2 * AIR.x * tall, y: room.top + room.bottom + 2 * AIR.y * tall }, ends = corners.left + corners.right;
+  let drawn = '', said = '';
+  // A line is a third higher than its letters. What is empty above and below them needs no room.
+  const empty = (one: Thing) => one instanceof Phaser.GameObjects.Text ? parseFloat(String(one.style.fontSize)) * 0.3 * one.scaleY : 0;
+  const size = (one: Thing) => ({ w: one.displayWidth, h: one.displayHeight - (down ? 0 : empty(one)) });
+  const refit = (): void => {
+    if (text) text.setWordWrapWidth(null).setFontSize(largest);
+    const seen = things.filter(one => one.visible), sizes = seen.map(size), sum = (of: 'w' | 'h') => sizes.reduce((all, one) => all + one[of], gap * Math.max(0, sizes.length - 1)), most = (of: 'w' | 'h') => Math.max(1, ...sizes.map(one => one[of]));
+    const needs = down ? { x: most('w'), y: Math.max(1, sum('h') - (seen.length ? (empty(seen[0]!) + empty(seen.at(-1)!)) / 2 : 0)) } : { x: sum('w'), y: most('h') };
+    // Smaller things need a smaller plate, and that has a thinner rim: a few rounds.
+    let by = 1, shown = 1;
+    for (let i = 0; i < 6; i++) {
+      shown = Math.min(1, height ? height / tall : needs.y * by / Math.max(1, tall - edge.y), width ? width / Math.max(1, ends) : 1);
+      by = Math.max(0.05, Math.min(1, width ? (width - edge.x * shown) / needs.x : 1, height ? (height - edge.y * shown) / needs.y : 1));
+    }
+    // Never narrower than it was painted: a square key cap stays square.
+    const least = Math.min(image.width, tall) * shown, w = Math.round(width || Math.max(needs.x * by + edge.x * shown, least)), h = Math.round(height || Math.max(needs.y * by + edge.y * shown, width ? 0 : least));
+    if (text) {
+      text.setFontSize(Math.max(1, Math.floor(largest * by)));
+      const free = { x: w - edge.x * shown, y: h - edge.y * shown };
+      // A single text goes on in a second line before it is too small to read.
+      if (largest * by < LEAST && width && height) {
+        text.setFontSize(LEAST).setWordWrapWidth(free.x, true);
+        if (text.width > free.x || text.height - LEAST * 0.3 > free.y) text.setWordWrapWidth(null).setFontSize(Math.max(1, Math.floor(largest * by)));
+      }
+    } else {
+      inside.setScale(by);
+      let at = -(down ? sum('h') : needs.x) / 2;
+      seen.forEach((one, i) => {
+        const { w: wide, h: high } = sizes[i]!, along = down ? high : wide, middle = at + along / 2, origin = one instanceof Phaser.GameObjects.Container ? { x: 0.5, y: 0.5 } : { x: one.originX, y: one.originY };
+        one.setPosition((down ? 0 : middle) + (origin.x - 0.5) * one.displayWidth, (down ? middle : 0) + (origin.y - 0.5) * one.displayHeight);
+        at += along + gap;
+      });
+    }
+    inside.setPosition((room.left - room.right) / 2 * shown, (room.top - room.bottom) / 2 * shown);
+    const name = `${key}@${w}x${h}`;
+    if (name !== drawn) { back.setTexture(paint(scene, name, image, corners, shown, w, h)).setDisplaySize(w, h); whole.setSize(w, h); drawn = name; }
+    if (whole.input) (whole.input.hitArea as Phaser.Geom.Rectangle).setSize?.(w, h);
+    for (const one of seen) if (one instanceof Phaser.GameObjects.Text && one.text && by < 1) {
+      const letters = parseFloat(String(one.style.fontSize)) * (text ? 1 : by * one.scaleY);
+      if (letters < LEAST && said !== one.text) { said = one.text; console.warn(`"${one.text}" has letters of ${Math.floor(letters)} px on its plate. Make it shorter, or put less on the plate.`); }
+    }
   };
-  text.setText = value => { const before = text.text; set.call(text, value); if (text.text !== before) fit(); return text; };
-  fit();
-  return text;
+  for (const one of things) if (one instanceof Phaser.GameObjects.Text) {
+    const set = one.setText;
+    one.setText = value => { const before = one.text; set.call(one, value); if (one.text !== before) refit(); return one; };
+  }
+  whole.text = text; whole.refit = refit;
+  refit();
+  return whole;
 }
 
-const known = new WeakMap<Phaser.Textures.Frame, PaintedPlate>();
-function measured(frame: Phaser.Textures.Frame): PaintedPlate {
-  let plate = known.get(frame);
-  if (!plate) {
-    const { cutX, cutY, cutWidth: width, cutHeight: height } = frame, canvas = document.createElement('canvas'), pen = canvas.getContext('2d', { willReadFrequently: true })!;
-    canvas.width = width; canvas.height = height; pen.drawImage(frame.source.image as HTMLImageElement, cutX, cutY, width, height, 0, 0, width, height);
-    const third = Math.floor(Math.min(width, height) / 3), found = measurePaintedPlate({ width, height, data: pen.getImageData(0, 0, width, height).data });
-    if (!found) console.warn(`${frame.texture.key} has no free middle to put words in.`);
-    known.set(frame, plate = found ?? { room: { left: 0, top: 0, right: 0, bottom: 0 }, corners: { left: third, top: third, right: third, bottom: third } });
+/** The plate at its size: corners as thick as they show, the plain middle grown. At twice the size, so that a large window stays sharp. */
+function paint(scene: Phaser.Scene, name: string, image: HTMLCanvasElement, corners: PlateSides, shown: number, w: number, h: number): string {
+  if (scene.textures.exists(name)) return name;
+  const canvas = scene.textures.createCanvas(name, w * 2, h * 2)!, pen = canvas.context, by = shown * 2;
+  // Canvas makes thin lines of a much larger picture ragged. Half by half they stay smooth.
+  let from = image, left = 1;
+  while (by / left < 0.5) { const half = document.createElement('canvas'); half.width = Math.max(1, from.width >> 1); half.height = Math.max(1, from.height >> 1); half.getContext('2d')!.drawImage(from, 0, 0, half.width, half.height); from = half; left /= 2; }
+  const cut = (a: number, b: number, length: number, full: number, real: number) => { const k = real / length; return { from: [0, a * k, (length - b) * k, real], to: [0, a * by, full - b * by, full] }; };
+  const x = cut(corners.left, corners.right, image.width, w * 2, from.width), y = cut(corners.top, corners.bottom, image.height, h * 2, from.height);
+  pen.imageSmoothingEnabled = true; pen.imageSmoothingQuality = 'high';
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+    const sw = x.from[i + 1]! - x.from[i]!, sh = y.from[j + 1]! - y.from[j]!, dx = Math.round(x.to[i]!), dy = Math.round(y.to[j]!), dw = Math.round(x.to[i + 1]!) - dx, dh = Math.round(y.to[j + 1]!) - dy;
+    if (sw > 0 && sh > 0 && dw > 0 && dh > 0) pen.drawImage(from, x.from[i]!, y.from[j]!, sw, sh, dx, dy, dw, dh);
   }
-  return plate;
+  canvas.refresh();
+  return name;
+}
+
+const known = new WeakMap<Phaser.Textures.Frame, { image: HTMLCanvasElement; found: PaintedPlate }>();
+/** The picture without the empty rim around it, and what it says about itself. */
+function measured(frame: Phaser.Textures.Frame): { image: HTMLCanvasElement; found: PaintedPlate } {
+  const before = known.get(frame);
+  if (before) return before;
+  const { cutX, cutY, cutWidth, cutHeight } = frame, take = (x: number, y: number, w: number, h: number): HTMLCanvasElement => {
+    const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+    canvas.getContext('2d', { willReadFrequently: true })!.drawImage(frame.source.image as HTMLImageElement, cutX + x, cutY + y, w, h, 0, 0, w, h);
+    return canvas;
+  };
+  const pixels = (canvas: HTMLCanvasElement) => canvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, canvas.width, canvas.height).data;
+  const all = pixels(take(0, 0, cutWidth, cutHeight)); let l = cutWidth, t = cutHeight, r = 0, b = 0;
+  for (let y = 0; y < cutHeight; y++) for (let x = 0; x < cutWidth; x++) if (all[(y * cutWidth + x) * 4 + 3]! > 127) { l = Math.min(l, x); r = Math.max(r, x + 1); t = Math.min(t, y); b = Math.max(b, y + 1); }
+  if (r <= l) { l = t = 0; r = cutWidth; b = cutHeight; }
+  const image = take(l, t, r - l, b - t), { width, height } = image, third = Math.floor(Math.min(width, height) / 3), found = measurePaintedPlate({ width, height, data: pixels(image) });
+  if (!found) console.warn(`${frame.texture.key} has no free middle to put things on.`);
+  const mine = { image, found: found ?? { room: { left: 0, top: 0, right: 0, bottom: 0 }, corners: { left: third, top: third, right: third, bottom: third } } };
+  known.set(frame, mine);
+  return mine;
 }
 
 /** Pixels from the left, top, right and bottom side of the picture. */
