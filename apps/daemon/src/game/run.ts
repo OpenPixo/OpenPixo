@@ -13,6 +13,7 @@ import { withEnv } from './child-env.js';
 import { projectCommandEnv } from '../daemon-mode-env.js';
 import { gameCommandScript, gameDependenciesInstalled, lastScriptCommand, prepareGameDependencyInstall, resolveGameCommandDirectory } from './install-deps.js';
 import { playsBeforeInstall, startInstantServer, warmUpDevServer, type InstantServer } from './instant-server.js';
+import { liveViteConfig } from './live-page.js';
 import { GameRunPorts, isListening, loopbackPort } from './run-ports.js';
 import { resolveSafeReal } from '../projects.js';
 import type { InstantPackages } from './templates.js';
@@ -125,8 +126,8 @@ function startupFailure(givenPort: number, openedPort: number | undefined, timeo
       + `If there are none, make the server listen on process.env.PORT and print its address (http://127.0.0.1:${givenPort}/) once it is ready, then run it again.` };
 }
 
-/** Forward flags only to a known server. Custom servers receive HOST and PORT in the environment. */
-export function gameWebServerArgs(script: string, argv: readonly string[], port: number): string[] {
+/** Forward flags only to a known server. Custom servers receive HOST and PORT in the environment. `viteConfig` is what `liveViteConfig` gives. */
+export function gameWebServerArgs(script: string, argv: readonly string[], port: number, viteConfig: string | null = null): string[] {
   const args = argv.slice(1);
   const direct = lastScriptCommand(script);
   const vite = /^vite(?:\s|$)/u.test(direct);
@@ -135,6 +136,7 @@ export function gameWebServerArgs(script: string, argv: readonly string[], port:
   if (argv[0] === 'npm' && !args.includes('--')) args.push('--');
   args.push(next ? '--hostname' : '--host', '127.0.0.1', '--port', String(port));
   if (vite) args.push('--strictPort');
+  if (viteConfig) args.push('--configLoader', 'native', '--config', viteConfig);
   return args;
 }
 
@@ -201,7 +203,8 @@ export class GameRunManager {
    * file's modification time to now gives every watching server (Vite, webpack, Parcel, a
    * custom one) a fresh change to see, without restarting it or knowing which it is. Content
    * is never touched. When the server has had time to take the changes in, `refreshedAt`
-   * tells a view showing the game to reload it.
+   * tells a view showing the game that there is a newer one (`live-page.ts` for who is playing).
+   * A file written before the server started cannot have been missed, so it is left alone.
    * `files` are relative to the game's folder; anything outside it, linked or gone is skipped.
    */
   async refresh(projectId: string, files: readonly string[]): Promise<boolean> {
@@ -210,15 +213,19 @@ export class GameRunManager {
     const live = () => this.entries.get(projectId) === entry && entry?.state.status === 'running' && !!entry.state.url && !entry.stopRequested;
     if (!entry || !root || !live() || !files.length) return false;
     const now = new Date();
+    let filesChangedAt = 0;
     for (const file of new Set(files)) {
       try {
         const target = await resolveSafeReal(root, file);
-        if ((await stat(target)).isFile()) await utimes(target, now, now);
-      } catch { /* Outside the game, linked, deleted or busy: nothing a touch can do. */ }
+        // Unlike the modification time, this one is new in a file that was copied here.
+        const info = await stat(target), { ctimeMs } = info;
+        filesChangedAt = Math.max(filesChangedAt, ctimeMs);
+        if (info.isFile() && ctimeMs >= (entry.state.startedAt ?? 0)) await utimes(target, now, now);
+      } catch { filesChangedAt = now.getTime(); /* Outside the game, linked, deleted or busy: nothing a touch can do. */ }
     }
     await new Promise(resolve => setTimeout(resolve, GAME_RUN_REFRESH_SETTLE_MS).unref());
     if (!live()) return false;
-    entry.state = { ...entry.state, refreshedAt: Math.max(Date.now(), (entry.state.refreshedAt ?? 0) + 1) };
+    entry.state = { ...entry.state, filesChangedAt, refreshedAt: Math.max(Date.now(), (entry.state.refreshedAt ?? 0) + 1) };
     return true;
   }
 
@@ -404,7 +411,8 @@ export class GameRunManager {
     if (entry.stopRequested) { entry.state.status = 'exited'; return; }
     const script = web ? await gameCommandScript(cwd, command) : '';
     if (entry.stopRequested) { entry.state.status = 'exited'; return; }
-    const argv = web ? gameWebServerArgs(script, [tool, ...command.argv.slice(1)], port!) : ['--path', cwd];
+    const argv = web ? gameWebServerArgs(script, [tool, ...command.argv.slice(1)], port!, await liveViteConfig(cwd, script, this.dataDir)) : ['--path', cwd];
+    if (entry.stopRequested) { entry.state.status = 'exited'; return; }
     if (!entry.logFile) {
       const logRef = await this.openLog(entry);
       if (entry.stopRequested) { entry.state.status = 'exited'; return; }

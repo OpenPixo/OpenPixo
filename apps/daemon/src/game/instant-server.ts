@@ -8,6 +8,7 @@ import { pipeline, type Duplex } from 'node:stream';
 import { findRealTagEnd, HTML_TAG_PATTERNS, prependAfterDoctype } from '@openpixo/contracts/runtime/html-injection-points';
 import { isLoopbackHostname, normalizeLocalAuthority } from '../http/local-daemon-request.js';
 import { mimeForPath } from './export-playable.js';
+import { LIVE_PAGE } from './live-page.js';
 import type { InstantPackages } from './templates.js';
 
 const EVENTS_PATH = '/@openpixo/events';
@@ -27,15 +28,17 @@ async function gameFile(root: string, relative: string): Promise<string> {
 }
 
 /**
- * In the page before anything of the game's: a change to a file it loaded reloads it, as
- * Vite's own page does. A page that plays is not touched when the dev server is ready; one
- * that failed to load something only the dev server understands tries again there.
+ * In the page before anything of the game's: a change to a file it loaded reloads it once
+ * nobody plays, as in every game that runs (`live-page.ts`). When the dev server is ready, a page
+ * that plays is not touched; one that failed to load something only the dev server understands
+ * tries again there.
  */
 const PAGE_SCRIPT = `(() => {
+  ${LIVE_PAGE}
   let broken = false;
   addEventListener('error', () => { broken = true; }, true);
   const events = new EventSource(${JSON.stringify(EVENTS_PATH)});
-  events.addEventListener('changed', () => location.reload());
+  events.addEventListener('changed', openpixo.change);
   events.addEventListener('ready', () => { if (broken) location.reload(); });
 })();`;
 

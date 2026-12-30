@@ -137,9 +137,21 @@ toolbar: [▶ 运行 | ■ 停止]  [验证]  [试玩 ▾preset]          status
 - **After an agent run** that changed files, the daemon sets each changed
   file's modification time to now (from the run's checkpoint diff, content
   untouched) so the running web game's dev server sees every change even if
-  its watcher missed the write, then sets `GameRunStatus.refreshedAt`. A new
-  value reloads the iframe once. Projects without checkpoints get neither.
+  its watcher missed the write, then sets `GameRunStatus.refreshedAt`. Files
+  older than the server are left alone. Projects without checkpoints get neither.
   Undoing a turn or editing a sent message does the same with the restored files.
+- **Nobody takes a game out of the player's hands.** While nobody plays, a newer
+  version comes by itself once the changes have settled. While somebody plays, a
+  line over the stage says that they play the earlier version, and its button
+  loads the new one and gives it the keys. The page of a game that OpenPixo's own
+  Vite settings run (`apps/daemon/src/game/live-page.ts`: a plain `vite` script,
+  Vite 7, no config of its own) judges this itself. Played means a key, pointer,
+  wheel or controller in the last minute, or 15 seconds once the player turned to
+  something else. It tells the view through `GamePageMessage`. Any other web game
+  keeps its dev server's behaviour. There the view only decides about the loading
+  after an agent run: it waits while the frame has the keys or a controller is in
+  use. A page loaded after `GameRunStatus.filesChangedAt` already shows the run's
+  changes and is left alone. A value saved in 调参 is shown at once.
 - **Run / Verify / Playtest** keep their behaviour and daemon calls; only
   their container changes from `Dialog` to inline sections. Dependency
   install, missing-tool guidance and error details render inline under the

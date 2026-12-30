@@ -3576,6 +3576,8 @@ export const zhCN: Dict = {
   "panel.game.planningBody": "先在聊天里说好要做什么。你批准计划以后，AI 才开始做，所以现在还没有东西可以玩。",
   "panel.game.starterNote": "这只是空的起点，还不是你的游戏。",
   "panel.game.halfDoneNote": "还没做完，但已经可以试玩了。AI 会继续做下去。",
+  "panel.game.newVersionNote": "AI 改了游戏，你玩的还是刚才那一版。",
+  "panel.game.newVersionTake": "换成新的",
   "panel.changes.emptyTitle": "还没有改动",
   "panel.changes.emptyBody": "AI 改动文件后，这里会列出文件和具体改了哪几行。",
   "panel.changes.scope": "显示哪些改动",
