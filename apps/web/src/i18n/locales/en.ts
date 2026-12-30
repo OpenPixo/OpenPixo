@@ -319,6 +319,7 @@ export const en = {
   'game.references.overLimit': 'A game keeps up to {max} reference images. Not added: {names}',
   'game.references.documentLimit': 'A game keeps up to {max} design documents. Not added: {names}',
   'game.references.tooLarge': 'Too large, not added: {names}. Pictures can be up to 8 MB, documents up to 20 MB.',
+  'game.references.empty': 'Empty file, not added: {names}. Save or download it again, then add it.',
   'game.references.convert': 'Save this as .html or .txt first, then add it: {names}',
   'game.references.unsupported': 'Not a document or picture, not added: {names}',
   'game.references.folderOthers': 'Only documents and pictures are added from “{name}”. Left out: {count} other file(s).',

@@ -29,6 +29,7 @@ const REASONS: Record<NotAdded['reason'], string> = {
   'document-limit': `a game keeps up to ${GAME_SETUP_LIMITS.documents} design documents`,
   'picture-limit': `a game keeps up to ${GAME_SETUP_LIMITS.references} reference images`,
   'too-large': 'larger than 8 MB for a picture or 20 MB for a document',
+  empty: 'there is nothing in the file',
   convert: 'save it as .html or .txt first',
   unsupported: 'not a document or a picture',
   failed: 'could not be copied into the game',

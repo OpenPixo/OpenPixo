@@ -25,7 +25,7 @@ export interface DesignFile {
   type?: string;
 }
 
-export type DesignFileRefusal = 'document-limit' | 'picture-limit' | 'too-large' | 'convert' | 'unsupported';
+export type DesignFileRefusal = 'document-limit' | 'picture-limit' | 'too-large' | 'empty' | 'convert' | 'unsupported';
 export interface RefusedDesignFile { name: string; reason: DesignFileRefusal }
 
 export function designFileKind(name: string, type = ''): DesignFileKind | null {
@@ -55,6 +55,7 @@ export function admitDesignFiles<T>(
   for (const { file, path, size, type } of [...single, ...inFolder]) {
     const kind = designFileKind(path, type);
     if (!kind) refused.push({ name: path, reason: CONVERTIBLE.test(path) ? 'convert' : 'unsupported' });
+    else if (size <= 0) refused.push({ name: path, reason: 'empty' });
     else if (size > DESIGN_FILE_MAX_BYTES[kind]) refused.push({ name: path, reason: 'too-large' });
     else if (left[kind] <= 0) refused.push({ name: path, reason: `${kind}-limit` });
     else { left[kind] -= 1; accepted.push({ file, kind }); }

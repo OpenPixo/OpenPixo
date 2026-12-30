@@ -318,6 +318,7 @@ export const zhCN: Dict = {
   'game.references.overLimit': '参考图最多 {max} 张，这些没有加入：{names}',
   'game.references.documentLimit': '设计文档最多 {max} 个，这些没有加入：{names}',
   'game.references.tooLarge': '文件太大，没有加入：{names}。图片最大 8 MB，文档最大 20 MB。',
+  'game.references.empty': '文件是空的，没有加入：{names}。请重新保存或下载，再添加进来。',
   'game.references.convert': '请先另存为 .html 或 .txt 再添加：{names}',
   'game.references.unsupported': '不是文档或图片，没有加入：{names}',
   'game.references.folderOthers': '“{name}”里只会加入文档和图片，其他 {count} 个文件没有加入。',
