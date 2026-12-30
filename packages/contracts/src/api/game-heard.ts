@@ -95,6 +95,8 @@ export class GameListener {
   private turns: Turn[] = [];
   private filmed: { name: string; ms: number; until: number }[] = [];
   private epoch = 0;
+  /** When a page was opened after the first one. */
+  private opened: number[] = [];
   /** The browser of this page has sound at all. */
   listening = false;
   private now = 0;
@@ -119,8 +121,11 @@ export class GameListener {
       else if (what === 't' && real(one) && typeof two === 'string') { const thing = this.things.get(one); if (thing) thing.words = two; }
     }
   }
-  /** The game loaded its page again, and counts its sounds and pictures anew. */
-  again(): void { this.epoch += 1e7; this.byId.clear(); this.pictures.clear(); this.layers.clear(); this.things.clear(); this.fields.clear(); }
+  /** The game loaded its page again, and counts its sounds and pictures anew. What still played ended with the old page. */
+  again(ms: number): void {
+    for (const voice of this.voices.values()) voice.until = Math.min(voice.until, ms);
+    this.opened.push(ms); this.epoch += 1e7; this.byId.clear(); this.pictures.clear(); this.layers.clear(); this.things.clear(); this.fields.clear();
+  }
 
   private kind(id: number, name: string, made: boolean): void {
     let kind = this.kinds.get(name); if (!kind) this.kinds.set(name, kind = { name, made, seconds: 0, power: [], tops: [] });
@@ -128,7 +133,9 @@ export class GameListener {
   }
   private begin(id: number, kindId: number, [from, until, offset, rate, flags]: number[]): void {
     const kind = this.byId.get(kindId); if (!kind || this.voices.size >= GAME_HEARD_LIMITS.voices) return;
-    this.voices.set(this.epoch + id, { id: this.epoch + id, kindId, kind, from: from!, until: until === -1 ? Infinity : until!, offset: offset!, rate: rate!, flags: flags!, gains: [], loop: Boolean(flags! & GAME_HEARD_FLAGS.loop) });
+    // What began while a page was opening is heard from there on.
+    const late = Math.max(0, (this.opened.at(-1) ?? -Infinity) - from!);
+    this.voices.set(this.epoch + id, { id: this.epoch + id, kindId, kind, from: from! + late, until: until === -1 ? Infinity : until!, offset: offset! + late / 1000 * rate!, rate: rate!, flags: flags!, gains: [], loop: Boolean(flags! & GAME_HEARD_FLAGS.loop) });
   }
   /** How loud the files are and which ones were never played, as the page tells it when the round is over. */
   files(told: unknown): void {
@@ -233,7 +240,7 @@ export class GameListener {
     }
     const sounds = [...effects].map(([{ name }, voices]) => ({ name, times: voices.length })).sort((a, b) => b.times - a.times), most = GAME_HEARD_LIMITS.sounds;
     return { sounds: sounds.slice(0, most), more: Math.max(0, sounds.length - most), music: [...beds].map(kind => ({ name: kind.name, loud: kind.power.length ? Math.round(db(mean(music.get(kind) ?? []))) : null })).slice(0, most), loud: integrated(sum),
-      over: this.over(effects, bed, count), silent: this.silences(starts, durationMs), repeats: this.repeats(effects), flat: this.flat(sum), unheard: this.unheard.slice(0, GAME_HEARD_LIMITS.unheard), muted: all.filter(voice => !voice.loop && !beds.has(voice.kind) && !audible(voice)).length, ...([...this.kinds.values()].some(kind => kind.made) ? { made: true as const } : {}), ...this.tooLoud(heard), ...this.hush(sum, durationMs) };
+      over: this.over(effects, bed, count), silent: this.silences(starts, durationMs), repeats: this.repeats(effects), flat: this.flat(sum), unheard: this.unheard.filter(name => !this.kinds.has(name)).slice(0, GAME_HEARD_LIMITS.unheard), muted: all.filter(voice => !voice.loop && !beds.has(voice.kind) && !audible(voice)).length, ...([...this.kinds.values()].some(kind => kind.made) ? { made: true as const } : {}), ...this.tooLoud(heard), ...this.hush(sum, durationMs) };
   }
 
   /** The effects a player hears far over the music. One big moment may: only when it happens all the time does the music drown. */
@@ -317,8 +324,9 @@ export class GameListener {
 
   private hush(sum: Float64Array, durationMs: number): Pick<GameHeardReport, 'hush'> {
     const first = sum.findIndex(power => power > SILENT); if (first < 0) return {};
-    let silent = 0, from = first, longest = 0, at = 0;
-    for (let i = first; i < sum.length; i++) { if (sum[i]! > SILENT) { from = i + 1; continue; } silent++; if (i + 1 - from > longest) { longest = i + 1 - from; at = from; } }
+    let silent = 0, from = first, longest = 0, at = 0, waiting = false; const opened = new Set(this.opened.map(ms => Math.floor(ms / STEP)));
+    // Silence before the first sound is the start of a game, and so it is when the game is opened again.
+    for (let i = first; i < sum.length; i++) { waiting ||= opened.has(i); if (sum[i]! > SILENT) waiting = false; if (sum[i]! > SILENT || waiting) { from = i + 1; continue; } silent++; if (i + 1 - from > longest) { longest = i + 1 - from; at = from; } }
     const share = Math.round(silent * STEP / durationMs * 100);
     return longest * STEP >= 8000 || share >= 30 && longest * STEP >= 2000 ? { hush: { atMs: at * STEP, ms: longest * STEP, share } } : {};
   }

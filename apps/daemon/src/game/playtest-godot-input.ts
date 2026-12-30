@@ -56,7 +56,7 @@ export function godotInputTimeline(request: ParsedGamePlaytestRequest) {
     else if ('click' in step) {
       button('down', step.click, step.button);
       mouse('up', step.click, step.button);
-    } else {
+    } else if ('drag' in step) {
       const { from, to, durationMs = 300 } = step.drag;
       const first = frame();
       button('down', from);

@@ -1,4 +1,4 @@
-import { GAME_ASSERTION_LIMITS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, checkedGameFreezes, checkedGameLookReport, checkedGameMomentClaims, checkedGameWatchReport, gameFastStateFields, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot,
+import { GAME_ASSERTION_LIMITS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, checkedGameFreezes, checkedGameLookReport, checkedGameMomentClaims, checkedGameReloads, checkedGameWatchReport, gameFastStateFields, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot,
   parseGamePlayerPath, parseGameUrlQuery, parseGameViewport, type GameAssertionReport, type GameFastState, type GameSnapshot,
   type GamePlaytestComparison, type GamePlaytestReport, type GameVerifyScreenshot, type GameWalkReport } from '@openpixo/contracts';
 
@@ -96,13 +96,16 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
   if ((value.snapshots === undefined) !== (value.assertions === undefined)) return invalid();
   const freezes = value.freezes === undefined ? undefined : checkedGameFreezes(value.freezes);
   if (freezes === null) return invalid();
+  // Reports from before the step have none.
+  const reloads = value.reloads === undefined ? undefined : checkedGameReloads(value.reloads);
+  if (reloads === null) return invalid();
   const moments = checkedGameMomentClaims((value as { moments?: unknown }).moments);
   if (moments === null) return invalid();
   const snapshots = checkedSnapshots(value.snapshots ?? []);
   return { completed: value.completed, inputSupported: value.inputSupported, durationMs: value.durationMs,
     ...(typeof value.inputReplayed === 'boolean' ? { inputReplayed: value.inputReplayed && value.completed && value.inputSupported } : {}),
     ...(value.assertions !== undefined ? { snapshots, assertions: checkedAssertions(value.assertions, snapshots) } : {}),
-    frames, console: messages, pageErrors: value.pageErrors, fps: fps ? { min: fps.min, avg: fps.avg, samples: fps.samples } : null, ...(freezes ? { freezes } : {}),
+    frames, console: messages, pageErrors: value.pageErrors, fps: fps ? { min: fps.min, avg: fps.avg, samples: fps.samples } : null, ...(freezes ? { freezes } : {}), ...(reloads?.length ? { reloads } : {}),
     ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}), ...(bursts.length ? { bursts } : {}), ...(comparisons?.length ? { comparisons } : {}), ...(moments.length ? { moments } : {}), ...(walk ? { walk } : {}), ...(watch ? { watch } : {}), ...(look ? { look } : {}),
     ...(value.preset !== undefined ? { preset: value.preset } : {}), ...(seeded ? { seed: value.seed! } : {}),
     ...(viewport ? { viewport } : {}), ...(query ? { query } : {}), ...fast };

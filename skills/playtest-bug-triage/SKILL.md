@@ -38,7 +38,7 @@ If reproduction remains uncertain, report attempts and add bounded diagnostics i
 1. Identify the failing action, starting state, expected result and observed result. Use existing evidence when it captures the failure. Read the relevant source and reproduce the smallest failing case if the evidence is insufficient.
 2. Isolate one boundary involving state, physics, coordinates or lifecycle and patch its owner cleanly.
 3. Run `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity).
-4. On web or Godot 4, replay the failing input and a nearby boundary with `pixo game playtest --script - --duration 5 --json` on stdin. Adjust duration to the case. Compare the resulting state and visible feedback with the expected result. Inspect one relevant frame if needed, directly or with `pixo look` (text-only runs on OpenPixo credits only).
+4. On web or Godot 4, replay the failing input and a nearby boundary with `pixo game playtest --script - --duration 5 --json` on stdin. Adjust duration to the case. For a fault after coming back, the step `{"reload":true}` opens a web game again as the same player. Compare the resulting state and visible feedback with the expected result. Inspect one relevant frame if needed, directly or with `pixo look` (text-only runs on OpenPixo credits only).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 Keep credentials and personal data out of copied diagnostics.

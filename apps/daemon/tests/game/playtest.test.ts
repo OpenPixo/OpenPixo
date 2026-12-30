@@ -475,6 +475,13 @@ it('says that a web game has no saves to keep', async () => {
     resolveTool: () => process.execPath, captureWeb: async () => captured() })).rejects.toThrow(/fresh browser/);
 });
 
+it('says how a Godot game goes on as the same player, before anything starts', async () => {
+  const resolveTool = vi.fn(() => process.execPath);
+  await expect(playtestGame({ profile: profile(['godot', '--path', '.'], 'godot'), projectDir, artifactDir, request: { durationMs: 1000, script: [{ wait: 100 }, { reload: true }] }, resolveTool })).rejects.toThrow(/^A Godot game is not opened again within one replay: .*--keep-saves/);
+  expect(resolveTool).not.toHaveBeenCalled();
+  expect(await readdir(artifactDir)).toEqual([]);
+});
+
 // 2026-12-23: a playtest ended after 30 real seconds, so an eight-minute game shipped that a player
 // who stands still nearly wins. The fast clock plays the whole round.
 const fastCapture = (change: Partial<NonNullable<Extract<GameWebCaptureResult, { status: 'passed' }>['playtest']>> = {}): GameWebCaptureResult => {
@@ -514,6 +521,21 @@ it('keeps the moments in which the game stood still, also without the fast clock
   expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
   await expect(registerGameVerifyResult(artifactDir, { ...result, playtest: { ...result.playtest, freezes: [{ atMs: 1 }] } })).rejects.toThrow(/Invalid playtest report/);
   expect((await fastRun(async () => fastCapture())).playtest).not.toHaveProperty('freezes');
+});
+
+it('keeps what a player found again after the game was closed, also without the fast clock', async () => {
+  const reloads = [{ atMs: 60_000, tookMs: 900, still: 1, fields: [{ name: 'coins', opened: 0, before: 5, after: 5 }, { name: 'wave', before: 3 }] }];
+  const result = await fastRun(async () => fastCapture({ reloads }), { script: [{ reload: true }] });
+  expect(result).toMatchObject({ status: 'passed', playtest: { reloads } });
+  expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
+  await expect(registerGameVerifyResult(artifactDir, { ...result, playtest: { ...result.playtest, reloads: [{ atMs: 1 }] as never } })).rejects.toThrow(/Invalid playtest report/);
+  // A report of 1.1.4 has none.
+  expect((await fastRun(async () => fastCapture())).playtest).not.toHaveProperty('reloads');
+
+  const problem = 'The game did not come back after the reload at 0.1 s. It had not finished loading after 25 s.', capture = captured();
+  if (capture.status === 'passed') Object.assign(capture.playtest!, { completed: false, fps: null, problem });
+  const lost = await fastRun(async () => capture, { fast: false, player: undefined, durationMs: 1000, script: [{ reload: true }] });
+  expect(lost).toMatchObject({ status: 'failed', steps: [{ message: expect.stringContaining(problem) }], playtest: { completed: false, frames: [{ label: 'jump' }] } });
 });
 
 it('says how far a fast round came when the real time ran out, and keeps what it saw', async () => {

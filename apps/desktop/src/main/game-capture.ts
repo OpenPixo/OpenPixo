@@ -46,6 +46,8 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
     try { if (new URL(target).origin === url.origin) return; } catch { /* refuse navigation */ }
     event.preventDefault();
   };
+  // A game may ask whether the player really wants to leave. Electron takes silence for a no.
+  contents.on('will-prevent-unload', event => { event.preventDefault(); });
   contents.on('will-navigate', guard); contents.on('will-redirect', guard);
   session.webRequest.onBeforeRequest((details, callback) => {
     try {
@@ -63,7 +65,7 @@ export async function captureGamePage(input: GameCaptureInput): Promise<GameWebC
       if (playtest) {
         const result = await captureGamePlaytest(contents, playtest, async () => { await window.loadURL(url.href); }, () => end - Date.now());
         // The daemon checks no layout on the fast clock, and a page that stopped answering would hold the reply.
-        if (result.status !== 'passed' || playtest.fast) return result;
+        if (result.status !== 'passed' || playtest.fast || result.playtest?.problem !== undefined) return result;
         const visualProbe: unknown = await contents.executeJavaScript(GAME_VISUAL_INPUT_PROBE);
         return typeof visualProbe === 'string' ? { ...result, visualProbe } : result;
       }

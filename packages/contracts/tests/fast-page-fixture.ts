@@ -34,7 +34,7 @@ export function page(game: string, frameMs = 16, extra: Record<string, unknown> 
 
 export function host(evaluate: GameFastHost['evaluate'], extra: Partial<GameFastHost> = {}) {
   const sent: string[] = [], frames: Array<[number, string | undefined]> = [];
-  const value: GameFastHost = { evaluate, delay: ms => new Promise(resolve => setTimeout(resolve, ms)), remainingMs: () => 60_000, at() {},
+  const value: GameFastHost = { evaluate, delay: ms => new Promise(resolve => setTimeout(resolve, ms)), remainingMs: () => 60_000, at() {}, reload: async () => { throw new Error('this browser opens a page only once'); },
     key: async (name, down) => { sent.push((down ? '+' : '-') + name); await evaluate(`window.onKey?.(${JSON.stringify(name)}, ${down})`); },
     mouse: async (type, point) => { sent.push(`${type} ${point.join(',')}`); }, frame: async (atMs, label) => { frames.push([atMs, label]); }, ...extra };
   return { value, sent, frames };

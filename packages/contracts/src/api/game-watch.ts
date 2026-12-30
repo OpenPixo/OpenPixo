@@ -138,6 +138,8 @@ export class GameWatcher {
   private fieldAt = new Map<string, number>();
   private pairs = new Map<string, Told[]>();
   private figures = new Map<number, Figure>();
+  /** Those of a page that is closed. */
+  private earlier: Figure[] = [];
   private meetings = new Map<string, Meeting>();
   private met: Meeting[] = [];
   private inputs: Input[] = [];
@@ -171,6 +173,7 @@ export class GameWatcher {
   }
   /** The game loaded its page again: everything on the screen is new, and nothing of it is an answer. */
   again(): void {
+    this.earlier.push(...this.figures.values()); this.stirred.clear(); this.fieldAt.clear();
     this.touches.clear(); this.things.clear(); this.groups.clear(); this.stages.clear(); this.layers.clear(); this.bounces = []; this.flights = []; this.ends = []; this.solids = []; this.births = []; this.inputs = []; this.popped = []; this.meetings.clear(); this.figures.clear(); this.pictures.clear(); this.fields.clear();
   }
 
@@ -420,7 +423,7 @@ export class GameWatcher {
       return bits;
     };
     const key = touch.kindA + '|' + touch.kindB, told = this.pairs.get(key) ?? []; this.pairs.set(key, told);
-    const events = [...[a, b].flatMap(thing => [...thing.changed.map(at => `c${thing.id}:${at}`), ...(thing.gone ? [`g${thing.id}`] : [])]).filter(event => event[0] === 'g' || (Number(event.split(':')[1]) >= from && Number(event.split(':')[1]) <= until)).map(event => (event.slice(1).split(':')[0] === String(a.id) ? 'a' : 'b') + event)];
+    const events = [...[a, b].flatMap(thing => [...thing.changed.map(at => `c${thing.id}:${at}`), ...(thing.gone ? [`g${thing.id}:${thing.gone}`] : [])]).filter(event => event[0] === 'g' || (Number(event.split(':')[1]) >= from && Number(event.split(':')[1]) <= until)).map(event => (event.slice(1).split(':')[0] === String(a.id) ? 'a' : 'b') + event)];
     told.push({ events, a: a.id, b: b.id, start: touch.start, after: what(from, until) | (touch.atTurn ? TURNED_A : 0) | (touch.shoved ? TURNED_B : 0), before: what(from - span, from), deep: Math.max(touch.most, touch.atTurn), atTurn: touch.atTurn, thin: touch.thin, span });
   }
   /** A name for what plays the same part: the balls of a game, a bomb and the same bomb with a crack. */
@@ -544,7 +547,7 @@ export class GameWatcher {
   private stiffness(): GameWatchStiff[] {
     // The pictures of one figure share its name. A frame that shows one portrait after another is none, nor a stone that breaks once.
     const byKind = new Map<string, Act[]>(), found: GameWatchStiff[] = [], one = (names: Set<string>) => new Set([...names].map(name => /^[^-_ .]+/u.exec(name)?.[0])).size === 1 && new Set([...names].map(family)).size > 1;
-    for (const { acts, names, big } of this.figures.values()) if (acts.length > 2 && big >= this.viewport.height * 0.08 && one(names)) for (const act of acts) if (!resting(act.kind) && !suffered(act.kind)) byKind.set(act.kind, [...byKind.get(act.kind) ?? [], act]);
+    for (const { acts, names, big } of [...this.earlier, ...this.figures.values()]) if (acts.length > 2 && big >= this.viewport.height * 0.08 && one(names)) for (const act of acts) if (!resting(act.kind) && !suffered(act.kind)) byKind.set(act.kind, [...byKind.get(act.kind) ?? [], act]);
     for (const [kind, all] of byKind) {
       const short = all.filter(act => act.end - act.start >= 100 && act.end - act.start < 2500); if (short.length < 3) continue;
       const each = short.map(act => (act.end - act.start) / act.pictures), stiff = short.filter((act, i) => !act.moved && each[i]! >= 215 && act.still >= 200);

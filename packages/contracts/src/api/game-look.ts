@@ -88,17 +88,22 @@ export class GameLooker {
   private asked = 0;
   private looked = new Map<string, number>();
   private last = new Map<string, number>();
+  /** Every page counts its copies from one. */
+  private shift = 0;
 
   /** `pictured`: a picture was taken of this moment. */
   add(value: unknown, atMs: number, pictured: boolean): GameLookNote {
     const { note, copies } = parseGameLookNote(value, atMs);
-    for (const copy of copies) if (this.copies.length < GAME_LOOK_LIMITS.copies) this.copies.push(copy);
+    for (const line of note.lines) if (line.copy !== undefined) line.copy += this.shift;
+    for (const [id, png] of copies) if (this.copies.length < GAME_LOOK_LIMITS.copies) this.copies.push([id + this.shift, png]);
     if (pictured && note.lines.length && this.notes.length < GAME_LOOK_LIMITS.notes) {
       this.notes.push(note);
       for (const key of new Set(note.lines.map(keyOf))) { this.looked.set(key, (this.looked.get(key) ?? 0) + 1); this.last.set(key, atMs); }
     }
     return note;
   }
+  /** The game was loaded again. */
+  again(): void { this.shift += 1000; }
   /** The name of the picture to take now, or null. */
   wants(note: GameLookNote): string | null {
     if (this.asked >= GAME_LOOK_LIMITS.pictures) return null;

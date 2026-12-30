@@ -184,6 +184,6 @@ ${plainCommandRule}
 
 A stage or a game is playable only when a playtest in this run drove its core loop with real input and the game answered. A menu, a title screen or a still screenshot is not playable.
 
-- End every build stage with that playtest: its success and its failure where it has them, different choices in a branching story, a whole cycle in an open-ended game, and saving and reloading where progress persists. Never invent a win or a loss to pass a check, and leave no shortcut a player could find.
+- End every build stage with that playtest: its success and its failure where it has them, different choices in a branching story, a whole cycle in an open-ended game, and saves (web: \`{"reload":true}\`) if it has any. Never invent a win or a loss to pass a check, and leave no shortcut a player could find.
 - When real input or its outcome could not be verified, say it is not playtested yet and never call it playable.`;
 }

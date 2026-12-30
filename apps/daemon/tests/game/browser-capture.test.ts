@@ -122,3 +122,28 @@ it('grants a first-person game its mouse lock the way a browser does', async () 
   await Promise.resolve();
   expect(changes).toEqual([true, false, true, false]);
 });
+
+// 2026-12-30: "check saving and reloading" was a rule no command could follow.
+it('opens the game again as the same player, in real time and on the fast clock', async () => {
+  let current = { coins: 0, score: 0, left: false }, saved = 0, loads = 0, now = 0; const calls: string[] = [];
+  const state = () => ({ coins: saved, score: current.score });
+  Object.assign(page, { reload: async ({ waitUntil }: { waitUntil: string }) => { calls.push('reload ' + waitUntil); loads++; now = 0; current = { coins: saved, score: 0, left: false }; },
+    addInitScript: async (script: string) => { scripts.push(script); if (script.startsWith('window.__pixoAhead')) calls.push(script); },
+    keyboard: { down: async (name: string) => { calls.push('+' + name); current.score += 10; saved += 5; }, up: async (name: string) => { calls.push('-' + name); } },
+    evaluate: async (code: string) => {
+      if (code.includes('__pixoLeft = true')) { current.left = true; return { state: state(), ahead: 60_000 }; }
+      if (code.includes('.ready()') || code.includes('document.readyState')) return !current.left;
+      if (code.includes('.run(')) { now = Math.min(Number(/run\(([\d.]+)/.exec(code)![1]), now + 1000); return JSON.stringify({ now }); }
+      if (code.includes('__pixoTimes.slice')) return [0, 16, 32];
+      return code.includes('openpixoState') ? state() : null;
+    } });
+  const script = [{ key: 'd', down: true }, { wait: 100 }, { reload: true }, { capture: 'after' }];
+  const reloads = [{ atMs: expect.any(Number), tookMs: expect.any(Number), still: 0, fields: [{ name: 'coins', opened: 0, before: 5, after: 5 }, { name: 'score', opened: 0, before: 10, after: 0 }] }];
+  const played = await capture({ playtest: { durationMs: 300, script }, timeoutMs: 60_000 });
+  expect(played).toMatchObject({ status: 'passed', playtest: { completed: true, reloads, fps: { samples: 4 } } });
+  // The key is let go first, and nothing waits for a page that may never finish.
+  expect(calls).toEqual(['+d', '-d', 'window.__pixoAhead = 60000;', 'reload commit']);
+  calls.length = 0; saved = loads = 0; current = { coins: 0, score: 0, left: false };
+  expect(await capture({ playtest: { fast: true, durationMs: 5000, script }, timeoutMs: 60_000 })).toMatchObject({ status: 'passed', playtest: { completed: true, played: true, reloads } });
+  expect(calls).toEqual(['+d', '-d', 'window.__pixoAhead = 60000;', 'reload commit']);
+});

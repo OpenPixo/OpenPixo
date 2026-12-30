@@ -170,4 +170,4 @@ A saved unsupported locale follows the project's fallback policy. Switching must
 - [ ] Requested locales have matching keys and placeholders. Count cases cover 0, 1 and multiple.
 - [ ] Longest text, glyphs, wrapping and focus work at target sizes, including pause and restart UI.
 - [ ] Selected locale survives restart without changing progress; corrupt or unknown settings follow the fallback policy.
-- [ ] Applicable verify command above passes; `pixo game playtest --duration 10 --json` provides supported capture on Godot and web, while switching and persistence need separate observed interaction. Unity needs a player build for both.
+- [ ] Applicable verify command above passes; `pixo game playtest --duration 10 --json` provides supported capture on Godot and web. Let its script switch the locale and come back to it, with `{"reload":true}` on web and a second run with `--keep-saves` on Godot. Unity needs a player build for both.

@@ -387,6 +387,8 @@ func _ask_player() -> void:
         wish = {}
     if not wish is Dictionary:
         return _stop("play() has to return a Dictionary such as {\\"hold\\": [\\"D\\"], \\"click\\": [640, 360]}")
+    if wish.get("reload") == true:
+        return _stop("it asked for a reload, which only web games take. End this playtest there and play on in a second one with --keep-saves")
     if walker and wish.get("view") != null:
         RenderingServer.force_draw(false, 1.0 / ${GODOT_MOVIE_FPS})
         var image := get_viewport().get_texture().get_image()
