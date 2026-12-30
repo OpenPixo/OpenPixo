@@ -77,4 +77,28 @@ describe('a walk beside its map', () => {
     // Somebody who never came near this place says nothing about it.
     expect(gameMapWalkLines(flat, { trail: trail.map(step => step && [step[0] + 9000, step[1]]), stops: [] }, at)).toEqual([]);
   });
+
+  // night-shop and tower-path, 2026-12-30: guests in the furniture and orcs beside their painted road, and only the hero was looked at.
+  const others = (name: string, count: number, ...ways: Array<ReturnType<typeof walk>>) => ({ name, count, through: [], ways: ways as Array<Array<[number, number]>> });
+  it('says who else went through something solid, and for what part of their way', () => {
+    const none = { trail: walk([1, 1], [7, 1]), stops: [] };
+    expect(gameMapWalkLines(room(over), { ...none, others: [others('guest', 2, walk([1, 3.5], [7, 3.5]), walk([1, 1.5], [7, 1.5])), others('cat', 1, walk([1, 5], [5, 5]))] }, at))
+      .toEqual(['Others walked through what the map calls solid: guest (2) for 13% of their way (table). The game sends them by something else than its map']);
+    // Along the edge of the table is no way through it, and nobody has to be a hero for this.
+    expect(gameMapWalkLines(room(over), { trail: [], stops: [], others: [others('guest', 1, walk([1, 3.1], [7, 3.1]))] }, at)).toEqual([]);
+    // Who comes in by a door comes through the wall.
+    const door = room({ over, exits: [{ id: 'door', at: [7.5, 6.5], width: 2 }] });
+    expect(gameMapWalkLines(door, { trail: [], stops: [], others: [others('guest', 1, walk([7.8, 6.8], [7, 5.5], [2, 5.5]))] }, at)).toEqual([]);
+  });
+
+  it('says who left the road they follow', () => {
+    const field: GameFlatMap = { flat: 1, name: 'Field', over: { file: 'art/field.png' }, ways: [{ id: 'orcs', points: [[0, 100], [600, 100], [600, 500]], width: 60 }] }, same: [number, number, number, number] = [1, 0, 1, 0];
+    const line = (...stops: Array<[number, number]>) => stops.slice(1).flatMap((to, i) => Array.from({ length: 40 }, (_, n): [number, number] => [stops[i]![0] + (to[0] - stops[i]![0]) * n / 40, stops[i]![1] + (to[1] - stops[i]![1]) * n / 40]));
+    const said = (...ways: Array<Array<[number, number]>>) => gameMapWalkLines(field, { trail: [], stops: [], others: [others('orc', ways.length, ...ways)] }, same);
+    // On the road, at its edge, and across it like somebody who has nothing to do with it.
+    expect(said(line([0, 110], [590, 110], [590, 500]))).toEqual([]);
+    expect(said(line([0, 132], [600, 132]))).toEqual([]);
+    expect(said(line([300, 0], [300, 500]), line([20, 300], [500, 300]))).toEqual([]);
+    expect(said(line([0, 100], [300, 160], [600, 160], [600, 500]))).toEqual([expect.stringMatching(/^Others went beside the way "orcs": orc for 39% of their way\./)]);
+  });
 });
