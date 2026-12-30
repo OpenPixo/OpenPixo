@@ -118,7 +118,9 @@ toolbar: [▶ 运行 | ■ 停止]  [验证]  [试玩 ▾preset]          status
   the current sandbox flags. Otherwise it shows the newest screenshot from
   `/game/verify/latest` or the last playtest. Native engines (Unity, Godot,
   desktop) run in their own window; the stage says so and keeps the last
-  screenshot.
+  screenshot. A picture of a game that is not running is dimmed. While a new
+  game is built for the first time and there is no picture of it yet, the stage
+  shows the picture approved with the plan and says what it is.
 - **One address per game.** A browser keeps saves and best scores for an
   address, port included, so every run of a project opens on the port of its
   last run and no other project gets that port. When another program holds it,

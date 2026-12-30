@@ -3568,6 +3568,7 @@ export const zhCN: Dict = {
   "panel.game.toolbar": "游戏操作",
   "panel.game.emptyTitle": "还没有运行。点「运行」，游戏会在这里打开。",
   "panel.game.notYetTitle": "你的游戏会出现在这里",
+  "panel.game.lookTitle": "这是你选的画面",
   "panel.game.buildingBody": "AI 正在做。第一次通常要半小时到一个半小时。做到哪一步在聊天里能看到，游戏一有画面就会显示在这里。想提前看看做了一半的样子，点上面的「运行」。",
   "panel.game.buildingNotice": "你可以先去做别的，做好了会提醒你。",
   "panel.game.planningBody": "先在聊天里说好要做什么。你批准计划以后，AI 才开始做，所以现在还没有东西可以玩。",

@@ -211,8 +211,8 @@ interface Props {
   gameViewRequest?: number;
   /** The game has an approved plan, so 计划 may have something to show. */
   gamePlanApproved?: boolean;
-  /** A game made from a starter: whether its plan still waits for the user's yes, and whether the end of a turn is announced. */
-  newGame?: { planning: boolean; notifies: boolean } | undefined;
+  /** A game made from a starter: whether its plan still waits for the user's yes, the picture they approved with it, and whether the end of a turn is announced. */
+  newGame?: { planning: boolean; look?: string | undefined; notifies: boolean } | undefined;
   /** Checklist "open assets": 资源库 showing its pictures; "generate" opens the 生成 page for this game. */
   gameTabRequest?: { tab: 'assets' | 'generate'; nonce: number } | null;
   /** Overrides the 改动 badge count the Changes view reports; hidden when 0. */
@@ -1558,6 +1558,7 @@ export function FileWorkspace({
               refreshKey={filesRefreshKey}
               agentRunning={runInFlight}
               notYet={notYet}
+              look={newGame?.look}
               onOpenFileAtLine={(path, line) => openFileAtLine(path, line)}
               onRefreshFiles={refreshFilesWithoutResult}
             />

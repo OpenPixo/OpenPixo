@@ -1,6 +1,7 @@
 import { Button } from '@openpixo/components';
 import type { GameEngineId } from '@openpixo/contracts';
 import { LoaderCircle, Play } from 'lucide-react';
+import { useState } from 'react';
 
 import { useT } from '../../i18n';
 import { Icon } from '../Icon';
@@ -45,7 +46,7 @@ export function gameStageContent({ running, liveUrl, shot, engine }: {
  * game. A canvas engine's page never scrolls, whatever the project's own CSS
  * does; a page-based web game may need to.
  */
-export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, playable, ring }: {
+export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, lookSrc, playable, ring }: {
   content: GameStageContent;
   /**
    * Set while the game is installing or starting. The stage then says so, also over
@@ -53,6 +54,8 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
    */
   startingLabel?: string | undefined;
   notYet?: GameNotYet | undefined;
+  /** The picture the user approved with the plan. The first build takes long, and this is what they are waiting for. */
+  lookSrc?: string | undefined;
   /** The AI's last check of the unfinished game passed. A first build takes about an hour, and the game runs long before its end. */
   playable?: boolean;
   /** Absent when this project cannot run here (no Run button then). */
@@ -64,6 +67,8 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   ring?: string | undefined;
 }) {
   const t = useT();
+  const [lostLook, setLostLook] = useState<string>();
+  const look = content.kind === 'empty' && !startingLabel && notYet && notYet !== 'planning' && lookSrc !== lostLook ? lookSrc : undefined;
   const dimmed = content.kind === 'shot' && (Boolean(startingLabel) || (Boolean(onRun) && !content.shot.asked));
   return <div className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind}>
     {content.kind === 'live' ? <iframe key={`${content.url}#${reloadKey}`} className={styles.frame} title={t('gameRun.preview')}
@@ -92,9 +97,10 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
       <LoaderCircle size={20} aria-hidden="true" className={`${styles.icon} ${styles.spinner}`} />
       <p className={styles.title}>{startingLabel}</p>
     </div> : null}
-    {content.kind === 'empty' && !startingLabel && notYet ? <div className={styles.empty} data-not-yet={notYet}>
-      <Icon name="play" size={20} className={styles.icon} />
-      <p className={styles.title}>{t('panel.game.notYetTitle')}</p>
+    {look ? <img className={`${styles.shot} ${styles.dimmed}`} src={look} alt="" data-testid="panel-game-look" onError={() => setLostLook(look)} /> : null}
+    {content.kind === 'empty' && !startingLabel && notYet ? <div className={look ? `${styles.empty} ${styles.overLook}` : styles.empty} data-not-yet={notYet}>
+      {look ? null : <Icon name="play" size={20} className={styles.icon} />}
+      <p className={styles.title}>{t(look ? 'panel.game.lookTitle' : 'panel.game.notYetTitle')}</p>
       <p className={styles.body}>{t(notYet === 'planning' ? 'panel.game.planningBody' : 'panel.game.buildingBody')}</p>
       {notYet === 'building-notifies' ? <p className={styles.body}>{t('panel.game.buildingNotice')}</p> : null}
     </div> : null}

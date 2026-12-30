@@ -3,6 +3,7 @@ import { Button } from '@openpixo/components';
 import { canWalkGame } from '@openpixo/contracts';
 import { LoaderCircle } from 'lucide-react';
 import { useT } from '../../i18n';
+import { projectRawUrl } from '../../providers/registry';
 import { Icon } from '../Icon';
 import { GameRunButton, GameRunNotice, useGameRunController } from '../game/GameRun';
 import { GameMapsSummary, useGameMaps } from '../game/GameMaps';
@@ -55,6 +56,7 @@ export function GameView({
   refreshKey,
   agentRunning,
   notYet,
+  look,
   onOpenEngineSettings,
   onOpenAccount,
   onOpenFileAtLine,
@@ -75,6 +77,8 @@ export function GameView({
   agentRunning?: boolean;
   /** A new game that is still being planned or built for the first time. */
   notYet?: GameNotYet | undefined;
+  /** The picture the user approved with the plan, by its path in the project. */
+  look?: string | undefined;
   onOpenEngineSettings?: () => void;
   onOpenAccount?: () => void;
   onOpenFileAtLine: (path: string, line: number) => void;
@@ -176,7 +180,7 @@ export function GameView({
           <GameStage content={stage} onRun={showRun ? run.start : undefined} runDisabled={!runEnabled || run.installing || !!run.busy}
             reloadKey={`${stageReload}:${run.run.refreshedAt ?? ''}`}
             startingLabel={runEnabled && (run.installing || run.run.status === 'starting') ? run.statusLabel : undefined}
-            notYet={notYet} playable={verify.result?.status === 'passed'}
+            notYet={notYet} lookSrc={look ? projectRawUrl(projectId, look) : undefined} playable={verify.result?.status === 'passed'}
             ring={stage.kind === 'live' ? guide?.stageRing ?? undefined : undefined} />
           {guide ? guide.render(run.installing ? 'installing' : run.run.status === 'starting' ? 'starting'
             : run.run.status === 'running' ? 'running'

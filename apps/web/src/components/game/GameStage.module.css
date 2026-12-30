@@ -110,6 +110,17 @@
   text-align: center;
 }
 
+/* Over the picture the user approved, so that nobody takes it for the game. At its foot, where it hides the least. */
+.overLook {
+  position: absolute;
+  bottom: 16px;
+  max-width: min(380px, calc(100% - 24px));
+  padding: 16px 20px;
+  border-radius: var(--radius-xlarge);
+  background: var(--bg-panel);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-md);
+}
+
 .icon { color: var(--text-faint); }
 .title { margin: 0; color: var(--text-strong); font: var(--shell-meta-font); font-weight: 600; }
 .body { max-width: 320px; margin: 0; color: var(--text-muted); font-size: 13px; line-height: 18px; }

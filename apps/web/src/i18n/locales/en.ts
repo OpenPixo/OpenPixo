@@ -3563,6 +3563,7 @@ export const en = {
   'panel.game.toolbar': "Game actions",
   'panel.game.emptyTitle': "Nothing running yet. Press Run and your game opens here.",
   'panel.game.notYetTitle': "Your game will appear here",
+  'panel.game.lookTitle': "This is the look you chose",
   'panel.game.buildingBody': "The AI is building it now. The first time usually takes half an hour to an hour and a half. What it is doing is in the chat, and pictures of the game show here as soon as there are any. To look at it half finished, press Run above.",
   'panel.game.buildingNotice': "You can do something else meanwhile. You will be told when it is ready.",
   'panel.game.planningBody': "First agree in the chat on what to make. The AI starts building once you approve the plan, so there is nothing to play yet.",

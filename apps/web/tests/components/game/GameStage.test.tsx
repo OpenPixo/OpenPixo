@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { GameStage, gameStageContent } from '../../../src/components/game/GameStage';
 import { previewUrl } from '../../../src/components/game/GameRun';
@@ -94,6 +94,25 @@ describe('stage while the plan is still being made', () => {
     expect(screen.getByTestId('panel-game-shot')).toBeTruthy();
     expect(stage.textContent).not.toContain('你的游戏会出现在这里');
     expect(screen.queryByRole('note')).toBeNull();
+  });
+
+  // Half an hour to an hour and a half in front of an empty panel, while the picture they had approved lay in the project (2026-12-30).
+  it('shows the approved picture during the first build, says what it is, and falls back to the words', () => {
+    const empty = gameStageContent({ running: false, liveUrl: null, shot: null });
+    const stage = (props: Partial<Parameters<typeof GameStage>[0]>) => <I18nProvider initial="zh-CN"><GameStage content={empty} onRun={() => {}} notYet="building" lookSrc="/look.png" {...props} /></I18nProvider>;
+    const view = render(stage({}));
+    expect(screen.getByTestId('panel-game-look').getAttribute('src')).toBe('/look.png');
+    expect(screen.getByTestId('panel-game-stage').textContent).toMatch(/这是你选的画面.*AI 正在做/u);
+    // Not while the plan is still talked about, and not once there is a picture of the game itself.
+    const shot = gameStageContent({ running: false, liveUrl: null, shot: { src: '/shot.png', alt: 'shot' } });
+    for (const props of [{ notYet: 'planning' }, { notYet: undefined }, { content: shot }] as Partial<Parameters<typeof GameStage>[0]>[]) {
+      view.rerender(stage(props));
+      expect(screen.queryByTestId('panel-game-look')).toBeNull();
+    }
+    view.rerender(stage({}));
+    fireEvent.error(screen.getByTestId('panel-game-look'));
+    expect(screen.queryByTestId('panel-game-look')).toBeNull();
+    expect(screen.getByTestId('panel-game-stage').textContent).toContain('你的游戏会出现在这里');
   });
 
   // The first build of 2026-12-30 took about 40 minutes. The game ran from about minute 20, and only the word Run above the panel hinted at it.

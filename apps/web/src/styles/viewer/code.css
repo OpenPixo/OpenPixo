@@ -648,6 +648,11 @@
   letter-spacing: normal;
 }
 .prose-block .md-p { margin: 0; }
+/* A question stands in the middle of a reply and shares this block with the text, so the gap of `.assistant-flow`
+   never reaches it: the card stuck to the sentence before it and the one after it (2026-12-30). */
+.prose-block > * + .question-form,
+.prose-block > .question-form + [class^="md-"],
+.prose-block > .question-form + p:not([class^="md-"]) + [class^="md-"] { margin-top: 12px; }
 .prose-block strong { font-weight: 600; }
 .prose-block .md-p + .md-p { margin-top: 14px; }
 .prose-block .md-h {
