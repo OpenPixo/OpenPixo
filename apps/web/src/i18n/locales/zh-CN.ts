@@ -3590,6 +3590,8 @@ export const zhCN: Dict = {
   "panel.game.markSending": "正在发送",
   "panel.game.markFailed": "没发出去。你画的和写的都还在，再发一次试试。",
   "panel.game.markNoPicture": "没拍到画面，再点一次试试",
+  "panel.game.newVersionNote": "AI 改了游戏，你玩的还是刚才那一版。",
+  "panel.game.newVersionTake": "换成新的",
   "panel.changes.emptyTitle": "还没有改动",
   "panel.changes.emptyBody": "AI 改动文件后，这里会列出文件和具体改了哪几行。",
   "panel.changes.scope": "显示哪些改动",

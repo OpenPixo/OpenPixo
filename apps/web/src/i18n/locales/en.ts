@@ -3585,6 +3585,9 @@ export const en = {
   'panel.game.markSending': "Sending",
   'panel.game.markFailed': "That was not sent. Your drawing and your words are still here, so try again.",
   'panel.game.markNoPicture': "No picture was taken. Press it again",
+  // While somebody plays, beside the game. The button starts the game anew.
+  'panel.game.newVersionNote': "The AI changed the game. You are still playing the version from before.",
+  'panel.game.newVersionTake': "Start the new one",
   'panel.changes.emptyTitle': "No changes yet",
   'panel.changes.emptyBody': "When the agent changes files, they show up here with the exact lines.",
   'panel.changes.scope': "Show changes from",

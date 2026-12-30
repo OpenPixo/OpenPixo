@@ -168,7 +168,8 @@ export function useGameRunController({ projectId, enabled = true, startRequest =
   const previousFactStatus = useRef<{ projectId: string; status: GameRunStatus['status'] } | null>(null);
   const installing = installation?.status === 'installing';
   const active = run.status === 'starting' || run.status === 'running';
-  const url = run.status === 'running' ? previewUrl(run.url) : null;
+  // A game that starts and has an address was running: only its server is started again, and the page on screen plays on.
+  const url = active ? previewUrl(run.url) : null;
 
   const start = () => {
     if (installController.current || busy || !enabled) return;

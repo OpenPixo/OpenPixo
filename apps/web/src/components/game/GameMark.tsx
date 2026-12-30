@@ -1,14 +1,15 @@
 import { Button } from '@openpixo/components';
 import { isOpenPixoHostAvailable } from '@openpixo/host';
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type PointerEvent } from 'react';
 
 import { useT } from '../../i18n';
 import { uploadProjectFiles } from '../../providers/registry';
 import type { ChatAttachment } from '../../types';
 import { Icon } from '../Icon';
-import { FRAME, giveKeysToGame } from './game-keys';
+import { gameFrame, giveKeysToGame } from './game-keys';
 import { markedPictureFile, PEN, penWidths, pointInPicture, shownGamePicture, strokePath, takeGamePicture, type GamePicture, type Stroke } from './game-mark';
 import type { GameStageContent } from './GameStage';
+import { tellGamePage } from './useNewVersion';
 import styles from './GameMark.module.css';
 
 /** Sends the user's words and the picture to the AI. */
@@ -21,9 +22,11 @@ export type GameMark = ReturnType<typeof useGameMark>;
  * send. Everything happens on the picture: going over to the message box would cost a step, and take the picture away while they
  * describe it.
  */
-export function useGameMark({ projectId, content, onShowAi }: {
+export function useGameMark({ projectId, content, held, onShowAi }: {
   projectId: string;
   content: GameStageContent;
+  /** Set while they are at it: the game they come back to must not be loaded anew by then. */
+  held: MutableRefObject<boolean>;
   /** Absent while there is nobody to tell: a plan is being made, or this viewer may not write. */
   onShowAi?: ShowAi | undefined;
 }) {
@@ -41,7 +44,7 @@ export function useGameMark({ projectId, content, onShowAi }: {
     setTaking(true);
     setFailed(false);
     try {
-      const frame = document.querySelector<HTMLElement>(FRAME);
+      const frame = gameFrame();
       const taken = shot ? await shownGamePicture(shot.src) : frame ? await takeGamePicture(frame) : null;
       if (taken) setPicture({ ...taken, live: !shot });
       else setFailed(true);
@@ -59,6 +62,13 @@ export function useGameMark({ projectId, content, onShowAi }: {
     if (picture) close(); else void open();
   };
 
+  const busy = taking || picture !== null;
+  useEffect(() => {
+    if (!busy) return;
+    held.current = true;
+    tellGamePage('hold');
+    return () => { held.current = false; tellGamePage('free'); };
+  }, [busy, held]);
   // Afterwards they play on, or, with the keyboard, stand where they were.
   const wasOpen = useRef(false);
   useEffect(() => {

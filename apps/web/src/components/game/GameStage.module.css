@@ -30,6 +30,7 @@
 .stage[data-covered] > * { visibility: hidden; }
 .stage[data-covered] > :last-child { visibility: visible; }
 .stage[data-covered] > .frame { transform: translateX(-200%); }
+.stage[data-bare] > :not(.frame) { visibility: hidden; }
 
 .shot {
   display: block;
@@ -88,6 +89,9 @@
   text-align: center;
   pointer-events: none;
 }
+/* Over a game that is played: only its button takes a click. */
+.newVersion { display: flex; align-items: center; gap: 10px; text-align: start; }
+.newVersion button { flex: none; pointer-events: auto; }
 
 .native {
   position: absolute;

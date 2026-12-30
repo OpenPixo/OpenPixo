@@ -1,0 +1,303 @@
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { EngineProfile } from '@openpixo/contracts';
+import { LIVE_PAGE, liveViteConfig } from '../../src/game/live-page.js';
+import { GameRunManager } from '../../src/game/run.js';
+
+// 2026-12-30: a first-time user played a game while the AI was still building it. Vite loaded the page again with every
+// file the AI saved, so the game started over under their hands, without a word.
+
+const STARTER = 'vite --configLoader native --host 127.0.0.1';
+const templates = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
+/** The Vite this repository tests with. The starters ask for the same major version. */
+const vite = path.dirname(createRequire(createRequire(import.meta.url).resolve('vitest/package.json')).resolve('vite/package.json'));
+
+let root: string, game: string, data: string;
+beforeEach(async () => {
+  root = await mkdtemp(path.join(tmpdir(), 'pixo-live-page-'));
+  game = path.join(root, 'game'); data = path.join(root, 'data');
+  await Promise.all([mkdir(path.join(game, 'node_modules'), { recursive: true }), mkdir(data)]);
+});
+afterEach(async () => { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+const installVite = async (version: string) => {
+  await mkdir(path.join(game, 'node_modules', 'vite'), { recursive: true });
+  await writeFile(path.join(game, 'node_modules', 'vite', 'package.json'), JSON.stringify({ name: 'vite', version }));
+};
+
+describe('which games get a page that waits for its player', () => {
+  it('is every starter, and the settings stay out of its folder', async () => {
+    await installVite('7.1.12');
+    for (const id of await readdir(templates)) {
+      const manifest = await readFile(path.join(templates, id, 'files', 'package.json'), 'utf8').catch(() => null);
+      if (!manifest) continue;
+      const { scripts: { dev }, devDependencies } = JSON.parse(manifest);
+      expect(devDependencies.vite, id).toMatch(/^7\./u);
+      const config = await liveViteConfig(game, dev, data);
+      expect(config, id).toBe(path.join(data, 'game-run', 'vite.config.mjs').replaceAll('\\', '/'));
+    }
+    expect(await readdir(game)).toEqual(['node_modules']);
+    expect(await readdir(path.join(data, 'game-run'))).toEqual(['vite.config.mjs']);
+  });
+
+  it.each(['vite', 'vite dev --port 3000 --open', 'npx vite serve --host', 'node log.js dev & vite --host=0.0.0.0'])('is a plain dev server: %s', async script => {
+    await installVite('7.0.0');
+    expect(await liveViteConfig(game, script, data)).toBeTruthy();
+  });
+
+  it.each(['', 'vite build', 'vite preview --host 127.0.0.1', 'vite app', 'vite --config vite/config.dev.mjs', 'vite -c other.mjs', 'vite --mode test',
+    'vite --host 127.0.0.1 app', 'next dev', 'webpack serve', 'node vite.js'])('is none that says more than that, or something else: %s', async script => {
+    await installVite('7.1.12');
+    expect(await liveViteConfig(game, script, data)).toBeNull();
+  });
+
+  it('is none with settings of its own, another Vite, or a data folder a shell could misread', async () => {
+    expect(await liveViteConfig(game, STARTER, data)).toBeNull();
+    for (const version of ['6.4.1', '8.0.0', 'none']) {
+      await installVite(version);
+      expect(await liveViteConfig(game, STARTER, data), version).toBeNull();
+    }
+    await installVite('7.1.12');
+    expect(await liveViteConfig(game, STARTER, path.join(root, '100%TEMP%'))).toBeNull();
+    expect(await liveViteConfig(game, STARTER, path.join(root, '我的 data (1)'))).toBeTruthy();
+    await writeFile(path.join(game, 'vite.config.ts'), 'export default {}');
+    expect(await liveViteConfig(game, STARTER, data)).toBeNull();
+  });
+});
+
+/** The script in a page of its own, with a clock and a server the test controls. */
+function page({ framed = true, script = LIVE_PAGE, ...more }: { framed?: boolean; script?: string; hot?: object } = {}) {
+  let clock = 0, focused = true, answers = true;
+  const listeners = new Map<string, (event: object) => void>(), ticks: (() => void)[] = [], said: string[] = [], overlays = [{ remove: vi.fn() }];
+  const parent = { postMessage: ({ openpixo }: { openpixo: string }) => said.push(openpixo) };
+  const reload = vi.fn(), pads = vi.fn((): object[] => []);
+  const scope: Record<string, unknown> = { ...more, setTimeout: (run: () => void) => setImmediate(run), performance: { now: () => clock }, document: { hasFocus: () => focused, querySelector: () => null, querySelectorAll: () => overlays },
+    navigator: { getGamepads: pads }, location: { href: 'http://127.0.0.1:5173/', reload }, setInterval: (tick: () => void) => ticks.push(tick),
+    fetch: async () => { if (!answers) throw new TypeError('Failed to fetch'); },
+    addEventListener: (type: string, listener: (event: object) => void) => listeners.set(type, listener) };
+  scope.window = scope; scope.parent = framed ? parent : scope;
+  const live = runInNewContext(`${script}; openpixo`, scope) as { change: () => void; played: () => boolean };
+  return { live, reload, pads, said, overlay: overlays[0]!, load: () => listeners.get('load')!({}), focus: (value: boolean) => { focused = value; }, server: (value: boolean) => { answers = value; },
+    press: (type = 'keydown') => listeners.get(type)!({ type }),
+    hear: (openpixo: string, source: object = parent) => listeners.get('message')!({ source, data: { openpixo } }),
+    wait: async (ms: number) => { for (let left = ms; left > 0; left -= 250) { clock += 250; for (const tick of ticks) tick(); await new Promise(resolve => setImmediate(resolve)); } } };
+}
+
+describe('the page of a running game', () => {
+  it('takes what the AI saved once it has settled, not with every file', async () => {
+    const { live, reload, said, wait } = page();
+    for (let file = 0; file < 5; file++) { live.change(); await wait(1000); }
+    expect(reload).not.toHaveBeenCalled();
+    await wait(1000);
+    expect(reload).toHaveBeenCalledOnce();
+    await wait(5000);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(said).toEqual([]);
+  });
+
+  it.each(['keydown', 'pointerdown', 'pointermove', 'wheel'])('waits under the hands of somebody who plays, and says so (%s)', async type => {
+    const { live, reload, said, press, wait } = page();
+    press(type); live.change();
+    for (let second = 0; second < 90; second++) { await wait(1000); press(type); }
+    expect(reload).not.toHaveBeenCalled();
+    expect(new Set(said)).toEqual(new Set(['waiting']));
+    await wait(59_000);
+    expect(reload).not.toHaveBeenCalled();
+    await wait(2000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('gives somebody who turned to something else a moment to come back', async () => {
+    const { live, reload, press, focus, wait } = page();
+    press(); live.change(); focus(false);
+    await wait(14_000);
+    expect(reload).not.toHaveBeenCalled();
+    // The pointer on its way across the game is nobody playing.
+    press('pointermove');
+    await wait(2000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('waits for a controller too, and does without one where a browser forbids it', async () => {
+    const { live, reload, pads, wait } = page();
+    pads.mockReturnValue([null as unknown as object, { buttons: [{ pressed: false }], axes: [0, -0.9] }]);
+    live.change();
+    await wait(10_000);
+    expect(reload).not.toHaveBeenCalled();
+    pads.mockImplementation(() => { throw new Error('blocked by policy'); });
+    await wait(61_000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('answers the view at once after an agent run, and nobody else', async () => {
+    const { reload, said, press, hear, wait } = page();
+    hear('changed', {}); hear('changed');
+    expect(said).toEqual(['taking']);
+    await wait(2000);
+    expect(reload).toHaveBeenCalledOnce();
+    press(); hear('changed');
+    expect(said).toEqual(['taking', 'waiting']);
+  });
+
+  // Tuning: the user drags a slider right after playing and wants to see it.
+  it('shows a value the user saved without waiting', async () => {
+    const { live, reload, press, hear, wait } = page();
+    press(); hear('take'); await wait(500); live.change(); await wait(250);
+    expect(reload).toHaveBeenCalledOnce();
+    // The next change is the AI's again.
+    await wait(5000); live.change(); await wait(5000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('never leaves the game for the error page of a server that is just being started again', async () => {
+    const { live, reload, server, wait } = page();
+    server(false); live.change();
+    await wait(10_000);
+    expect(reload).not.toHaveBeenCalled();
+    server(true);
+    await wait(3000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('keeps to the same rule in a browser of its own, where nobody can be told', async () => {
+    const { live, reload, said, press, wait } = page({ framed: false });
+    press(); live.change();
+    await wait(30_000);
+    expect([reload.mock.calls.length, said]).toEqual([0, []]);
+    await wait(32_000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+});
+
+// Read from the client of Vite 7.1.12 and 7.3.3: it works its messages off one by one, waits for every listener, then reloads
+// unless the message names another page.
+describe('the page of a game that Vite runs', () => {
+  async function open() {
+    await installVite('7.1.12');
+    const { default: { plugins: [plugin] } } = await import(`${pathToFileURL((await liveViteConfig(game, STARTER, data))!).href}?${root}`);
+    const [{ children }] = plugin.transformIndexHtml.handler();
+    const on = new Map<string, (payload: object) => unknown>();
+    const shown = page({ script: children.replaceAll('import.meta.hot', 'hot'), hot: { on: (event: string, listener: (payload: object) => unknown) => on.set(event, listener) } });
+    const tell = async (event: string, payload: { path?: string; triggeredBy?: string } = {}) => {
+      const worked = await Promise.race([Promise.resolve(on.get(event)!(payload)).then(() => true), new Promise(resolve => setTimeout(resolve, 50, false))]);
+      return { worked, reloads: !payload.path?.endsWith('.html') || payload.path === '/index.html' };
+    };
+    return { ...shown, tell };
+  }
+
+  it('hears every save of a burst, and takes the last one in too', async () => {
+    const { tell, load, wait, reload } = await open();
+    load();
+    for (const saved of [{ path: '*', triggeredBy: '/game/src/main.ts' }, { path: '/index.html' }, { path: '*', triggeredBy: '/game/src/hero.ts' }]) {
+      expect(await tell('vite:beforeFullReload', saved)).toEqual({ worked: true, reloads: false });
+      await wait(1000);
+    }
+    expect(reload).not.toHaveBeenCalled();
+    await wait(1000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('lets the reload through that Vite needs for a package it has just found', async () => {
+    const { tell, load, wait } = await open();
+    expect(await tell('vite:beforeFullReload', { path: '*' })).toEqual({ worked: true, reloads: true });
+    load(); await wait(5000);
+    expect(await tell('vite:beforeFullReload', { path: '*' })).toEqual({ worked: true, reloads: true });
+    await wait(6000);
+    expect(await tell('vite:beforeFullReload', { path: '*' })).toEqual({ worked: true, reloads: false });
+  });
+
+  it('keeps the game on screen when the server ends or a file is broken, while somebody plays', async () => {
+    const { tell, press, wait, reload, overlay, said } = await open();
+    await tell('vite:error'); await wait(250);
+    expect(overlay.remove).not.toHaveBeenCalled();
+    press();
+    expect(await tell('vite:error')).toMatchObject({ worked: true });
+    await wait(250);
+    expect(overlay.remove).toHaveBeenCalledOnce();
+    // Vite loads the page again as soon as this listener is done.
+    expect(await tell('vite:ws:disconnect')).toMatchObject({ worked: false });
+    await wait(5000);
+    expect([reload.mock.calls.length, said.at(-1)]).toEqual([0, 'waiting']);
+    await wait(60_000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+});
+
+describe('with a real Vite', () => {
+  let runs: GameRunManager, tool: string;
+  beforeEach(async () => {
+    runs = new GameRunManager(data);
+    await cp(path.join(templates, 'phaser3-vite', 'files', 'tsconfig.json'), path.join(game, 'tsconfig.json'));
+    await writeFile(path.join(game, 'package.json'), JSON.stringify({ type: 'module', scripts: { dev: STARTER }, devDependencies: { vite: '7' } }));
+    await writeFile(path.join(game, 'index.html'), '<!doctype html><html><head></head><body><script type="module" src="/src/main.ts"></script></body></html>');
+    await mkdir(path.join(game, 'src'));
+    await writeFile(path.join(game, 'src', 'main.ts'), 'export const hero: string = "square";\n');
+    await symlink(vite, path.join(game, 'node_modules', 'vite'), 'junction');
+    // npm, for this one script: what follows `--` goes behind it.
+    const script = path.join(root, 'npm.cts');
+    await writeFile(script, `
+      const args = process.argv.slice(process.argv.indexOf('--') + 1);
+      require('node:child_process').spawn(process.execPath, ['node_modules/vite/bin/vite.js', ...${JSON.stringify(STARTER.split(' ').slice(1))}, ...args], { stdio: 'inherit', windowsHide: true })
+        .on('exit', code => process.exit(code ?? 1));`);
+    tool = path.join(root, `npm${process.platform === 'win32' ? '.cmd' : ''}`);
+    await writeFile(tool, process.platform === 'win32' ? `@echo off\r\n"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
+  });
+  afterEach(() => runs.dispose());
+
+  const start = async () => {
+    const profile = { engine: 'phaser', commands: { run: { argv: ['npm', 'run', 'dev'], cwd: '.', timeoutMs: 60_000 } } } as unknown as EngineProfile;
+    await runs.start('game', async () => ({ profile, projectDir: game, resolveTool: id => id === 'npm' ? tool : id === 'node' ? process.execPath : null }));
+    await vi.waitFor(() => expect(runs.status('game').status, runs.status('game').logTail).toBe('running'), { timeout: 60_000 });
+    return runs.status('game').url!;
+  };
+  const text = async (url: string) => (await fetch(url)).text();
+
+  it('puts the script into the page ahead of the game and serves what was saved to the next one', async () => {
+    const url = await start(), html = await text(url);
+    const [first, ...others] = [...html.matchAll(/<script type="module" src="([^"]*html-proxy[^"]*)"/gu)].map(match => match[1]!);
+    expect(others).toEqual([]);
+    expect(html.indexOf(first!)).toBeLessThan(html.indexOf('/src/main.ts'));
+    const script = await text(new URL(first!.replaceAll('&amp;', '&'), url).href);
+    expect(script).toContain('openpixo');
+    expect(script).toContain('import.meta.hot = ');
+    expect(await text(`${url}src/main.ts`)).toContain('"square"');
+    await writeFile(path.join(game, 'src', 'main.ts'), 'export const hero: string = "knight";\n');
+    await vi.waitFor(async () => expect(await text(`${url}src/main.ts`)).toContain('"knight"'), { timeout: 10_000 });
+    expect((await readdir(game)).sort()).toEqual(['index.html', 'node_modules', 'package.json', 'src', 'tsconfig.json']);
+  }, 90_000);
+
+  it('reports a change once, not again when the end of the agent run touches the file', async () => {
+    const url = await start(), reloads: { path: string; triggeredBy?: string }[] = [];
+    await text(url); await text(`${url}src/main.ts`);
+    const token = /wsToken = "([^"]+)"/u.exec(await text(`${url}@vite/client`))![1];
+    const socket = new WebSocket(`${url.replace('http', 'ws')}?token=${token}`, 'vite-hmr');
+    socket.addEventListener('message', ({ data }) => { const message = JSON.parse(String(data)); if (message.type === 'full-reload') reloads.push(message); });
+    await new Promise(resolve => socket.addEventListener('open', resolve, { once: true }));
+    try {
+      const html = await readFile(path.join(game, 'index.html'), 'utf8');
+      for (const round of ['first', 'second']) {
+        reloads.length = 0;
+        await writeFile(path.join(game, 'src', 'main.ts'), `export const hero = "${round}";\n`);
+        await writeFile(path.join(game, 'index.html'), html.replace('<body>', `<body><!-- ${round} -->`));
+        // What the page goes by: a reload with no file behind it is one that Vite itself needs.
+        await vi.waitFor(() => expect(new Set(reloads.map(({ triggeredBy }) => path.basename(triggeredBy!)))).toEqual(new Set(['main.ts', 'index.html'])), { timeout: 10_000 });
+        await new Promise(resolve => setTimeout(resolve, 500));
+        reloads.length = 0;
+        expect(await runs.refresh('game', ['src/main.ts', 'index.html'])).toBe(true);
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        expect(reloads).toEqual([]);
+      }
+    } finally { socket.close(); }
+  }, 90_000);
+
+  it('leaves a game with settings of its own as it is', async () => {
+    await writeFile(path.join(game, 'vite.config.mjs'), 'export default { define: { OWN: "1" } };\n');
+    const url = await start();
+    expect(await text(url)).not.toContain('html-proxy');
+    await expect(readdir(path.join(data, 'game-run'))).rejects.toThrow();
+  }, 90_000);
+});

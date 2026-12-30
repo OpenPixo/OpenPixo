@@ -10,7 +10,8 @@ import { GameMapsSummary, useGameMaps } from '../game/GameMaps';
 import { GameVerifyNotice, GameVerifySummary, useGameVerify } from '../game/GameVerify';
 import { GamePlaytestEditor, GamePlaytestNotice, GamePlaytestSummary, useGamePlaytest } from '../game/GamePlaytest';
 import { GameMarkButton, GameMarkSheet, useGameMark, type ShowAi } from '../game/GameMark';
-import { giveKeysAfterClick, giveKeysToGame } from '../game/game-keys';
+import { gameHasKeys, gamepadActive, giveKeysAfterClick, giveKeysToGame } from '../game/game-keys';
+import { tellGamePage, useNewVersion } from '../game/useNewVersion';
 import { GameViewportSelect } from '../game/GameViewportSelect';
 import { GameStage, gameStageContent, type GameNotYet, type GameStageShot } from '../game/GameStage';
 import { ShareButton, ShareDialog, useShareAvailable } from '../game/ShareDialog';
@@ -118,8 +119,8 @@ export function GameView({
   const hasTuning = canEditContent || hasParameters || (held && showRun);
   const [tuningOpen, setTuningOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
-  // Tuning bumps it; the daemon's `refreshedAt` reloads the game once it serves an agent run's changes.
-  const [stageReload, setStageReload] = useState(0);
+  const marking = useRef(false);
+  const version = useNewVersion({ url: run.url, refreshedAt: run.run.refreshedAt, filesChangedAt: run.run.filesChangedAt, keys, held: marking });
   const guide = controls?.guide;
   // A step that points at a setting opens 调参 for it; the user can still close it.
   const guideTuningKey = guide?.tuning?.key ?? null;
@@ -130,13 +131,13 @@ export function GameView({
   const split = useGameSplit();
 
   const stage = gameStageContent({
-    running: run.run.status === 'running',
+    running: run.run.status === 'running' || run.url !== null,
     liveUrl: run.url,
     shot: newestShot(verify, playtest, t),
     engine: run.run.engine,
     starterOnly: notYet !== undefined && notYet !== 'planning' && run.run.starterOnly === true,
   });
-  const mark = useGameMark({ projectId, content: stage, onShowAi: runEnabled && !viewerOnly && notYet !== 'planning' ? onShowAi : undefined });
+  const mark = useGameMark({ projectId, content: stage, held: marking, onShowAi: runEnabled && !viewerOnly && notYet !== 'planning' ? onShowAi : undefined });
   // While a new game is built for the first time the agent checks it halfway, and a red "failed" then is no verdict on
   // the game. Its last check stands once the turn ends. A check the user started shows at once.
   const unfinishedCheck = notYet !== undefined && !verify.fresh && !!verify.result && verify.result.status !== 'passed';
@@ -192,11 +193,11 @@ export function GameView({
           {verifyEnabled ? <GameVerifyNotice verify={verify} onOpenSettings={onOpenEngineSettings} /> : null}
           {verifyEnabled ? <GamePlaytestNotice playtest={playtest} onOpenSettings={onOpenEngineSettings} /> : null}
           <GameStage content={stage} keys={keys} onRun={showRun ? play : undefined} runDisabled={!runEnabled || run.installing || !!run.busy}
-            reloadKey={`${stageReload}:${run.run.refreshedAt ?? ''}`}
+            reloadKey={version.reloadKey} newVersion={version}
             startingLabel={runEnabled && (run.installing || run.run.status === 'starting') ? run.statusLabel : undefined}
             notYet={notYet} lookSrc={look ? projectRawUrl(projectId, look) : undefined} playable={verify.result?.status === 'passed'}
             ring={stage.kind === 'live' && !mark.taking && !mark.picture ? guide?.stageRing ?? undefined : undefined}
-            cover={mark.picture ? <GameMarkSheet mark={mark} /> : undefined} />
+            bare={mark.taking && stage.kind === 'live'} cover={mark.picture ? <GameMarkSheet mark={mark} /> : undefined} />
           {guide ? guide.render(run.installing ? 'installing' : run.run.status === 'starting' ? 'starting'
             : run.run.status === 'running' ? 'running'
               : run.run.status === 'failed' || run.installation?.status === 'failed' ? 'failed' : 'stopped') : null}
@@ -218,9 +219,9 @@ export function GameView({
                   active={open && !hidden}
                   runningPreviewUrl={run.url}
                   highlight={guide?.tuning ?? undefined}
-                  onRefreshFiles={async () => { guide?.onTuned(); await onRefreshFiles(); }}
+                  onRefreshFiles={async () => { guide?.onTuned(); tellGamePage('take'); await onRefreshFiles(); }}
                   onOpenFile={onOpenFileAtLine}
-                  onReloadGame={() => setStageReload((value) => value + 1)}
+                  onReloadGame={version.load}
                 />
               )}
             </Disclosure>
@@ -281,9 +282,7 @@ function useGamePlayed(onPlayed: (() => void) | null): void {
     let inGame = 0;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
-      const active = document.activeElement;
-      const focused = active instanceof HTMLIFrameElement && active.dataset.testid === 'panel-game-frame';
-      if (!focused && !gamepadActive()) return;
+      if (!gameHasKeys() && !gamepadActive()) return;
       inGame += GAME_PLAYED_POLL_MS;
       if (inGame >= GAME_PLAYED_AFTER_MS) {
         window.clearInterval(timer);
@@ -292,13 +291,6 @@ function useGamePlayed(onPlayed: (() => void) | null): void {
     }, GAME_PLAYED_POLL_MS);
     return () => window.clearInterval(timer);
   }, [onPlayed]);
-}
-
-function gamepadActive(): boolean {
-  try {
-    return Array.from(navigator.getGamepads?.() ?? []).some(pad =>
-      pad && (pad.buttons.some(button => button.pressed) || pad.axes.some(axis => Math.abs(axis) > 0.25)));
-  } catch { return false; } // Some browsers block gamepad access by policy.
 }
 
 /** Re-renders every 30 s while a relative time is on screen. */
