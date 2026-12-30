@@ -86,6 +86,8 @@ ${GAME_LOOK_TEXTS}
       if (row.length < 2 || row[0].low > across * 0.03 || row.at(-1).high < across * 0.97) continue;
       row.slice(1).forEach((one, k) => { const before = row[k], gap = one.low - before.high; if (gap > -4 && gap < 3) seam(Math.max(one.i, before.i), one.name, one.axis, (one.low + before.high) / 2, Math.max(one.side1, before.side1), Math.min(one.side2, before.side2), one.high - one.low); });
     }
-    return JSON.stringify({ lines: lines.filter(line => line.open.length), copies: news.splice(0), ...(pictured ? texts(order, boxOf, above, ms) : {}) });
+    // Words name copies too, so they come first.
+    const said = pictured ? texts(order, boxOf, covers, above, ms) : {};
+    return JSON.stringify({ lines: lines.filter(line => line.open.length), copies: news.splice(0), ...said });
   } } });
 })()`;

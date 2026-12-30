@@ -71,6 +71,19 @@ describe('a playtest whose words cannot be read', () => {
     expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
   });
   it('says nothing about words that stand on the screen', async () => { expect((await round(await words(200))).playtest).not.toHaveProperty('look'); });
+  it('says which lie on the painted frame of their plate, with the picture of that plate from the page', async () => {
+    // A dark rim, a light line and a dark middle, 160 x 48, drawn at its own size with its left end at 190.
+    const [wide, high] = [160, 48], paint = (x: number, y: number) => { const deep = Math.min(x, y, wide - 1 - x, high - 1 - y); return deep < 3 ? 15 : deep < 8 ? 160 : 40; };
+    const art = Buffer.alloc(wide * high * 4); for (let i = 0; i < wide * high; i++) { const light = paint(i % wide, Math.floor(i / wide)); art.set([light * 0.4, light, light * 0.9, 255], i * 4); }
+    const plate = (await sharp(art, { raw: { width: wide, height: high, channels: 4 } }).png().toBuffer()).toString('base64');
+    const shown = async (left: number, copy = plate) => { const here = letters(left, 200, 102); return round({ frames: [{ imageBase64: (await picture((x, y) => here(x, y) ? 230 : x >= 190 && x < 190 + wide && y >= 185 && y < 185 + high ? paint(x - 190, y - 185) : 90)).toString('base64'), width: W, height: H, atMs: 5000 }],
+      look: { notes: [{ atMs: 5000, lines: [], texts: [{ words: 'DRAW1', rows: [[left, 200, left + 102, 218] as [number, number, number, number]], colour: [92, 230, 207] as [number, number, number], rim: 0, stood: 900, fixed: true, open: true,
+        plate: { name: 'hud_pill', copy: 1, x: [190, 190, 350, 350], y: [185, 185, 233, 233], slice: [0, 1, 0, 1], unit: 0.5, grows: [false, false], font: [48, 0.5], pin: [0.5, 0.5], wraps: false } }] }], copies: [[1, copy]] } }); };
+    const result = await shown(246); expect(result.status).toBe('passed'); const told = result.playtest.look!.texts!;
+    expect(told).toMatchObject([{ kind: 'plate', words: 'DRAW1', plate: { name: 'hud_pill', off: [{ side: 'right' }] } }]);
+    expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
+    expect((await shown(219)).playtest).not.toHaveProperty('look'); expect((await shown(246, 'AAAA')).playtest.look?.texts?.some(({ kind }) => kind === 'plate') ?? false).toBe(false);
+  });
 });
 
 describe('a burst', () => {
@@ -184,6 +197,18 @@ describe.runIf(process.env.PIXO_TEST_GODOT)('a Godot game whose background repea
     const look = await godot([...calm, 'var card := RichTextLabel.new()', 'card.bbcode_enabled = true', 'card.fit_content = true', 'card.text = "Draw one card"', 'card.add_theme_font_size_override("normal_font_size", 28)', 'card.position = Vector2(300, 696)', 'card.size = Vector2(400, 40)', 'add_child(card)', ...label('health', 'Health 240', 900, 500), ...label('blow', 'Block 18', 960, 510)], 'pass');
     expect(look?.texts).toHaveLength(2);
     expect(look!.texts).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'edge', side: 'lower', words: 'Draw one card' }), expect.objectContaining({ kind: 'over', words: 'Health 240', other: 'Block 18' })]));
+  });
+  it('tells words on the painted frame of their plate, also when that is made while the game runs', { timeout: 120_000 }, async () => {
+    const plate = ['var image := Image.create(120, 60, false, Image.FORMAT_RGBA8)', 'for x in 120:', '    for y in 60:', '        var deep := mini(mini(x, y), mini(119 - x, 59 - y))', '        image.set_pixel(x, y, Color(0.1, 0.05, 0.03) if deep < 4 else Color(0.95, 0.7, 0.2) if deep < 12 else Color(0.27, 0.16, 0.1))', 'var art := ImageTexture.create_from_image(image)', 'RenderingServer.set_default_clear_color(Color(0.2, 0.4, 0.25))'];
+    const style = (id: string, inner: number) => [`var ${id} := StyleBoxTexture.new()`, `${id}.texture = art`, `${id}.set_texture_margin_all(16)`, `${id}.set_content_margin_all(${inner})`];
+    const pill = (id: string, words: string, y: number, inner: number) => [...style(`${id}_style`, inner), `var ${id} := PanelContainer.new()`, `${id}.add_theme_stylebox_override("panel", ${id}_style)`, `${id}.position = Vector2(100, ${y})`, `var ${id}_words := Label.new()`, `${id}_words.text = "${words}"`, `${id}_words.add_theme_font_size_override("font_size", 28)`, `${id}.add_child(${id}_words)`, `add_child(${id})`];
+    const sell = (id: string, words: string, y: number, inner: number) => [...style(`${id}_style`, inner), `var ${id} := Button.new()`, `${id}.add_theme_stylebox_override("normal", ${id}_style)`, `${id}.text = "${words}"`, `${id}.add_theme_font_size_override("font_size", 28)`, `${id}.position = Vector2(500, ${y})`, `add_child(${id})`];
+    const sign = (id: string, words: string, y: number) => [`var ${id} := TextureRect.new()`, `${id}.name = "Sign"`, `${id}.texture = art`, `${id}.expand_mode = TextureRect.EXPAND_IGNORE_SIZE`, `${id}.position = Vector2(900, ${y})`, `${id}.size = Vector2(240, 120)`, `var ${id}_words := Label.new()`, `${id}_words.text = "${words}"`, `${id}_words.add_theme_font_size_override("font_size", 40)`, `${id}_words.size = ${id}.size`, `${id}_words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER`, `${id}_words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER`, `${id}.add_child(${id}_words)`, `add_child(${id})`];
+    expect(await godot([...plate, ...pill('good', 'Build here', 100, 20), ...sell('fair', 'Sell now', 100, 20), ...sign('small', 'Evening', 100)], 'pass')).toBeUndefined();
+    await rm(path.join(projectDir, '.godot'), { recursive: true, force: true });
+    const look = await godot([...plate, ...pill('tight', 'Build here', 300, 5), ...sell('narrow', 'Sell now', 300, 5), ...sign('wide', 'Evening is near', 300)], 'pass'), told = look!.texts!.filter(({ kind }) => kind === 'plate').flatMap(({ words, plate }) => [{ words, ...plate! }, ...plate!.others ?? []]);
+    expect(told.map(({ words }) => words).sort()).toEqual(['Build here', 'Evening is near', 'Sell now']); expect(look!.texts!.filter(({ kind }) => kind !== 'plate')).toEqual([]);
+    for (const one of told) expect(one.off[0]!.side, one.words).toBe('wide');
   });
   it('tells a wave whose back was cut off, and no panel, letterbox or whole background', { timeout: 120_000 }, async () => {
     const calm = ['sprite("Sky", wood(1280, true), Vector2.ZERO)', 'var panel := Panel.new()', 'panel.position = Vector2(500, 200)', 'panel.size = Vector2(300, 300)', 'add_child(panel)', 'var bar := ColorRect.new()', 'bar.color = Color.BLACK', 'bar.size = Vector2(120, 720)', 'add_child(bar)'];
