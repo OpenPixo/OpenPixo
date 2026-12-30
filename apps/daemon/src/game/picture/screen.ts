@@ -1,6 +1,6 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_PICTURE_ASSET_DIR, GAME_VISUAL_FILE, isGamePictureName, parseGameCompareTarget, type GamePictureScene } from '@openpixo/contracts';
+import { GAME_PICTURE_ASSET_DIR, GAME_PICTURE_GODOT_DIR, GAME_VISUAL_FILE, isGamePictureName, parseGameCompareTarget, type GamePictureScene } from '@openpixo/contracts';
 
 /** A screen that was built from its cut picture, as the game holds it. */
 export interface CutScreen { dir: string; scene: GamePictureScene }
@@ -10,11 +10,13 @@ const sameFile = (a: unknown, b: string) => { try { return parseGameCompareTarge
 
 /** The cut that belongs to a target picture, or null when that screen was made another way. */
 export async function findCutScreen(gameDir: string, target: string): Promise<CutScreen | null> {
-  const root = path.join(gameDir, ...GAME_PICTURE_ASSET_DIR.split('/'));
-  for (const name of await readdir(root).catch(() => [])) {
-    if (!isGamePictureName(name)) continue;
-    const scene = await readFile(path.join(root, name, 'scene.json'), 'utf8').then(text => JSON.parse(text) as GamePictureScene, () => null);
-    if (scene && Array.isArray(scene.parts) && sameFile(scene.source, target)) return { dir: path.join(root, name), scene };
+  for (const folder of [GAME_PICTURE_ASSET_DIR, GAME_PICTURE_GODOT_DIR]) {
+    const root = path.join(gameDir, ...folder.split('/'));
+    for (const name of await readdir(root).catch(() => [])) {
+      if (!isGamePictureName(name)) continue;
+      const scene = await readFile(path.join(root, name, 'scene.json'), 'utf8').then(text => JSON.parse(text) as GamePictureScene, () => null);
+      if (scene && Array.isArray(scene.parts) && sameFile(scene.source, target)) return { dir: path.join(root, name), scene };
+    }
   }
   return null;
 }

@@ -15,10 +15,11 @@ export interface RegisterGamePictureRoutesDeps extends RouteDeps<'db' | 'http' |
  * through the media route. All it needs from here is the player's source, which ships with the app.
  */
 export function registerGamePictureRoutes(app: Express, ctx: RegisterGamePictureRoutesDeps): void {
-  app.get('/api/projects/:id/game/picture/player', ctx.http.requireLocalDaemonRequest, projectCallerRoute(ctx, { operation: 'game:verify', write: false }, async (_req, res) => {
+  app.get('/api/projects/:id/game/picture/player', ctx.http.requireLocalDaemonRequest, projectCallerRoute(ctx, { operation: 'game:verify', write: false }, async (req, res) => {
     try {
-      const home = path.join(ctx.sdkDir, 'openpixo-picture'), player = path.join(home, 'phaser'), names = (await readdir(player)).filter(name => name.endsWith('.ts')).sort();
-      const files = await Promise.all([...names.map(name => ({ name, file: path.join(player, name) })), { name: 'README.md', file: path.join(home, 'README.md') }]
+      const godot = req.query.engine === 'godot', home = path.join(ctx.sdkDir, 'openpixo-picture'), player = path.join(home, godot ? 'godot' : 'phaser');
+      const names = (await readdir(player)).filter(name => name.endsWith(godot ? '.gd' : '.ts')).sort();
+      const files = await Promise.all([...names.map(name => ({ name, file: path.join(player, name) })), { name: 'README.md', file: path.join(godot ? player : home, 'README.md') }]
         .map(async ({ name, file }) => ({ name, text: await readFile(file, 'utf8') })));
       res.setHeader('Cache-Control', 'no-store');
       res.json({ files } satisfies GamePicturePlayerResponse);

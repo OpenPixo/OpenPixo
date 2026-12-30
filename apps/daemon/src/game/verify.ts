@@ -311,7 +311,7 @@ export async function verifyGame(options: {
         }
         if (captured && drawnInGodot) {
           drawing = await drawnInGodot();
-          await judgeDrawing(step, captured);
+          await judgeDrawing(step, captured, path.join(options.projectDir, ...command.cwd.split('/')));
         }
         // Godot's check is its import, so the next Run need not repeat it.
         if (name === 'check' && step.status === 'passed') await rememberGodotImport(path.resolve(options.projectDir, command.cwd), started);
