@@ -79,10 +79,15 @@ export interface GamePictureScene {
   lights: GamePictureLight[];
   restBlend?: 'normal';
   beyond?: GamePictureBox;
+  /** In a Godot game: sha256 of the scene as it was written, so that one somebody changed is left alone, and the pictures that came with it. */
+  godot?: { scene: string; files: string[] };
 }
 
 export const GAME_PICTURE_LIST_DIR = 'art/picture';
 export const GAME_PICTURE_ASSET_DIR = 'public/assets/picture';
+/** Where the cut lies in a Godot game: every part as its own picture, and a scene that opens as the picture. */
+export const GAME_PICTURE_GODOT_DIR = 'art/cut';
+export const gamePictureAssetDir = (engine: string): string => engine === 'godot' ? GAME_PICTURE_GODOT_DIR : GAME_PICTURE_ASSET_DIR;
 /** One flat colour each in the outline map, far enough apart to tell. */
 export const GAME_PICTURE_MAX_PARTS = 16;
 const MAX_LAYERS = 8;
@@ -129,7 +134,7 @@ export function parseGamePictureList(value: unknown): GamePictureList {
 
 /** Where the player of a cut picture lives in a Phaser game. */
 export const GAME_PICTURE_PLAYER_DIR = 'src/openpixo/picture';
-/** GET /api/projects/:id/game/picture/player: the player's source, which the command writes into the game. */
+/** GET /api/projects/:id/game/picture/player: the player's source, which the command writes into the game. `?engine=godot` gives Godot's. */
 export interface GamePicturePlayerResponse { files: Array<{ name: string; text: string }> }
 
 /** What `pixo game picture <name> --json` prints. */
@@ -146,6 +151,8 @@ export interface GamePictureResult {
   improve?: string[];
   /** Pictures to look at before building on the cut. */
   look?: string[];
-  /** Said when the player in the game was changed by hand and stays as it is. */
+  /** The Godot scene that opens as the picture, relative to the project. */
+  scene?: string;
+  /** Said when the player or the scene in the game was changed by hand and stays as it is. */
   player?: string;
 }

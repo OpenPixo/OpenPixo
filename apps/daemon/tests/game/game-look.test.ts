@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -71,6 +71,19 @@ describe('a playtest whose words cannot be read', () => {
     expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
   });
   it('says nothing about words that stand on the screen', async () => { expect((await round(await words(200))).playtest).not.toHaveProperty('look'); });
+  it('says which lie on the painted frame of their plate, with the picture of that plate from the page', async () => {
+    // A dark rim, a light line and a dark middle, 160 x 48, drawn at its own size with its left end at 190.
+    const [wide, high] = [160, 48], paint = (x: number, y: number) => { const deep = Math.min(x, y, wide - 1 - x, high - 1 - y); return deep < 3 ? 15 : deep < 8 ? 160 : 40; };
+    const art = Buffer.alloc(wide * high * 4); for (let i = 0; i < wide * high; i++) { const light = paint(i % wide, Math.floor(i / wide)); art.set([light * 0.4, light, light * 0.9, 255], i * 4); }
+    const plate = (await sharp(art, { raw: { width: wide, height: high, channels: 4 } }).png().toBuffer()).toString('base64');
+    const shown = async (left: number, copy = plate) => { const here = letters(left, 200, 102); return round({ frames: [{ imageBase64: (await picture((x, y) => here(x, y) ? 230 : x >= 190 && x < 190 + wide && y >= 185 && y < 185 + high ? paint(x - 190, y - 185) : 90)).toString('base64'), width: W, height: H, atMs: 5000 }],
+      look: { notes: [{ atMs: 5000, lines: [], texts: [{ words: 'DRAW1', rows: [[left, 200, left + 102, 218] as [number, number, number, number]], colour: [92, 230, 207] as [number, number, number], rim: 0, stood: 900, fixed: true, open: true,
+        plate: { name: 'hud_pill', copy: 1, x: [190, 190, 350, 350], y: [185, 185, 233, 233], slice: [0, 1, 0, 1], unit: 0.5, grows: [false, false], font: [48, 0.5], pin: [0.5, 0.5], wraps: false } }] }], copies: [[1, copy]] } }); };
+    const result = await shown(246); expect(result.status).toBe('passed'); const told = result.playtest.look!.texts!;
+    expect(told).toMatchObject([{ kind: 'plate', words: 'DRAW1', plate: { name: 'hud_pill', off: [{ side: 'right' }] } }]);
+    expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
+    expect((await shown(219)).playtest).not.toHaveProperty('look'); expect((await shown(246, 'AAAA')).playtest.look?.texts?.some(({ kind }) => kind === 'plate') ?? false).toBe(false);
+  });
 });
 
 describe('a burst', () => {
@@ -137,6 +150,36 @@ func wave() -> ImageTexture:
         for x in int(120 + 80 * sin(y / 18.0) + y * 0.2 + 15 * sin(y * 1.7)):
             picture.set_pixel(x, y, Color(0.2 + 0.2 * absf(sin(y / 14.0 + x / 60.0)), 0.3 + 0.4 * absf(sin(y / 14.0 + x / 60.0)), 0.6))
     return ImageTexture.create_from_image(picture)
+func bust(feet := false) -> ImageTexture:
+    var picture := Image.create(200, 200, false, Image.FORMAT_RGBA8)
+    for y in range(10, 200):
+        var half: float = sqrt(maxf(0, 1600 - (y - 50) ** 2)) if y < 90 else 40 + 45 * minf(1, (y - 90) / 60.0) + 4 * sin(y)
+        for x in 200:
+            if absf(x - 100) < half and not (feet and y > 150 + 45 * absf(sin(x / 13.0))):
+                picture.set_pixel(x, y, Color(0.47 + 0.27 * sin(x / 7.0), 0.27 + 0.16 * sin(x / 11.0 + y / 40.0), 0.24 + 0.12 * sin(x / 5.0)))
+    return ImageTexture.create_from_image(picture)
+func ring() -> ImageTexture:
+    var picture := Image.create(100, 100, false, Image.FORMAT_RGBA8)
+    for y in 100:
+        for x in 100:
+            var away := Vector2(x - 50, y - 50).length()
+            if away < 44:
+                picture.set_pixel(x, y, Color(0.6, 0.4, 0.2) if away > 37 else Color(0.95, 0.85, 0.65))
+    return ImageTexture.create_from_image(picture)
+func portrait(id: String, texture: Texture2D, at: Vector2) -> void:
+    var one := TextureRect.new()
+    one.name = id
+    one.texture = texture
+    one.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+    one.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+    one.position = at
+    one.size = Vector2(96, 72)
+    add_child(one)
+func wall(from: float, to: float, colour: Color) -> void:
+    var one := Polygon2D.new()
+    one.polygon = PackedVector2Array([Vector2(0, from), Vector2(1280, from), Vector2(1280, to), Vector2(0, to)])
+    one.color = colour
+    add_child(one)
 func sprite(id: String, texture: Texture2D, at: Vector2, parent: Node = self) -> Sprite2D:
     var one := Sprite2D.new()
     one.name = id
@@ -153,20 +196,24 @@ func _process(delta: float) -> void:
 func openpixo_state() -> Dictionary:
     return {"phase": "playing", "way": way}
 `;
-const godot = async (setup: string[], move: string) => {
+const godot = async (setup: string[], move: string, files: Record<string, string> = {}) => {
   const write = (name: string, text: string) => writeFile(path.join(projectDir, name), text);
   await write('project.godot', 'config_version=5\n[application]\nconfig/name="Wood"\nrun/main_scene="res://main.tscn"\n[display]\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n');
   await write('main.tscn', '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n');
   await write('main.gd', SCENE.replace('SETUP', setup.join('\n    ')).replace('MOVE', move));
+  for (const [name, text] of Object.entries(files)) await write(name, text);
   const result = await playtestGame({ profile: profile(['godot', '--path', '.'], 'godot', 60_000), projectDir, artifactDir, request: { fast: true, durationMs: 12_000, player: 'onward' }, resolveTool: () => process.env.PIXO_TEST_GODOT! });
   expect(result.steps[0]!.message ?? '').toBe(''); expect(result.playtest.pageErrors).toEqual([]);
   expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
-  expect((await readdir(projectDir)).filter(name => !name.startsWith('.')).sort()).toEqual(['main.gd', 'main.tscn', 'project.godot']);
+  expect((await readdir(projectDir)).filter(name => !name.startsWith('.')).sort()).toEqual(['main.gd', 'main.tscn', 'project.godot', ...Object.keys(files)].sort());
   expect(result.playtest.frames.every(frame => !frame.label?.startsWith('pixo-look'))).toBe(true);
   return result.playtest.look;
 };
 const parallax = (around: boolean) => ['layer = Parallax2D.new()', 'layer.repeat_size = Vector2(1000, 0)', 'layer.repeat_times = 3', 'add_child(layer)', `sprite("Wood", wood(1000, ${around}), Vector2.ZERO, layer)`];
 const region = (around: boolean) => [`layer = sprite("Wood", wood(1000, ${around}), Vector2.ZERO)`, 'layer.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED', 'layer.region_enabled = true', 'layer.region_rect = Rect2(0, 0, 1280, 720)'];
+// Paintings of one place, each 16 px over the one before it. Those that go round show the same there.
+const parts = (around: boolean) => ['layer = Node2D.new()', 'add_child(layer)', `var once := wood(1264, ${around}).get_image()`, 'var wide := Image.create(1280, 720, false, Image.FORMAT_RGBA8)', 'wide.blit_rect(once, Rect2i(0, 0, 1264, 720), Vector2i.ZERO)', 'wide.blit_rect(once, Rect2i(0, 0, 16, 720), Vector2i(1264, 0))', 'if not ' + around + ':', '    wide.blit_rect(once, Rect2i(1248, 0, 16, 720), Vector2i(1264, 0))',
+  'for i in 4:', '    sprite("Wood" + str(i + 1), ImageTexture.create_from_image(wide), Vector2(i * 1264, 0), layer)'];
 const row = (around: boolean) => ['layer = Node2D.new()', 'add_child(layer)', `var art := wood(1000, ${around})`, 'for i in 4:', '    sprite("Wood" + str(i + 1), art, Vector2(i * 1000, 0), layer)'];
 describe.runIf(process.env.PIXO_TEST_GODOT)('a Godot game whose background repeats', () => {
   it.each([['a Parallax2D', parallax, 'layer.scroll_offset.x = -way'], ['a region with texture_repeat', region, 'layer.region_rect.position.x = way'], ['sprites in a row', row, 'layer.position.x = -way']] as const)('as %s: the line is told, and nothing when the ends meet', { timeout: 120_000 }, async (_name, setup, move) => {
@@ -184,6 +231,38 @@ describe.runIf(process.env.PIXO_TEST_GODOT)('a Godot game whose background repea
     const look = await godot([...calm, 'var card := RichTextLabel.new()', 'card.bbcode_enabled = true', 'card.fit_content = true', 'card.text = "Draw one card"', 'card.add_theme_font_size_override("normal_font_size", 28)', 'card.position = Vector2(300, 696)', 'card.size = Vector2(400, 40)', 'add_child(card)', ...label('health', 'Health 240', 900, 500), ...label('blow', 'Block 18', 960, 510)], 'pass');
     expect(look?.texts).toHaveLength(2);
     expect(look!.texts).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'edge', side: 'lower', words: 'Draw one card' }), expect.objectContaining({ kind: 'over', words: 'Health 240', other: 'Block 18' })]));
+  });
+  it('tells words on the painted frame of their plate, also when that is made while the game runs', { timeout: 120_000 }, async () => {
+    const plate = ['var image := Image.create(120, 60, false, Image.FORMAT_RGBA8)', 'for x in 120:', '    for y in 60:', '        var deep := mini(mini(x, y), mini(119 - x, 59 - y))', '        image.set_pixel(x, y, Color(0.1, 0.05, 0.03) if deep < 4 else Color(0.95, 0.7, 0.2) if deep < 12 else Color(0.27, 0.16, 0.1))', 'var art := ImageTexture.create_from_image(image)', 'RenderingServer.set_default_clear_color(Color(0.2, 0.4, 0.25))'];
+    const style = (id: string, inner: number) => [`var ${id} := StyleBoxTexture.new()`, `${id}.texture = art`, `${id}.set_texture_margin_all(16)`, `${id}.set_content_margin_all(${inner})`];
+    const pill = (id: string, words: string, y: number, inner: number) => [...style(`${id}_style`, inner), `var ${id} := PanelContainer.new()`, `${id}.add_theme_stylebox_override("panel", ${id}_style)`, `${id}.position = Vector2(100, ${y})`, `var ${id}_words := Label.new()`, `${id}_words.text = "${words}"`, `${id}_words.add_theme_font_size_override("font_size", 28)`, `${id}.add_child(${id}_words)`, `add_child(${id})`];
+    const sell = (id: string, words: string, y: number, inner: number) => [...style(`${id}_style`, inner), `var ${id} := Button.new()`, `${id}.add_theme_stylebox_override("normal", ${id}_style)`, `${id}.text = "${words}"`, `${id}.add_theme_font_size_override("font_size", 28)`, `${id}.position = Vector2(500, ${y})`, `add_child(${id})`];
+    const sign = (id: string, words: string, y: number) => [`var ${id} := TextureRect.new()`, `${id}.name = "Sign"`, `${id}.texture = art`, `${id}.expand_mode = TextureRect.EXPAND_IGNORE_SIZE`, `${id}.position = Vector2(900, ${y})`, `${id}.size = Vector2(240, 120)`, `var ${id}_words := Label.new()`, `${id}_words.text = "${words}"`, `${id}_words.add_theme_font_size_override("font_size", 40)`, `${id}_words.size = ${id}.size`, `${id}_words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER`, `${id}_words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER`, `${id}.add_child(${id}_words)`, `add_child(${id})`];
+    expect(await godot([...plate, ...pill('good', 'Build here', 100, 20), ...sell('fair', 'Sell now', 100, 20), ...sign('small', 'Evening', 100)], 'pass')).toBeUndefined();
+    await rm(path.join(projectDir, '.godot'), { recursive: true, force: true });
+    const look = await godot([...plate, ...pill('tight', 'Build here', 300, 5), ...sell('narrow', 'Sell now', 300, 5), ...sign('wide', 'Evening is near', 300)], 'pass'), told = look!.texts!.filter(({ kind }) => kind === 'plate').flatMap(({ words, plate }) => [{ words, ...plate! }, ...plate!.others ?? []]);
+    expect(told.map(({ words }) => words).sort()).toEqual(['Build here', 'Evening is near', 'Sell now']); expect(look!.texts!.filter(({ kind }) => kind !== 'plate')).toEqual([]);
+    for (const one of told) expect(one.off[0]!.side, one.words).toBe('wide');
+  });
+  it('is silent about the plates of the starter, which keep their size, and tells words that are pushed onto their frame', { timeout: 120_000 }, async () => {
+    const files = { 'painted_frame.gd': (await readFile(path.join(import.meta.dirname, '../../../../game-templates/godot4-2d/files/ui/painted_frame.gd'), 'utf8')) };
+    const scene = ['var image := Image.create(240, 120, false, Image.FORMAT_RGBA8)', 'for x in 240:', '    for y in 120:', '        var out := Vector2(maxf(maxf(60.0 - x, x - 179.0), 0), y - 59.5).length()', '        var deep := 60.0 - out', '        if deep > 0:', '            image.set_pixel(x, y, Color(0.1, 0.05, 0.03) if deep < 6 else Color(0.95, 0.7, 0.2) if deep < 14 else Color(0.27, 0.16, 0.1))', 'var art := ImageTexture.create_from_image(image)', 'RenderingServer.set_default_clear_color(Color(0.2, 0.4, 0.25))',
+      'var frame := load("res://painted_frame.gd")', 'layer = frame.around(art, "Dark in 1:10", Vector2(180, 52))', 'layer.position = Vector2(100, 100)', 'add_child(layer)', 'var line := HBoxContainer.new()', 'for words in ["40", "2", "8", "100"]:', '    var one := Label.new()', '    one.text = words', '    one.add_theme_font_size_override("font_size", 28)', '    line.add_child(one)', 'var goods: Control = frame.around(art, line, Vector2(0, 40))', 'goods.position = Vector2(100, 300)', 'add_child(goods)', 'var page: Control = frame.around(art, "As large as its words")', 'page.position = Vector2(100, 500)', 'add_child(page)'];
+    expect(await godot(scene, 'pass', files)).toBeUndefined();
+    await rm(path.join(projectDir, '.godot'), { recursive: true, force: true });
+    const look = await godot(scene, 'layer.content.position.x = 50', files);
+    expect(look?.texts).toMatchObject([{ kind: 'plate', words: 'Dark in 1:10', plate: { off: [{ side: 'right' }] } }]); expect(look!.texts![0]!.plate).not.toHaveProperty('grows');
+  });
+  it('tells paintings of one place that lie over each other a little and do not meet, by both their names', { timeout: 120_000 }, async () => {
+    const look = await godot(parts(false), 'layer.position.x = -way');
+    expect(look?.seams).toMatchObject([{ name: 'Wood2', beside: 'Wood1', axis: 'x' }]);
+    await rm(path.join(projectDir, '.godot'), { recursive: true, force: true });
+    expect(await godot(parts(true), 'layer.position.x = -way')).toBeUndefined();
+  });
+  it('tells figures that end at the waist in the open, and none that end where the floor begins, stand on their feet or are small on a plain wall', { timeout: 120_000 }, async () => {
+    const room = ['wall(0, 720, Color(0.25, 0.25, 0.55))', 'wall(420, 720, Color(0.9, 0.7, 0.45))'];
+    const look = await godot([...room, 'sprite("Fox", bust(), Vector2(300, 260))', 'sprite("Owl", bust(), Vector2(700, 220))', 'sprite("Crab", bust(true), Vector2(1000, 300))', 'for i in 3:', '    sprite("Ring" + str(i + 1), ring(), Vector2(38 + i * 110, 594))', '    portrait("Follower" + str(i + 1), bust(), Vector2(40 + i * 110, 600))', 'portrait("Stamp", bust(), Vector2(700, 580))'], 'pass');
+    expect(look?.cuts.map(({ name, side, x, at, others }) => [name, side, x, Math.round(at / 10), others])).toEqual(expect.arrayContaining([['Fox', 'bottom', 400, 46, undefined], ['Follower1', 'bottom', 88, 67, ['Follower2', 'Follower3']]])); expect(look?.cuts).toHaveLength(2);
   });
   it('tells a wave whose back was cut off, and no panel, letterbox or whole background', { timeout: 120_000 }, async () => {
     const calm = ['sprite("Sky", wood(1280, true), Vector2.ZERO)', 'var panel := Panel.new()', 'panel.position = Vector2(500, 200)', 'panel.size = Vector2(300, 300)', 'add_child(panel)', 'var bar := ColorRect.new()', 'bar.color = Color.BLACK', 'bar.size = Vector2(120, 720)', 'add_child(bar)'];

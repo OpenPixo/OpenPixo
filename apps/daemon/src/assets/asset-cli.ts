@@ -4,6 +4,7 @@ import type { AssetListResponse, AssetProvenanceResponse, ProjectAsset } from '@
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { ASSET_OP_COMMANDS, runAssetOpCli } from './ops/asset-ops-cli.js';
 import { runImageEditCli } from './image-edit-cli.js';
+import { runAssetPlateCli } from './plate-cli.js';
 import { runAssetRepaintCli } from './repaint/repaint-cli.js';
 
 const USAGE = `${PRODUCT_CLI_NAME} asset list [--project <id>] [--kind <kind>] [--tag <tag>] [--origin generated|processed|imported] [--semantic <type>] [--query <text>] [--cursor <cursor>] [--limit <n>] [--json]
@@ -11,7 +12,8 @@ ${PRODUCT_CLI_NAME} asset info <rel-path> [--project <id>] [--json]
 ${PRODUCT_CLI_NAME} asset tag <rel-path...> --add <tag> | --remove <tag> [--project <id>] [--json]
 ${PRODUCT_CLI_NAME} asset provenance <rel-path> [--project <id>] [--json]
 ${PRODUCT_CLI_NAME} asset edit <projectId> <path> [--crop x,y,w,h] [--resize WxH|N%] [--nearest] [--trim] [--pad WxH|pot] [--flip h|v] [--rotate 90] [--out <name>] [--json]
-${PRODUCT_CLI_NAME} asset repaint <pictures...> --part "<the cape>" --as "<deep red wool>" [--redraw] [--list] [--json]   Changes one part in all pictures of a figure
+${PRODUCT_CLI_NAME} asset repaint <pictures...> --part "<the sleeves>" --as "<green canvas>" [--redraw] [--list] [--json]   Changes one part in all pictures of a figure
+${PRODUCT_CLI_NAME} asset plate <pictures...> [--json]   Finds where words may lie on a painted button, panel or scroll
 
 list shows media assets and sprite/tilemap data by default. Pass --kind all to include project files.`;
 
@@ -21,6 +23,7 @@ export async function runAssetCli(args: string[]): Promise<void> {
     const command = args[0];
     if (command === 'edit') { await runImageEditCli(args.slice(1)); return; }
     if (command === 'repaint') { await runAssetRepaintCli(args.slice(1)); return; }
+    if (command === 'plate') { await runAssetPlateCli(args.slice(1)); return; }
     if (command && ASSET_OP_COMMANDS.has(command)) { await runAssetOpCli(args); return; }
     if (!command || command === '--help' || command === '-h' || args.includes('--help')) { console.log(USAGE); return; }
     if (!['list', 'info', 'tag', 'provenance'].includes(command)) throw new Error(`Usage: ${USAGE}`);

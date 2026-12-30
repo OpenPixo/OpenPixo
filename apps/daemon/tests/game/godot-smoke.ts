@@ -40,5 +40,7 @@ export async function godotSmokeRunner(executable: string, scratch: string, proj
   const data = path.join(scratch, 'user-data');
   const env = { ...process.env, APPDATA: data, XDG_DATA_HOME: data };
   return (args: string[], extra: NodeJS.ProcessEnv = {}) =>
-    exec(godot, ['--headless', '--path', project, ...args], { env: { ...env, ...extra }, timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+    exec(godot, ['--headless', '--path', project, ...args], { env: { ...env, ...extra }, timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true })
+      // Which check failed is in what Godot said, and that is not part of the error's own words.
+      .catch((error: Error & { stdout?: string; stderr?: string }) => { error.message += `\n${error.stdout ?? ''}\n${error.stderr ?? ''}`.slice(-4000); throw error; });
 }

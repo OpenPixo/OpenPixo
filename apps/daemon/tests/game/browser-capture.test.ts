@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_FREEZE_PROBE, GAME_FREEZE_READ, GAME_POINTER_LOCK } from '@openpixo/contracts';
+import { GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_FREEZE_PROBE, GAME_FREEZE_READ, GAME_OWN_SIZE, GAME_POINTER_LOCK } from '@openpixo/contracts';
 
 // No browser is started: the page below stands in for the one an installed Chrome or Edge would open.
 const mocks = vi.hoisted(() => ({ launch: vi.fn() }));
@@ -51,6 +51,29 @@ it('measures the screen it photographs, and says nothing when the page has nothi
   expect(scripts).toContain(GAME_DRAWING_HOOK);
   Object.assign(page, { evaluate: async (code: string) => code === GAME_DRAWING_PROBE ? '{"width":1280}' : null });
   expect(await capture()).toMatchObject({ status: 'passed', drawing: '{"width":1280}' });
+});
+
+it('enlarges the window only when asked and only of a game that follows it, and keeps the picture whatever happens there', async () => {
+  let size = [1280, 720], fits = true, opened = 0; const sizes: string[] = [], routed = vi.fn(async () => {});
+  Object.assign(page, { evaluate: async (code: string) => code === GAME_OWN_SIZE ? size : null, close: async () => {}, setViewportSize: async ({ width, height }: { width: number; height: number }) => { sizes.push(`${width}x${height}`); if (!fits) size = [width, height]; } });
+  mocks.launch.mockResolvedValue({ close: async () => {}, newContext: async () => ({ route: routed, routeWebSocket: routed, on: () => {}, close: async () => {}, newPage: async () => { if (++opened > 1) throw new Error('no more pages'); return page; } }) });
+  const picture = { status: 'passed', pngBase64: Buffer.from('picture').toString('base64') };
+  expect(await capture({ timeoutMs: 20_000 })).toMatchObject(picture);
+  expect(sizes).toEqual([]);
+  opened = 0;
+  expect(await capture({ timeoutMs: 20_000, enlarge: true })).toMatchObject(picture);
+  expect([sizes, opened]).toEqual([['520x820'], 1]);
+  opened = 0; fits = false; routed.mockClear();
+  const followed = await capture({ timeoutMs: 20_000, enlarge: true });
+  expect(followed).toMatchObject(picture);
+  expect(followed).not.toHaveProperty('enlarged');
+  expect(opened).toBeGreaterThan(1);
+  // Every one of these windows is held to the game's own server.
+  expect(routed).toHaveBeenCalledTimes(2 * opened);
+  // Too little time is left to begin with it.
+  opened = 0; sizes.length = 0;
+  expect(await capture({ timeoutMs: 5000, enlarge: true })).toMatchObject(picture);
+  expect(sizes).toEqual([]);
 });
 
 it('says when the game stood still while it was played, but not while it started', async () => {

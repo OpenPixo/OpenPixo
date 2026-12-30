@@ -89,7 +89,7 @@ character card or design, the asset it replaces, and where the game loads that
 asset. Start the recipe or generation, then read the rest of the game only to
 connect the result. Do not survey the project first: earlier attempts, old
 pipeline notes and scripts, logs and derived files are not inputs to a remake.
-Another colour or shape for one part of a figure, such as its cape, is
+Another colour or shape for one part of a figure, such as its coat, is
 \`"$PIXO_NODE_BIN" "$PIXO_BIN" asset repaint\` on all its pictures: a shader or
 tint catches similar colours, and new frames are another figure.
 
@@ -277,8 +277,10 @@ const GAME_ANIMATION_SHEET_STEPS = `1. Design: one full-body image of the charac
 2. One sheet per state, one call each with \`--sheet <C>x<R> --frames\`: 4 frames
    as 2x2, 6 as 3x2, 8 as 4x2. A blow takes about eight pictures to be seen coming,
    landing and recovering, a walk six to eight, an idle four. A sheet costs one
-   image up to 4x4, which holds two whole blows. The host lays out the
-   grid, renders it once and writes the frames next to the sheet
+   image, and its frames share the pixels: 4x4 holds two whole blows of a figure
+   up to 300 pixels tall on the screen, 4x2 one blow up to 500, 2x2 more. Shown
+   larger than it was drawn, a figure is blurred. The host lays out the grid,
+   renders it once and writes the frames next to the sheet
    (\`hero-run-sheet.png\` gives \`hero-run-1.png\`, \`hero-run-2.png\`, …) on one
    canvas, at one scale, feet on one line. \`--size\` is each frame's size in the
    game. Describe the motion frame by frame in the prompt. Pass the design with
@@ -297,7 +299,7 @@ const GAME_ANIMATION_SHEET_STEPS = `1. Design: one full-body image of the charac
    one line with \`asset frames align <frames...> --canvas <W>x<H>\`.
 4. \`--clips run --fps 10\` on the same call also joins the frames into the sheet the
    engine loads, \`hero-run-clips.png\` and the files named beside it in
-   \`file.sheet.clips\`. \`--sheet 4x4 --clips sweep,slam\` makes two clips of eight frames each,
+   \`file.sheet.clips\`. \`--sheet 4x4 --clips jab,kick\` makes two clips of eight frames each,
    \`--no-loop\` a one-shot. Pixel art first goes through \`asset pixelate\`, then
    \`asset export-spritesheet <frames...> --columns <n> --fps <n> --out <asset folder>\`.
 5. Load each state as its own clip and switch clips from the character's state in

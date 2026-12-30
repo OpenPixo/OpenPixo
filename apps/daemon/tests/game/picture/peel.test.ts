@@ -49,6 +49,17 @@ describe('taking a picture apart', () => {
     expect(step).toBeLessThan(4);
   });
 
+  it('keeps the inside of a thing that the map left out, and leaves an opening open', async () => {
+    // Two huts, each open at the foot by a crack. One has a dark back wall, through the other one sees the place.
+    const hut = (x: number) => [block(x, 100, 100, 20, [180, 60, 50]), block(x, 100, 16, 100, [120, 80, 40]), block(x + 84, 100, 16, 100, [120, 80, 40]), block(x, 190, 48, 14, [120, 80, 40]), block(x + 52, 190, 48, 14, [120, 80, 40])];
+    const wall = block(80, 120, 74, 70, [50, 34, 24]), crack = block(111, 190, 4, 14, [50, 34, 24]);
+    const edits: Record<string, Rgb> = { plate0: draw([wall, crack, ...hut(63), ...hut(300)]), map1: map({ shapes: hut(63), colour: [255, 0, 0] }, { shapes: hut(300), colour: [0, 255, 0] }), plate1: draw([]) };
+    const { scene, sprites } = await peel({ picture: 'huts.png', beyond: false, layers: [{ name: 'huts', parts: [{ id: 'closed', what: 'the left hut', does: 'scenery' }, { id: 'open', what: 'the right hut', does: 'scenery' }] }] }, { ...source, read: async key => edits[key]! });
+    const at = (id: string, x: number, y: number) => { const part = scene.parts.find(one => one.id === id)!, image = sprites.get(id)!, i = ((y - part.y) * image.w + x - part.x) * 4; return [...image.data.subarray(i, i + 4)]; };
+    expect(at('closed', 113, 150)).toEqual([50, 34, 24, 255]);
+    expect(at('open', 350, 150)[3]).toBe(0);
+  });
+
   it('draws on what the edge of the picture cut off, for windows that show more', async () => {
     const pillar = block(200, 0, 60, 250, [150, 140, 160]), lamp = disc(60, 6, 18, [250, 200, 90]), edits: Record<string, Rgb> = { plate0: draw([pillar, lamp]), plate1: draw([]), map1: map({ shapes: [pillar], colour: [255, 0, 0] }, { shapes: [lamp], colour: [0, 255, 0] }) };
     const cut = (beyond: boolean) => peel({ picture: 'cave.png', beyond, layers: [{ name: 'things', parts: [{ id: 'pillar', what: 'the pillar up to the ceiling', does: 'solid', solid: true, breaks: 'stone' }, { id: 'lamp', what: 'the lamp at the ceiling', does: 'light' }] }] }, { ...source, read: async key => edits[key]! });

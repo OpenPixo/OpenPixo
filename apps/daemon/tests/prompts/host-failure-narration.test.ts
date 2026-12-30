@@ -303,7 +303,7 @@ const REGISTRY: readonly Entry[] = [
   {
     file: 'packages/contracts/src/prompts/openpixo-game.ts',
     match: '**Size**: a number or size the user gave',
-    chars: [779],
+    chars: [776],
     verdict: 'unrelated',
     why: 'Design talk about how large the game gets and what that asks of the user. No host state is involved.',
   },

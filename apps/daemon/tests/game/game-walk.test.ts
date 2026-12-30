@@ -5,6 +5,8 @@ import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EngineProfile, GameWalkTrace, GameWebCaptureResult } from '@openpixo/contracts';
 import { pruneGameVerifyArtifacts } from '../../src/game/frame-store.js';
+import { withPlayerNotes } from '../../src/game/cli-report.js';
+import { keepGameMoments, readGameMoments } from '../../src/game/moments-store.js';
 import { playtestGame } from '../../src/game/playtest.js';
 import { registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { runGameCli } from '../../src/game/verify-cli.js';
@@ -25,12 +27,13 @@ const grey = () => sharp({ create: { width: 1280, height: 720, channels: 3, back
 const trace: GameWalkTrace = { ended: 'everywhere', hero: { name: 'tina', size: [40, 80] }, way: 'all', views: [{ picture: 'pixo-walk#0', at: [1 / 1280, 0, 1 / 720, 0] }],
   trail: [[200, 300], [300, 300], null, [500, 300]], stops: [[900, 300, 1, 0]], lost: [[1100, 760]], hits: [{ picture: 'pixo-hit#0', box: [0.2, 0.2, 0.3, 0.4], lost: 5, by: ['wasp'] }],
   crossed: [{ name: 'table1', count: 1 }], stoppedBy: [], health: 'player.hp', touched: [{ name: 'wasp', seconds: 1.5, lost: 5, pushed: 0 }], lostApart: 0, unseen: 0,
-  others: [{ name: 'guest', count: 2, through: [{ name: 'table1', part: 0.24 }], ways: [[[150, 500], [350, 500], [350, 620]], [[700, 100], [800, 100]]] }] };
+  others: [{ name: 'guest', count: 2, through: [{ name: 'table1', part: 0.24 }], ways: [[[150, 500], [350, 500], [350, 620]], [[700, 100], [800, 100]]] }],
+  hidden: { moments: Array.from({ length: 14 }, (_, i) => [5000 + i * 100, 0.95, 'tree', 420, 310]), shots: [{ picture: 'pixo-hidden#0', name: 'tree', box: [0.3, 0.3, 0.35, 0.45] }] } };
 
 const walk = async (playtest: object, engine: EngineProfile['engine'] = 'phaser') => {
   const picture = (await grey()).toString('base64'), still = (label?: string) => ({ imageBase64: picture, width: 1280, height: 720, atMs: 5, ...(label ? { label } : {}) });
   const captureWeb = vi.fn(async (_input: unknown): Promise<GameWebCaptureResult> => ({ status: 'passed', playtest: { completed: true, durationMs: 90_000, played: true, fps: null, console: [], pageErrors: [], states: [],
-    frames: [still(), still('pixo-walk#0'), still('pixo-hit#0')], ...playtest } }));
+    frames: [still(), still('pixo-walk#0'), still('pixo-hit#0'), still('pixo-hidden#0')], ...playtest } }));
   const result = await playtestGame({ profile: profile(['node', '-e', "console.log('http://localhost:5199/');setInterval(()=>{},1000)"], engine), projectDir, artifactDir,
     request: { walk: true }, resolveTool: () => process.execPath, captureWeb });
   return { result, asked: captureWeb.mock.calls[0]?.[0] };
@@ -41,7 +44,9 @@ it('reports what a walk found with its pictures and keeps them through registrat
   expect(asked).toMatchObject({ playtest: { walk: true, fast: true, durationMs: 180_000 } });
   const { image, hits, ...found } = result.playtest.walk!;
   expect(result).toMatchObject({ status: 'passed', playtest: { inputReplayed: true } });
-  expect(found).toMatchObject({ crossed: [{ name: 'table1', count: 1 }], steps: 3, stops: 1, lost: 1 });
+  expect(found).toMatchObject({ crossed: [{ name: 'table1', count: 1 }], steps: 3, stops: 1, lost: 1, hidden: [{ name: 'tree', seconds: 1.4, times: 1, at: [420, 310] }] });
+  // What hid the hero lies beside what hurt it.
+  expect((await sharp(await readFile(hits!.path!)).metadata()).width).toBeGreaterThan(1200);
   // Its pictures belong to the walk, not to the frames of the report.
   expect(result.playtest.frames).toHaveLength(1);
   expect(result.screenshots).toHaveLength(1);
@@ -56,6 +61,7 @@ it('reports what a walk found with its pictures and keeps them through registrat
   await expect(lie({ image: { ref: '../../secret' } })).rejects.toThrow();
   await expect(lie({ image: result.playtest.frames[0] })).rejects.toThrow(/Invalid playtest walk/);
   await expect(lie({ crossed: 'all of it' })).rejects.toThrow(/Invalid playtest walk/);
+  await expect(lie({ hidden: [{ name: 'tree', seconds: 'long', times: 1, at: [1, 2] }] })).rejects.toThrow(/Invalid playtest walk/);
 });
 
 it('brings in what the maps of the project say about the walk', async () => {
@@ -99,6 +105,32 @@ it('draws who walked where no hero is, and what the game showed where nobody wal
   expect(await blue((await gameWalkPicture({ ...alone, views: [] }, pictures))!)).toBe(false);
 });
 
+// escape-run, 2026-12-30: 16 of 360 steps, and the result read like a pass.
+it('does not let a walk pass that saw only a small part, and says so first wherever it is read', async () => {
+  const jumps = Array.from({ length: 9 }, () => [...Array.from({ length: 12 }, (_, i) => [200 + i * 25, 500]), ...Array.from({ length: 6 }, (_, i) => [500 + i * 10, 520 + i * 35]), null]).flat() as GameWalkTrace['trail'];
+  const { others: _others, hidden: _hidden, ...plain } = trace, fell: GameWalkTrace = { ...plain, ended: 'keys-stopped', way: 'sides', trail: jumps, place: [0, 0, 12_160, 720] }, told = /^The walk saw only 3% of the place: the hero fell at \(550, 695\) 9 times/u;
+  const { result } = await walk({ walk: JSON.stringify(fell) });
+  expect(result).toMatchObject({ status: 'failed', steps: [{ status: 'failed', message: expect.stringMatching(told) }], playtest: { completed: true, walk: { short: { part: 0.029, at: [550, 695], times: 9, fell: true } } } });
+  expect(withPlayerNotes(result)).toMatchObject({ notes: [expect.stringMatching(told)] });
+  expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest?.walk?.short).toEqual(result.playtest.walk!.short);
+  await expect(registerGameVerifyResult(artifactDir, { ...result, status: 'passed' })).rejects.toThrow(/Invalid passing playtest/);
+
+  vi.stubEnv('PIXO_TOOL_TOKEN', '');
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(result)));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runGameCli(['playtest', '--project', 'game', '--daemon-url', 'http://127.0.0.1:7456', '--walk']);
+  const said = log.mock.calls.flat().join('\n');
+  expect(said).toMatch(/^Playtest: failed[^\n]*\nThe walk saw only 3% of the place/u);
+  expect(process.exitCode).toBe(1);
+
+  const kept = path.join(root, 'moments'), mapped = (walked: object) => ({ ...result, playtest: { ...result.playtest, walk: { ...walked, places: ['forest'] } } }) as typeof result;
+  await keepGameMoments(kept, mapped(result.playtest.walk!), undefined);
+  expect((await readGameMoments(kept))?.walked).toBeUndefined();
+  const { short: _short, ...whole } = result.playtest.walk!;
+  await keepGameMoments(kept, mapped(whole), undefined);
+  expect((await readGameMoments(kept))?.walked).toEqual(['forest']);
+});
+
 it('says so when a walk left nothing behind, and refuses an engine it cannot look into', async () => {
   for (const nothing of [{}, { walk: '{"ended":"won"}' }]) {
     expect((await walk(nothing)).result).toMatchObject({ status: 'failed', steps: [{ message: expect.stringMatching(/walk left no record/) }] });
@@ -119,6 +151,7 @@ it('sends --walk and prints what it found in words', async () => {
   expect(said).toContain('Touched it: wasp 1.5 s, 5 health lost.');
   expect(said).toContain('Others walked there too, blue in the picture: guest (2).');
   expect(said).toContain('guest went through table1 for 24% of their way');
+  expect(said).toContain('Nobody could see the hero for 1.4 s behind tree (at 420, 310).');
   expect(said).toContain(result.playtest.walk!.image!.path);
   expect(said).toContain(result.playtest.walk!.hits!.path);
   const error = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
@@ -126,12 +159,12 @@ it('sends --walk and prints what it found in words', async () => {
   expect(error).toHaveBeenLastCalledWith(expect.stringMatching(/--script, not a preset/));
 });
 
-const godotGame = async (script: string) => {
+const godotGame = async (script: string, request: object = { walk: true }, says = expect.stringMatching(/^$/)) => {
   await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n[application]\nconfig/name="Room"\nrun/main_scene="res://main.tscn"\n[display]\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n');
   await writeFile(path.join(projectDir, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n');
   await writeFile(path.join(projectDir, 'main.gd'), script);
-  const result = await playtestGame({ profile: profile(['godot', '--path', '.'], 'godot', 60_000), projectDir, artifactDir, request: { walk: true }, resolveTool: () => process.env.PIXO_TEST_GODOT! });
-  expect(result.steps[0]!.message ?? '').toBe('');
+  const result = await playtestGame({ profile: profile(['godot', '--path', '.'], 'godot', 60_000), projectDir, artifactDir, request, resolveTool: () => process.env.PIXO_TEST_GODOT! });
+  expect(result.steps[0]!.message ?? '').toEqual(says);
   return result;
 };
 // camp-day, 2026-12-29: tents, a well and a signpost that everyone walked through.
@@ -232,4 +265,123 @@ func _process(delta: float) -> void:
   // The blue way is on the picture, in the middle of the long straight of the road.
   const { data, info } = await sharp(await readFile(walk.image!.path!)).raw().toBuffer({ resolveWithObject: true }), column = (x: number) => Array.from({ length: 9 }, (_, i) => ((416 + i + info.height - 720) * info.width + x) * 3);
   expect(column(900).some(at => data[at + 2]! - data[at]! > 60)).toBe(true);
+});
+
+// swarm, 2026-12-30: the hero was gone behind every tree. What is in front depends on layers, z_index and y-sorting here, not on the order of the tree alone.
+it.runIf(process.env.PIXO_TEST_GODOT)('says behind what nobody could see the hero of a Godot game', { timeout: 180_000 }, async () => {
+  const result = await godotGame(`extends Node2D
+var hero: Sprite2D
+var bower: Sprite2D
+var yard: Node2D
+func piece(id: String, foot: Vector2, size: Vector2i, into: Node2D, color := Color.DARK_GREEN) -> Sprite2D:
+    var picture := Image.create(size.x, size.y, false, Image.FORMAT_RGBA8)
+    picture.fill(color)
+    var sprite := Sprite2D.new()
+    sprite.name = id
+    sprite.texture = ImageTexture.create_from_image(picture)
+    sprite.offset = Vector2(0, -size.y / 2.0)
+    sprite.position = foot
+    into.add_child(sprite)
+    return sprite
+func _ready() -> void:
+    yard = Node2D.new()
+    yard.y_sort_enabled = true
+    add_child(yard)
+    hero = piece("Hero", Vector2(640, 640), Vector2i(40, 80), yard, Color.CORAL)
+    var plants := Node2D.new()
+    plants.y_sort_enabled = true
+    yard.add_child(plants)
+    piece("Tree", Vector2(300, 420), Vector2i(150, 200), plants)
+    # Fades as soon as the hero is behind it.
+    bower = piece("Bower", Vector2(980, 420), Vector2i(150, 200), plants)
+    # Comes later in the tree, yet lies on the ground.
+    piece("Carpet", Vector2(640, 420), Vector2i(150, 200), self, Color.MAROON).z_index = -1
+    # Stands higher up, yet hangs over everything.
+    var arch := piece("Arch", Vector2(640, 260), Vector2i(150, 160), yard)
+    yard.move_child(arch, 0)
+    arch.z_index = 3
+func _process(delta: float) -> void:
+    var way := Vector2(int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_A)), int(Input.is_key_pressed(KEY_S)) - int(Input.is_key_pressed(KEY_W))) * 420 * delta
+    hero.position = (hero.position + way).clamp(Vector2(100, 150), Vector2(1180, 700))
+    var under := absf(hero.position.x - 980) < 80 and hero.position.y < 420 and hero.position.y > 210
+    bower.modulate.a = move_toward(bower.modulate.a, 0.35 if under else 1.0, delta * 3)
+func openpixo_state() -> Dictionary:
+    return {}
+`);
+  const { hidden, hits } = result.playtest.walk!;
+  expect(hidden?.map(({ name }) => name).sort()).toEqual(['Arch', 'Tree']);
+  expect(hidden!.every(({ seconds }) => seconds >= 1)).toBe(true);
+  const tree = hidden!.find(({ name }) => name === 'Tree')!;
+  expect([Math.abs(tree.at[0] - 300) < 60, tree.at[1] < 420]).toEqual([true, true]);
+  expect(hits).toBeTruthy();
+});
+
+it('says in the JSON that agents read what hid the hero', () => {
+  const hidden = [{ name: 'tree', seconds: 2.4, times: 9, at: [512, 300] as [number, number] }];
+  expect(withPlayerNotes({ playtest: { walk: { ended: 'everywhere', hidden } } })).toMatchObject({ notes: [expect.stringMatching(/Nobody could see the hero for 2\.4 s behind tree/)] });
+  expect(withPlayerNotes({ playtest: { walk: { ended: 'everywhere' } } })).not.toHaveProperty('notes');
+});
+
+it.runIf(process.env.PIXO_TEST_GODOT)('says in an ordinary round of a Godot game what stood on the hero', { timeout: 180_000 }, async () => {
+  const script = ['d', 'w', 'a', 's', 'd', 'w', 'a', 's', 'd', 'a'].flatMap(key => [{ key, down: true }, { wait: 700 }, { key, down: false }, { wait: 300 }]);
+  const { playtest } = await godotGame(`extends Node2D
+var time := 0.0
+var hero := Sprite2D.new()
+var duke := Sprite2D.new()
+func _ready() -> void:
+    for item in [[hero, "Hero", Vector2i(40, 80), Vector2(640, 500)], [duke, "Duke", Vector2i(150, 200), Vector2(1100, 200)]]:
+        var picture := Image.create(item[2].x, item[2].y, false, Image.FORMAT_RGBA8)
+        picture.fill(Color.CORAL if item[1] == "Hero" else Color.DARK_SLATE_GRAY)
+        item[0].name = item[1]
+        item[0].texture = ImageTexture.create_from_image(picture)
+        item[0].position = item[3]
+        add_child(item[0])
+func _process(delta: float) -> void:
+    time += delta
+    hero.position += Vector2(int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_A)), int(Input.is_key_pressed(KEY_S)) - int(Input.is_key_pressed(KEY_W))) * 300 * delta
+    if time > 5:
+        duke.position = duke.position.move_toward(hero.position, 260 * delta)
+func openpixo_state() -> Dictionary:
+    return {}
+`, { fast: true, durationMs: 12_000, script });
+  expect(playtest.watch!.hidden).toMatchObject([{ name: 'Duke' }]);
+});
+
+it.runIf(process.env.PIXO_TEST_GODOT)('jumps late over the first gap of a Godot game and says that it never got past the second', { timeout: 180_000 }, async () => {
+  const { status, playtest } = await godotGame(`extends Node2D
+var hero := Sprite2D.new()
+var fall := 0.0
+func _ready() -> void:
+    var picture := Image.create(60, 50, false, Image.FORMAT_RGBA8)
+    picture.fill(Color.CORAL)
+    hero.name = "Fox"
+    hero.texture = ImageTexture.create_from_image(picture)
+    hero.offset = Vector2(0, -25)
+    hero.position = Vector2(200, 500)
+    add_child(hero)
+    var camera := Camera2D.new()
+    camera.limit_left = 0
+    camera.limit_top = 0
+    camera.limit_right = 8000
+    camera.limit_bottom = 720
+    hero.add_child(camera)
+func _process(delta: float) -> void:
+    hero.position.x = clampf(hero.position.x + (int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_A))) * 400 * delta, 40, 7960)
+    var hole := hero.position.x > 900 and hero.position.x < 1200 or hero.position.x > 2000 and hero.position.x < 3000
+    if hero.position.y >= 500 and not hole and (Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_SPACE)):
+        fall = -700
+    fall += 1500 * delta
+    hero.position.y += fall * delta
+    if not hole and hero.position.y >= 500 and hero.position.y < 560:
+        hero.position.y = 500
+        fall = 0
+    if hero.position.y > 760:
+        hero.position = Vector2(200, 500)
+        fall = 0
+func openpixo_state() -> Dictionary:
+    return {}
+`, { walk: true }, expect.stringMatching(/^The walk saw only 27% of the place: the hero fell at/));
+  const { short } = playtest.walk!;
+  expect([status, short]).toMatchObject(['failed', { fell: true, part: expect.closeTo(0.27, 1) }]);
+  expect([short!.at[0] > 2000 && short!.at[0] < 2700, short!.times > 2]).toEqual([true, true]);
 });

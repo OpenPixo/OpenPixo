@@ -72,10 +72,13 @@ describe('adding a design to a new game', () => {
 
   it('names what it could not take and says what to do about a Word file', () => {
     render(<Field />);
-    choose('new-game-files', [new File(['x'], 'design.docx'), new File(['x'], 'tool.exe')]);
+    choose('new-game-files', [new File(['x'], 'design.docx'), new File(['x'], 'tool.exe'), new File([], 'shop.png', { type: PNG })]);
     const notice = screen.getByTestId('new-game-references-skipped').textContent!;
     expect(notice).toContain(t('game.references.convert', { names: 'design.docx' }));
     expect(notice).toContain(t('game.references.unsupported', { names: 'tool.exe' }));
+    // Nobody finds out later that a picture was never there: an agent can only say so in a plan people skim.
+    expect(notice).toContain(t('game.references.empty', { names: 'shop.png' }));
+    expect(latest).toEqual([]);
   });
 
   it('counts what else was in a folder instead of naming each file of it', () => {

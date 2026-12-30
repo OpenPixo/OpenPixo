@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { finishedGameStage, firstGameStageLabel, kickoffStage, nextGameStage, nextStageAnswer, offersNextStage, parseGameStageLabel, renderNextStageKickoff } from '../src/api/game-stage.js';
+import { finishedGameStage, firstGameStageLabel, isFreshLookKickoff, kickoffStage, nextGameStage, nextStageAnswer, offersNextStage, parseGameStageLabel, renderFreshLookKickoff, renderNextStageKickoff } from '../src/api/game-stage.js';
 
 describe('a build reply\'s stage label', () => {
   it('reads the label the agent opens a build reply with, in either language', () => {
@@ -95,6 +95,15 @@ describe('a build reply\'s stage label', () => {
     expect(nextGameStage({ stage: 4, total: 4, locale: 'en' }, 'en')).toBeNull();
     expect(renderNextStageKickoff({ stage: 2, total: 3, locale: 'en' })).toBe('Continuing in this new conversation: Stage 1 is built and confirmed. Build stage 2 of 3 of the approved plan.');
     expect(renderNextStageKickoff({ stage: 4, total: 6, locale: 'zh-CN' })).toBe('在这个新对话里继续：阶段 1–3 已经做完并确认。请按已批准的计划制作阶段 4 / 共 6。');
+  });
+
+  it('asks a fresh agent for what a built stage lost beside its pictures, not for a copy of them', () => {
+    const en = renderFreshLookKickoff({ stage: 1, total: 3, locale: 'en' }), zh = renderFreshLookKickoff({ stage: 2, total: 2, locale: 'zh-CN' });
+    expect(en).toMatch(/^Continuing in this new conversation: Stage 1 of 3 is built[^\n]+What did the game lose[^\n]+Keep what plays or reads better than the picture, and what the plan changed on purpose/u);
+    expect(zh).toMatch(/^在这个新对话里继续：阶段 2 \/ 共 2 已经做好[^\n]+丢了什么[^\n]+都保留/u);
+    // The turn it starts works on that stage, whatever its reply calls it.
+    expect([kickoffStage(en, 3), kickoffStage(`${zh}\n\n慢慢来。`, 2), kickoffStage(renderNextStageKickoff({ stage: 3, total: 3, locale: 'en' }), 3), kickoffStage('Build it', 3)]).toEqual([1, 2, 3, null]);
+    expect([en, `${zh}\n\n慢慢来。`, renderNextStageKickoff({ stage: 2, total: 3, locale: 'en' }), 'Now look at it with fresh eyes'].map(isFreshLookKickoff)).toEqual([true, true, false, false]);
   });
 });
 

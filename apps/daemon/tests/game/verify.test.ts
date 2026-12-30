@@ -17,6 +17,8 @@ import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from '../
 import { registerGamePlaytestRoutes } from '../../src/game/playtest-routes.js';
 import { sendApiError } from '../../src/http/api-errors.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
+import { gameAgentReport } from '../../src/game/agent-report.js';
+import { withPlayerNotes } from '../../src/game/cli-report.js';
 import { firstScreenLine, runGameCli } from '../../src/game/verify-cli.js';
 import { requireLocalDaemonRequest } from '../../src/http/local-daemon-request.js';
 import { closeDatabase, insertProject, openDatabase } from '../../src/db.js';
@@ -57,6 +59,14 @@ beforeEach(async () => {
       console.error("ERROR: .NET Sdk not found. The required version is '9.0.7'.");
       console.error('   at: void GodotTools.GodotSharpEditor._EnablePlugin() (/root/godot/modules/mono/editor/GodotTools/GodotTools/GodotSharpEditor.cs:484)');
       if (process.env.PIXO_VERIFY_TEST_GAME_ERROR) console.error('SCRIPT ERROR: Parse Error: Identifier "speed" not declared in the current scope.');
+    } else if (mode === 'godotscripts') {
+      // Captured from Godot 4.7.1 (r3d camp-day, 2026-12-30): the import says nothing, and opening the script says it all.
+      if (!process.argv.includes('--script')) process.exit(0);
+      if (process.env.PIXO_VERIFY_TEST_GAME_ERROR) {
+        console.error('SCRIPT ERROR: Parse Error: The variable type is being inferred from a Variant value, so it will be typed as Variant. (Warning treated as error.)');
+        console.error('   at: GDScript::reload (res://game/game.gd:583)');
+        console.error('PIXO_UNREADABLE_SCRIPT res://game/game.gd');
+      } else console.error('ERROR: 1 resources still in use at exit (run with --verbose for details).');
     } else if (mode === 'godotfont') {
       // Captured from Godot 4.7.1 inside the Codex sandbox (龙骨城, 2026-12-28): the theme names a font that is imported a moment later.
       console.error('ERROR: Failed to read the root certificate store.');
@@ -78,7 +88,7 @@ beforeEach(async () => {
       process.exitCode = 1;
     } else { process.stdout.write('x'.repeat(${VERIFY_LOG_LIMIT + 1024})); }
   `);
-  for (const mode of ['ok', 'fail', 'timeout', 'server', 'godot', 'godotnet', 'godotfont', 'godotexport', 'envdump']) {
+  for (const mode of ['ok', 'fail', 'timeout', 'server', 'godot', 'godotnet', 'godotscripts', 'godotfont', 'godotexport', 'envdump']) {
     const file = path.join(bin, `${mode}${process.platform === 'win32' ? '.cmd' : ''}`);
     await writeFile(file, process.platform === 'win32'
       ? `@echo off\r\n"${process.execPath}" "${script}" ${mode} %*\r\n`
@@ -144,6 +154,17 @@ it("does not fail a GDScript project on the .NET build's missing-SDK message", a
   await writeFile(path.join(projectDir, 'Game.csproj'), '<Project Sdk="Godot.NET.Sdk/4.7.1" />');
   const csharp = await run(profile({ check: command('godotnet') }, 'godot'), { steps: ['check'] });
   expect(csharp).toMatchObject({ status: 'failed', steps: [{ status: 'failed' }] });
+});
+
+it('opens every script of a Godot game, because its import passes with one that cannot be read', async () => {
+  await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n');
+  const check = { ...command('godotscripts'), argv: ['godotscripts', '--headless', '--path', '.', '--import', '--quit'] };
+  // What Godot says on its way out is no fault of the game.
+  expect(await run(profile({ check }, 'godot'), { steps: ['check'] })).toMatchObject({ status: 'passed' });
+  vi.stubEnv('PIXO_VERIFY_TEST_GAME_ERROR', '1');
+  const broken = await run(profile({ check }, 'godot'), { steps: ['check'] });
+  expect(broken).toMatchObject({ status: 'failed', steps: [{ status: 'failed', exitCode: 0 }] });
+  expect(broken.steps[0]!.message).toMatch(/cannot read res:\/\/game\/game\.gd[\s\S]*\(res:\/\/game\/game\.gd:583\)/u);
 });
 
 /** A Godot game with a Windows export, and the templates its user installed. */
@@ -753,6 +774,35 @@ it('fails a screen that is drawn from pieces pulled large beside its picture, an
   await expect(registerGameVerifyResult(artifactDir, { ...pulled, status: 'passed', steps: pulled.steps.map(step => ({ ...step, status: 'passed' as const })) })).rejects.toThrow(/drawing/);
   await expect(registerGameVerifyResult(artifactDir, { ...pulled, drawing: [{ kind: 'other', name: 'x' }] as never })).rejects.toThrow(/drawing/);
   await expect(registerGameVerifyResult(artifactDir, { ...pulled, comparison: { ...pulled.comparison!, closeups: pulled.comparison!.image } })).rejects.toThrow(/close-up/);
+});
+
+// my-game-3, 2026-12-30: jars left the window when the preview was enlarged, and the last check said "passed".
+it('says what a game loses when its window is enlarged while it runs, and never fails for it', async () => {
+  const sharp = (await import('sharp')).default, jpeg = async (colour: string) => (await sharp({ create: { width: 1280, height: 720, channels: 3, background: colour } }).jpeg().toBuffer()).toString('base64');
+  const report = { from: [520, 820] as [number, number], to: [1280, 720] as [number, number], screens: [{ where: 'opening' as const, things: [{ kind: 'gone' as const, name: 'jam-jar', count: 1 }] }] };
+  const enlarged = { report, after: await jpeg('#000'), fresh: await jpeg('#fff') };
+  const captureWeb = vi.fn(async ({ enlarge }: { enlarge?: boolean }) => ({ status: 'passed' as const, pngBase64: png, width: 1, height: 1, ...(enlarge ? { enlarged } : {}) }));
+  const verify = async () => verifyGame({ profile: profile({ run: command('server') }, 'phaser'), projectDir, artifactDir, resolveTool: gameToolResolver(), captureWeb, request: { steps: ['run'], screenshot: true } });
+  const result = await verify();
+  expect(result).toMatchObject({ status: 'passed', enlarged: { ...report, image: { width: 1932, path: expect.stringMatching(/\.jpg$/) } } });
+  // Enlarged on the left, the fresh start on the right.
+  const { data, info } = await sharp(result.enlarged!.image!.path).raw().toBuffer({ resolveWithObject: true }), at = (x: number) => data[(300 * info.width + x) * info.channels]!;
+  expect([at(400) < 30, at(1500) > 220]).toEqual([true, true]);
+  const kept = await registerGameVerifyResult(artifactDir, result, 'agent-run');
+  expect(kept).toMatchObject({ status: 'passed', enlarged: result.enlarged });
+  const told = withPlayerNotes(kept) as GameVerifyResult & { notes: string[] };
+  expect(told.notes[0]).toMatch(/^Enlarged while it runs \(520x820 to 1280x720\), jam-jar is no longer in the window\..*\.jpg$/);
+  expect(Object.keys(told)[0]).toBe('notes');
+  // Inside a run the sentence and its picture are enough.
+  expect(gameAgentReport(told)).not.toHaveProperty('enlarged');
+  expect(gameAgentReport(told)).toMatchObject({ notes: told.notes });
+  // An agent's own process sends the result, so it is read again.
+  for (const wrong of [{ ...result.enlarged!, screens: [] }, { ...result.enlarged!, image: result.screenshots[0]! }]) await expect(registerGameVerifyResult(artifactDir, { ...result, enlarged: wrong })).rejects.toThrow(/enlarged/);
+  // Pictures that cannot be read cost the sentence nothing.
+  enlarged.after = 'bm8=';
+  const blind = await verify();
+  expect(blind).toMatchObject({ status: 'passed', enlarged: report });
+  expect(blind.enlarged).not.toHaveProperty('image');
 });
 
 it('names the parts of a cut picture that a player does not see on its screen', async () => {

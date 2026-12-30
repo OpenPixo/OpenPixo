@@ -95,7 +95,7 @@ Ready for approval.`);
 
   // Bench, 2026-12-30: twice a red cape came from a shader, which turned the sword and the candle wax red as well.
   it('names the command for another colour of one part before a shader is written, in both versions', () => {
-    for (const lean of [true, false]) expect(compose({ ...building, lean }).replaceAll('\n', ' '), String(lean)).toMatch(/one part of a figure, such as its cape[^|]{0,60}asset repaint` on all its pictures[^|]{0,20}shader/u);
+    for (const lean of [true, false]) expect(compose({ ...building, lean }).replaceAll('\n', ' '), String(lean)).toMatch(/one part of a figure, such as its coat[^|]{0,60}asset repaint` on all its pictures[^|]{0,20}shader/u);
   });
 
   // 长夜, 2026-12-28: the hunters shrank by a fifth when they walked, and the shop was yellow boxes and system text.
@@ -108,12 +108,16 @@ Ready for approval.`);
     expect(compose({ ...planning, lean: true })).toContain('Screens made of interface that have a picture are always built that way');
   });
 
-  // 龙骨城, 2026-12-28: a 2D Godot game was told how to cut its interface in Phaser, and nothing said that menus move.
-  it('gives a 2D Godot game its own way to its interface, and asks for menus that feel alive', () => {
-    const godot = composeOpenPixoGamePrompt({ ...building, lean: true, baseDir: 'C:/game', templateId: 'godot4-2d', gameSetup: { perspective: 'side-2d' },
-      engineProfile: { ...PHASER, engine: 'godot', engineVersion: '4.7.1' } });
-    expect(godot).toContain('Make them as art from that picture, several in one sheet');
-    expect(godot).not.toContain('2D Phaser game cut them out');
+  // 龙骨城, 2026-12-28: nothing said that menus move. camp-day, 2026-12-30: a Godot game painted its plates anew from a line of style, with
+  // corners the picture never had. An engine without the command still makes its pieces as art.
+  it('cuts the interface of a 2D Godot game from its picture too, and asks for menus that feel alive', () => {
+    const made = (engine: string, templateId?: string) => composeOpenPixoGamePrompt({ ...building, lean: true, baseDir: 'C:/game', ...(templateId ? { templateId } : {}), gameSetup: { perspective: 'side-2d' },
+      engineProfile: { ...PHASER, engine: engine as typeof PHASER.engine, engineVersion: '4.7.1' } });
+    const godot = made('godot', 'godot4-2d'), unity = made('unity');
+    expect(godot).toContain('2D Phaser or Godot game cut them out');
+    expect(godot).not.toContain('Make them as art from that picture');
+    expect(unity).toContain('Make them as art from that picture, several in one sheet');
+    expect(unity).not.toContain('cut them out');
     for (const lean of [godot, compose({ ...building, lean: true })]) {
       expect(lean).toMatch(/Menus are part of the play and should feel alive[^\n]+How is yours to design/u);
       // A font needs no yes any more (D16): the shared rule names the command.
@@ -143,6 +147,7 @@ Ready for approval.`);
     // Its second stage ordered 94 pictures and laid out 20 rooms while its two layout pictures were still being painted.
     expect(lean).toMatch(/Before you lay out a screen or place that has no picture yet, or order its art, make its layout image[^\n]+and take both from it/u);
     expect(lean).toMatch(/piece by piece and line by line[^\n]+no frame is pulled out of its shape/u);
+    expect(lean).toContain('`PaintedFrame.around`, `plate`');
     // Its town stayed made up after a repair: the approved pictures were used up, and nobody asked for more.
     expect(lean).toMatch(/`Still missing: World map = [^`]+`[^\n]+Make what is missing before the completion line\. Ask first for all the art that takes, with the number of pictures, also when the project notes call the art finished/u);
     // Its first lines listed the game's additions and work of later stages, in the order of the plan.

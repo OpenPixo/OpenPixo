@@ -55,6 +55,32 @@ function correlate(a: Gray, b: Gray, n: number): Float64Array {
 const powerOfTwo = (least: number) => 2 ** Math.ceil(Math.log2(least));
 const bestAt = (values: Float64Array) => { let best = 0; for (let i = 1; i < values.length; i++) if (values[i]! > values[best]!) best = i; return best; };
 
+/** Two real pictures transformed at once, and taken apart again. */
+function transformed(a: Gray, b: Gray, n: number): (i: number) => [ar: number, ai: number, br: number, bi: number] {
+  const re = new Float64Array(n * n), im = new Float64Array(n * n);
+  for (let y = 0; y < a.h; y++) for (let x = 0; x < a.w; x++) re[y * n + x] = a.data[y * a.w + x]!;
+  for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) im[y * n + x] = b.data[y * b.w + x]!;
+  fft2(re, im, n, false);
+  return i => {
+    const x = i % n, j = (n - (i - x) / n) % n * n + (n - x) % n;
+    return [(re[i]! + re[j]!) / 2, (im[i]! - im[j]!) / 2, (im[i]! + im[j]!) / 2, (re[j]! - re[i]!) / 2];
+  };
+}
+/** How far from `own`, seen only through `band`, a picture is at every offset, but for a constant. The picture is transformed once for all. */
+export function matcher(all: Gray): (own: Gray, band: Gray) => { n: number; far: Float64Array } {
+  const n = powerOfTwo(Math.max(all.w, all.h)), scene = transformed(all, { ...all, data: all.data.map(v => v * v) }, n);
+  return (own, band) => {
+    const thing = transformed({ ...own, data: own.data.map((v, i) => v * band.data[i]!) }, band, n), re = new Float64Array(n * n), im = new Float64Array(n * n);
+    for (let i = 0; i < re.length; i++) {
+      const [ar, ai, pr, pi] = scene(i), [or, oi, br, bi] = thing(i);
+      re[i] = pr * br + pi * bi - 2 * (ar * or + ai * oi);
+      im[i] = pi * br - pr * bi - 2 * (ai * or - ar * oi);
+    }
+    fft2(re, im, n, true);
+    return { n, far: re };
+  };
+}
+
 /** How far `b` must move to lie on `a`, both of one size. */
 export function shift(a: Gray, b: Gray): { dx: number; dy: number } {
   const scale = Math.min(1, 500 / Math.max(a.w, a.h)), small = { w: Math.round(a.w * scale), h: Math.round(a.h * scale) }, n = powerOfTwo(Math.max(small.w, small.h) * 1.5);

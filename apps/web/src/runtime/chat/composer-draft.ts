@@ -64,6 +64,16 @@ export const DRAFT_MAX_CONTEXT_ITEMS = 50;
 /** 序列化之后的硬上界(字符数)。超了就按 §shed 顺序丢整组,还超就一个字不写。 */
 export const DRAFT_MAX_EXTRAS_CHARS = 64 * 1024;
 
+/** 输入框里有没有还没发出去的字。读不到就当没有。 */
+export function hasComposerDraft(key: string | undefined): boolean {
+  if (!key || typeof window === 'undefined') return false;
+  try {
+    return Boolean(window.localStorage.getItem(key)?.trim());
+  } catch {
+    return false;
+  }
+}
+
 /** Where the text left in one conversation's message box is kept. */
 export function composerDraftKey(projectId: string, conversationId: string): string {
   return `pixo:chat-composer:draft:${projectId}:${conversationId}`;

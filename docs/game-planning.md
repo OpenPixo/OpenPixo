@@ -185,6 +185,7 @@ changed. Two things are kept apart:
 | A stage gets built | It is ready to try once the reply names the stage and says it is complete, the file says how it came out, an input replay passed in that run (on the game itself, not on [a worker's copy](prompt-composition.md#workers-and-waiting)) and any required [first-screen comparison](#reviewing-the-first-screen) holds. Otherwise it stays "being built", with what is missing. A later turn that adds the missing line or passes the missing replay is enough, also when its reply does not call the stage complete again. After a turn that was stopped, it has to have worked on the game as well. A later turn that changes the game and is stopped, or has no replay, takes it back to that. Notes (`.md`, `.txt`) at the root or in folders such as `docs/`, and pictures in `concept/` or `art/references/`, are not the game | The daemon, from its own checks |
 | The engine has no `pixo game playtest` (Unity and others) | The replay is not asked for. The agent says what to try, and the user's own try is the check | The user |
 | A stage is finished | The user goes on, in chat or in a fresh conversation. A chat that has built no stage, such as one opened to add a stage, offers to build it right there. It counts when the run that builds the next stage ends. That run names the stage in its reply, or answers the message that opened the conversation for it. A reply that names the next stage without having made anything or asking for art is an answer and moves nothing. When a turn was stopped before it named a stage, the next turn is told that it may have been building the next one. Or they mark it finished, which they cannot do while the app asked for its `Built:` line and it is missing. The last stage only ends that way, so the agent tells them where. They can open it again, and then it comes before the stage they are trying | The user |
+| A stage with pictures was just built | A fresh agent [looks at it beside its pictures](#a-fresh-look) and goes back to work, once for each stage. The user can play meanwhile, stop it, or go on instead | The app starts it |
 | A stage came out differently from the plan | The agent writes a line starting `Built:` (`做出来：`) at the end of the stage. Without that line, and one on [what each of its screens still lacks](#what-a-screen-still-lacks), the stage does not count as built. An edit that leaves an earlier note out does not lose it. When the stage is built again, the turn is told to bring its line up to date | The agent writes it, the daemon looks for it |
 | The user asks for a change in chat | The agent changes the file and builds it. The list shows the change with the user's words. It can be taken back until it is built. A change to the text around the stages counts as built once every stage is. A change to the stage they are trying is built first, under that stage's label, and the app does not offer the next stage before that. When only the words of the plan were wrong, the turn sent to build it plays the stage, finds it in place, and that counts. One that is taken back after a turn worked on it, or a built stage that is dropped, is named to the next turn that builds, which takes it out of the game | The user, by asking |
 | The change adds or drops a stage, or a stage needs more pictures than before | The daemon notices by comparing the plan before and after the run. An amount that is not one plain number ("about 10") cannot be compared, so it counts too. The change waits, and turns are told to build only what was approved. When the plan is full, the app asks about the stage to drop before the one to add | The user, in the app. A yes in chat is not enough |
@@ -435,6 +436,27 @@ question. Now one of them asks at a time.
 - In a chat that has built no stage, both the card and the line build the next stage right there.
 - A plan has one approve button.
 
+### A fresh look
+
+Builders wrote down what their screens still lacked, wrote "Stage complete" and offered to polish it. That happened in ten
+builds in a row, and a rule against it changed nothing. So the app sends the stage back to work itself (2026-12-31).
+
+- When the turn that built a stage for the first time ends in the open window, and the stage has a `Screen target:` line, the
+  window opens a conversation and sends `renderFreshLookKickoff`. Its agent has not built the game. It plays up to every screen
+  that has a picture, lays the whole screen beside it, and repairs what the game lost, the biggest first. It keeps what plays
+  better than the picture, and what the plan changed on purpose ([a picture is not always playable](prompt-composition.md#new-game-plan)).
+- It uses `POST /api/projects/:id/game-plan/next-stage-conversation` with `look: true`, or `pixo game plan next-stage --look`.
+  The daemon keeps `looks` in the plan's record: `due` when the stage is ready for the first time, `done` once the
+  conversation is open. `GameStageView.look` says `due`. A game built before 2026-12-31 has none, and neither does an engine
+  the app cannot play.
+- It waits for the user where they come first: a question about the plan or its art, a queued message, words in the message
+  box, or an answer given to go on. Opening a game never starts it. Then the button for
+  [what a screen still lacks](#what-a-screen-still-lacks) opens it.
+- Nobody typed its first message, so a line under it says that the app wrote it, that the game can be played meanwhile, how
+  long it takes and that it can be stopped (`isFreshLookKickoff`).
+- Tried on a finished camp (41 minutes) and a finished card duel (33 minutes), without a new picture. Somebody who saw both
+  versions without knowing which was newer took the later one on 16 of 16 screens.
+
 ### What a screen still lacks
 
 A comparison measures sizes and frames. It cannot say that a town has no wall. So a stage that is
@@ -490,7 +512,7 @@ evening never pressed a key of the ritual. So OpenPixo keeps a list of its own.
 - `gamePlanMoments` (`packages/contracts/src/api/game-moments.ts`) reads the places and story moments from the
   plan's "The whole game" / "整个游戏", each with its stage: list items, plain lines or a table, in either language. A
   big moment that is a screen of the stage and is left out there is added. A plan without that section has no list, and nothing is said.
-- A capture or burst names what it shows: `{"capture":"dusk","moment":"The ritual"}`, or `moment` beside `burst` in a
+- A capture or burst names what it shows: `{"capture":"last","moment":"The launch"}`, or `moment` beside `burst` in a
   player's answer. Without a name only two things count: a picture called exactly like the moment, and a capture put
   beside the one picture the plan names for it. A label such as `boss` alone says nothing.
 - The daemon keeps the newest picture of each beside the project's test results (`game/moments-store.ts`), apart from the
@@ -505,6 +527,26 @@ evening never pressed a key of the ritual. So OpenPixo keeps a list of its own.
   else would say it there.
 - A picture proves that the moment was reached, not that it shows what the plan promises. The app cannot see missing antlers. Whoever opens
   the picture beside the plan's words can.
+
+### What a check found and nobody looked at again
+
+A check says a fault once. In a build of 2026-12-30 a walk found people inside of solid things, the agent changed the map file and
+never walked again, and ten later checks passed because they looked elsewhere. So a finding stays open until the same check looked at the same
+place or screen and no longer finds it.
+
+- Two checks count, because both can find their place again: a walk held against the map of its place, and a screen measured
+  beside a picture (`--compare`, or a capture with `compare` in a Godot playtest). Beside a picture only what leaves no doubt counts: missing
+  pictures, small letters, a font that is not loaded, enlarged or squeezed pictures. A size, a colour or a focus can be another state
+  of the game, and a painted part that is not in its place may have walked away: `--compare` names those once and nobody is reminded. What every playtest measures anew, such as sound, is not kept.
+- The daemon keeps the last look of each run at each place and screen beside the project's test results (`game/open-faults-store.ts`). A look that
+  could not see the fault closes nothing: a page with an error closes no screen, and a walk that went
+  less than half as far closes nothing about the hero.
+- A frozen copy counts as the game when the copy was made. Undoing a run takes back its repairs and its findings. A copied project keeps them, and
+  a map or picture that was deleted reminds of nothing.
+- Every later `pixo game playtest` and `pixo game verify` ends its notes with at most two lines (`gameOpenFaultLines`,
+  `packages/contracts/src/api/game-open-faults.ts`): what is wrong, since when and which command looks again. A check in a frozen copy is not reminded.
+  Nothing is held back by it. An agent may leave a finding and tell the user.
+- The user sees the number beside the last check in the game view, and the list with a button that asks the AI when the row is open.
 
 `pixo game freeze --before-turn` answers "is it easier now?". It copies the game and puts back every file this turn changed, from
 the turn's own checkpoint. The same `--player` then plays both, with `--frozen <id>` for the older one. Files in

@@ -16,7 +16,7 @@ export class Hud {
   private readonly picture: Picture;
   private readonly stage: Stage;
   private readonly motion: Motion;
-  private readonly pins = new Map<XY, { x: number; y: number; ax: number; ay: number }>();
+  private readonly pins = new Map<XY, { x: number; y: number; ax: number; ay: number; at: Pt }>();
   private readonly presses = new Map<Image, number>();
   private readonly pointed = new Map<Image, { on: boolean; amount: number }>();
   private answeredAt = 0;
@@ -28,7 +28,10 @@ export class Hud {
   }
 
   pin<T extends XY>(item: T, ax: number, ay: number): T {
-    this.pins.set(item, { x: item.x, y: item.y, ax, ay });
+    const old = this.pins.get(item);
+    // One that is docked already stands beside its painted place. Its painted place counts, unless the game has moved it since.
+    const { x, y } = old && item.x === old.at[0] && item.y === old.at[1] ? old : item;
+    this.pins.set(item, { x, y, ax, ay, at: [x, y] });
     this.layout();
     return item;
   }
@@ -39,6 +42,7 @@ export class Hud {
     for (const [item, p] of this.pins) {
       item.x = p.x + (p.ax - 0.5) * roomX + shakeX;
       item.y = p.y + (p.ay - 0.5) * roomY + shakeY;
+      p.at = [item.x, item.y];
     }
   }
 

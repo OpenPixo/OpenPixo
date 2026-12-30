@@ -37,6 +37,7 @@ export function NextStageLine({
   onCard = false,
   unseen = [],
   onStart,
+  onLook,
   onStartHere,
   onAsk,
   onSeeLacks,
@@ -55,6 +56,8 @@ export function NextStageLine({
   /** What the plan promises for this stage and no play test has seen (`useUnseenMoments`). */
   unseen?: readonly string[] | undefined;
   onStart?: (() => Promise<boolean>) | undefined;
+  /** What the screens lack goes to a fresh agent that looks at all of them again, while none has yet. */
+  onLook?: (() => Promise<boolean>) | undefined;
   /** Builds the stage in this chat instead. For a chat that has built none: it is short, and holds the talk about this stage. */
   onStartHere?: ((message: string) => void | Promise<void>) | undefined;
   /** Sends the agent a message the app wrote, on the user's click. */
@@ -123,7 +126,7 @@ export function NextStageLine({
     if (!onAsk || busy || !open) return;
     setBusy(true);
     try {
-      await onAsk(message);
+      if (!(lacks && onLook && await onLook())) await onAsk(message);
     } finally {
       setBusy(false);
     }

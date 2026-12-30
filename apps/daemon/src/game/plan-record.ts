@@ -90,6 +90,8 @@ export interface GamePlanRecord {
   oldLacks?: Record<string, string>;
   /** Ids of the changes the user took back. Undoing another turn does not bring them back. */
   takenBack?: string[];
+  /** By stage id: whether a fresh agent has looked at the stage since it was built. Nothing for a stage built before the app did that. */
+  looks?: Record<string, 'due' | 'done'>;
 }
 
 export function newPlanRecord(approvedPlan: string | null | undefined): GamePlanRecord | null {
@@ -458,6 +460,7 @@ function settleOpenRun(record: GamePlanRecord, open: OpenPlanRun, end: PlanRunEn
   const changed = end.changedGame ? unplayed(end) : null;
   if (changed && tried && tried !== stageId && marks[tried]?.state === 'ready') marks[tried] = end.succeeded ? changed : { ...changed, unproven: true };
   next = { ...next, marks };
+  if (completed && record.marks[completed]?.state !== 'ready' && !next.looks?.[completed]) next.looks = { ...next.looks, [completed]: 'due' };
   next.document = keepNumbers(next, next.document);
   if (!end.succeeded) return next;
   delete next.interrupted;
@@ -678,6 +681,12 @@ function isPossible(record: GamePlanRecord): boolean {
   return stages > 0 && stages <= GAME_STAGE_MAX;
 }
 
+/** The stage the user is trying was just built, has pictures, and no fresh agent has looked at it. */
+export function stageToLookAt(record: GamePlanRecord): string | null {
+  const id = currentStageId(record), stage = record.document.stages.find(item => item.id === id);
+  return id && stage && record.looks?.[id] === 'due' && record.marks[id]?.state === 'ready' && gameStageScreenLacks({ body: stage.body }).length ? id : null;
+}
+
 /** How a screen's picture stands, by the picture's path. */
 export type GameScreenState = Pick<GameScreenView, 'check' | 'faults'>;
 
@@ -697,6 +706,7 @@ export function planView(record: GamePlanRecord, facts: { file: GamePlanFileStat
         screens: gameStageScreenLacks({ body: shown.body, ...(stage.built ? { built: stage.built } : {}) }).map(({ lacks, ...screen }) => ({ ...screen, ...(facts.screens?.get(screen.target) ?? { check: 'none' as const, faults: 0 }),
           ...(lacks === null ? {} : { lacks }), ...(lacks && record.oldLacks?.[screen.target] === lacks ? { lacksOld: true as const } : {}) })), built: stage.built ?? null,
         state: mark?.state ?? 'todo', missing: mark?.missing ?? [], ...(mark?.unproven ? { stopped: true as const } : {}),
+        ...(!facts.checkedByUser && stageToLookAt(record) === stage.id ? { look: 'due' as const } : {}),
         waiting: waiting ? { changeId: waiting.id, kind: waiting.kind as 'add' | 'drop' | 'edit' } : null };
     }),
     currentStageId: currentStageId(record),

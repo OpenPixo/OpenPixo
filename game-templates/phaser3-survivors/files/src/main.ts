@@ -3,6 +3,7 @@ import { Run, runSeed, type RunEvent } from './model.ts';
 import { tuning } from './tuning.ts';
 import { paintArt } from './art.ts';
 import { drawInterface, hoveredCard, zh, type Screen } from './interface.ts';
+import { pageOpens } from './pages.ts';
 
 const key = 'starfall-orchard.best';
 type Point = { x: number; y: number };
@@ -70,7 +71,7 @@ class Orchard extends Phaser.Scene {
       } else if (code === 'KeyP' || code === 'Escape') this.togglePause();
       else if (this.ready && (code === 'Enter' || code === 'Space' || code.startsWith('Arrow') || /^Key[WASD]$/.test(code))) this.ready = false;
     };
-    window.addEventListener('keydown', press);
+    kb.on('keydown', press);
     this.input.on('pointerdown', ({ x, y }: Point) => {
       this.unlockSound();
       if (y < 62 && x >= 1080 && x < 1190) { this.muted = !this.muted; return; }
@@ -97,7 +98,6 @@ class Orchard extends Phaser.Scene {
     };
     this.game.events.on(Phaser.Core.Events.BLUR, blur);
     this.events.once('shutdown', () => {
-      window.removeEventListener('keydown', press);
       this.game.events.off(Phaser.Core.Events.BLUR, blur);
       void this.audio?.close();
     });
@@ -182,7 +182,10 @@ class Orchard extends Phaser.Scene {
       if (dx) this.hero.flipX = dx < 0;
       r.step(Math.min(.1, delta / 1000), dx, dy);
       for (const event of r.events) this.effect(event);
-      if (r.phase !== 'playing') this.dragging = false;
+      if (r.phase !== 'playing') {
+        this.dragging = false;
+        pageOpens(this);
+      }
     }
     if (!this.reducedMotion && (this.ready || this.screen === 'playing')) this.visualTime += delta / 1000;
     this.renderWorld(this.visualTime, !!(dx || dy) && this.screen === 'playing');

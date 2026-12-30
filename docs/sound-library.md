@@ -35,7 +35,7 @@ The kept list, the downloads, the engine folders and the record file are shared 
 | --- | --- |
 | Contracts | `packages/contracts/src/api/sound-library.ts` |
 | Daemon | `apps/daemon/src/sound-library/`: `service.ts` searches and adds, `routes.ts` serves `GET /api/sound-library` and `POST /api/sound-library/add` |
-| CLI | `pixo sound search [words] [--kind] [--style] [--genre] [--category] [--group] [--feel/--mood] [--min-seconds] [--max-seconds] [--loop] [--json]`, `pixo sound filters`, `pixo sound add <id>... [--project] [--folder] [--json]` |
+| CLI | `pixo sound search [words] [--kind] [--style] [--genre] [--category] [--group] [--feel/--mood] [--min-seconds] [--max-seconds] [--loop] [--json]`, `pixo sound filters`, `pixo sound add <id>... [--project] [--folder] [--json]`, `pixo sound beats <file>... [--bpm] [--json]` |
 | Web | 生成 → 音效库 (`apps/web/src/components/generate/SoundLibrary.tsx`) adds to the game picked at the top |
 | Agents | The media contract's "Music and sound effects" section and the `sfx-and-music-integration` skill |
 
@@ -45,6 +45,12 @@ have is refused with the list of those it does. An empty answer would read as "t
 is no such music". An agent may add files to its own
 game. The request needs the game's `writeFiles` permission, like any file write.
 Adding never spends anything.
+
+`pixo sound beats` runs on the user's own computer and also takes the user's own tracks. It writes
+`<track>.beats.json` with the second of every beat, followed through the whole track
+(`apps/daemon/src/assets/beats.ts`), how strongly each beat is struck and how loud the music is there. An even count from the tempo is up to a fifth of a second
+wrong in tracks whose beat wanders. The tempo comes from `sound-library.json`, or `--bpm`.
+Without either it is a guess that can be half or double.
 
 A signed-out state is a notice, not an error. Search and add answer with
 `notice: "signed-out"` and a message, and nothing is downloaded. The web shows a

@@ -76,6 +76,7 @@ const REFUSED_LINES: ReadonlyArray<{ reason: DesignFileRefusal; key: keyof Dict;
   { reason: 'document-limit', key: 'game.references.documentLimit', max: LIMITS.document },
   { reason: 'picture-limit', key: 'game.references.overLimit', max: LIMITS.picture },
   { reason: 'too-large', key: 'game.references.tooLarge' },
+  { reason: 'empty', key: 'game.references.empty' },
   { reason: 'convert', key: 'game.references.convert' },
   { reason: 'unsupported', key: 'game.references.unsupported' },
 ];

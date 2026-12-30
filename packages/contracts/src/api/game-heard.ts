@@ -69,11 +69,11 @@ const LOUD = 14, FAINT = -14;
 const SILENT = 1e-6;
 /** Moments whose sum is worked out, and how much of it has to lie how far over the top before anybody hears it: a millisecond, half a dB. */
 const CROWDED = { moments: 24, samples: 44, peak: 1.06 } as const;
-const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life|candles)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
+const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
 /** Goes on by itself: a clock, a way, a place. */
 const PASSING = /time|clock|elapsed|sec(?:ond)?s?$|ms$|tick|frame|dist|step|seed$|progress|(?:^|[._])[xyz]$|[a-z][XYZ]$|(?:^|[._])v[xyz]$|cooldown|cd$|energy|mana|stamina|charge/i;
 /** What a player wins. Other numbers that rise may be nobody's business. */
-const WON = /(?:score|points?|coins?|gold|money|cash|takings|gems?|stars?|keys?|seeds?|kills?|defeated|level|combo|sold|found|collected|captured|cleared)$/i;
+const WON = /(?:score|points?|coins?|gold|money|cash|gems?|stars?|keys?|kills?|defeated|level|combo|sold|found|collected|captured|cleared)$/i;
 const AIRBORNE = /ground|airborne|on_?floor|jump/i;
 const SCREEN = /(?:^|[._])(?:phase|screen|scene|state|status|mode|result|outcome)$/i;
 const ENDING = /^(?:won|win|victory|lost|lose|loss|defeat(?:ed)?|dead|death|game_?-?over|cleared)$/i;
@@ -388,14 +388,17 @@ export function checkedGameHeardReport(value: unknown): GameHeardReport | null {
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-/** What a player hears, in plain words and one line each. */
-export function gameHeardLines(heard: GameHeardReport): string[] {
+/**
+ * What a player hears, in plain words and one line each. `wrong` leaves out what is only a list: what was heard, and what was loaded and not heard.
+ * No round plays every sound of a game, so that list came with 109 checks of nine builds and hid the lines beside it.
+ */
+export function gameHeardLines(heard: GameHeardReport, { wrong = false } = {}): string[] {
   const { sounds, more, music, loud, over, silent, repeats, flat, unheard, muted, made, clips, hush, off = [], hidden } = heard;
   const played = (times: number) => times === 1 ? '1 sound was played' : `${times} sounds were played`;
   const aside = [...off.map(({ name, times }) => name ? `Sound: the bus ${name} is muted or turned down to nothing, and ${played(times)} there.` : `Sound: ${played(times)} with ${times === 1 ? 'its' : 'their'} own volume turned down to nothing.`),
     ...(hidden ? ['Sound: something else plays that cannot be told from outside, such as an AudioStreamPolyphonic. It is not counted here.'] : [])];
   if (!sounds.length && !music.length) return [...(hidden ? [] : [`Sound: nothing was heard in the whole round${muted ? `. ${muted} sounds started with their volume at zero` : ''}.`]), ...aside];
-  const lines = [[`Sound: ${sounds.length ? `${sounds.map(({ name, times }) => `${name} x${times}`).join(', ')}${more ? ` and ${more} more` : ''}` : 'no effects'}.`,
+  const lines = wrong ? [...(sounds.length ? [] : ['Sound: no effects were heard.']), ...(music.length || made || aside.length ? [] : ['Sound: no music and no sound of the place.'])] : [[`Sound: ${sounds.length ? `${sounds.map(({ name, times }) => `${name} x${times}`).join(', ')}${more ? ` and ${more} more` : ''}` : 'no effects'}.`,
     music.length ? `Goes on and on: ${music.map(({ name, loud: level }) => `${name}${level === null ? '' : ` (${level} LUFS)`}`).join(', ')}.` : made ? 'What is made in code is not measured.' : aside.length ? '' : 'No music and no sound of the place.',
     loud === null || made ? '' : `The round as a whole: ${loud} LUFS.`].filter(Boolean).join(' ')];
   for (const { what, times, silent: without, atMs, others } of silent) lines.push(others ? `Sound: ${what} ${times} times, and no sound of its own goes with it: what is heard then plays all the time.` : `Sound: ${what} ${times} times, ${without === times ? times === 1 ? 'without' : 'always without' : `${without} times without`} a sound (first at ${seconds(atMs)}).`);
@@ -407,6 +410,6 @@ export function gameHeardLines(heard: GameHeardReport): string[] {
   if (clips) lines.push(`Sound: too much at once ${clips.times === 1 ? '' : `${clips.times} times or more, worst `}at ${seconds(clips.atMs)}: ${clips.sounds.join(' + ')} go ${clips.by} dB over what speakers can play, which crackles.`);
   if (hush) lines.push(`Sound: nothing at all for ${seconds(hush.ms)} from ${seconds(hush.atMs)} on, and in ${hush.share}% of the round.`);
   if (muted) lines.push(`Sound: ${muted} sounds started with their volume at zero.`);
-  if (unheard.length) lines.push(`Sound: loaded but not heard in this round: ${unheard.join(', ')}.`);
+  if (unheard.length && !wrong) lines.push(`Sound: loaded but not heard in this round: ${unheard.join(', ')}.`);
   return [...lines, ...aside];
 }

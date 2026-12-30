@@ -2,9 +2,9 @@
 name: game-art-set
 en_name: Matching game art set
 zh_name: 风格统一的游戏美术
-description: Generate new sprites, animation frames, props, icons, tiles, backgrounds or 3D-model concept images that match the game's style reference, from one shared style line and approved originals, and change one part of a figure in all its pictures (a red cape, another hat). Use when a stage needs new art or the user wants existing art to look different; not for key images or planning's style samples (game-key-image), processing existing files or fixing pixel grids.
-en_description: Generate new sprites, animation frames, props, icons, tiles, backgrounds or 3D-model concept images that match the game's style reference, from one shared style line and approved originals, and change one part of a figure in all its pictures (a red cape, another hat). Use when a stage needs new art or the user wants existing art to look different; not for key images or planning's style samples (game-key-image), processing existing files or fixing pixel grids.
-zh_description: 按游戏的风格参考图生成新的角色、动画帧、道具、图标、瓦片、背景或 3D 模型概念图：共用一句风格说明，并以确认过的原图为准；也能把角色的某个部位在所有图片里一起改掉（披风换成红色、换一顶帽子）。适用于某个阶段需要新美术，或用户想改已有美术的样子时；不用于效果图和规划时的画风样图（game-key-image）、处理已有文件或修像素网格。
+description: Generate new sprites, animation frames, props, icons, tiles, backgrounds or 3D-model concept images that match the game's style reference, from one shared style line and approved originals, and change one part of a figure in all its pictures (a striped shirt, another hat). Use when a stage needs new art or the user wants existing art to look different; not for key images or planning's style samples (game-key-image), processing existing files or fixing pixel grids.
+en_description: Generate new sprites, animation frames, props, icons, tiles, backgrounds or 3D-model concept images that match the game's style reference, from one shared style line and approved originals, and change one part of a figure in all its pictures (a striped shirt, another hat). Use when a stage needs new art or the user wants existing art to look different; not for key images or planning's style samples (game-key-image), processing existing files or fixing pixel grids.
+zh_description: 按游戏的风格参考图生成新的角色、动画帧、道具、图标、瓦片、背景或 3D 模型概念图：共用一句风格说明，并以确认过的原图为准；也能把角色的某个部位在所有图片里一起改掉（上衣换成条纹、换一顶帽子）。适用于某个阶段需要新美术，或用户想改已有美术的样子时；不用于效果图和规划时的画风样图（game-key-image）、处理已有文件或修像素网格。
 triggers:
   - game art
   - matching sprites
@@ -74,7 +74,7 @@ Sizes: the pixel size of each kind, in proportion to the heights
 Palette: only if the user set one
 ```
 
-The style line says what you can see in the anchor: technique, texture, light, outline, shading. When `art/style-bible.md` exists, its Style DNA is the style line. Changing the style means changing this sheet with the user; adding a style word to a single prompt pulls that image away from the set.
+The style line says how everything in the anchor is drawn: technique, texture, light, outline, shading. What only one piece has on it, such as a carving or a crest, belongs into the prompt of that piece. In the style line it ends up on every piece. When `art/style-bible.md` exists, its Style DNA is the style line. Changing the style means changing this sheet with the user; adding a style word to a single prompt pulls that image away from the set.
 
 Heights are the game's decision. Take them from the approved screen or the level's tiles, and judge them in the running game: what the player must notice reads first.
 
@@ -92,7 +92,7 @@ Every call also takes `--size` from the style sheet. When the host attaches the 
 | Kind | What its prompt adds | Usual flags |
 | --- | --- | --- |
 | Character design | single character, full body, facing the way the game draws it, neutral pose, plain background, no ground or shadow | `--image <anchor> --transparent` |
-| Character state | "the same character as image 1", then each frame's pose; same proportions, colours and outline throughout | `--sheet 4x2 --frames --image <design> --image <anchor> --transparent`, or `4x4` for two movements of eight frames |
+| Character state | "the same character as image 1", then each frame's pose; same proportions, colours and outline throughout | `--sheet 4x2 --frames --image <design> --image <anchor> --transparent`, or `4x4` for two movements of eight frames when it stands no taller than 300 pixels on the screen |
 | Small set: pickups, icons, small props | each piece with its features, whole and centred, a silhouette that reads small | `--sheet <grid> --names <a,b,…> --image <anchor> --transparent` |
 | Single prop | the whole object, plain background | `--image <anchor> --transparent` |
 | Variant of an approved asset | "the same slime as image 1", then only the change | `--image <original> --image <anchor> --transparent` |
@@ -111,10 +111,10 @@ Media and recipe commands use `PIXO_PROJECT_ID`; add `--project <id>` when it is
 
 ## Changing one part of a figure
 
-"Make the cape red", "give her another hat", "blond hair": one command changes it in every picture and leaves all other pixels as they were. A shader or tint catches whatever has a similar colour (with one knight's cape his sword and the wax on his helmet turned red), and frames made again come out as slightly different figures.
+"Make the coat blue", "give her another hat", "blond hair": one command changes it in every picture and leaves all other pixels as they were. A shader or tint catches whatever has a similar colour (with one blue coat the eyes and the sky in the window turned too), and frames made again come out as slightly different figures.
 
 ```text
-pixo asset repaint "art/knight/*.png" --part "the cape, also the strips of it seen behind the legs and the arm" --as "deep red wool, same folds and patches"
+pixo asset repaint "art/driver/*.png" --part "the coat, also the bit of it seen under the raised arm" --as "mustard leather, same folds and seams"
 ```
 
 - Find every picture the game loads of this figure (frames, packed sheets, portrait, menu and victory pictures) and name them all in one call. Leave out raw sheets nothing loads. About 25 drawings take one paid picture, and a frame that is also in a packed sheet counts once: `--list` says how many. It belongs on the art list like any other image.
@@ -157,7 +157,7 @@ Look at the `overview` that `media generate` and `media wait` name, a small copy
 
 - [ ] Beside the anchor and the approved images it looks like the same game: light, outline, texture, amount of detail.
 - [ ] Every feature you asked for is visible, and it still reads at the size the game shows it.
-- [ ] What the game gives a name looks like its name. In one build a "sapphire ring" was a plain iron band and a "blue stone necklace" a golden sun, because the list only asked for six rings and six necklaces. Say in the list what each one shows, then lay every picture beside the name the player will read and go through them all.
+- [ ] What the game gives a name looks like its name. In one build a "silver compass" was a brass clock and a "red kite" a blue one, because the list only asked for six compasses and six kites. Say in the list what each one shows, then lay every picture beside the name the player will read and go through them all.
 - [ ] Each sheet cell holds its own whole subject. The overview marks a cell that is empty or cut off, and `file.warnings` names it; check a recipe's sliced files too.
 - [ ] The cutout is clean on light and on dark, with no leftover shadow, ground, frame or text.
 - [ ] Frames are whole and steady: `file.note` says so for a `--frames` sheet, `pixo asset frames check <frames in order...> --json` for loose ones. A crouch may be shorter on purpose. `frames align` fixes good frames placed unevenly; a badly drawn one is made again.

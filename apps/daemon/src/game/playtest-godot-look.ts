@@ -8,6 +8,7 @@ import { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
  * Says where a line could be seen that should not be there, at the moment a picture of a Godot game is taken.
  * The same as `GAME_LOOKER` in `game-look-page.ts` for web games: change both together. It reads the list of what is
  * drawn that the watcher made (`playtest-godot-watch.ts`), and names only places. The picture decides, in `game-look.ts`.
+ * Only the thin line of a picture that repeats is not asked for: Godot repeats none unless it is told to.
  */
 const GODOT_LOOKER = `extends RefCounted
 
@@ -32,6 +33,7 @@ func see(frame: int, pictured: bool) -> Array:
         if not _repeats(index, thing, lines) and thing.one.mask != "" and thing.one.flags == 0:
             _in_rows(index, thing, rows)
             _cut(index, thing, lines)
+            _foot(index, thing, lines)
     for key in rows:
         _row(rows[key], lines)
     lines = lines.filter(func(line): return not line.open.is_empty())
@@ -54,7 +56,12 @@ func _texts() -> Array:
         var thing: Dictionary = watcher.order[index]
         if found.size() >= ${T.texts}:
             break
-        if not (thing.node is Label or thing.node is RichTextLabel) or thing.alpha < ${T.alpha} or thing.words == "" or thing.across.x <= 0 or thing.down.y <= 0 or absf(thing.across.y) + absf(thing.down.x) >= 0.5:
+        if not (thing.node is Label or thing.node is RichTextLabel or thing.node is Button) or thing.alpha < ${T.alpha} or thing.words == "" or thing.across.x <= 0 or thing.down.y <= 0 or absf(thing.across.y) + absf(thing.down.x) >= 0.5:
+            continue
+        if thing.node is Button:
+            var own := _button(index, thing)
+            if not own.is_empty():
+                found.append(own)
             continue
         var label: Control = thing.node
         var rich := label is RichTextLabel
@@ -79,9 +86,137 @@ func _texts() -> Array:
                 rows[-1][2] = maxf(rows[-1][2], to.x)
         rows = rows.map(func(row): return row.map(func(end): return roundi(end)))
         if not rows.is_empty() and not _clipped(label, thing.canvas, rows):
-            found.append({"words": thing.words, "rows": rows, "colour": [paint.r8, paint.g8, paint.b8], "rim": ceili(rim * by.y.y / 2.0), "stood": clampi(watcher.seen_at - int(thing.since), 0, 9999), "fixed": watcher.layers[label.get_canvas()].moved <= 1,
-                "open": _bare(index, rows)})
+            var text := _said(index, thing, rows, paint, rim * by.y.y)
+            var plate := _plate(index, rows)
+            if not plate.is_empty():
+                # Where its box holds the words: letters that get smaller stay at that side.
+                var pin: float = 0.5 if rich else {HORIZONTAL_ALIGNMENT_CENTER: 0.5, HORIZONTAL_ALIGNMENT_RIGHT: 1.0}.get(label.horizontal_alignment, 0.0) if label.size.x > label.get_minimum_size().x + 1 or label.autowrap_mode != TextServer.AUTOWRAP_OFF else 0.5
+                plate.merge({"font": [size, snappedf(by.y.y, 0.001)], "pin": [pin, 0.5 if rich else {VERTICAL_ALIGNMENT_TOP: 0.0, VERTICAL_ALIGNMENT_BOTTOM: 1.0}.get(label.vertical_alignment, 0.5)], "wraps": rich or label.autowrap_mode != TextServer.AUTOWRAP_OFF})
+                text.plate = plate
+            found.append(text)
     return found
+
+func _said(index: int, thing: Dictionary, rows: Array, paint: Color, rim: float) -> Dictionary:
+    return {"words": thing.words, "rows": rows, "colour": [paint.r8, paint.g8, paint.b8], "rim": ceili(rim / 2.0), "stood": clampi(watcher.seen_at - int(thing.since), 0, 9999), "fixed": watcher.layers[thing.node.get_canvas()].moved <= 1, "open": _bare(index, rows)}
+
+# The word of a button that has a painted plate of its own. One line without a picture beside it: where others stand is not known.
+func _button(index: int, thing: Dictionary) -> Dictionary:
+    var node: Button = thing.node
+    var style := _style(node)
+    if not style is StyleBoxTexture or node.icon or node.clip_text or node.text_overrun_behavior != TextServer.OVERRUN_NO_TRIMMING or node.get("autowrap_mode") or "\n" in node.text:
+        return {}
+    var font := node.get_theme_font("font")
+    var size := node.get_theme_font_size("font_size")
+    var name: String = {BaseButton.DRAW_PRESSED: "font_pressed_color", BaseButton.DRAW_HOVER: "font_hover_color", BaseButton.DRAW_DISABLED: "font_disabled_color", BaseButton.DRAW_HOVER_PRESSED: "font_hover_pressed_color"}.get(node.get_draw_mode(), "font_focus_color" if node.has_focus() else "font_color")
+    var paint: Color = node.get_theme_color(name) * Color.hex((int(thing.last[10]) << 8) | 255)
+    if paint.a < 0.9:
+        return {}
+    var by: Transform2D = thing.canvas * node.get_global_transform()
+    var wide := font.get_string_size(node.tr(node.text), HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+    var room := Rect2(style.get_offset(), node.size - style.get_minimum_size())
+    var pin: float = {HORIZONTAL_ALIGNMENT_LEFT: 0.0, HORIZONTAL_ALIGNMENT_RIGHT: 1.0}.get(node.alignment, 0.5)
+    var left := room.position.x + (room.size.x - wide) * pin
+    var base := room.position.y + (room.size.y - font.get_height(size)) / 2 + font.get_ascent(size)
+    var tall := [0.86, 0.1] if chinese.search(thing.words) else [0.76, 0.02]
+    var from := by * Vector2(left, base - size * tall[0])
+    var to := by * Vector2(left + wide, base + size * tall[1])
+    var rows := [[roundi(from.x), roundi(from.y), roundi(to.x), roundi(to.y)]]
+    var plate := _plate(index, rows)
+    if plate.is_empty() or _clipped(node, thing.canvas, rows):
+        return {}
+    var text := _said(index, thing, rows, paint, node.get_theme_constant("outline_size") * by.y.y)
+    plate.merge({"font": [size, snappedf(by.y.y, 0.001)], "pin": [pin, 0.5], "wraps": false})
+    text.plate = plate
+    return text
+
+func _style(node: Control) -> StyleBox:
+    if node is Button:
+        var name: String = {BaseButton.DRAW_PRESSED: "pressed", BaseButton.DRAW_HOVER: "hover", BaseButton.DRAW_DISABLED: "disabled", BaseButton.DRAW_HOVER_PRESSED: "hover_pressed"}.get(node.get_draw_mode(), "normal")
+        return null if node.flat and name == "normal" else node.get_theme_stylebox(name)
+    return node.get_theme_stylebox("panel")
+
+# The painted plate these words lie on, and how its picture is drawn there: the nearest thing under their middle, when that is a picture.
+func _plate(index: int, rows: Array) -> Dictionary:
+    var place := Rect2(rows[0][0], rows[0][1], 0, 0)
+    for row in rows:
+        place = place.expand(Vector2(row[0], row[1])).expand(Vector2(row[2], row[3]))
+    var at := place.get_center()
+    # The plate of the starters (ui/painted_frame.gd) draws itself, so it is not in the list.
+    var own: Node = watcher.order[index].node.get_parent()
+    while own and not (own is Container and own.has_method("_fit") and own.get("_plate") is Dictionary and own._plate.get("box") is StyleBoxTexture):
+        own = own.get_parent()
+    for below in range(index, -1, -1):
+        var thing: Dictionary = watcher.order[below]
+        var node: CanvasItem = thing.node
+        if own and not own.is_ancestor_of(node):
+            break
+        if thing.alpha < 0.5 or not thing.box.has_point(at) or below == index and not node is Button:
+            continue
+        if node is Panel or node is PanelContainer or node is Button:
+            var style := _style(node)
+            if style is StyleBoxTexture and style.texture and style.draw_center:
+                return _drawn(thing, style.texture, style.region_rect, Rect2(Vector2.ZERO, node.size).grow_individual(style.expand_margin_left, style.expand_margin_top, style.expand_margin_right, style.expand_margin_bottom), [style.texture_margin_left, style.texture_margin_top, style.texture_margin_right, style.texture_margin_bottom])
+            if style is StyleBoxFlat and style.draw_center and style.bg_color.a * thing.alpha >= 0.5:
+                return {}
+        elif _there(thing, at):
+            if node is NinePatchRect:
+                return _drawn(thing, node.texture, node.region_rect, Rect2(Vector2.ZERO, node.size), [node.patch_margin_left, node.patch_margin_top, node.patch_margin_right, node.patch_margin_bottom])
+            if node is Sprite2D:
+                var size: Vector2 = (node.region_rect.size if node.region_enabled else node.texture.get_size()) / Vector2(node.hframes, node.vframes)
+                return _drawn(thing, node.texture, Rect2((node.region_rect.position if node.region_enabled else Vector2.ZERO) + size * Vector2(node.frame_coords), size), node.get_rect(), [0, 0, 0, 0])
+            if (node is TextureRect or node is TextureButton) and node.stretch_mode != TextureRect.STRETCH_TILE:
+                return _drawn(thing, node.texture if node is TextureRect else node.texture_normal, Rect2(), _shown(node), [0, 0, 0, 0])
+            return {}
+    if own:
+        var plate := _drawn({"node": own, "canvas": watcher.order[index].canvas}, own._plate.box.texture, Rect2(), Rect2(Vector2.ZERO, own.size), own._plate.corners, own._fit(own.size).shown)
+        if not plate.is_empty():
+            plate.grows = [false, false]
+        return plate
+    return {}
+
+# Where a picture that keeps its shape lies in its box.
+func _shown(node: Control) -> Rect2:
+    var size: Vector2 = (node.texture if node is TextureRect else node.texture_normal).get_size()
+    var by := node.size / size
+    match int(node.stretch_mode):
+        TextureRect.STRETCH_SCALE:
+            return Rect2(Vector2.ZERO, node.size)
+        TextureRect.STRETCH_KEEP_ASPECT, TextureRect.STRETCH_KEEP_ASPECT_CENTERED:
+            size *= minf(by.x, by.y)
+        TextureRect.STRETCH_KEEP_ASPECT_COVERED:
+            size *= maxf(by.x, by.y)
+    return Rect2(Vector2.ZERO if int(node.stretch_mode) in [TextureRect.STRETCH_KEEP, TextureRect.STRETCH_KEEP_ASPECT] else (node.size - size) / 2, size)
+
+# The corners are in pixels of the picture, and shown is how large they are drawn.
+func _drawn(thing: Dictionary, texture: Texture2D, part: Rect2, area: Rect2, corners: Array, shown := 1.0) -> Dictionary:
+    var node: CanvasItem = thing.node
+    var by: Transform2D = thing.canvas * node.get_global_transform()
+    if absf(by.x.y) + absf(by.y.x) > 0.01 or by.x.x <= 0 or by.y.y <= 0 or texture is ViewportTexture or texture is GradientTexture1D or texture is GradientTexture2D:
+        return {}
+    # A painting that fills the window is no plate, nor is a wide piece of one from its top to its bottom, and a copy of it takes time.
+    var share: Vector2 = Vector2(area.size.x * by.x.x, area.size.y * by.y.y) / watcher.window
+    if minf(share.x, share.y) >= 0.85 or maxf(share.x, share.y) >= 0.98 and minf(share.x, share.y) >= 0.35:
+        return {}
+    if not part.has_area():
+        part = Rect2(Vector2.ZERO, texture.get_size())
+    var copy := _small(str("plate", texture.get_instance_id(), part), texture, part)
+    if copy == 0:
+        return {}
+    var from := by * area.position
+    var to := by * area.end
+    var x := [from.x, from.x + corners[0] * shown * by.x.x, to.x - corners[2] * shown * by.x.x, to.x]
+    var y := [from.y, from.y + corners[1] * shown * by.y.y, to.y - corners[3] * shown * by.y.y, to.y]
+    if node.get("flip_h"):
+        x.reverse()
+    if node.get("flip_v"):
+        y.reverse()
+    var least: Vector2 = node.get_combined_minimum_size() if node is Control else Vector2.INF
+    var grows := func(axis: String) -> bool: return (node is Container or node is Button) and node.size[axis] <= least[axis] + 0.5 and node.custom_minimum_size[axis] < node.size[axis] - 0.5
+    var tenth := func(end: float) -> float: return snappedf(end, 0.1)
+    # A picture made while the game runs has no file, and most of what shows one has no name either.
+    var name: String = "" if str(node.name).begins_with("@") and (texture.resource_path == "" or texture.resource_path.contains("::")) and not (texture is AtlasTexture and texture.atlas and texture.atlas.resource_path != "") else watcher._title(node, texture)
+    return {"name": name.left(${GAME_LOOK_LIMITS.name}), "copy": copy, "x": x.map(tenth), "y": y.map(tenth), "slice": [snappedf(corners[0] / part.size.x, 0.0001), snappedf(1 - corners[2] / part.size.x, 0.0001), snappedf(corners[1] / part.size.y, 0.0001), snappedf(1 - corners[3] / part.size.y, 0.0001)],
+        "unit": snappedf(by.y.y, 0.001), "grows": [grows.call("x"), grows.call("y")]}
 
 # Whether nothing solid lies on top of these rows, at five points of each.
 func _bare(index: int, rows: Array) -> bool:
@@ -185,11 +320,11 @@ func _open(from: float, to: float, free: Callable) -> Array:
         at += ${P.step}
     return found
 
-func _seam(lines: Array, index: int, name: String, axis: String, at: float, from: float, to: float, tile: float) -> void:
+func _seam(lines: Array, index: int, name: String, axis: String, at: float, from: float, to: float, tile: float, beside := "") -> void:
     var upright := axis == "x"
     if lines.size() >= ${P.lines} or at < ${P.border} or at > (watcher.window.x if upright else watcher.window.y) - ${P.border}:
         return
-    lines.append({"kind": "repeat", "name": name, "axis": axis, "at": snappedf(at, 0.1), "tile": snappedf(tile, 0.1),
+    lines.append({"kind": "repeat", "name": name, "beside": beside if beside != name else "", "axis": axis, "at": snappedf(at, 0.1), "tile": snappedf(tile, 0.1),
         "open": _open(maxf(0, from), minf(watcher.window.y if upright else watcher.window.x, to), func(other: float) -> bool: return not _above(index, Vector2(at, other) if upright else Vector2(other, at)))})
 
 # How often a mode is set nearer to the top counts for everything below it.
@@ -277,8 +412,13 @@ func _row(row: Array, lines: Array) -> void:
     for k in range(1, row.size()):
         var one: Dictionary = row[k]
         var before: Dictionary = row[k - 1]
-        if one.low - before.high > -4 and one.low - before.high < 3:
-            _seam(lines, maxi(one.index, before.index), one.name, one.axis, (one.low + before.high) / 2, maxf(one.from, before.from), minf(one.to, before.to), one.high - one.low)
+        var gap: float = one.low - before.high
+        var from := maxf(one.from, before.from)
+        var to := minf(one.to, before.to)
+        # Where one lies over the other a little, the line is at the end of the upper one. Cards lie over each other too, so that counts only for what fills the window.
+        var over: bool = gap <= -4 and gap > -0.2 * (one.high - one.low) and from <= 4 and to >= (watcher.window.y if one.axis == "x" else watcher.window.x) - 4
+        if over or gap > -4 and gap < 3:
+            _seam(lines, maxi(one.index, before.index), one.name, one.axis, (one.low + before.high) / 2 if not over else one.low if one.index > before.index else before.high, from, to, one.high - one.low, before.name)
 
 func _bit(mask: String, x: int, y: int) -> bool:
     var cell := y * N + x
@@ -305,7 +445,7 @@ func _cut(index: int, thing: Dictionary, lines: Array) -> void:
     var column: int = sides[0]
     var inner: float = (place[1].x - place[0].x) / N * (1 if sides[1] == "left" else -1)
     var x: float = place[0].x + (place[1].x - place[0].x) * (column + 0.5) / N
-    if x < ${P.border} or x > window.x - ${P.border}:
+    if x < ${P.end} or x > window.x - ${P.end}:
         return
     var high: float = place[1].y - place[0].y
     # Beyond the line there has to be what also lies behind the picture. Something that only begins there covers the cut or belongs to it.
@@ -322,6 +462,83 @@ func _cut(index: int, thing: Dictionary, lines: Array) -> void:
         lines.append({"kind": "cut", "name": one.name, "axis": "x", "at": snappedf(x, 0.1), "tile": snappedf(thing.box.size.x, 0.1), "copy": copy, "side": sides[1],
             "place": [snappedf(place[0].x, 0.1), snappedf(place[1].x, 0.1), snappedf(place[0].y, 0.1), snappedf(place[1].y, 0.1)],
             "open": _open(maxf(0, minf(place[0].y, place[1].y)), minf(window.y, maxf(place[0].y, place[1].y)), free)})
+
+# A figure painted only down to a straight line: its lowest painted row is wide and its topmost one is not. Small ones
+# count too, a bust in a ring is 48 px high.
+func _foot(index: int, thing: Dictionary, lines: Array) -> void:
+    var node: CanvasItem = thing.node
+    var window: Vector2 = watcher.window
+    if lines.size() >= ${P.lines} or not (node is Sprite2D or node is AnimatedSprite2D or node is TextureRect) or (node is Sprite2D and node.region_enabled) or thing.box.size.y < window.y * 0.06 or thing.box.size.x < window.x * 0.035 or thing.box.size.x > window.x * 1.5:
+        return
+    var one: Dictionary = thing.one
+    if not one.has("foot"):
+        one.foot = _lowest(one.mask)
+    var lowest: int = one.foot
+    if lowest < 0:
+        return
+    var parent := node.get_parent()
+    while parent:
+        if (parent is Control and parent.clip_contents) or (parent is CanvasItem and parent.clip_children != CanvasItem.CLIP_CHILDREN_DISABLED):
+            return
+        parent = parent.get_parent()
+    var first: Vector2 = thing.canvas * thing.from
+    var second: Vector2 = thing.canvas * (thing.from + thing.across + thing.down)
+    if node is TextureRect:
+        # A picture that is cut by its own box, or laid out as tiles, ends there on purpose.
+        var part := _shown(node)
+        if int(node.stretch_mode) == TextureRect.STRETCH_TILE or not Rect2(Vector2.ZERO, node.size).grow(1).encloses(part):
+            return
+        var by: Transform2D = thing.canvas * node.get_global_transform()
+        first = by * Vector2(part.end.x if node.flip_h else part.position.x, part.end.y if node.flip_v else part.position.y)
+        second = by * Vector2(part.position.x if node.flip_h else part.end.x, part.position.y if node.flip_v else part.end.y)
+    var row := (second.y - first.y) / N
+    var y := first.y + row * (lowest + 0.5)
+    if row <= 0 or y < ${P.end} or y > window.y - ${P.end}:
+        return
+    var inner := maxf(row, 4)
+    # Only what lies near the line is asked about each of its points. In a full scene that saves most of the time.
+    var strip := Rect2(minf(first.x, second.x), y - inner * 1.5, absf(second.x - first.x), inner * 3).grow(1)
+    var over := []
+    var under := []
+    for other in watcher.order.size():
+        if other != index and watcher.order[other].box.intersects(strip):
+            if other < index:
+                under.push_front(watcher.order[other])
+            elif watcher.order[other].alpha >= 0.9:
+                over.append(watcher.order[other])
+    var free := func(x: float) -> bool:
+        var column := floori((x - first.x) / (second.x - first.x) * N)
+        if column < 0 or column >= N or not _bit(one.mask, column, lowest):
+            return false
+        for other in over:
+            if _there(other, Vector2(x, y - inner)) or _there(other, Vector2(x, y + inner)):
+                return false
+        for other in under:
+            if _there(other, Vector2(x, y - inner * 1.5)):
+                return _there(other, Vector2(x, y + inner * 1.5))
+        return true
+    var pieces := _open(maxf(0, minf(first.x, second.x)), minf(window.x, maxf(first.x, second.x)), free)
+    if pieces.is_empty():
+        return
+    var copy := _copy(node, one)
+    if copy > 0:
+        lines.append({"kind": "cut", "name": one.name, "axis": "y", "at": snappedf(y, 0.1), "tile": snappedf(thing.box.size.y, 0.1), "copy": copy, "side": "bottom",
+            "place": [snappedf(first.x, 0.1), snappedf(second.x, 0.1), snappedf(first.y, 0.1), snappedf(second.y, 0.1)], "open": pieces})
+
+func _lowest(mask: String) -> int:
+    var rows := []
+    var columns := {}
+    for y in N:
+        var sum := 0
+        for x in N:
+            if _bit(mask, x, y):
+                sum += 1
+                columns[x] = true
+        rows.append(sum)
+    var filled := range(N).filter(func(y): return rows[y] > 1)
+    if filled.size() < 4 or rows[filled[-1]] * 2 < columns.size() or rows[filled[0]] * 2 > columns.size():
+        return -1
+    return filled[-1]
 
 func _sides(mask: String) -> Array:
     var columns := []
@@ -348,23 +565,30 @@ func _sides(mask: String) -> Array:
 func _copy(node: CanvasItem, one: Dictionary) -> int:
     if sent.has(one.id):
         return sent[one.id]
-    sent[one.id] = 0
-    var texture: Texture2D = node.texture if node is Sprite2D else node.sprite_frames.get_frame_texture(node.animation, node.frame)
+    var texture: Texture2D = node.texture if node is Sprite2D or node is TextureRect else node.sprite_frames.get_frame_texture(node.animation, node.frame)
+    var size := texture.get_size() / (Vector2(node.hframes, node.vframes) if node is Sprite2D else Vector2.ONE)
+    return _small(one.id, texture, Rect2(size * Vector2(node.frame_coords) if node is Sprite2D else Vector2.ZERO, size))
+
+func _small(key: Variant, texture: Texture2D, part: Rect2) -> int:
+    if sent.has(key):
+        return sent[key]
+    sent[key] = 0
     var kept: Image = null if texture is ViewportTexture else texture.get_image()
     if kept == null or kept.is_empty() or copies.size() >= ${GAME_LOOK_LIMITS.copies}:
         return 0
     var image: Image = kept.duplicate()
     if image.is_compressed() and image.decompress() != OK:
         return 0
-    if node is Sprite2D and node.hframes * node.vframes > 1:
-        var size := Vector2i(image.get_width() / node.hframes, image.get_height() / node.vframes)
-        image = image.get_region(Rect2i(node.frame_coords * size, size))
+    if part.size != Vector2(image.get_size()):
+        image = image.get_region(Rect2i(part))
+    if image.is_empty():
+        return 0
     image.convert(Image.FORMAT_RGBA8)
     var by := minf(1.0, ${P.copy}.0 / maxi(image.get_width(), image.get_height()))
     image.resize(maxi(1, roundi(image.get_width() * by)), maxi(1, roundi(image.get_height() * by)), Image.INTERPOLATE_TRILINEAR)
-    sent[one.id] = copies.size() + 1
-    copies.append([sent[one.id], Marshalls.raw_to_base64(image.save_png_to_buffer())])
-    return sent[one.id]
+    sent[key] = copies.size() + 1
+    copies.append([sent[key], Marshalls.raw_to_base64(image.save_png_to_buffer())])
+    return sent[key]
 
 func write(file: String) -> void:
     var output := FileAccess.open(file, FileAccess.WRITE)

@@ -206,6 +206,22 @@ func _watch() -> void:
     watcher.now = _ms()
     if schedule.watch:
         watcher.look(tick, _ms(), _state)
+        if tick % int(schedule.think) == 0:
+            _look_for_hero()
+
+# The walker knows what is drawn, and nobody asks it to walk.
+var seer: Object
+func _look_for_hero() -> void:
+    if seer == null:
+        seer = load(stem + "_walk.gd").new()
+        seer.root = get_tree().root
+        seer.fine = 32
+        seer.hider = load(stem + "_hidden.gd").new()
+        seer.hider.root = seer.root
+    seer.now = _ms()
+    var lost: Variant = seer.hider.follow(seer._places(), _ms())
+    if lost != null:
+        watcher._say(["h"] + lost)
 
 # Nothing has moved since the last frame was drawn, so what stands where now is what its picture shows.
 func _look_for_lines() -> void:
@@ -402,6 +418,8 @@ func _ask_player() -> void:
     if schedule.walk and walker == null:
         walker = load(stem + "_walk.gd").new()
         walker.root = get_tree().root
+        walker.hider = load(stem + "_hidden.gd").new()
+        walker.hider.root = walker.root
         walker.helper = player
         walker.seen_by_helper = watcher if takes > 2 else null
         walker.health = schedule.health

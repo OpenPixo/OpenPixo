@@ -1,5 +1,6 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { Alike, Flaws } from './flaws.js';
 import type { Painter } from './painter.js';
 import type { Size } from './raster.js';
 
@@ -8,8 +9,8 @@ export class StillPainting extends Error {}
 /** An edit is needed and nobody may paint. */
 export class EditMissing extends Error {}
 
-/** One saved edit: what it was made from, and the task that is painting it. */
-export interface EditRecord { from: string; done?: true; task?: string; second?: true }
+/** One saved edit: what it was made from, and the task that is painting it. `flaws` is there once somebody looked, `taken` is what the second try took away besides. */
+export interface EditRecord { from: string; done?: true; task?: string; second?: true; flaws?: Flaws; taken?: Alike[] }
 export interface EditOptions { painter: Painter | null; until: number; say?: (line: string) => void }
 
 const AT_ONCE = 4;

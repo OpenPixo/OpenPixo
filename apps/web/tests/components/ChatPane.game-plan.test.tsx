@@ -3,7 +3,7 @@
 // What the plan puts above the message box, with the chat around it: one question at a time,
 // nothing to decide during a turn, and no offer made from a plan read before the turn ended.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { GamePlanView } from '@openpixo/contracts';
+import { renderFreshLookKickoff, type GamePlanView } from '@openpixo/contracts';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatPane } from '../../src/components/ChatPane';
@@ -457,6 +457,60 @@ describe('the next stage from the plan', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Let the AI finish this' }));
     await settle();
     expect(onSend.mock.calls).toEqual([[en['chat.nextStage.askReplay'], []]]);
+  });
+
+  describe('of a stage that was just built and has pictures', () => {
+    const due = (): GamePlanView => ({ ...ready(), stages: ready().stages.map((stage) => (stage.id === 's3' ? { ...stage, look: 'due' as const } : stage)) });
+    const done = reply('Stage 3 of 4: The shop\n\nDone.\nStage complete.');
+    const building = reply('Stage 3 of 4: The shop', 'running');
+
+    it('sends a fresh agent to look at it when the turn that built it ends here', async () => {
+      plan = due();
+      const onStartNextStageConversation = vi.fn(async () => true);
+      const { update } = show({ messages: building, streaming: true, onStartNextStageConversation });
+      await settle();
+      expect(onStartNextStageConversation).not.toHaveBeenCalled();
+      update({ messages: done, streaming: false });
+      await waitFor(() => expect(onStartNextStageConversation).toHaveBeenCalledWith(undefined, true));
+      update({ messages: done, streaming: false });
+      await settle();
+      expect(onStartNextStageConversation).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, Partial<ComponentProps<typeof ChatPane>>, ChatMessage[]]>([
+      ['the user has more to say already', { queuedItems: [{ id: 'q', prompt: 'And a moon', attachments: [] }] } as never, done],
+      ['the turn did not finish the stage', {}, reply('Stage 3 of 4: The shop\n\nStill at it.')],
+    ])('does not when %s', async (_name, props, messages) => {
+      plan = due();
+      const onStartNextStageConversation = vi.fn(async () => true);
+      const { update } = show({ messages: building, streaming: true, onStartNextStageConversation, ...props });
+      await settle();
+      update({ messages, streaming: false });
+      await settle();
+      await settle();
+      expect(onStartNextStageConversation).not.toHaveBeenCalled();
+    });
+
+    it('says under the message that the app wrote it and the game can be played', async () => {
+      const [, answer] = building;
+      show({ messages: [{ id: 'ask', role: 'user', content: renderFreshLookKickoff({ stage: 3, total: 4, locale: 'en' }), createdAt: 1 }, answer!], streaming: true });
+      expect(await screen.findByText(en['chat.freshLook'])).toBeInTheDocument();
+    });
+
+    // Opening a game must not start half an hour of work. What its screens lack is offered, and goes to the fresh agent.
+    it('only offers it in a game that is opened later', async () => {
+      const view = due();
+      plan = { ...view, stages: view.stages.map((stage) => (stage.id === 's3' ? { ...stage, screens: [{ name: 'Shop', target: 'concept/shop.png', check: 'none' as const, faults: 0, lacks: 'the cat' }] } : stage)) };
+      const onStartNextStageConversation = vi.fn(async () => true), onSend = vi.fn();
+      show({ messages: done, onStartNextStageConversation, onSend });
+      await waitFor(() => expect(open('next-stage-line')).toBe(true));
+      await settle();
+      expect(onStartNextStageConversation).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: en['chat.nextStage.makeLacks'] }));
+      await settle();
+      expect(onStartNextStageConversation).toHaveBeenCalledWith(undefined, true);
+      expect(onSend).not.toHaveBeenCalled();
+    });
   });
 
   it('is offered under any finished reply while a stage is ready, in this chat when it has built none', async () => {

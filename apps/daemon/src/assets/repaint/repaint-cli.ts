@@ -8,8 +8,8 @@ import { repaintName, runRepaint } from './job.js';
 const MOST = 4;
 export const ASSET_REPAINT_USAGE = `${PRODUCT_CLI_NAME} asset repaint <pictures...> --part "<what, and where it is>" --as "<what it becomes>" [--redraw] [--list] [--no-paint]
         [--name <name>] [--most <sheets>] [--wait <seconds>] [--model <image model>] [--project <id>] [--json]
-  Changes one thing in all pictures of a figure, such as its cape, and leaves every other pixel as it was:
-    ${PRODUCT_CLI_NAME} asset repaint "art/knight/*.png" --part "the cape" --as "deep red wool, same folds and patches"
+  Changes one thing in all pictures of a figure, such as its sleeves, and leaves every other pixel as it was:
+    ${PRODUCT_CLI_NAME} asset repaint "art/pilot/*.png" --part "the sleeves" --as "green canvas, same folds and seams"
   Name every picture that shows it, frames and packed sheets alike. They are painted side by side, about 25 figures for one paid picture, and written
   back under their own names. As they were they stay in ${ASSET_REPAINT_DIR}/<name>/before/, and a second wish for the same part starts from those.
     --redraw is for a part that gets another shape or pattern, such as another hat. Without it only colours change, and the drawing stays.
@@ -53,5 +53,5 @@ function told({ name, status, sheets, figures, written, before, look, unsure }: 
   if (status === 'painting') return `${sheets.done} of ${sheets.total} sheets are painted. Run the same command again to go on.`;
   return [`Changed ${written!.length} of ${files} pictures. As they were: ${before}`, `Look at every drawing before and after: ${look!.join(', ')}`,
     ...(unsure!.length ? ['Not sure about:', ...unsure!.map(line => `- ${line}`)] : []),
-    `Something wrong there, or a bit of the part left out? Say it more exactly and run it again with --name ${name}: "the cape, also the strip of it behind the arm". It starts from the pictures as they were. Other words are painted anew, which is paid.`].join('\n');
+    `Something wrong there, or a bit of the part left out? Say it more exactly and run it again with --name ${name}: "the sleeves, also the cuff behind the back". It starts from the pictures as they were. Other words are painted anew, which is paid.`].join('\n');
 }

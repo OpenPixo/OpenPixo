@@ -3,6 +3,10 @@
   flex-shrink: 0;
   gap: 6px;
 }
+/* Beside the chat its picture is enough, so that "Show the AI" keeps its name. */
+@container (max-width: 470px) {
+  .shareButton > span { display: none; }
+}
 
 .content {
   display: grid;

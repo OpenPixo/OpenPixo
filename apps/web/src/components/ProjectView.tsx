@@ -7672,12 +7672,12 @@ export function ProjectView({
   // A new game's next stage in a fresh conversation of this project: the daemon creates it
   // (plan and notes reach it on their own) and returns the message naming the stage, which
   // is sent once that conversation is shown and empty (see the effect below).
-  const handleStartNextStageConversation = useCallback(async (note?: string): Promise<boolean> => {
+  const handleStartNextStageConversation = useCallback(async (note?: string, look?: true): Promise<boolean> => {
     if (projectReadsHeld || creatingConversationRef.current || !activeConversationId) return false;
     creatingConversationRef.current = true;
     setCreatingConversation(true);
     try {
-      const started = await startNextStageConversation(project.id, activeConversationId, locale);
+      const started = await startNextStageConversation(project.id, activeConversationId, locale, look);
       // What the user wrote beside "go on" in the stage's card goes under the message that names the stage.
       const firstMessage = note ? `${started.firstMessage}\n\n${note}` : started.firstMessage;
       if (!mountedRef.current) {

@@ -1,21 +1,22 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { GAME_PICTURE_ASSET_DIR, GAME_PICTURE_LIST_DIR, GAME_PICTURE_PLAYER_DIR, PRODUCT_CLI_NAME, goesBeyond, isGamePictureName, parseGamePictureList, type GamePictureList,
+import { GAME_PICTURE_ASSET_DIR, GAME_PICTURE_GODOT_DIR, GAME_PICTURE_LIST_DIR, GAME_PICTURE_PLAYER_DIR, PRODUCT_CLI_NAME, gamePictureAssetDir, goesBeyond, isGamePictureName, parseGamePictureList, type GamePictureList,
   type GamePicturePlayerResponse, type GamePictureResult, type GameVerifyContext } from '@openpixo/contracts';
 import { webProjectCwd } from '../../publish/web-project.js';
 import { callerOf } from './caller.js';
 import { StillPainting } from './edits.js';
 import { peel } from './peel.js';
-import { installPicturePlayer } from './player.js';
+import { installGodotPicture, installPicturePlayer } from './player.js';
 import { EXTEND, cutLayers, pictureEditCount, pictureEdits, walkPrompt } from './requests.js';
-import { saveProof, saveScene } from './save.js';
+import { saveGodotScene, saveProof, saveScene } from './save.js';
 import { recordCutScreen } from './screen.js';
 import { PictureWorkshop } from './workshop.js';
 
 export const GAME_PICTURE_USAGE = `${PRODUCT_CLI_NAME} game picture <name> [--list] [--no-paint] [--wait <seconds>] [--model <image model>] [--project <id>] [--json]
   Takes a screen's picture apart into the pieces the game is built from, by the list in ${GAME_PICTURE_LIST_DIR}/<name>.json.
-  Every piece is the picture's own pixels, so the game starts out looking like it. Writes ${GAME_PICTURE_ASSET_DIR}/<name>/ and, in a Phaser game, the player in ${GAME_PICTURE_PLAYER_DIR}/.
+  Every piece is the picture's own pixels, so the game starts out looking like it. In a Phaser game it writes ${GAME_PICTURE_ASSET_DIR}/<name>/ and
+  the player in ${GAME_PICTURE_PLAYER_DIR}/. In a Godot game it writes ${GAME_PICTURE_GODOT_DIR}/<name>/ with every piece as its own picture and <name>.tscn, a scene that opens as the picture.
     --list prints the picture edits the list needs, without making any.
     --no-paint cuts again from the edits that are there.
     --wait is how long to wait for edits (default 110). While some are still on their way it exits with 2: run the same command again.`;
@@ -55,14 +56,16 @@ export async function runGamePictureCli(args: string[]): Promise<void> {
       process.exitCode = 2;
       return;
     }
-    const game = webProjectCwd(profile), folder = path.posix.join(game, GAME_PICTURE_ASSET_DIR, name), look = await saveProof(workshop.file('.'), cut);
-    await saveScene(path.join(projectDir, ...folder.split('/')), cut);
-    await recordCutScreen(path.join(projectDir, ...game.split('/')), name, list.picture);
-    const player = profile.engine === 'phaser' ? await installPicturePlayer(path.join(projectDir, ...game.split('/')), (await get<GamePicturePlayerResponse>(`${project}/game/picture/player`)).files) : null;
+    const game = webProjectCwd(profile), folder = path.posix.join(game, gamePictureAssetDir(profile.engine), name), look = await saveProof(workshop.file('.'), cut);
+    const gameDir = path.join(projectDir, ...game.split('/')), shipped = async (query = '') => (await get<GamePicturePlayerResponse>(`${project}/game/picture/player${query}`)).files;
+    const godot = profile.engine === 'godot' ? await saveGodotScene(gameDir, cut) : null;
+    if (godot) await installGodotPicture(gameDir, await shipped('?engine=godot')); else await saveScene(path.join(projectDir, ...folder.split('/')), cut);
+    await recordCutScreen(gameDir, name, list.picture);
+    const player = profile.engine === 'phaser' ? await installPicturePlayer(gameDir, await shipped()) : null, kept = player === 'changed' ? `${GAME_PICTURE_PLAYER_DIR} was changed by hand and stays as it is` : godot?.kept;
     const { parts, writing } = cut.scene;
     const result: GamePictureResult = { name, status: 'ready', edits: { done: total, total }, folder, writing, improve: cut.report, look: look.map(file => `${workshop.folder}/${file}`),
       parts: parts.map(({ id, kind, does, x, y, w, h }) => ({ id, kind, ...(does ? { does } : {}), x, y, w, h })),
-      ...(player === 'changed' ? { player: `${GAME_PICTURE_PLAYER_DIR} was changed by hand and stays as it is` } : {}) };
+      ...(godot ? { scene: path.posix.join(game, godot.scene) } : {}), ...(kept ? { player: kept } : {}) };
     if (json) print(result);
     else console.log(ready(result, player !== null));
   } catch (error) {
@@ -84,10 +87,10 @@ const describe = (list: GamePictureList): string[] => [
   ...(goesBeyond(list) ? [`- beyond: ${EXTEND}`] : []),
 ];
 const print = (result: GamePictureResult) => process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-function ready({ folder, parts, writing, improve, look, player }: GamePictureResult, plays: boolean): string {
+function ready({ folder, parts, writing, improve, look, player, scene }: GamePictureResult, plays: boolean): string {
   return [`${parts!.length} parts in ${folder}`, ...parts!.map(part => `  ${part.id}${part.does ? ` (${part.does})` : ''} ${part.x},${part.y} ${part.w}x${part.h}`),
     ...(writing!.length ? [`Live writing: ${writing!.map((one, i) => `${i} at ${one.x},${one.y} ${one.w}x${one.h} ${one.color}`).join('; ')}`] : []),
-    ...(plays ? [`Read ${GAME_PICTURE_PLAYER_DIR}/README.md, then build the screen with it.`] : ['There is no player for this engine. scene.json says where every part of atlas.png stands.']),
+    ...(scene ? [`${scene} opens as the picture. Read ${GAME_PICTURE_GODOT_DIR}/README.md, then build the screen from it.`] : plays ? [`Read ${GAME_PICTURE_PLAYER_DIR}/README.md, then build the screen with it.`] : ['There is no player for this engine. scene.json says where every part of atlas.png stands.']),
     ...(player ? [player] : []),
     `Look at ${look!.join(', ')} before building on it.`,
     ...(improve!.length ? ['Change in the list and run this again:', ...improve!.map(line => `- ${line}`)] : [])].join('\n');

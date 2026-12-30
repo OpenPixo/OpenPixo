@@ -1,4 +1,4 @@
-import { PRODUCT_CLI_NAME, gameCaptureConditionText, gameDrawingFaultText, gameShippingNoteText, gameVisualCheckedNote, parseGameCaptureConditionText, parseGameCaptureDelayText, parseGameCompareTarget, parseGameUrlQuery,
+import { PRODUCT_CLI_NAME, gameCaptureConditionText, gameDrawingFaultText, gameEnlargedLines, gameOpenFaultLines, gameShippingNoteText, gameVisualCheckedNote, parseGameCaptureConditionText, parseGameCaptureDelayText, parseGameCompareTarget, parseGameUrlQuery,
   parseGameViewportText, type GameFirstScreenReview } from '@openpixo/contracts';
 import { parseArgs } from 'node:util';
 import type { GameVerifyContext, GameVerifyRegisterRequest, GameVerifyResult, GameVerifyStepName, GameWebCaptureResult } from '@openpixo/contracts';
@@ -120,8 +120,9 @@ export async function runGameCli(args: string[]): Promise<void> {
       if (registered.comparison?.closeups) console.log(`Close-ups, target on the left of each pair: ${registered.comparison.closeups.path}`);
       if (registered.drawing?.length && !registered.comparison) console.log(['Measured on the screenshot:', ...registered.drawing.map(gameDrawingFaultText)].join('\n- '));
       for (const line of gameVisualCheckedNote(registered.visual)) console.log(line);
-      if (registered.shipping?.length) console.log(['Players of the finished game would notice:', ...registered.shipping.map(gameShippingNoteText)].join('\n- '));
-      for (const line of moments?.lines ?? []) console.log(line);
+      const noticed = [...(registered.enlarged ? gameEnlargedLines(registered.enlarged) : []), ...(registered.shipping ?? []).map(gameShippingNoteText)];
+      if (noticed.length) console.log(['Players of the finished game would notice:', ...noticed].join('\n- '));
+      for (const line of [...gameOpenFaultLines(registered.open ?? []), ...moments?.lines ?? []]) console.log(line);
       if (saved) console.log(`Report: ${saved}`);
     }
     // The same codes as `game playtest`: a check that could not run is not a pass.

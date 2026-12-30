@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { GAME_BURST, GAME_CLOSEUP_SIZE, gameCloseups, type GameCloseup, type GameDrawing, type GamePlaytestBurst, type GamePlaytestFrame, type GameVerifyScreenshot,
+import { GAME_BURST, GAME_CLOSEUP_SIZE, gameCloseups, type GameCloseup, type GameDrawing, type GameEnlargedCapture, type GamePlaytestBurst, type GamePlaytestFrame, type GameVerifyScreenshot,
   type GameViewport } from '@openpixo/contracts';
 import { GAME_IMAGE_BYTES, GAME_IMAGE_SIDE, gamePngSize } from './verify-process.js';
 
@@ -198,6 +198,21 @@ export async function saveGameComparison(artifactDir: string, targetFile: string
   return { ref, width, height: total, path: file };
 }
 
+/** The game after its window has grown (left) and after a fresh start at that size (right) in one JPEG. */
+export async function saveGameEnlarged(artifactDir: string, { after, fresh, report }: GameEnlargedCapture): Promise<GameVerifyScreenshot> {
+  const pictures = [after, fresh].map(picture => Buffer.from(picture, 'base64')), sizes = await Promise.all(pictures.map(gameFrameSize));
+  if (pictures.some(({ length }) => length > GAME_IMAGE_BYTES) || sizes.some(size => !size || Math.max(size.width, size.height) > GAME_IMAGE_SIDE)) throw new Error('Invalid picture of the enlarged game');
+  const wide = 960, high = Math.round(wide * report.to[1] / report.to[0]), width = 2 * wide + 3 * OVERVIEW_GAP, height = high + OVERVIEW_CAPTION + 2 * OVERVIEW_GAP;
+  const layers = await Promise.all(pictures.map(async (picture, i) => {
+    const left = OVERVIEW_GAP + i * (wide + OVERVIEW_GAP), text = i ? `fresh start at ${report.to.join('x')}` : `enlarged while it runs · ${report.from.join('x')} to ${report.to.join('x')}`;
+    return [{ input: await sharp(picture).resize(wide, high, { fit: 'fill' }).png().toBuffer(), left, top: OVERVIEW_GAP + OVERVIEW_CAPTION },
+      { input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${wide}" height="${OVERVIEW_CAPTION}"><text x="4" y="16" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#ffffff">${escapeXml(text)}</text></svg>`), left, top: OVERVIEW_GAP }];
+  }));
+  const ref = randomUUID(), file = path.resolve(artifactDir, `${ref}.jpg`);
+  await writeFile(file, await sharp({ create: { width, height, channels: 3, background: '#1b1b22' } }).composite(layers.flat()).jpeg({ quality: OVERVIEW_QUALITY, mozjpeg: true }).toBuffer());
+  return { ref, width, height, path: file };
+}
+
 /**
  * The window a screen is captured in beside this picture: its size, up to full HD. Undefined for a
  * picture that is not 16:9 either way. A concept is often painted 3:2, and the game is not played so.
@@ -265,9 +280,9 @@ interface ComparisonRefs { image?: { ref?: unknown }; closeups?: { ref?: unknown
 
 function refsOf(result: unknown): string[] {
   const value = result as { steps?: Array<{ logRef?: unknown }>; screenshots?: Array<{ ref?: unknown }>;
-    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown }; bursts?: Array<{ image?: { ref?: unknown } }>; walk?: { image?: { ref?: unknown }; hits?: { ref?: unknown } }; comparisons?: ComparisonRefs[] }; comparison?: ComparisonRefs } | null;
+    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown }; bursts?: Array<{ image?: { ref?: unknown } }>; walk?: { image?: { ref?: unknown }; hits?: { ref?: unknown } }; comparisons?: ComparisonRefs[] }; comparison?: ComparisonRefs; enlarged?: { image?: { ref?: unknown } } } | null;
   const refs = [...(value?.steps ?? []).map(step => step?.logRef), ...(value?.screenshots ?? []).map(shot => shot?.ref),
-    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, ...(value?.playtest?.bursts ?? []).map(film => film?.image?.ref), value?.playtest?.walk?.image?.ref, value?.playtest?.walk?.hits?.ref, ...[value?.comparison, ...(value?.playtest?.comparisons ?? [])].flatMap(pair => [pair?.image?.ref, pair?.closeups?.ref])];
+    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, ...(value?.playtest?.bursts ?? []).map(film => film?.image?.ref), value?.playtest?.walk?.image?.ref, value?.playtest?.walk?.hits?.ref, value?.enlarged?.image?.ref, ...[value?.comparison, ...(value?.playtest?.comparisons ?? [])].flatMap(pair => [pair?.image?.ref, pair?.closeups?.ref])];
   return refs.filter((ref): ref is string => typeof ref === 'string');
 }
 

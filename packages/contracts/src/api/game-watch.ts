@@ -1,5 +1,6 @@
 import { gameBlindRoundText, checkedGameBlindRound, type GameBlindRound } from './game-blind-players.js';
 import { checkedGameHeardReport, gameHeardLines, type GameHeardReport } from './game-heard.js';
+import { GAME_HIDDEN, gameHiddenLines, gameHiddenOf, isGameHidden, isGameHiddenMoment, type GameHidden, type GameHiddenMoment } from './game-hidden.js';
 import { GAME_WATCH_FLAGS, GAME_WATCH_MASK } from './game-watch-page.js';
 
 /**
@@ -43,6 +44,8 @@ export interface GameWatchNumber { field: string; times: number; wrong: number; 
 export interface GameWatchStiff { figure: string; times: number; pictures: number; ms: number }
 /** A blow that already lies on the other one, and only later costs it anything. */
 export interface GameWatchLate { figure: string; field: string; times: number; late: number; ms: number }
+/** What still bounced about when it was taken away, always at the same age: a clock removed it, nothing in the play did. */
+export interface GameWatchClocked { what: string; times: number; of: number; ms: number; x: number; y: number }
 export interface GameWatchReport {
   /** How many moments were looked at. Without pictures that can be told apart there are none. */
   looks: number;
@@ -53,6 +56,10 @@ export interface GameWatchReport {
   numbers: GameWatchNumber[];
   stiff: GameWatchStiff[];
   late: GameWatchLate[];
+  /** What a player could not see the hero behind, the worst first (`game-hidden.ts`). */
+  hidden?: GameHidden[];
+  /** Left out when there are none. */
+  clocked?: GameWatchClocked[];
   /** How one of the built-in players got on. */
   round?: GameBlindRound;
   /** What a player hears (`game-heard.ts`). */
@@ -70,7 +77,7 @@ interface Thing {
   id: number; pic: Picture; layer: number; group: number; at: Place; alpha: number; tint: number; look: number; words?: string;
   /** The outermost group that holds only a few things, or itself. */
   figure: number; born: number; gone: number; x: number; y: number; vx: number; vy: number; fast: number;
-  turned: number[]; turnWay: Point; changed: number[]; flashed: number[]; stirred: number; posed: number; oldKind: string;
+  turned: number[]; hops: number; turnWay: Point; changed: number[]; flashed: number[]; stirred: number; posed: number; oldKind: string;
   box: [number, number, number, number]; solid?: Solid | undefined; before?: Solid | undefined;
   /** Where it last stood still. */
   rest?: Point;
@@ -90,8 +97,8 @@ interface Input { ms: number; kind: 'click' | 'press'; on: string; busy: boolean
 const N = GAME_WATCH_MASK, KEEP = 4500;
 const ANSWERS = ['bounced', 'the other bounced', 'was gone', 'the other was gone', 'changed its picture', 'the other changed its picture', 'flashed', 'the other flashed', 'something appeared there', 'health fell'];
 const [TURNED_A, TURNED_B, GONE_A, GONE_B, CHANGED_A, CHANGED_B, FLASH_A, FLASH_B, BORN, HEALTH] = ANSWERS.map((_, i) => 1 << i) as [number, number, number, number, number, number, number, number, number, number];
-/** State fields that sink when something is hurt. A game may call them candles, so what is beside a "max" counts too. */
-const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life|candles|hull|integrity)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
+/** State fields that sink when something is hurt. A game may call them something of its own, so what is beside a "max" counts too. */
+const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life|hull|integrity)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
 const BUSY = /(?:^|[._])(?:is_?)?(?:busy|animating|locked|transition(?:ing)?|paused)$/i;
 /** Whole words only: a swing is no win, a soldier does not die and a snap is no nap. Whoever strikes on the run strikes. */
 const does = (words: string): ((name: string) => boolean) => { const word = new RegExp(`(?<![a-z])(?:${words})+(?:s|d|n?ed|n?ing|t?ing)?(?![a-z])`); return name => { const plain = name.replace(/(?<=[a-z])(?=[A-Z])/g, ' ').toLowerCase(); return word.test(plain) && !STRIKES.test(plain); }; };
@@ -142,6 +149,7 @@ export class GameWatcher {
   private earlier: Figure[] = [];
   private meetings = new Map<string, Meeting>();
   private met: Meeting[] = [];
+  private lives: { what: string; age: number; gone: number; x: number; y: number; free: boolean }[] = [];
   private inputs: Input[] = [];
   private judged: Input[] = [];
   private hits: Hit[] = [];
@@ -149,6 +157,7 @@ export class GameWatcher {
   private numbers: { field: string; over: string; shown: number; took: number; atMs: number }[] = [];
   private shown: { ms: number; value: number }[] = [];
   private minus = false;
+  private unseen: GameHiddenMoment[] = [];
   private now = 0;
   private looks = 0;
   /** Told by the built-in player, when one played. */
@@ -168,6 +177,7 @@ export class GameWatcher {
       else if (what === 'g' && real(one) && real(two)) this.groups.set(one, { inside: two, name: said(three), count: 99 });
       else if (what === 't' && real(one)) this.words(one, said(two));
       else if (what === 'p' && real(one)) this.picture(one, said(two), said(three), note[6], note[7]);
+      else if (what === 'h' && isGameHiddenMoment(note.slice(1)) && this.unseen.length < GAME_HIDDEN.moments * 5) this.unseen.push(note.slice(1) as GameHiddenMoment);
       else if (what === 'i' && real(one) && (two === 'click' || two === 'press')) this.input(one, two, three, note[4]);
     }
   }
@@ -243,7 +253,7 @@ export class GameWatcher {
       const picture = this.pictures.get(pic); if (!picture) continue;
       const at: Place = [a, b, c, d, e, f], x = e + (a + c) / 2, y = f + (b + d) / 2; let thing = this.things.get(id);
       if (!thing) {
-        thing = { id, pic: picture, layer, group, at, alpha, tint, look, figure: 0, born: ms, gone: 0, x, y, vx: 0, vy: 0, fast: -1e9, turned: [], turnWay: [0, 0], changed: [], flashed: [], stirred: ms, posed: ms, oldKind: picture.kind, box: [0, 0, 0, 0] };
+        thing = { id, pic: picture, layer, group, at, alpha, tint, look, figure: 0, born: ms, gone: 0, x, y, vx: 0, vy: 0, fast: -1e9, turned: [], hops: 0, turnWay: [0, 0], changed: [], flashed: [], stirred: ms, posed: ms, oldKind: picture.kind, box: [0, 0, 0, 0] };
         thing.rest = [x, y]; this.things.set(id, thing); this.births.push({ ms, thing, x, y, free: this.free() });
         if (!(picture.flags & GAME_WATCH_FLAGS.sparks)) for (const input of this.inputs) if (!input.births.has(picture.kind)) input.answered = true;
       } else {
@@ -274,6 +284,9 @@ export class GameWatcher {
     for (const id of gone) {
       const thing = this.things.get(id as number); if (!thing) continue;
       if (thing.solid && Math.hypot(thing.vx, thing.vy) > scale * 0.3) this.ends.push(thing.solid);
+      const [px, py] = this.spot(thing);
+      if (thing.solid && thing.words === undefined && thing.hops >= 5 && this.lives.length < 5000) this.lives.push({ what: FIRST.exec(thing.pic.kind)?.[0] ?? thing.pic.kind, age: ms - thing.born, gone: ms, x: px, y: py,
+        free: ms - thing.fast < 300 && thing.alpha >= 80 && px > 0 && py > 0 && px < this.viewport.width && py < scale });
       this.kind(thing.pic.kind).gone++; thing.gone = ms; this.things.delete(thing.id); this.answer(thing.id);
     }
     for (const thing of this.things.values()) {
@@ -290,7 +303,7 @@ export class GameWatcher {
       for (const thing of this.things.values()) { fresh(thing.turned); fresh(thing.changed); fresh(thing.flashed); }
     }
   }
-  private turn(thing: Thing, ms: number): void { thing.turned.push(ms); this.kind(thing.pic.kind).turned++; }
+  private turn(thing: Thing, ms: number): void { thing.turned.push(ms); thing.hops++; this.kind(thing.pic.kind).turned++; }
   /** Which things make up one figure: those in the outermost group that holds only a few. */
   private group(): void {
     const up = function* (this: GameWatcher, thing: Thing) { for (let id = this.groups.has(thing.id) ? thing.id : thing.group, deep = 0; id && deep < 12; deep++) { const group = this.groups.get(id); if (!group) return; yield [id, group] as const; id = group.inside; } }.bind(this);
@@ -557,6 +570,18 @@ export class GameWatcher {
     return found.sort((a, b) => b.times * b.ms - a.times * a.ms).slice(0, GAME_WATCH_LIMITS.each);
   }
 
+  /** Balls that find no way out. An agent that saw rounds take too long let a clock remove them, in three builds out of four (pinball-fight, 2026-12-30). */
+  private clocked(): GameWatchClocked[] {
+    const found: GameWatchClocked[] = [];
+    for (const [what, all] of grouped(this.lives, life => life.what)) {
+      const oldest = Math.max(...all.map(({ age }) => age)), some = all.filter(({ age, free }) => free && age > oldest - Math.max(150, oldest * 0.03)), last = some.at(-1);
+      // What goes at one moment goes with the round it was in.
+      if (!last || oldest < 3000 || new Set(some.map(({ gone }) => gone)).size < 3) continue;
+      found.push({ what, times: some.length, of: all.length, ms: Math.round(middle(some.map(({ age }) => age))), x: Math.round(last.x), y: Math.round(last.y) });
+    }
+    return found.sort((a, b) => b.times - a.times).slice(0, GAME_WATCH_LIMITS.each);
+  }
+
   // ---- Input that nothing answered
 
   /** A click or a short press, before it reaches the game. `under` are the things drawn at that place, the topmost first. */
@@ -630,7 +655,8 @@ export class GameWatcher {
 
   report(): GameWatchReport {
     for (const touch of this.touches.values()) if (!touch.told) { touch.told = true; this.tell(touch); }
-    return { looks: this.looks, touches: this.touched(), blows: this.blows(), clicks: this.dead('click'), presses: this.dead('press'), numbers: this.counted(), stiff: this.stiffness(), late: this.lateness(), ...(this.round ? { round: this.round } : {}) };
+    const clocked = this.clocked(), hidden = gameHiddenOf(this.unseen);
+    return { looks: this.looks, touches: this.touched(), blows: this.blows(), clicks: this.dead('click'), presses: this.dead('press'), numbers: this.counted(), stiff: this.stiffness(), late: this.lateness(), ...(clocked.length ? { clocked } : {}), ...(hidden.length ? { hidden } : {}), ...(this.round ? { round: this.round } : {}) };
   }
 }
 
@@ -656,15 +682,18 @@ export function checkedGameWatchReport(value: unknown): GameWatchReport | null {
     stiff: list('stiff', ({ figure, times, pictures, ms }) => plain(figure) && count(times, 1) && count(pictures, 1) && count(ms) ? { figure, times, pictures, ms } : null),
     late: list('late', ({ figure, field, times, late, ms }) => plain(figure) && plain(field) && count(times, 1) && count(late, 1) && late <= times && count(ms) ? { figure, field, times, late, ms } : null),
   };
+  if (input.hidden !== undefined) { if (Array.isArray(input.hidden) && input.hidden.length <= GAME_HIDDEN.things && input.hidden.every(isGameHidden)) report.hidden = input.hidden.map(({ name, seconds, times, at }) => ({ name, seconds, times, at })); else wrong = true; }
+  if (input.clocked !== undefined) report.clocked = list('clocked', ({ what, times, of, ms, x, y }) => plain(what) && count(times, 1) && count(of, 1) && times <= of && count(ms) && count(x) && count(y) ? { what, times, of, ms, x, y } : null);
   if (input.round !== undefined) { const round = checkedGameBlindRound(input.round); if (round) report.round = round; else wrong = true; }
   if (input.heard !== undefined) { const heard = checkedGameHeardReport(input.heard); if (heard) report.heard = heard; else wrong = true; }
   return wrong ? null : report;
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-/** What was seen, in plain words and one line each: for the command line and for the agent that reads the report. */
-export function gameWatchLines(watch: GameWatchReport): string[] {
+/** What was seen, in plain words and one line each: for the command line and, with `wrong`, for the agent that finds the plain lists in its report. */
+export function gameWatchLines(watch: GameWatchReport, options: { wrong?: boolean } = {}): string[] {
   const lines = watch.round ? [gameBlindRoundText(watch.round)] : [];
+  lines.push(...gameHiddenLines(watch.hidden ?? [], 'round'));
   for (const { mover, other, times, unanswered, answers, bounces, inside, size } of watch.touches) {
     const facts = [unanswered ? `went through it ${unanswered} of ${times} times without an answer (otherwise: ${answers.join(', ')})` : '', bounces ? `turned ${bounces} times, on average ${inside} px inside its picture (${size} px thick)` : ''].filter(Boolean);
     lines.push(`${mover} x ${other}: ${facts.join(', ')}. Is it drawn as big as it counts?`);
@@ -674,7 +703,8 @@ export function gameWatchLines(watch: GameWatchReport): string[] {
   for (const { on, times, dead } of watch.clicks) lines.push(`${dead} of ${times} clicks on ${on} did nothing that could be seen.`);
   for (const { on, times, dead } of watch.presses) lines.push(`${dead} of ${times} presses of ${on} did nothing that could be seen.`);
   for (const { field, times, wrong, shown, took, atMs } of watch.numbers) lines.push(`The number that popped up was not what ${field} lost, ${wrong} of ${times} times: at ${seconds(atMs)} it showed ${shown} and took ${took || 'nothing'}.`);
+  for (const { what, times, of, ms, x, y } of watch.clocked ?? []) lines.push(`${what} was still moving when it was taken away after ${seconds(ms)}, ${times} times, last at ${x},${y}${of > times ? `; ${of - times} others ended before that` : ''}. A player sees it vanish. What keeps it from getting where it should?`);
   for (const { figure, field, times, late, ms } of watch.late) lines.push(`${figure} lay still on the other one for about ${Math.round(ms / 50) * 50} ms before ${field} fell, ${late} of ${times} times. A player sees it land and feels it later.`);
   for (const { figure, times, pictures, ms } of watch.stiff) lines.push(`${figure}: ${pictures === 1 ? `one unmoving picture for the whole move, ${ms} ms long` : `${pictures} pictures in one go, each unmoving for ${ms} ms`}, ${times} times.`);
-  return [...lines, ...(watch.heard ? gameHeardLines(watch.heard) : [])];
+  return [...lines, ...(watch.heard ? gameHeardLines(watch.heard, options) : [])];
 }

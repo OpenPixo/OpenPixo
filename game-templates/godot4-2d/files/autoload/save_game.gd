@@ -5,6 +5,11 @@ extends Node
 ## A node that has progress to keep joins the "saved" group and implements
 ## save_state(), which copies its state into `data`. It reads `data` back in
 ## _ready(). Keep values JSON-safe: numbers, strings, arrays and dictionaries.
+##
+## This runs whenever the player leaves, also when the window is closed in the
+## middle of something. Whoever comes back finds the game as it was at one
+## moment, now or the last safe point, and never the time of one with the
+## goods of the other.
 
 const PATH := "user://save.json"
 ## Raise this when the save format changes, and migrate older data in load_game().

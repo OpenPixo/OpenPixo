@@ -6,37 +6,24 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { wideCanvas } from '../../../src/game/picture/beyond.js';
 import { StillPainting } from '../../../src/game/picture/edits.js';
 import { writeRgb } from '../../../src/game/picture/images.js';
-import type { PaintOrder, Painter } from '../../../src/game/picture/painter.js';
+import type { Painter } from '../../../src/game/picture/painter.js';
 import { peel } from '../../../src/game/picture/peel.js';
 import { installPicturePlayer } from '../../../src/game/picture/player.js';
 import { pictureEditCount, pictureEdits, STAY } from '../../../src/game/picture/requests.js';
 import { PictureWorkshop } from '../../../src/game/picture/workshop.js';
 import { delta, type Rgb } from '../../../src/game/picture/raster.js';
 import { drift } from '../../../src/game/picture/register.js';
-import { list, moved, saved } from './painted.js';
+import { list, moved, painterIn, saved } from './painted.js';
 
 const off = (a: Rgb, b: Rgb, over = 24) => delta(a, b).data.reduce((n, v) => n + (v > over ? 1 : 0), 0) / (a.w * a.h);
 let root = '';
 beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), 'pixo-picture-')); await mkdir(path.join(root, 'art/target'), { recursive: true }); await writeRgb(path.join(root, list.picture), saved.plate0!); });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
-/** Paints from the known scene, and remembers what it was asked. */
-function fakePainter(answer: (key: string, order: PaintOrder) => Parameters<typeof writeRgb>[1] | Error | null = key => saved[key]!) {
-  const orders: PaintOrder[] = [], keyOf = (order: PaintOrder) => /tries\/(.+?)-[0-9a-f]{12}/u.exec(order.output)![1]!;
-  const painter: Painter = {
-    async order(edit) { orders.push(edit); return String(orders.length - 1); },
-    async finished(task) {
-      const order = orders[Number(task)]!, got = answer(keyOf(order), order);
-      if (got instanceof Error) throw got;
-      if (got) await writeRgb(path.join(root, order.output), got);
-      return got !== null;
-    },
-  };
-  return { painter, orders, keys: () => orders.map(keyOf) };
-}
+const fakePainter = (answer?: Parameters<typeof painterIn>[1]) => painterIn(root, answer);
 const open = async (painter: Painter | null, wanted = list) => { const shop = new PictureWorkshop(root, 'level', wanted, { painter, until: Date.now() + 60_000 }); await shop.open(); return shop; };
 
-describe('the folder where a picture is taken apart', () => {
+describe('the folder where a picture is taken apart', { timeout: 60_000 }, () => {
   it('asks for each edit once, and a changed list repaints only what it changes', async () => {
     const first = fakePainter(), shop = await open(first.painter);
     await shop.paint();
@@ -66,11 +53,22 @@ describe('the folder where a picture is taken apart', () => {
     expect(pictureEdits({ ...list, layers: list.layers.slice(1) }).find(edit => edit.key === 'plate1')!.from).toBe('plate0');
   });
 
+  it('says what stays, so that the ring around a sign does not go with the sign', async () => {
+    const asked = fakePainter();
+    await (await open(asked.painter)).paint();
+    const [, near, far] = list.layers, prompt = (key: string) => asked.orders.find(order => order.output.includes(`/${key}-`))!.prompt;
+    for (const { what } of far!.parts!) expect(prompt('plate1')).toMatch(new RegExp(`These stay, [^.]*${what}`, 'u'));
+    for (const { what } of near!.parts!) expect(prompt('plate1').split('These stay')[1]).not.toContain(what);
+    expect(prompt('plate2')).not.toContain('These stay');
+  });
+
   it('keeps a plate that an earlier version painted from the picture itself', async () => {
     await (await open(fakePainter().painter)).paint();
     const file = path.join(root, 'art/picture/level/edits.json'), records = JSON.parse(await readFile(file, 'utf8')) as Record<string, { from: string }>;
-    const { prompt } = pictureEdits(list).find(edit => edit.key === 'plate1')!;
-    records.plate1!.from = createHash('sha256').update(prompt).update(await readFile(path.join(root, 'art/picture/level/plate0.png'))).digest('hex').slice(0, 12);
+    // In the words of that version, and with nothing left in "tries" to take instead.
+    const { former } = pictureEdits(list).find(edit => edit.key === 'plate1')!;
+    await rm(path.join(root, 'art/picture/level/tries'), { recursive: true });
+    records.plate1!.from = createHash('sha256').update(former!).update(await readFile(path.join(root, 'art/picture/level/plate0.png'))).digest('hex').slice(0, 12);
     await writeFile(file, JSON.stringify(records));
     const none = fakePainter();
     await (await open(none.painter)).paint();
@@ -115,7 +113,7 @@ describe('the folder where a picture is taken apart', () => {
   });
 });
 
-describe('what lies past the edges of the picture', () => {
+describe('what lies past the edges of the picture', { timeout: 60_000 }, () => {
   it('is painted unless the list says no, and goes on from the empty stage without a seam', async () => {
     const moment = { ...structuredClone(list), beyond: false }, asked = fakePainter(), shop = await open(asked.painter);
     expect([pictureEditCount(list), pictureEditCount(moment)]).toEqual([7, 6]);

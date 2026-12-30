@@ -9,17 +9,17 @@ import Phaser from 'phaser';
 import { Picture } from './openpixo/picture';
 
 class Room extends Phaser.Scene {
-  preload() { Picture.preload(this, 'room', 'assets/picture/lantern'); }
+  preload() { Picture.preload(this, 'room', 'assets/picture/cellar'); }
   create() {
     const p = new Picture(this, 'room');
-    const hero = p.image('traveller');
+    const hero = p.image('hero');
     const keys = this.input.keyboard!.createCursorKeys();
-    const coin = p.ids('weapon')[0];
+    const coin = p.ids('key')[0];
     const font = { fontFamily: 'Georgia, serif' };
     const purse = p.write([18, 58], '35', font);
     p.write([173, 58], '1/3', font);
-    p.write([770, 721], 'Tap the slots to collect a weapon', font);
-    p.sortByFeet('traveller', 'censer', 'lamp');
+    p.write([770, 721], 'Tap the slots to take a key', font);
+    p.sortByFeet('hero', 'plant', 'lamp');
     p.button('slots', () => {
       if (p.image(coin).visible) { p.hide(coin); purse.setText('36'); }
     });
@@ -36,6 +36,7 @@ new Phaser.Game({ type: Phaser.CANVAS, scale: { mode: Phaser.Scale.RESIZE }, sce
 
 - **Automatic**: motion, lighting, HUD anchoring and reduced motion follow each part's `does`: player, actor, pickup, button, panel, plant, cloth, light, cloud, solid, glitter or effect (fades once the player acts). A character with walking poses steps by itself when you move its image. When shadows are already painted into the cuts (`shaded`), add none.
 - **Parts**: `image(id)` is the live sprite and `part(id)` its painted box. Actors pivot at their feet. `copy(id,x,y)` makes a loose centered sprite.
+- **Behind a counter**: somebody at a counter, a window or a wall is painted only down to its edge, and that edge belongs to the backdrop. New poses of your own would show where the figure was cut off, on top of the counter. `behind(sprite, 'keeper')` keeps the sprite that takes the place of the painted `keeper` behind that edge, whatever it does. Paint such poses a little longer than what shows. Hands that lie on the counter are hidden too, so give them a picture of their own above it if they matter.
 - **Words and HUD**: `write([x,y],text)` takes the size and colours of the painted words and follows its panel. Pass only a bold `fontFamily` like the picture's. `pin(object,1,0)` anchors top right. `panel(id,cx,cy,w,h)` extends a plain frame. Use `shake()` for impacts.
 - **Other levels**: before physics, `place(id,x,y,newId?)` moves or duplicates a cut by its top left. `repeat(id,width,[start,end])` tiles a horizontal strip. `stack(x,bottom,['base','body','top'])` builds bottom up and joins the cuts as they are joined in the picture. A row may also be `[id,stepX,overlap,copyId]`.
 - **Physics**: enable Phaser Matter, then call `p.solid({wood:{health:26}},groundY)` with your own kinds. `shapes` contains local convex polygons. A doorway cut out of a gate follows it without blocking shots. `ride(id,kind,onFall)` binds a rider. `blast(x,y,radius,damage)` breaks supports. Listen for `touch`, `loose` and `broke`.

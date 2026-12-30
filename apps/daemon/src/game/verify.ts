@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_DRAWING_MAX_FAULTS, GAME_SCREENSHOT_HOST_UNAVAILABLE, gameDrawingFaults, gameDrawingFaultText, gameUrlWithQuery, parseGameCompareTarget, parseGameDrawing,
+import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_DRAWING_MAX_FAULTS, GAME_SCREENSHOT_HOST_UNAVAILABLE, checkedGameEnlargedReport, gameDrawingFaults, gameDrawingFaultText, gameUrlWithQuery, parseGameCompareTarget, parseGameDrawing,
   type EngineProfile, type GameCaptureSettings, type GameDrawing,
   type GameVerifyRequest, type GameVerifyResult, type GameVerifyStep, type GameVerifyStepName, type GameWebCaptureRequest, type GameWebCaptureResult } from '@openpixo/contracts';
 import { missingGameToolGuidance } from './verify-tools.js';
@@ -14,7 +14,7 @@ import { missingPictureParts } from './picture/presence.js';
 import { findCutScreen } from './picture/screen.js';
 import { auditVisualScreen } from './visual-check.js';
 import { gamePictureDifferences } from './picture-match.js';
-import { gameCompareViewport, saveGameCloseups, saveGameComparison, saveGameFrame } from './frame-store.js';
+import { gameCompareViewport, saveGameCloseups, saveGameComparison, saveGameEnlarged, saveGameFrame } from './frame-store.js';
 import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
 import { copyGodotGame, godotFillsScreen } from './playtest-godot-input.js';
 import { watchGodotScreen } from './playtest-godot-drawing.js';
@@ -23,6 +23,7 @@ import { createGodotExportReader, godotTemplatesMissingText, onlyReleaseTemplate
 import { godotHomeEnv, godotTemplatesDir } from './godot-home.js';
 import { godotRunSaves } from './godot-saves.js';
 import { rememberGodotImport } from './godot-import.js';
+import { godotScriptArgs, unreadableGodotScripts, unreadableGodotScriptsText } from './godot-scripts.js';
 import { findGameTool } from './engine-detect.js';
 import { godotInConfiguredFolder } from './godot-locate.js';
 import { findUnityEditor } from './unity-locate.js';
@@ -241,7 +242,7 @@ export async function verifyGame(options: {
         ...(name === 'run' && web ? { action: async ({ urlReady, remainingMs }) => {
           const url = gameUrlWithQuery(await urlReady, request.query);
           // The capture ends first, so a page that never got a canvas can still say why.
-          return request.screenshot ? options.captureWeb!({ url, timeoutMs: Math.max(1, remainingMs() - CAPTURE_REPLY_MS), waitMs: request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS,
+          return request.screenshot ? options.captureWeb!({ url, timeoutMs: Math.max(1, remainingMs() - CAPTURE_REPLY_MS), waitMs: request.waitMs ?? GAME_CAPTURE_WAIT_DEFAULT_MS, enlarge: true,
             ...(request.waitFor ? { waitFor: request.waitFor } : {}),
             ...(viewport ? { viewport } : {}) }) : undefined;
         } } : {}),
@@ -256,6 +257,8 @@ export async function verifyGame(options: {
           captured = Buffer.from(outcome.value.pngBase64, 'base64');
           result.screenshots.push(await saveGameFrame(artifactDir, captured));
           drawing = parseGameDrawing(outcome.value.drawing);
+          const enlarged = outcome.value.enlarged && checkedGameEnlargedReport(outcome.value.enlarged.report);
+          if (enlarged) result.enlarged = { ...enlarged, ...await saveGameEnlarged(artifactDir, outcome.value.enlarged!).then(image => ({ image })).catch(() => ({})) };
           if (profile.engine === 'phaser') {
             const visual = await auditVisualScreen(options.projectDir, outcome.value.visualProbe,
               comparisonSkipped ? undefined : request.compare, options.visualTarget, drawing);
@@ -309,7 +312,20 @@ export async function verifyGame(options: {
         }
         if (captured && drawnInGodot) {
           drawing = await drawnInGodot();
-          await judgeDrawing(step, captured);
+          await judgeDrawing(step, captured, path.join(options.projectDir, ...command.cwd.split('/')));
+        }
+        const loading = name === 'check' && step.status === 'passed' ? await godotScriptArgs(argv, artifactDir) : null;
+        if (loading) {
+          const loaded = createGodotErrorCollector({ projectUsesCSharp }), left = Math.min(60_000, Math.max(1, deadline - Date.now()));
+          let output = '';
+          // One that cannot be tried this way is no fault of the game.
+          await executeGameProcess({ projectDir: options.projectDir, command: { ...command, timeoutMs: left }, argv: loading, executable: tool.executable, env: engineEnv,
+            output: chunk => { append(chunk); loaded.append(chunk); output += chunk.toString(); } }).catch(() => undefined);
+          const unreadable = unreadableGodotScripts(output);
+          if (unreadable.length) {
+            step.status = 'failed';
+            step.message = [unreadableGodotScriptsText(unreadable), ...loaded.finish().slice(0, 4)].join('\n').slice(0, 1800) + '\nOpen the step log for the full Godot output.';
+          }
         }
         // Godot's check is its import, so the next Run need not repeat it.
         if (name === 'check' && step.status === 'passed') await rememberGodotImport(path.resolve(options.projectDir, command.cwd), started);

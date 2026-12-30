@@ -18,10 +18,11 @@ import { projectRelativeWritePath, reportedRunFileWrites } from '../projects/run
 import { ensureProject, resolveProjectDir } from '../projects.js';
 import { detectEngineProfile } from './engine-detect.js';
 import { copyGameMoments, forgetGameMoments } from './moments-store.js';
+import { copyOpenGameFaults, forgetOpenGameFaults } from './open-faults-store.js';
 import { folderHoldsExistingWork } from './plan.js';
 import {
   applyPlanEdit, approvedStages, approvePlanChange, changeWork, currentStageId, marksFromReplies, markPlanStage, newPlanRecord, planEdit, planView, restorePlanRecord,
-  readyWithNote, settlePlanRun, takeBackPlanChange, toldChanges, withNotes, withoutUnreadable, type GamePlanRecord, type OpenPlanRun,
+  readyWithNote, settlePlanRun, stageToLookAt, takeBackPlanChange, toldChanges, withNotes, withoutUnreadable, type GamePlanRecord, type OpenPlanRun,
 } from './plan-record.js';
 import { GamePlanStore, planFileHash, readPlanFile, writePlanFile, type PlanFile } from './plan-store.js';
 import { screenSizedPictures } from './screen-pictures.js';
@@ -528,6 +529,17 @@ export class GamePlanKeeper {
     }, resolution);
   }
 
+  /** The stage a fresh agent looks at now, once for each. A conversation is opened for it, whatever becomes of its turn. */
+  look(projectId: string): Promise<{ stage: number; total: number; locale: GamePlanDocument['locale'] }> {
+    return this.inOrder(projectId, async () => {
+      const loaded = await this.loadSettled(projectId), id = loaded && stageToLookAt(loaded.record);
+      if (!loaded || !id || await this.checkedByUser(loaded.project.metadata, loaded.folder)) throw new GamePlanError(409, 'BAD_REQUEST', 'No stage that was just built waits to be compared with its pictures');
+      const stages = approvedStages(loaded.record);
+      this.save(projectId, { ...loaded.record, looks: { ...loaded.record.looks, [id]: 'done' } });
+      return { stage: stages.findIndex(stage => stage.id === id) + 1, total: stages.length, locale: loaded.record.document.locale };
+    });
+  }
+
   /** The stage to build next, for a fresh conversation. Null when the plan has no numbered stages. The run that builds it finishes the stage the user tried. */
   next(projectId: string): Promise<{ stage: number; total: number; locale: GamePlanDocument['locale'] } | null> {
     return this.inOrder(projectId, async () => {
@@ -592,6 +604,9 @@ export class GamePlanKeeper {
   /** The game's files went back to how they were at `at`; what the runs in `keepRunIds` changed stayed. */
   restored(projectId: string, at: number, keepRunIds: readonly string[] = []): Promise<void> {
     return this.inOrder(projectId, async () => {
+      // Also in a game whose plan the app does not keep.
+      await forgetOpenGameFaults(gameVerifyArtifactDir(this.deps.artifactsRoot, projectId), at, keepRunIds)
+        .catch(error => console.warn('[open-faults] what checks found did not go back with the game', { projectId, error }));
       const loaded = await this.loadSettled(projectId);
       if (!loaded) return;
       const { project, folder, record: current } = loaded;
@@ -618,6 +633,8 @@ export class GamePlanKeeper {
   /** A copied game keeps its plan and progress. */
   copied(fromId: string, toId: string): Promise<void> {
     return this.inOrder(fromId, async () => {
+      await copyOpenGameFaults(gameVerifyArtifactDir(this.deps.artifactsRoot, fromId), gameVerifyArtifactDir(this.deps.artifactsRoot, toId))
+        .catch(error => console.warn('[open-faults] what checks found was not copied', { toId, error }));
       // The chats are not copied, so an older game's progress and a lost run's request have to be read from them now.
       const record = (await this.loadSettled(fromId).catch(() => this.load(fromId)))?.record, copy = this.project(toId);
       if (!record || !copy?.metadata?.gamePlan) return;

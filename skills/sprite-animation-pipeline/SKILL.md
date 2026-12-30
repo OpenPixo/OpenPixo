@@ -66,10 +66,10 @@ pixo asset frames check <walk frames in order...> --match <idle frames, comma-se
 
 ## A blow the player can read
 
-A blow drawn as one wind-up picture and one hit picture jumps between two stills, however good they are. Eight consecutive moments read as one movement, and a 4x4 sheet holds two such blows for the price of one image.
+A blow drawn as one wind-up picture and one hit picture jumps between two stills, however good they are. Eight consecutive moments read as one movement, and a 4x4 sheet holds two such blows for the price of one image. Its frames are drawn 313 pixels high, so that is for figures up to about 300 pixels tall on the screen. A larger one gets a sheet for each blow: `4x2` is drawn 512 pixels high, `2x2` 627. A big fighter from a 4x4 sheet stands there blurred beside its sharp surroundings.
 
 ```sh
-pixo media generate … --output public/assets/boss/boss-blows-sheet.png --sheet 4x4 --frames --clips sweep,slam --no-loop --fps 12 --size 320x320 --image <design> --match <idle frame> --prompt "Side view, facing left. Cells 1 to 8, one sideways sweep of the hammer: guard; weight back; fully wound up behind the shoulder; step in with the hammer still behind; the swing at full speed with a curved smear; contact at full reach; follow-through past and low; straightening up. Cells 9 to 16, one overhead slam: …"
+pixo media generate … --output public/assets/robot/robot-blows-sheet.png --sheet 4x4 --frames --clips jab,kick --no-loop --fps 12 --size 320x320 --image <design> --match <idle frame> --prompt "Side view, facing left. Cells 1 to 8, one straight jab: guard; weight back; fist drawn back to the shoulder; step in with the fist still behind; the punch at full speed with a straight smear; contact at full reach; arm coming back; straightening up. Cells 9 to 16, one high kick: …"
 ```
 
 - Say where the weight and the weapon are in every cell. The smear belongs in the one picture at full speed.

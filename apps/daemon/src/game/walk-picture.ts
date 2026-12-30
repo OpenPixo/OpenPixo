@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import type { GameWalkTrace } from '@openpixo/contracts';
+import { gameHiddenOf, type GameWalkTrace } from '@openpixo/contracts';
 
 /** One picture alone, and the side of a tile when there are several. */
 const ALONE = 1280, TILE = 800, GAP = 10, LEGEND = 34;
@@ -60,15 +60,19 @@ function legendOf({ hero, others }: GameWalkTrace, width: number): { svg: string
   return { height: y + LEGEND, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${y + LEGEND}"><g font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#fff">${drawn.join('')}</g></svg>` };
 }
 
-/** The moments in which health went down or something pushed the hero, side by side: each shows the hero's box and names what touched it. */
+/** The moments in which nobody could see the hero, health went down or something pushed the hero, side by side: each shows the hero's box and names what did it. */
 export async function gameWalkHitsPicture(trace: GameWalkTrace, pictures: ReadonlyMap<string, Buffer>): Promise<Buffer | null> {
-  const moments = trace.hits.filter(hit => pictures.has(hit.picture));
+  // Taken as soon as it looked bad, so some of them turned out to be a moment only.
+  const hid = new Set(gameHiddenOf(trace.hidden?.moments ?? []).map(({ name }) => name));
+  const moments = [...(trace.hidden?.shots ?? []).filter(({ name }) => hid.has(name)).map(({ picture, box, name }) => ({ picture, box, says: `nobody could see the hero behind ${name}` })), ...trace.hits.map(({ picture, box, lost, by }) => {
+    const names = by.slice(0, 3).join(', ');
+    return { picture, box, says: lost ? `${lost} health lost, ${names ? `touched by ${names}` : 'touched by nothing that moves'}` : `pushed by ${names}, no health lost` };
+  })].filter(({ picture }) => pictures.has(picture));
   if (!moments.length) return null;
   const wide = 620, words = (text: string) => text.replace(/[&<>]/gu, sign => `&#${sign.charCodeAt(0)};`);
-  const tiles = await Promise.all(moments.map(async hit => {
-    const small = await sharp(pictures.get(hit.picture)!).resize({ width: wide, withoutEnlargement: true }).toBuffer({ resolveWithObject: true }), { width, height } = small.info;
-    const [x0, y0, x1, y1] = [hit.box[0] * width, hit.box[1] * height, hit.box[2] * width, hit.box[3] * height];
-    const by = hit.by.slice(0, 3).join(', '), says = hit.lost ? `${hit.lost} health lost, ${by ? `touched by ${by}` : 'touched by nothing that moves'}` : `pushed by ${by}, no health lost`;
+  const tiles = await Promise.all(moments.map(async ({ picture, box, says }) => {
+    const small = await sharp(pictures.get(picture)!).resize({ width: wide, withoutEnlargement: true }).toBuffer({ resolveWithObject: true }), { width, height } = small.info;
+    const [x0, y0, x1, y1] = [box[0] * width, box[1] * height, box[2] * width, box[3] * height];
     const marks = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height + LEGEND}"><rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${Math.max(1, y1 - y0).toFixed(1)}" fill="none" stroke="${LINE}" stroke-width="2.5"/>`
       + `<text x="8" y="${height + 22}" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#fff">${words(says)}</text></svg>`;
     return { width, height: height + LEGEND, input: await sharp(small.data).extend({ bottom: LEGEND, background: '#14181d' }).composite([{ input: Buffer.from(marks) }]).png().toBuffer() };

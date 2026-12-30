@@ -1,6 +1,6 @@
-import { PRODUCT_NAME, gamePlanIsPending, nextStageAnswer, offersNextStage, parseGameStageLabel, pendingAgentReconnect } from '@openpixo/contracts';
+import { PRODUCT_NAME, finishedGameStage, gamePlanIsPending, isFreshLookKickoff, nextStageAnswer, offersNextStage, parseGameStageLabel, pendingAgentReconnect } from '@openpixo/contracts';
 import { Button, ConfirmDialog } from '@openpixo/components';
-import { composerDraftKey } from '../runtime/chat/composer-draft';
+import { composerDraftKey, hasComposerDraft } from '../runtime/chat/composer-draft';
 import type { QueueHold } from '../runtime/chat/queue-hold';
 import { queuedLeadingAction, type QueuedLeadingAction } from '../runtime/chat/queue-leading-action';
 import { genreValue, kickoffPrompt, setupToDraft } from './new-game/wizard-state';
@@ -124,7 +124,7 @@ import { PANEL_PLAN_ROOT, PANEL_PLAN_SCREENS } from './panel/panel-nav';
 import { useProjectRunActive } from '../hooks/useProjectRunStatuses';
 import { useRunSilentSince } from '../hooks/useRunSilentSince';
 import { lastArtRequest } from '../runtime/chat/art-request';
-import { currentStageGaps, endsLastStage, nextStageOffer, planStageReview, questionGoesOn } from '../runtime/chat/next-stage';
+import { currentGameStage, currentStageGaps, endsLastStage, nextStageOffer, planStageReview, questionGoesOn } from '../runtime/chat/next-stage';
 import { earlierPlanIn, isSteeredMessage, latestReviewTurn, planApproval } from '../runtime/chat/review-turn';
 import { planQuestion } from '../runtime/chat/plan-question';
 import { conversationWaitsFor, deriveRunStatusLine } from '../runtime/chat/run-status';
@@ -399,8 +399,8 @@ interface Props {
   forkingMessageId?: string | null;
   // Header "+" button — kicks off ProjectView's create-conversation flow.
   onNewConversation?: () => void;
-  /** A new game's next build stage in a fresh conversation (`NextStageLine`); true once it is open. */
-  onStartNextStageConversation?: (note?: string) => Promise<boolean>;
+  /** A new game's next build stage in a fresh conversation (`NextStageLine`), or with `look` a fresh look at the one just built; true once it is open. */
+  onStartNextStageConversation?: (note?: string, look?: true) => Promise<boolean>;
   newConversationDisabled?: boolean;
   // Conversation list that used to live in the topbar. The chat tab now
   // owns the list so users can browse + switch conversations without
@@ -3481,6 +3481,21 @@ export function ChatPane({
   useEffect(() => () => earlyGoOn?.done(true), [earlyGoOn]);
   useEffect(() => setEarlyGoOn(null), [activeConversationId]);
 
+  /*
+   * A stage that was just built is laid beside its pictures by a fresh agent, by itself and once (`renderFreshLookKickoff`).
+   * Only right after a turn that ended here: opening a game never starts work nobody asked for, the line below offers it then.
+   * What the user is about to do comes first.
+   */
+  const lookDue = planSettled && !viewerOnly && gamePlan.view !== null && currentGameStage(gamePlan.view)?.look === 'due';
+  const turnSeen = useRef<string | null>(null);
+  useEffect(() => {
+    if (streaming) { turnSeen.current = latestTurn?.id ?? null; return; }
+    if (!lookDue || !latestTurn || turnSeen.current !== latestTurn.id || !finishedGameStage(latestAssistantText)) return;
+    if (artAsks || planAsks || approvalPending || earlyGoOn || queuedItems.length || guideActive || hasComposerDraft(composerDraftStorageKey)) return;
+    turnSeen.current = null;
+    void onStartNextStageConversation?.(undefined, true);
+  });
+
   const composerNode = (
     <>
       {/* 插件 / 设计百宝箱 live inside the composer's "+" menu (below 工作目录,
@@ -3529,6 +3544,7 @@ export function ChatPane({
       onCard={onCard}
       unseen={unseenMoments}
       onStart={onStartNextStageConversation}
+      onLook={lookDue && onStartNextStageConversation ? () => onStartNextStageConversation(undefined, true) : undefined}
       onStartHere={chatHasBuilt || sendDisabled ? undefined : sendForUser}
       onAsk={sendDisabled ? undefined : sendForUser}
       onSeeLacks={onRequestOpenFile ? () => onRequestOpenFile(PANEL_PLAN_SCREENS) : undefined}
@@ -6000,7 +6016,7 @@ const UserMessage = memo(UserMessageImpl);
       </div>
       {message.content && !(editing && onEdit) ? (
         <div className="user-actions">
-          {isSteeredMessage(message) ? <SteeredNote t={t} /> : null}
+          {isSteeredMessage(message) ? <SteeredNote t={t} /> : isFreshLookKickoff(message.content) ? <SteeredNote t={t} freshLook /> : null}
           {/* 稿子**渲染出来**是「时间 → 复制 → 重试」(它的说明文字写的是「时间在最右」,
               和自己的 DOM 打架;用户 2026-08-26 指认以渲染为准)。
               时间不是动作,所以不给按钮那套 30px 命中框。 */}

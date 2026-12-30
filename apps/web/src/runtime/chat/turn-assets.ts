@@ -41,6 +41,7 @@
  * 只收**已经出来**的图。还在生成的格子、失败的格子留在执行记录的生图行里:那里有
  * 进度、有重试;这里只回答「这一轮已经做出了什么」。
  */
+import { gameMarkNote } from '@openpixo/contracts';
 import { resolveChatFileLink } from '../in-project-link';
 import type { ExecutionShell, ImageRow, ShellItem, ToolRow, TurnBlock } from './contract';
 import { openableRecordFilePath, type RecordFileScope } from './record-file-open';
@@ -67,6 +68,9 @@ const PAINTED_LAYER = /\/plate\d+(?:-\w+)?\.\w+$/;
 function isCuttingRoom(path: string): boolean {
   return CUTTING_ROOM.test(path);
 }
+
+/** 用户自己指给 AI 看的那张游戏画面。它是问题，不是这一轮的成果。 */
+const isShownToAi = (path: string): boolean => gameMarkNote(path) !== null;
 
 export type TurnAssetKind = 'image' | 'audio' | 'video' | 'model3d';
 
@@ -106,7 +110,7 @@ export function collectTurnAssets(
   const push = (raw: string | undefined, source: TurnAsset['source']) => {
     const path = raw ? projectRelative(raw, scope) : null;
     const kind = path ? assetKindOf(path) : null;
-    if (!path || !kind || seen.has(path) || (isCuttingRoom(path) && !PAINTED_LAYER.test(path))) return;
+    if (!path || !kind || seen.has(path) || isShownToAi(path) || (isCuttingRoom(path) && !PAINTED_LAYER.test(path))) return;
     seen.add(path);
     out.push({ path, source, kind });
   };
@@ -137,7 +141,7 @@ export function withCheckpointAssets(
   const extra: TurnAsset[] = [];
   for (const change of changes) {
     const kind = assetKindOf(change.path);
-    if (!kind || change.status === 'deleted' || seen.has(change.path) || /(^|\/)\./.test(change.path) || isCuttingRoom(change.path)) continue;
+    if (!kind || change.status === 'deleted' || seen.has(change.path) || /(^|\/)\./.test(change.path) || isShownToAi(change.path) || isCuttingRoom(change.path)) continue;
     extra.push({ path: change.path, source: 'checkpoint', kind });
   }
   return extra.length ? [...assets, ...extra] : assets;
@@ -185,6 +189,6 @@ export function withoutGalleryImages<T extends { path: string }>(
   assets: readonly TurnAsset[],
 ): T[] {
   const shown = new Set(assets.map((asset) => asset.path));
-  const kept = entries.filter((entry) => !(isTurnMediaPath(entry.path) && (shown.has(entry.path.replace(/^\.\//, '')) || isCuttingRoom(entry.path))));
+  const kept = entries.filter(({ path }) => !(isTurnMediaPath(path) && (shown.has(path.replace(/^\.\//, '')) || isShownToAi(path) || isCuttingRoom(path))));
   return kept.length === entries.length ? entries : kept;
 }

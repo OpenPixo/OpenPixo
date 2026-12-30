@@ -48,13 +48,13 @@ describe('files handed over with a new game', () => {
   it('says why a file was left out, and counts documents and pictures apart', () => {
     const { accepted, refused } = admit([
       file('a.md'), file('b.md'), file('1.png'), file('2.png'), file('big.png', DESIGN_FILE_MAX_BYTES.picture + 1),
-      file('big.html', DESIGN_FILE_MAX_BYTES.document + 1), file('word.docx'), file('tool.exe'),
+      file('big.html', DESIGN_FILE_MAX_BYTES.document + 1), file('word.docx'), file('tool.exe'), file('half.png', 0),
     ], { document: 1, picture: 1 });
     expect(accepted).toEqual(['document a.md', 'picture 1.png']);
     expect(refused).toEqual([
       { name: 'b.md', reason: 'document-limit' }, { name: '2.png', reason: 'picture-limit' },
       { name: 'big.png', reason: 'too-large' }, { name: 'big.html', reason: 'too-large' },
-      { name: 'word.docx', reason: 'convert' }, { name: 'tool.exe', reason: 'unsupported' },
+      { name: 'word.docx', reason: 'convert' }, { name: 'tool.exe', reason: 'unsupported' }, { name: 'half.png', reason: 'empty' },
     ]);
   });
 
