@@ -1,17 +1,17 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { GAME_PICTURE_ASSET_DIR, GAME_PICTURE_LIST_DIR, GAME_PICTURE_PLAYER_DIR, PRODUCT_CLI_NAME, goesBeyond, isGamePictureName, parseGamePictureList, type AgentImageModelsResponse,
-  type GamePictureList, type GamePicturePlayerResponse, type GamePictureResult, type GameVerifyContext } from '@openpixo/contracts';
-import { resolveDaemonUrl } from '../../daemon-url.js';
+import { GAME_PICTURE_ASSET_DIR, GAME_PICTURE_LIST_DIR, GAME_PICTURE_PLAYER_DIR, PRODUCT_CLI_NAME, goesBeyond, isGamePictureName, parseGamePictureList, type GamePictureList,
+  type GamePicturePlayerResponse, type GamePictureResult, type GameVerifyContext } from '@openpixo/contracts';
 import { webProjectCwd } from '../../publish/web-project.js';
-import { mediaPainter } from './painter.js';
+import { callerOf } from './caller.js';
+import { StillPainting } from './edits.js';
 import { peel } from './peel.js';
 import { installPicturePlayer } from './player.js';
 import { EXTEND, cutLayers, pictureEditCount, pictureEdits, walkPrompt } from './requests.js';
 import { saveProof, saveScene } from './save.js';
 import { recordCutScreen } from './screen.js';
-import { PictureWorkshop, StillPainting } from './workshop.js';
+import { PictureWorkshop } from './workshop.js';
 
 export const GAME_PICTURE_USAGE = `${PRODUCT_CLI_NAME} game picture <name> [--list] [--no-paint] [--wait <seconds>] [--model <image model>] [--project <id>] [--json]
   Takes a screen's picture apart into the pieces the game is built from, by the list in ${GAME_PICTURE_LIST_DIR}/<name>.json.
@@ -35,14 +35,7 @@ export async function runGamePictureCli(args: string[]): Promise<void> {
     if (!Number.isFinite(wait) || wait < 0 || wait > 3600) throw new Error('--wait must be 0 to 3600 seconds');
     const projectId = values.project ?? process.env.PIXO_PROJECT_ID;
     if (!projectId) throw new Error(`Project id required. Usage: ${GAME_PICTURE_USAGE}`);
-    const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/u, ''), token = process.env.PIXO_TOOL_TOKEN;
-    const headers: Record<string, string> = { 'Content-Type': 'application/json', Origin: new URL(base).origin, ...(token ? { authorization: `Bearer ${token}` } : {}) };
-    const get = async <T>(url: string): Promise<T> => {
-      const response = await fetch(base + url, { headers }), data = await response.json() as T & { error?: { message?: string } };
-      if (!response.ok) throw new Error(data?.error?.message ?? `The request failed (${response.status})`);
-      return data;
-    };
-    const project = `/api/projects/${encodeURIComponent(projectId)}`, { projectDir, profile } = await get<GameVerifyContext>(`${project}/game/verify/context`);
+    const { project, get, painter } = await callerOf(projectId, values['daemon-url']), { projectDir, profile } = await get<GameVerifyContext>(`${project}/game/verify/context`);
     const list = await readList(projectDir, name), total = pictureEditCount(list);
     if (values.list) {
       if (json) print({ name, status: 'listed', edits: { done: 0, total } });
@@ -50,10 +43,8 @@ export async function runGamePictureCli(args: string[]): Promise<void> {
       return;
     }
 
-    const model = values.model ?? (values['no-paint'] ? '' : await agentImageModel(get));
     const say = (line: string) => { if (!json) console.error(line); };
-    const workshop = new PictureWorkshop(projectDir, name, list, { say, until: Date.now() + wait * 1000,
-      painter: values['no-paint'] ? null : mediaPainter({ base, projectId, model, headers, agent: Boolean(token) }) });
+    const workshop = new PictureWorkshop(projectDir, name, list, { say, until: Date.now() + wait * 1000, painter: values['no-paint'] ? null : await painter(values.model) });
     await workshop.open();
     let cut;
     try { await workshop.paint(); say('Cutting'); cut = await peel(list, workshop); } catch (error) {
@@ -86,11 +77,6 @@ async function readList(projectDir: string, name: string): Promise<GamePictureLi
   const file = `${GAME_PICTURE_LIST_DIR}/${name}.json`, text = await readFile(path.join(projectDir, ...file.split('/')), 'utf8').catch(() => null);
   if (text === null) throw new Error(`Write the list of what is in the picture first: ${file}`);
   try { return parseGamePictureList(JSON.parse(text.replace(/^\uFEFF/u, ''))); } catch (error) { throw new Error(`${file}: ${error instanceof Error ? error.message : String(error)}`); }
-}
-async function agentImageModel(get: <T>(url: string) => Promise<T>): Promise<string> {
-  const { selected, automatic, selectedUnavailable } = await get<AgentImageModelsResponse>('/api/media/agent-image-models'), model = selectedUnavailable ? automatic : selected ?? automatic;
-  if (!model) throw new Error('No image model can run here. Connect one, or pass --model.');
-  return model;
 }
 const describe = (list: GamePictureList): string[] => [
   ...pictureEdits(list).map(edit => `- ${edit.key}, from ${edit.from}: ${edit.prompt}`),
