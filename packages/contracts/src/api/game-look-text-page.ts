@@ -30,7 +30,22 @@ export const GAME_LOOK_TEXTS = `
     }
     made.id = ++inks; fresh.push([made.id, wide, high, colour.shown, packed(letters), packed(own)]); return made.id;
   };
-  const texts = (order, boxOf, above, ms) => {
+  /** The painted plate these words lie on, and how its picture is drawn there: the nearest thing under their middle, when that is a picture. */
+  const plateOf = (order, i, x, y, boxOf, covers) => {
+    let j = i - 1; while (j >= 0 && !there(order[j], x, y, covers, boxOf)) j--;
+    const thing = order[j], it = thing && thing.it, nine = it && it.type === 'NineSlice'; if (!thing || !nine && it.type !== 'Image' && it.type !== 'Sprite' || !upright(thing) || it.isCropped) return null;
+    for (let up = it; up; up = up.parentContainer) if (up.mask) return null;
+    // Shapes a game draws itself are not in the list, and a box behind these words is often one of them. It comes right before them.
+    const own = order[i].it, beside = (own.parentContainer || own.displayList || {}).list || [], last = beside.indexOf(own);
+    for (let k = last - 1; k >= (own.parentContainer ? 0 : Math.max(0, last - 3)) && beside[k] !== it; k--) if (beside[k].type === 'Graphics' && beside[k].visible && (beside[k].commandBuffer || []).length) return null;
+    // A painting that fills the window is no plate, and a copy of it takes time.
+    const box = boxOf(thing); if (box[2] - box[0] >= innerWidth * 0.85 && box[3] - box[1] >= innerHeight * 0.85) return null;
+    const copy = copyOf(thing); if (!copy) return null;
+    const [a, , , d, e, f] = thing.at, [kx, ox, ky, oy] = thing.layer.at, { frame } = it, sides = nine ? [it.leftWidth, it.rightWidth, it.topHeight, it.bottomHeight] : [0, 0, 0, 0];
+    const along = (from, by, k, o, own, first, last) => { const start = from * k + o, end = (from + by) * k + o, unit = by * k / own; return [start, start + first * unit, end - last * unit, end].map(whole); };
+    return { name: thing.one.name.replace(/@\\d+x\\d+$/, ''), copy, x: along(e, a, kx, ox, it.width, sides[0], sides[1]), y: along(f, d, ky, oy, it.height, sides[2], sides[3]), slice: [sides[0] / frame.cutWidth, 1 - sides[1] / frame.cutWidth, sides[2] / frame.cutHeight, 1 - sides[3] / frame.cutHeight].map(part => Math.round(part * 1e4) / 1e4), unit: ky, grows: [false, false] };
+  };
+  const texts = (order, boxOf, covers, above, ms) => {
     const found = [];
     for (const [i, thing] of order.entries()) {
       const { it } = thing; if (found.length >= ${T.texts}) break;
@@ -39,7 +54,10 @@ export const GAME_LOOK_TEXTS = `
       let masked = false; for (let up = it; up; up = up.parentContainer) masked ||= Boolean(up.mask); if (masked) continue;
       const box = boxOf(thing), wide = Math.round(box[2] - box[0]), high = Math.round(box[3] - box[1]);
       if (wide < 4 || high < 6 || wide > ${T.wide} || high > ${T.wide} || box[2] < 1 || box[3] < 1 || box[0] > innerWidth - 1 || box[1] > innerHeight - 1) continue;
-      const id = ink(it, wide, high); if (id) found.push({ words: thing.words, ink: id, at: [Math.round(box[0]), Math.round(box[1])], stood: Math.round(Math.min(ms - thing.since, 9999)), fixed: thing.layer.moved <= 1, open: ![0.1, 0.3, 0.5, 0.7, 0.9].some(part => above(i, box[0] + wide * part, box[1] + high * 0.3) || above(i, box[0] + wide * part, box[1] + high * 0.7)) });
+      const id = ink(it, wide, high); if (!id) continue;
+      const plate = plateOf(order, i, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, boxOf, covers), size = /^[\\d.]+(px)?$/.test(it.style.fontSize) ? parseFloat(it.style.fontSize) : 0;
+      found.push({ words: thing.words, ink: id, at: [Math.round(box[0]), Math.round(box[1])], stood: Math.round(Math.min(ms - thing.since, 9999)), fixed: thing.layer.moved <= 1, open: ![0.1, 0.3, 0.5, 0.7, 0.9].some(part => above(i, box[0] + wide * part, box[1] + high * 0.3) || above(i, box[0] + wide * part, box[1] + high * 0.7)),
+        ...(plate && size > 0 ? { plate: { ...plate, font: [size, Math.round(high / it.height * 1000) / 1000], pin: [it.originX, it.originY], wraps: Boolean(it.style.wordWrapWidth || it.style.wordWrapCallback) } } : {}) });
     }
     return { texts: found, inks: fresh.splice(0) };
   };`;

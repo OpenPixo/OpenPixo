@@ -1,4 +1,5 @@
 import type { GameLookNotes, GameLookPixels } from './game-look.js';
+import { GAME_LOOK_PLATE_OTHERS, PlatePicture, checkedGameLookPlate, checkedGameLookSqueeze, gameLookPlateHelp, isPlateLine, parseGameLookPlate, plateFault, plateSqueeze, type GameLookPlate, type GameLookPlateFault, type GameLookSqueeze } from './game-look-plate.js';
 
 /**
  * Finds words that a player cannot read cleanly in the pictures of a fast playtest.
@@ -31,7 +32,7 @@ export interface GameLookInk {
   own: string;
 }
 /** A text on the screen, for how long it has stood there, whether the view it is in never moves, and whether nothing solid lies on top of it. */
-export type GameLookWords = { words: string; stood: number; fixed: boolean; open: boolean } & (
+export type GameLookWords = { words: string; stood: number; fixed: boolean; open: boolean; plate?: GameLookPlate } & (
   /** Phaser: its ink, and where that begins. */
   | { ink: number; at: [number, number] }
   /** Godot: left, top, right and bottom of each row of letters, their colour, and how thick the rim around them is. */
@@ -40,9 +41,10 @@ export type GameLookWords = { words: string; stood: number; fixed: boolean; open
 export interface GameLookText {
   /**
    * `edge`: the side of the screen cuts it off. `over`: `other` is printed on top of it. `line`: a line of the picture
-   * runs through it. `lost`: a part of it lies on something of its own colour.
+   * runs through it. `lost`: a part of it lies on something of its own colour. `plate`: it lies on the painted frame of
+   * its plate (`game-look-plate.ts`). `squeezed`: the frame of that plate is drawn smaller than its corners.
    */
-  kind: 'edge' | 'over' | 'line' | 'lost';
+  kind: 'edge' | 'over' | 'line' | 'lost' | 'plate' | 'squeezed';
   words: string; other?: string; side?: 'left' | 'right' | 'upper' | 'lower';
   /** `x` for a line that stands upright. */
   axis?: 'x' | 'y';
@@ -50,8 +52,10 @@ export interface GameLookText {
   at: [number, number]; atMs: number;
   /** In how many pictures, of those that showed the words. */
   seen: number; of: number;
-  /** How many other texts the same line runs through, or the same side of the screen cuts off. */
+  /** How many other texts the same line runs through, or the same side of the screen cuts off. For a plate, those that `plate` does not name. */
   more?: number;
+  plate?: GameLookPlateFault;
+  squeeze?: GameLookSqueeze;
 }
 
 const whole = (value: unknown, least: number, most: number): value is number => Number.isInteger(value) && (value as number) >= least && (value as number) <= most;
@@ -60,9 +64,9 @@ const said = (value: unknown): value is string => typeof value === 'string' && v
 
 /** What a page says about its words, read field by field. */
 export function parseGameLookWords(value: unknown): GameLookWords[] {
-  return (Array.isArray(value) ? value.slice(0, GAME_LOOK_TEXT_PAGE.texts) : []).flatMap((item: { [key in 'words' | 'stood' | 'fixed' | 'open' | 'ink' | 'at' | 'rows' | 'colour' | 'rim']?: unknown } | null): GameLookWords[] => {
+  return (Array.isArray(value) ? value.slice(0, GAME_LOOK_TEXT_PAGE.texts) : []).flatMap((item: { [key in 'words' | 'stood' | 'fixed' | 'open' | 'ink' | 'at' | 'rows' | 'colour' | 'rim' | 'plate']?: unknown } | null): GameLookWords[] => {
     if (!item || !said(item.words) || !whole(item.stood, 0, 9999)) return [];
-    const text = { words: item.words, stood: item.stood, fixed: item.fixed === true, open: item.open === true };
+    const plate = parseGameLookPlate(item.plate), text = { words: item.words, stood: item.stood, fixed: item.fixed === true, open: item.open === true, ...(plate ? { plate } : {}) };
     if (whole(item.ink, 1, 1e6) && wholes(item.at, 2, -20_000, 20_000)) return [{ ...text, ink: item.ink, at: [item.at[0]!, item.at[1]!] }];
     const rows = (Array.isArray(item.rows) ? item.rows.slice(0, GAME_LOOK_TEXT_PAGE.rows) : []).flatMap((row: unknown): [number, number, number, number][] => wholes(row, 4, -20_000, 20_000) && row[2]! > row[0]! && row[3]! > row[1]! ? [[row[0]!, row[1]!, row[2]!, row[3]!]] : []);
     return rows.length && wholes(item.colour, 3, 0, 255) && whole(item.rim, 0, 40) ? [{ ...text, rows, colour: [item.colour[0]!, item.colour[1]!, item.colour[2]!], rim: item.rim }] : [];
@@ -79,10 +83,12 @@ export function parseGameLookInks(value: unknown): GameLookInk[] {
 }
 /** One finding of a report on disk, or null when it is none. */
 export function checkedGameLookText(one: GameLookText): GameLookText | null {
-  const { kind, words, other, side, axis, at, atMs, seen, of, more } = one;
+  const { kind, words, other, side, axis, at, atMs, seen, of, more, plate, squeeze } = one;
   if (!said(words) || !wholes(at, 2, -20_000, 20_000) || !whole(atMs, 0, 1e7) || !whole(of, 1, 1000) || !whole(seen, 1, of) || (more !== undefined && !whole(more, 1, 1000))) return null;
   const found = { words, at: [at[0]!, at[1]!] as [number, number], atMs, seen, of, ...(more ? { more } : {}) };
   if (kind === 'lost') return { kind, ...found };
+  if (kind === 'plate') { const its = checkedGameLookPlate(plate); return its && { kind, ...found, plate: its }; }
+  if (kind === 'squeezed') { const its = checkedGameLookSqueeze(squeeze); return its && { kind, ...found, squeeze: its }; }
   if (kind === 'edge') return side === 'left' || side === 'right' || side === 'upper' || side === 'lower' ? { kind, side, ...found } : null;
   if (kind === 'line') return axis === 'x' || axis === 'y' ? { kind, axis, ...found } : null;
   return kind === 'over' && said(other) ? { kind, other, ...found } : null;
@@ -90,8 +96,10 @@ export function checkedGameLookText(one: GameLookText): GameLookText | null {
 
 const quoted = (words: string): string => `"${words.length > GAME_LOOK_TEXT_LIMITS.told ? `${words.slice(0, GAME_LOOK_TEXT_LIMITS.told - 1).trimEnd()}…` : words}"`;
 /** One plain sentence: which words, what a player sees, where and when. */
-export function gameLookTextLine({ kind, words, other, side, axis, at, atMs, seen, of, more }: GameLookText): string {
+export function gameLookTextLine({ kind, words, other, side, axis, at, atMs, seen, of, more, plate, squeeze }: GameLookText): string {
   const place = `at x ${at[0]}, y ${at[1]}`, when = `(${(atMs / 1000).toFixed(1)} s, in ${seen} of ${of} looks)`, too = more ? ` The same happens to ${more} more text${more > 1 ? 's' : ''}.` : '';
+  if (kind === 'plate') return `${quoted(words)} lies on the frame of its plate${plate!.name ? ` (${plate!.name})` : ''} ${place} ${when}: ${gameLookPlateHelp(plate!, more ?? 0, quoted)}`;
+  if (kind === 'squeezed') { const { name, axis, painted, drawn } = squeeze!; return `The frame of the plate under ${quoted(words)}${name ? ` (${name})` : ''} is painted for a plate ${painted} px ${axis === 'y' ? 'high' : 'wide'} and squeezed to ${drawn} ${place} ${when}: its corners run into each other, so its ends get pointed and its rim fat. Show the whole picture smaller instead (PaintedFrame.around and plate() do it).`; }
   if (kind === 'edge') return `${quoted(words)} is cut by the ${side} edge of the screen ${when}.${too}`;
   if (kind === 'over') return `${quoted(other!)} is printed over ${quoted(words)} ${place} ${when}. A player cannot read both.`;
   if (kind === 'line') return `A line of the picture runs into the letters of ${quoted(words)} ${axis === 'x' ? 'from top to bottom' : 'from side to side'}, ${place} ${when}. Move the words off the frame, or make room for them.${too}`;
@@ -106,8 +114,9 @@ interface Lying {
   box: Box;
   /** Godot only: where its rows of letters stand, in the window or outside of it, and how thick the rim around them is. */
   rows?: readonly Box[]; rim?: number;
+  plate?: GameLookPlate;
 }
-type Found = Pick<GameLookText, 'kind' | 'side' | 'axis'> & { text: Lying; other?: Lying; at: readonly [number, number] };
+type Found = Pick<GameLookText, 'kind' | 'side' | 'axis' | 'plate' | 'squeeze'> & { text: Lying; other?: Lying; at: readonly [number, number] };
 
 /** Milliseconds after which a text is not on its way any more. */
 const STOOD = 150;
@@ -118,6 +127,7 @@ class Page {
   readonly wide: number; readonly high: number;
   constructor(readonly pixels: GameLookPixels, private readonly scale: number) { this.wide = Math.round(pixels.width / scale); this.high = Math.round(pixels.height / scale); }
   at(x: number, y: number): number { const { width, height, channels } = this.pixels; return (Math.min(height - 1, Math.floor((y + 0.5) * this.scale)) * width + Math.min(width - 1, Math.floor((x + 0.5) * this.scale))) * channels; }
+  colour(x: number, y: number): readonly number[] { const i = this.at(x, y), { data } = this.pixels; return [data[i]!, data[i + 1]!, data[i + 2]!]; }
   /** How far a pixel is from a colour, in the part that differs most. */
   off(x: number, y: number, colour: readonly number[]): number { const i = this.at(x, y), { data } = this.pixels; return Math.max(Math.abs(data[i]! - colour[0]!), Math.abs(data[i + 1]! - colour[1]!), Math.abs(data[i + 2]! - colour[2]!)); }
 }
@@ -135,7 +145,7 @@ const lettersIn = (cells: Uint8Array, wide: number): Box | null => {
 };
 const lying = (words: GameLookWords, [x, y]: readonly [number, number], wide: number, high: number, cells: Uint8Array, colour: readonly number[], label?: Pick<Lying, 'rows' | 'rim'>): Lying | null => {
   const box = lettersIn(cells, wide); if (!box) return null;
-  return { words: words.words, stood: words.stood, fixed: words.fixed, open: words.open, x, y, wide, high, cells, colour, box: [x + box[0], y + box[1], x + box[2], y + box[3]], ...label };
+  return { words: words.words, stood: words.stood, fixed: words.fixed, open: words.open, x, y, wide, high, cells, colour, box: [x + box[0], y + box[1], x + box[2], y + box[3]], ...(words.plate ? { plate: words.plate } : {}), ...label };
 };
 /** A label of Godot paints on no canvas of its own: what has its colour where its letters stand is taken for their ink. */
 const lyingLabel = (words: Extract<GameLookWords, { rows: unknown }>, page: Page): Lying | null => {
@@ -246,8 +256,8 @@ const alike = (a: Run, b: Run): boolean => a.part === b.part && Math.sign(a.stro
  */
 const LINE = { y: 40, x: 60 } as const;
 
-/** Whether a long thin line of the picture runs through the letters, or stands right at one end of them. */
-function lineOf(text: Lying, page: Page, busy: Uint8Array): Found | null {
+/** Whether a long thin line of the picture runs through the letters, or stands right at one end of them. `frame` was told already. */
+function lineOf(text: Lying, page: Page, busy: Uint8Array, frame?: GameLookPlateFault): Found | null {
   const lines = linesOf(text); if (text.stood < STOOD || !text.open || !lines.length) return null;
   const { data } = page.pixels, free = (x: number, y: number) => x >= 0 && y >= 0 && x < page.wide && y < page.high && !busy[y * page.wide + x];
   /** By how much a pixel differs from what lies on both sides of it. What the letters hide is passed over. */
@@ -260,7 +270,7 @@ function lineOf(text: Lying, page: Page, busy: Uint8Array): Found | null {
     const values: (number[] | null)[] = []; for (let i = from; i < to; i += step) values.push(axis === 'y' ? ridge(i, at, 0, 1) : ridge(at, i, 1, 0)); return runOf(values);
   };
   let found: Found | null = null, strongest = 0;
-  const tell = (axis: 'x' | 'y', strong: number, at: [number, number]) => { if (Math.abs(strong) > strongest) { strongest = Math.abs(strong); found = { kind: 'line', axis, text, at }; } };
+  const tell = (axis: 'x' | 'y', strong: number, at: [number, number]) => { if (Math.abs(strong) > strongest && !(frame && isPlateLine(frame, axis))) { strongest = Math.abs(strong); found = { kind: 'line', axis, text, at }; } };
   for (const line of lines) {
     const high = line.bottom - line.top, wide = line.right - line.left, far = Math.max(5, Math.round(high * 0.5));
     for (let y = Math.ceil(line.top + high * 0.1); y <= line.bottom - 1 - high * 0.05; y++) {
@@ -316,12 +326,22 @@ function lostOf(text: Lying, page: Page): Found | null {
   return lost >= Math.max(3, all * 0.15) && clear >= Math.max(3, all * 0.25) ? { kind: 'lost', text, at: [x / lost, y / lost] } : null;
 }
 
+/** Whether the letters lie on the painted frame of their plate. */
+function plateOf(text: Lying, page: Page, busy: Uint8Array, pictures: (copy: number) => PlatePicture | null): Found | null {
+  const picture = text.plate && text.stood >= STOOD && text.open ? pictures(text.plate.copy) : null; if (!picture) return null;
+  const size = middle(text.rows ? text.rows.map(row => row[3] - row[1]) : linesOf(text).map(line => line.bottom - line.top)), plate = plateFault(text, size, text.plate!, picture, page, busy);
+  return plate && { kind: 'plate', plate, text, at: [(text.box[0] + text.box[2]) / 2, (text.box[1] + text.box[3]) / 2] };
+}
+
 /** All that is wrong with the words of one picture, and which words a player sees in it. */
-function textFaults(all: readonly Lying[], page: Page): { found: Found[]; shown: Lying[] } {
+function textFaults(all: readonly Lying[], page: Page, pictures: (copy: number) => PlatePicture | null): { found: Found[]; shown: Lying[] } {
   const found: Found[] = [], shown = all.filter((text, i) => isShown(text, page, all.slice(i + 1))), busy = new Uint8Array(page.wide * page.high);
   for (const text of all) for (let v = Math.max(0, -text.y); v < Math.min(text.high, page.high - text.y); v++) for (let u = Math.max(0, -text.x); u < Math.min(text.wide, page.wide - text.x); u++) if (text.cells[v * text.wide + u]) busy[(text.y + v) * page.wide + text.x + u] = 1;
   shown.forEach((text, i) => {
-    const one = edgeOf(text, page) ?? lostOf(text, page) ?? lineOf(text, page, busy); if (one) found.push(one);
+    const cut = edgeOf(text, page), framed = cut ? null : plateOf(text, page, busy, pictures), one = cut ?? framed ?? lostOf(text, page) ?? lineOf(text, page, busy); if (one) found.push(one);
+    // Beside the frame, a line of another kind may run through them.
+    const line = framed && lineOf(text, page, busy, framed.plate); if (line) found.push(line);
+    const squeeze = text.plate && text.stood >= STOOD && text.open && pictures(text.plate.copy)?.room ? plateSqueeze(text.plate) : null; if (squeeze) found.push({ kind: 'squeezed', squeeze, text, at: [(text.box[0] + text.box[2]) / 2, (text.box[1] + text.box[3]) / 2] });
     for (const other of shown.slice(i + 1)) { const over = overOf(text, other, page); if (over) found.push(over); }
   });
   return { found, shown };
@@ -331,14 +351,18 @@ function textFaults(all: readonly Lying[], page: Page): { found: Found[]; shown:
 const sameWords = (words: string): string => words.replace(/\d+/g, '#');
 const placeOf = (text: GameLookWords): string => { const [x, y] = 'ink' in text ? text.at : text.rows[0]!; return `${sameWords(text.words)}|${Math.round(x / 24)}|${Math.round(y / 24)}`; };
 
+const far = ({ off }: GameLookPlateFault): number => off.reduce((sum, { by }) => sum + by, 0);
+
 /** Goes through the pictures one at a time, as `GameLookJudge` does, and says each fault once. */
 export class GameLookTextJudge {
   private readonly at = new Map<number, GameLookWords[]>();
   private readonly inks: ReadonlyMap<number, GameLookInk>;
   private readonly cells = new Map<number, Uint8Array>();
   private readonly shown = new Map<string, number>();
-  private readonly found = new Map<string, GameLookText>();
-  constructor(notes: Pick<GameLookNotes, 'inks'> & { notes: readonly { atMs: number; texts?: GameLookWords[] }[] }) {
+  private readonly found = new Map<string, GameLookText & { copy?: number }>();
+  private readonly plates = new Map<number, PlatePicture | null>();
+  /** `copies` are the pictures of the plates, by number. */
+  constructor(notes: Pick<GameLookNotes, 'inks'> & { notes: readonly { atMs: number; texts?: GameLookWords[] }[] }, private readonly copies: ReadonlyMap<number, GameLookPixels> = new Map()) {
     this.inks = new Map((notes.inks ?? []).map(ink => [ink.id, ink]));
     const looked = new Map<string, number>(), due = notes.notes.filter(({ texts }) => {
       const places = new Set((texts ?? []).map(placeOf)), fresh = [...places].some(place => (looked.get(place) ?? 0) < GAME_LOOK_TEXT_LIMITS.looks);
@@ -352,28 +376,47 @@ export class GameLookTextJudge {
   /** Whether a picture of that moment is worth opening. */
   asks(atMs: number): boolean { return this.at.has(atMs); }
   add(atMs: number, pixels: GameLookPixels, viewportWidth: number): void {
-    const page = new Page(pixels, pixels.width / viewportWidth), all = (this.at.get(atMs) ?? []).flatMap(words => (('ink' in words ? this.printed(words) : lyingLabel(words, page)) ?? [])), { found, shown } = textFaults(all, page);
+    const page = new Page(pixels, pixels.width / viewportWidth), all = (this.at.get(atMs) ?? []).flatMap(words => (('ink' in words ? this.printed(words) : lyingLabel(words, page)) ?? [])), { found, shown } = textFaults(all, page, copy => this.plate(copy));
     for (const words of new Set(shown.map(text => sameWords(text.words)))) this.shown.set(words, (this.shown.get(words) ?? 0) + 1);
     const here = new Set<string>();
-    for (const { kind, text, other, side, axis, at } of found) {
-      const key = [kind, sameWords(text.words), sameWords(other?.words ?? ''), side, axis].join('|'), known = this.found.get(key); if (here.has(key)) continue; here.add(key);
-      if (known) known.seen++;
-      else this.found.set(key, { kind, words: text.words, ...(other ? { other: other.words } : {}), ...(side ? { side } : {}), ...(axis ? { axis } : {}), at: [Math.round(at[0]), Math.round(at[1])], atMs, seen: 1, of: 1 });
+    for (const { kind, text, other, side, axis, at, plate, squeeze } of found) {
+      // A squeezed frame is a fault of the picture, whichever words lie on it.
+      const key = [kind, squeeze ? text.plate!.copy : sameWords(text.words), sameWords(other?.words ?? ''), side, axis].join('|'), known = this.found.get(key); if (here.has(key)) continue; here.add(key);
+      const seen = (known?.seen ?? 0) + 1;
+      // The time on a plate is wider at 1:10 than at 1:09. The widest one says how much is missing.
+      if (known && !(plate && far(plate) > far(known.plate!))) known.seen = seen;
+      else this.found.set(key, { kind, words: text.words, ...(other ? { other: other.words } : {}), ...(side ? { side } : {}), ...(axis ? { axis } : {}), ...(plate ? { plate } : {}), ...(squeeze ? { squeeze } : {}), ...(plate || squeeze ? { copy: text.plate!.copy } : {}), at: [Math.round(at[0]), Math.round(at[1])], atMs, seen, of: 1 });
     }
     this.at.delete(atMs);
+  }
+  /** Measured once, when words lie on it. */
+  private plate(copy: number): PlatePicture | null {
+    if (!this.plates.has(copy)) { const pixels = this.copies.get(copy); this.plates.set(copy, pixels ? new PlatePicture(pixels) : null); }
+    return this.plates.get(copy)!;
+  }
+  /** A game that was loaded anew sends its pictures again. */
+  private same(a: number, b: number): boolean {
+    const one = this.copies.get(a)!, other = this.copies.get(b)!; return a === b || one.width === other.width && one.height === other.height && one.data.every((part, i) => part === other.data[i]);
   }
   private printed(words: Extract<GameLookWords, { ink: number }>): Lying | null {
     const ink = this.inks.get(words.ink); if (!ink) return null;
     const cells = this.cells.get(ink.id) ?? cellsOf(ink); this.cells.set(ink.id, cells); return lying(words, words.at, ink.wide, ink.high, cells, ink.colour);
   }
   report(): GameLookText[] {
-    const told: GameLookText[] = [];
+    const told: (GameLookText & { copy?: number })[] = [];
     // What stands wrong stands so in most of its looks. Two numbers may lie on each other only for one turn.
-    for (const one of [...this.found.values()].map(found => ({ ...found, of: Math.max(found.seen, this.shown.get(sameWords(found.words)) ?? 0) })).filter(found => found.kind === 'over' || found.seen * 2 >= found.of).sort((a, b) => b.seen - a.seen || a.atMs - b.atMs)) {
+    const all = [...this.found.values()].map(found => ({ ...found, of: Math.max(found.seen, this.shown.get(sameWords(found.words)) ?? 0) })).filter(found => found.kind === 'over' || found.seen * 2 >= found.of).sort((a, b) => b.seen - a.seen || a.atMs - b.atMs);
+    const framed = new Map(all.flatMap(({ words, plate }) => plate ? [[sameWords(words), plate] as const] : []));
+    for (const one of all) {
+      // That a frame runs through these words has been said already, with what helps.
+      const frame = framed.get(sameWords(one.words)); if (frame && (one.kind === 'lost' || one.kind === 'line' && isPlateLine(frame, one.axis))) continue;
       // One frame that is drawn wrong runs through every row of a list.
-      const alike = told.find(other => other.kind === one.kind && (one.kind === 'edge' ? other.side === one.side : one.kind === 'line' && other.axis === one.axis && Math.abs(other.at[one.axis === 'x' ? 0 : 1] - one.at[one.axis === 'x' ? 0 : 1]) <= 4));
-      if (alike) alike.more = (alike.more ?? 0) + 1; else told.push(one);
+      const alike = told.find(other => other.kind === one.kind && (one.kind === 'edge' ? other.side === one.side : one.kind === 'plate' || one.kind === 'squeezed' ? this.same(other.copy!, one.copy!) : one.kind === 'line' && other.axis === one.axis && Math.abs(other.at[one.axis === 'x' ? 0 : 1] - one.at[one.axis === 'x' ? 0 : 1]) <= 4));
+      if (!alike) { told.push(one); continue; }
+      if (one.kind === 'squeezed') continue;
+      const others = alike.plate?.others ?? [];
+      if (alike.plate && others.length < GAME_LOOK_PLATE_OTHERS) alike.plate = { ...alike.plate, others: [...others, { words: one.words, off: one.plate!.off, font: one.plate!.font, ...(one.plate!.fit && !one.plate!.small ? { fit: one.plate!.fit } : {}) }] }; else alike.more = (alike.more ?? 0) + 1;
     }
-    return told.slice(0, GAME_LOOK_TEXT_LIMITS.texts);
+    return told.slice(0, GAME_LOOK_TEXT_LIMITS.texts).map(({ copy: _copy, ...one }) => one);
   }
 }
