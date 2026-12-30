@@ -118,8 +118,8 @@ describe('what a page says', () => {
   it('is read field by field', () => {
     const line = seam(440);
     expect(parseGameLookNote({ lines: [line, null, { ...line, at: 'x' }, { ...line, open: [[5, 1], 'all'] }, { ...line, kind: 'cut' }, { ...line, name: 'a\nb' }], copies: [[1, 'AAAA'], [2, '<svg>'], 3] }, 7))
-      .toEqual({ note: { atMs: 7, lines: [line, { ...line, open: [] }] }, copies: [[1, 'AAAA']] });
-    expect(parseGameLookNote('nothing', 7)).toEqual({ note: { atMs: 7, lines: [] }, copies: [] });
+      .toEqual({ note: { atMs: 7, lines: [line, { ...line, open: [] }] }, copies: [[1, 'AAAA']], inks: [] });
+    expect(parseGameLookNote('nothing', 7)).toEqual({ note: { atMs: 7, lines: [] }, copies: [], inks: [] });
   });
   it('asks for a picture when a line is due, a few times and not at once', () => {
     const looker = new GameLooker(), wanted: string[] = [];

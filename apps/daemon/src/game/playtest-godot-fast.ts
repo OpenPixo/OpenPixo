@@ -325,6 +325,8 @@ func _finish(done: bool) -> void:
     _write_walk()
     if watcher:
         watcher.output = null
+    if schedule.watch and watcher and pictured >= 0:
+        _look_for_lines()
     if looker:
         looker.write(stem + ".look.json")
     if listener:

@@ -439,12 +439,12 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   };
   const picture = async (label?: string) => {
     await evaluate('window.__openpixoClock?.painted()').catch(error => { if (silent) throw error; });
-    looker?.add(await lines(), Math.round(now), true);
+    looker?.add(await lines(true), Math.round(now), true);
     await host.frame(Math.round(now), label);
   };
   /** Where a line could stand in the window now. A page that cannot say it costs the round nothing. */
-  const lines = async (): Promise<unknown> => {
-    try { return JSON.parse(String(await evaluate(`window.__pixoLook ? window.__pixoLook.see(${now}) : null`))); } catch (error) { if (silent) throw error; return null; }
+  const lines = async (pictured = false): Promise<unknown> => {
+    try { return JSON.parse(String(await evaluate(`window.__pixoLook ? window.__pixoLook.see(${now}, ${pictured}) : null`))); } catch (error) { if (silent) throw error; return null; }
   };
   const glance = async () => {
     if (!looker || now < nextLook) return;

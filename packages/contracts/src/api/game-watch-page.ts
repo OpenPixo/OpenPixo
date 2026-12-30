@@ -105,7 +105,7 @@ export const GAME_WATCHER = `(() => {
         // Its own turn and size, then those of the containers around it.
         const cos = Math.cos(turn), sin = Math.sin(turn), a = cos * ax, b = sin * ax, c = -sin * ay, d = cos * ay, p = parent;
         thing.world = p ? [p[0] * a + p[2] * b, p[1] * a + p[3] * b, p[0] * c + p[2] * d, p[1] * c + p[3] * d, p[0] * x + p[2] * y + p[4], p[1] * x + p[3] * y + p[5]] : [a, b, c, d, x, y];
-        thing.x = x; thing.y = y; thing.ax = ax; thing.ay = ay; thing.turn = turn; thing.parent = parent;
+        thing.x = x; thing.y = y; thing.ax = ax; thing.ay = ay; thing.turn = turn; thing.parent = parent; thing.since = ms;
       }
       if (inside) { if (thing.inside !== group) { thing.inside = group; notes.push(['g', thing.id, group, String(it.name || '').slice(0, 60)]); } visit(it.list, camera, thing.world, strength, thing.id, fx, fy); continue; }
       if (thing.camera !== camera || thing.fx !== fx || thing.fy !== fy) { thing.camera = camera; thing.fx = fx; thing.fy = fy; thing.layer = layerOf(camera, fx, fy); }
@@ -121,12 +121,13 @@ export const GAME_WATCHER = `(() => {
         thing.at = [tenth(a * u), tenth(b * u), tenth(c * v), tenth(d * v), tenth(a * u0 + c * v0 + e), tenth(b * u0 + d * v0 + f)]; thing.box = null; thing.last = null;
         thing.wide = wide; thing.high = high; thing.flipX = it.flipX; thing.flipY = it.flipY; thing.ox = it.displayOriginX; thing.oy = it.displayOriginY;
       }
-      if (thing.moved !== layer.moved) { thing.moved = layer.moved; thing.box = null; }
+      if (thing.moved !== layer.moved) { thing.moved = layer.moved; thing.box = null; thing.since = ms; }
       thing.one = one; thing.frame = frame; thing.move = move; thing.mode = it.blendMode; thing.alpha = strength; thing.it = it; thing.group = group || 0;
       if (outside(boxOf(thing), 80)) { thing.stamp = 0; continue; }
       order.push(thing);
       const shown = Math.round(strength * 50) * 2, tint = it.isTinted || it.tintFill ? it.tintTopLeft ?? 0xffffff : 0xffffff, version = one.flags & ${GAME_WATCH_FLAGS.shape | GAME_WATCH_FLAGS.sparks} ? look(it) : 0;
       if (!thing.last || thing.shown !== shown || thing.tint !== tint || thing.version !== version || thing.was !== one) {
+        if (thing.shown !== shown) thing.since = ms;
         thing.shown = shown; thing.tint = tint; thing.version = version; thing.was = one; thing.last = true;
         changed.push([thing.id, one.id, layer.id, thing.group, ...thing.at, shown, tint, version]);
       }

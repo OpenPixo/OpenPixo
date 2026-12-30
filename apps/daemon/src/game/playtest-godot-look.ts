@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_LOOK_LIMITS, GAME_LOOK_PAGE as P, GAME_WATCH_FLAGS, parseGameLookNote, type GameLookNotes } from '@openpixo/contracts';
+import { GAME_LOOK_LIMITS, GAME_LOOK_PAGE as P, GAME_LOOK_TEXT_PAGE as T, GAME_WATCH_FLAGS, parseGameLookNote, type GameLookNotes } from '@openpixo/contracts';
 import { readPlaybackBytes } from './playtest-godot-input.js';
 import { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
 
@@ -17,6 +17,7 @@ var notes := []
 var copies := []
 var sent := {}
 var asked := 0
+var chinese := RegEx.create_from_string(r"[\\x{2E80}-\\x{FFEF}]")
 var looked := {}
 var last := {}
 
@@ -34,8 +35,9 @@ func see(frame: int, pictured: bool) -> Array:
     for key in rows:
         _row(rows[key], lines)
     lines = lines.filter(func(line): return not line.open.is_empty())
-    if pictured and not lines.is_empty() and notes.size() < ${GAME_LOOK_LIMITS.notes}:
-        notes.append({"frame": frame, "lines": lines})
+    var texts := _texts() if pictured else []
+    if pictured and not (lines.is_empty() and texts.is_empty()) and notes.size() < ${GAME_LOOK_LIMITS.notes}:
+        notes.append({"frame": frame, "lines": lines, "texts": texts})
         var keys := {}
         for line in lines:
             keys[_key(line)] = true
@@ -43,6 +45,94 @@ func see(frame: int, pictured: bool) -> Array:
             looked[key] = int(looked.get(key, 0)) + 1
             last[key] = frame
     return lines
+
+# Which words stand where: the rows of their letters, without the room a font keeps above and below them, and their
+# colour. A label paints on no canvas of its own, so which pixels are ink is seen on the picture.
+func _texts() -> Array:
+    var found := []
+    for index in watcher.order.size():
+        var thing: Dictionary = watcher.order[index]
+        if found.size() >= ${T.texts}:
+            break
+        if not (thing.node is Label or thing.node is RichTextLabel) or thing.alpha < ${T.alpha} or thing.words == "" or thing.across.x <= 0 or thing.down.y <= 0 or absf(thing.across.y) + absf(thing.down.x) >= 0.5:
+            continue
+        var label: Control = thing.node
+        var rich := label is RichTextLabel
+        var style: LabelSettings = null if rich else label.label_settings
+        var font: Font = style.font if style and style.font else label.get_theme_font("normal_font" if rich else "font")
+        var size: int = style.font_size if style else label.get_theme_font_size("normal_font_size" if rich else "font_size")
+        var paint: Color = (style.font_color if style else label.get_theme_color("default_color" if rich else "font_color")) * Color.hex((int(thing.last[10]) << 8) | 255)
+        var rim: int = style.outline_size if style else label.get_theme_constant("outline_size")
+        if paint.a < 0.9:
+            continue
+        var by: Transform2D = thing.canvas * label.get_global_transform()
+        # Chinese letters stand higher and reach lower than capitals and digits.
+        var tall := [0.86, 0.1] if chinese.search(thing.words) else [0.76, 0.02]
+        var rows := []
+        for place in _lines(label, size) if rich else _letters(label):
+            var base: float = place.position.y + font.get_ascent(size)
+            var from := by * Vector2(place.position.x, base - size * tall[0])
+            var to := by * Vector2(place.end.x, base + size * tall[1])
+            if rows.is_empty() or absf(rows[-1][1] - from.y) > 2 or from.x < rows[-1][0]:
+                rows.append([from.x, from.y, to.x, to.y])
+            else:
+                rows[-1][2] = maxf(rows[-1][2], to.x)
+        rows = rows.map(func(row): return row.map(func(end): return roundi(end)))
+        if not rows.is_empty() and not _clipped(label, thing.canvas, rows):
+            found.append({"words": thing.words, "rows": rows, "colour": [paint.r8, paint.g8, paint.b8], "rim": ceili(rim * by.y.y / 2.0), "stood": clampi(watcher.seen_at - int(thing.since), 0, 9999), "fixed": watcher.layers[label.get_canvas()].moved <= 1,
+                "open": _bare(index, rows)})
+    return found
+
+# Whether nothing solid lies on top of these rows, at five points of each.
+func _bare(index: int, rows: Array) -> bool:
+    var place := Rect2(rows[0][0], rows[0][1], 0, 0)
+    for row in rows:
+        place = place.expand(Vector2(row[0], row[1])).expand(Vector2(row[2], row[3]))
+    for other in range(index + 1, watcher.order.size()):
+        var thing: Dictionary = watcher.order[other]
+        if thing.alpha < 0.9 or not thing.box.intersects(place):
+            continue
+        for row in rows:
+            for part in [0.1, 0.3, 0.5, 0.7, 0.9]:
+                if _there(thing, Vector2(lerpf(row[0], row[2], part), (row[1] + row[3]) / 2.0)):
+                    return false
+    return true
+
+# The places of the letters of a label, and of the lines of a rich text. Older engines cannot say them.
+func _letters(label: Label) -> Array:
+    var places := []
+    if label.has_method("get_character_bounds"):
+        for index in mini(label.get_total_character_count() if label.visible_characters < 0 else label.visible_characters, ${T.letters}):
+            var place: Rect2 = label.call("get_character_bounds", index)
+            if place.size.x >= 1 and place.size.y >= 1:
+                places.append(place)
+    return places
+
+func _lines(label: RichTextLabel, size: int) -> Array:
+    var places := []
+    if label.has_method("get_line_width") and (label.visible_characters < 0 or label.visible_characters >= label.get_total_character_count()):
+        var centred: bool = "[center]" in label.text or label.get("horizontal_alignment") == HORIZONTAL_ALIGNMENT_CENTER
+        var lower: float = maxf(0, label.size.y - label.get_content_height()) * {VERTICAL_ALIGNMENT_CENTER: 0.5, VERTICAL_ALIGNMENT_BOTTOM: 1.0}.get(label.get("vertical_alignment"), 0.0) - label.get_v_scroll_bar().value
+        for line in mini(label.get_line_count(), ${T.rows}):
+            var wide := float(label.call("get_line_width", line))
+            if wide >= size * 0.5:
+                places.append(Rect2((label.size.x - wide) / 2 if centred else 0.0, label.get_line_offset(line) + lower, wide, size))
+    return places
+
+# What a frame cuts off inside the window is a list that scrolls, or was shortened on purpose.
+func _clipped(label: Control, canvas: Transform2D, rows: Array) -> bool:
+    if label is Label and label.text_overrun_behavior != TextServer.OVERRUN_NO_TRIMMING:
+        return true
+    var parent: Node = label
+    while parent:
+        if parent is CanvasItem and parent.clip_children != CanvasItem.CLIP_CHILDREN_DISABLED:
+            return true
+        if parent is Control and (parent.clip_contents or parent is Label and parent.clip_text):
+            var frame: Rect2 = (canvas * parent.get_global_transform() * Rect2(Vector2.ZERO, parent.size)).grow(2)
+            if rows.any(func(row): return not frame.encloses(Rect2(row[0], row[1], row[2] - row[0], row[3] - row[1]).intersection(Rect2(Vector2.ZERO, watcher.window)))):
+                return true
+        parent = parent.get_parent()
+    return false
 
 func _key(line: Dictionary) -> String:
     return line.kind + "|" + line.name + "|" + line.axis
@@ -65,6 +155,9 @@ func _there(thing: Dictionary, at: Vector2) -> bool:
         return false
     if thing.node is ColorRect:
         return thing.node.color.a * thing.alpha >= 0.5 and thing.box.has_point(at)
+    if thing.node is Panel or thing.node is PanelContainer:
+        var style: StyleBox = thing.node.get_theme_stylebox("panel")
+        return thing.box.has_point(at) and (style is StyleBoxTexture and style.draw_center or style is StyleBoxFlat and style.draw_center and style.bg_color.a * thing.alpha >= 0.5)
     if thing.node is TextureRect and thing.node.stretch_mode == TextureRect.STRETCH_TILE:
         return thing.box.has_point(at)
     return thing.one.mask != "" and thing.one.flags == 0 and watcher._covers(thing, at)
@@ -290,7 +383,7 @@ export async function readGodotLook(copy: string, name: string, atMs: (frame: un
   const bytes = await readPlaybackBytes(copy, name + '.look.json', GAME_LOOK_LIMITS.chars).catch(() => null);
   try {
     const value = JSON.parse(bytes?.toString('utf8') ?? 'null') as { notes?: unknown; copies?: unknown } | null; if (!value || !Array.isArray(value.notes)) return null;
-    const notes = (value.notes as { frame?: unknown; lines?: unknown }[]).slice(0, GAME_LOOK_LIMITS.notes).map(note => parseGameLookNote({ lines: note?.lines }, atMs(note?.frame)).note).filter(note => note.lines.length);
+    const notes = (value.notes as { frame?: unknown; lines?: unknown; texts?: unknown }[]).slice(0, GAME_LOOK_LIMITS.notes).map(note => parseGameLookNote({ lines: note?.lines, texts: note?.texts }, atMs(note?.frame)).note).filter(note => note.lines.length || note.texts);
     return notes.length ? { notes, copies: parseGameLookNote({ copies: value.copies }, 0).copies.slice(0, GAME_LOOK_LIMITS.copies) } : null;
   } catch { return null; }
 }

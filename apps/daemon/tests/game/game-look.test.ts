@@ -60,6 +60,19 @@ describe('a playtest whose background repeats', () => {
   });
 });
 
+describe('a playtest whose words cannot be read', () => {
+  // Letters of three strokes up and three across, in cream on a dark ground.
+  const letters = (left: number, top: number, wide: number) => (x: number, y: number) => x >= left && x < left + wide && y >= top && y < top + 18 && ((x - left) % 21 % 8 < 2 || (y - top) % 8 < 2) && (x - left) % 21 < 18;
+  const words = async (top: number) => { const here = letters(200, top, 102); return { frames: [{ imageBase64: (await picture((x, y) => here(x, y) ? 230 : 40)).toString('base64'), width: W, height: H, atMs: 5000 }],
+    look: { notes: [{ atMs: 5000, lines: [], texts: [{ words: 'DRAW1', rows: [[200, top, 302, top + 18] as [number, number, number, number]], colour: [92, 230, 207] as [number, number, number], rim: 0, stood: 900, fixed: true, open: true }] }], copies: [] } }; };
+  it('says which the edge of the screen cuts off, and keeps that through registration', async () => {
+    const result = await round(await words(H - 10)); expect(result.status).toBe('passed');
+    expect(result.playtest.look).toEqual({ seams: [], cuts: [], unplaced: [], still: [], texts: [{ kind: 'edge', side: 'lower', words: 'DRAW1', at: [251, H - 1], atMs: 5000, seen: 1, of: 1 }] });
+    expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
+  });
+  it('says nothing about words that stand on the screen', async () => { expect((await round(await words(200))).playtest).not.toHaveProperty('look'); });
+});
+
 describe('a burst', () => {
   const film = async (at: (i: number) => (x: number, y: number) => number) => Promise.all(Array.from({ length: 12 }, (_, i) => picture(at(i))));
   const menu = (x: number, y: number) => x > 200 && x < 440 && y > 90 && y < 270 ? 200 : wood(x, y, 500, true) * 0.4;
@@ -161,6 +174,16 @@ describe.runIf(process.env.PIXO_TEST_GODOT)('a Godot game whose background repea
     expect(look?.seams).toMatchObject([{ axis: 'x' }]); expect(look!.seams[0]!.seen).toBeGreaterThanOrEqual(3); expect(look!.cuts).toEqual([]);
     await rm(path.join(projectDir, '.godot'), { recursive: true, force: true });
     expect(await godot(setup(true), move)).toBeUndefined();
+  });
+  it('tells words that the edge cuts off or that lie over each other, and none that scroll in a frame or lie under a page', { timeout: 120_000 }, async () => {
+    const label = (id: string, words: string, x: number, y: number, more: string[] = []) => [`var ${id} := Label.new()`, `${id}.text = "${words}"`, `${id}.position = Vector2(${x}, ${y})`, `${id}.add_theme_font_size_override("font_size", 28)`, ...more, `${more.length ? 'frame' : 'self'}.add_child(${id})`];
+    const calm = ['RenderingServer.set_default_clear_color(Color(0.1, 0.1, 0.12))', ...label('title', 'Forge', 80, 60), ...label('under', 'Settings', 700, 300), 'var page := Panel.new()', 'page.position = Vector2(680, 280)', 'page.size = Vector2(300, 100)', 'var paper := StyleBoxFlat.new()', 'paper.bg_color = Color(0.2, 0.2, 0.25)', 'page.add_theme_stylebox_override("panel", paper)', 'add_child(page)', ...label('above', 'Sound', 710, 306),
+      'var frame := Control.new()', 'frame.position = Vector2(80, 200)', 'frame.size = Vector2(300, 60)', 'frame.clip_contents = true', 'add_child(frame)', ...label('row', 'A long list', 0, 44, ['row.z_index = 0'])];
+    expect(await godot(calm, 'pass')).toBeUndefined();
+    await rm(path.join(projectDir, '.godot'), { recursive: true, force: true });
+    const look = await godot([...calm, 'var card := RichTextLabel.new()', 'card.bbcode_enabled = true', 'card.fit_content = true', 'card.text = "Draw one card"', 'card.add_theme_font_size_override("normal_font_size", 28)', 'card.position = Vector2(300, 696)', 'card.size = Vector2(400, 40)', 'add_child(card)', ...label('health', 'Health 240', 900, 500), ...label('blow', 'Block 18', 960, 510)], 'pass');
+    expect(look?.texts).toHaveLength(2);
+    expect(look!.texts).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'edge', side: 'lower', words: 'Draw one card' }), expect.objectContaining({ kind: 'over', words: 'Health 240', other: 'Block 18' })]));
   });
   it('tells a wave whose back was cut off, and no panel, letterbox or whole background', { timeout: 120_000 }, async () => {
     const calm = ['sprite("Sky", wood(1280, true), Vector2.ZERO)', 'var panel := Panel.new()', 'panel.position = Vector2(500, 200)', 'panel.size = Vector2(300, 300)', 'add_child(panel)', 'var bar := ColorRect.new()', 'bar.color = Color.BLACK', 'bar.size = Vector2(120, 720)', 'add_child(bar)'];
