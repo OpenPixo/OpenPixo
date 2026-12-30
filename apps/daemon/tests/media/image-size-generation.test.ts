@@ -119,7 +119,10 @@ describe('Codex image_gen instruction', () => {
     const wide = codexImageInstruction({ dataRoot: '.', prompt: 'A battlefield', aspect: '16:9', resolution: '1024x1024',
       finalSize: { width: 1536, height: 864, aspect: '16:9', warnings: [] } });
     expect(wide).toContain('Aspect ratio: 16:9.');
-    expect(wide).toContain('Final asset size: 1536x864');
+    // Its pixels pulled image_gen to a canvas of another shape; only a small picture is told its size.
+    expect(wide).not.toContain('1536x864');
+    expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', finalSize: { width: 128, height: 72, aspect: '16:9', warnings: [] } }))
+      .toContain('Final asset size: 128x72 px (the host resizes it). It is shown small');
     expect(wide).not.toContain('1024x1024');
     expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', aspect: '16:9', resolution: '1024x1024' })).not.toContain('Size hint');
     // A hint of the same shape, or with nothing to contradict, stays.
@@ -127,44 +130,41 @@ describe('Codex image_gen instruction', () => {
     expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', resolution: '1024x1024' })).toContain('Size hint: 1024x1024.');
   });
 
-  it('asks for flat key-colour bars on the edges the crop will cut', () => {
-    const wide = codexImageInstruction({ dataRoot: '.', prompt: 'A battle HUD', aspect: '16:9', keyColor: [255, 0, 255],
-      finalSize: { width: 1536, height: 864, aspect: '16:9', warnings: [] } });
-    expect(wide).toContain('1536x1024 canvas');
+  it('asks for the final shape itself, because bars inside a picture of that shape cost it its sides', () => {
+    // A title screen came back as 1672x941 with the bars we had asked for in it; between them it was
+    // 1672x785, and the crop to 16:9 cut the logo and all buttons at the right (2026-12-31).
+    for (const [aspect, width, height, canvas] of [['16:9', 1536, 864, 'one wide 16:9 picture'], ['9:16', 864, 1536, 'one tall 9:16 picture'],
+      ['3:2', 1536, 1024, 'one wide 3:2 picture'], ['1:1', 1024, 1024, 'one square picture'], ['3:1', 1536, 512, 'one wide 3:1 picture'],
+      ['2.35:1', 1504, 640, 'one wide 2.35:1 picture']] as const) {
+      const asked = codexImageInstruction({ dataRoot: '.', prompt: 'A battle HUD', aspect, keyColor: [255, 0, 255], finalSize: { width, height, aspect, warnings: [] } });
+      expect(asked).toContain(canvas);
+      expect(asked).toContain('without bars');
+      expect(asked).not.toMatch(/letterbox|pillarbox|#FF00FF/);
+    }
+  });
+
+  it('asks for flat key-colour bars only where a shape is longer than image_gen draws', () => {
+    const wide = codexImageInstruction({ dataRoot: '.', prompt: 'A long ground', keyColor: [255, 0, 255],
+      finalSize: { width: 2048, height: 512, aspect: '4:1', warnings: [] } });
+    expect(wide).toContain('2172x724 canvas');
     expect(wide).toContain('letterbox bars across the top and bottom');
-    expect(wide).toContain('80px');
     expect(wide).toContain('#FF00FF');
-    expect(wide).toContain('inside the centred 1536x864 area');
-    const tall = codexImageInstruction({ dataRoot: '.', prompt: 'An inventory screen', aspect: '9:16', keyColor: [0, 255, 0],
-      finalSize: { width: 864, height: 1536, aspect: '9:16', warnings: [] } });
+    const tall = codexImageInstruction({ dataRoot: '.', prompt: 'A tower', keyColor: [0, 255, 0],
+      finalSize: { width: 512, height: 2048, aspect: '1:4', warnings: [] } });
     expect(tall).toContain('pillarbox bars down the left and right sides');
     expect(tall).toContain('#00FF00');
-    // A square needs no bars; a transparent subject is fitted whole.
-    expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', keyColor: [255, 0, 255], finalSize: { width: 1024, height: 1024, aspect: '1:1', warnings: [] } }))
-      .not.toContain('bars');
+    // A transparent subject is fitted whole.
     expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', background: 'transparent', keyColor: [255, 0, 255],
       finalSize: { width: 1536, height: 864, aspect: '16:9', warnings: [] } })).not.toContain('letterbox');
   });
 
-  it('keeps UI inside the part of the canvas that survives the crop to the final shape', () => {
-    // image_gen draws 9:16 on a 2:3 canvas; a real 背包 screen lost "第4关", "28/40" and
-    // the end nav buttons to the crop (2026-12-11).
-    const tall = codexImageInstruction({ dataRoot: '.', prompt: 'An inventory screen', aspect: '9:16',
-      finalSize: { width: 864, height: 1536, aspect: '9:16', warnings: [] } });
-    expect(tall).toContain('Framing: image_gen draws this on a 1024x1536 canvas');
-    expect(tall).toContain('cutting 80px off the left and right edges');
-    expect(tall).toContain('inside the centred 864x1536 area');
-    const wide = codexImageInstruction({ dataRoot: '.', prompt: 'A battle HUD', aspect: '16:9',
-      finalSize: { width: 1536, height: 864, aspect: '16:9', warnings: [] } });
-    expect(wide).toContain('1536x1024 canvas');
-    expect(wide).toContain('cutting 80px off the top and bottom edges');
-    expect(wide).toContain('inside the centred 1536x864 area');
-    // A smaller final size of the same shape loses the same margins of the canvas.
-    expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', aspect: '9:16',
-      finalSize: { width: 576, height: 1024, aspect: '9:16', warnings: [] } })).toContain('cutting 80px off the left and right edges');
-    // Nothing is cut from a square, and a transparent subject is fitted whole.
-    expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', finalSize: { width: 512, height: 512, aspect: '1:1', warnings: [] } }))
-      .not.toContain('Framing');
+  it('keeps UI inside the part of the canvas that survives the crop of a longer shape', () => {
+    const long = { dataRoot: '.', prompt: 'A long ground', finalSize: { width: 2048, height: 512, aspect: '4:1', warnings: [] } };
+    expect(codexImageInstruction(long)).toContain('Framing: image_gen draws this on a 2172x724 canvas');
+    expect(codexImageInstruction(long)).toContain('cutting 90px off the top and bottom edges');
+    expect(codexImageInstruction(long)).toContain('inside the centred 2172x543 area');
+    // A picture without a size has no framing, and a transparent subject is fitted whole.
+    expect(codexImageInstruction({ dataRoot: '.', prompt: 'x' })).not.toContain('Framing');
     expect(codexImageInstruction({ dataRoot: '.', prompt: 'x', background: 'transparent', aspect: '9:16',
       finalSize: { width: 864, height: 1536, aspect: '9:16', warnings: [] } })).not.toContain('Framing');
   });

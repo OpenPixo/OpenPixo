@@ -158,29 +158,51 @@ export function codexSizeHint(options: Pick<CodexImageOptions, 'aspect' | 'resol
   return hinted !== null && Math.abs(hinted / target - 1) <= 0.02 ? resolution : undefined;
 }
 
-/** image_gen draws only these canvases; a request gets the one nearest its shape. */
-const CODEX_IMAGE_CANVASES: readonly PixelSize[] = [
-  { width: 1024, height: 1024 }, { width: 1536, height: 1024 }, { width: 1024, height: 1536 },
-];
+/** image_gen spends this many pixels on a picture, whatever its shape: 1254x1254, 1672x941, 2172x724. */
+const CODEX_IMAGE_PIXELS = 1536 * 1024;
+/** The longest shape it draws, long side over short side. */
+const CODEX_IMAGE_LONGEST = 3;
 
-/** The canvas image_gen draws a final size on: 9:16 lands on 1024x1536, 16:9 on 1536x1024. */
+/**
+ * The canvas image_gen draws a final size on: the shape it is asked for, up to three to one. It was
+ * once taken to have three fixed canvases and asked for bars where a crop would cut. It then painted
+ * the bars inside a picture that already had the right shape, and cutting them off took a sixth of
+ * its width with it: half a title and the ends of its buttons (50 of 115 wide pictures, 2026-12-31).
+ */
 export function codexImageCanvas(final: PixelSize): PixelSize {
-  const target = Math.log(final.width / final.height);
-  let best = CODEX_IMAGE_CANVASES[0]!;
-  for (const canvas of CODEX_IMAGE_CANVASES) {
-    if (Math.abs(Math.log(canvas.width / canvas.height) - target) < Math.abs(Math.log(best.width / best.height) - target)) best = canvas;
-  }
-  return best;
+  const ratio = Math.min(CODEX_IMAGE_LONGEST, Math.max(1 / CODEX_IMAGE_LONGEST, final.width / final.height));
+  return { width: Math.round(Math.sqrt(CODEX_IMAGE_PIXELS * ratio)), height: Math.round(Math.sqrt(CODEX_IMAGE_PIXELS / ratio)) };
+}
+
+/** `9:16` for a size, or `2.35:1` where whole numbers would say nothing. */
+function shapeName({ width, height }: PixelSize): string {
+  let [divisor, rest] = [width, height];
+  while (rest) [divisor, rest] = [rest, divisor % rest];
+  const [w, h] = [width / divisor, height / divisor];
+  if (Math.max(w, h) <= 21) return `${w}:${h}`;
+  return width > height ? `${+(width / height).toFixed(2)}:1` : `1:${+(height / width).toFixed(2)}`;
+}
+
+/**
+ * Asks for the final shape itself, so nothing has to be cut off afterwards. It names the shape and no
+ * pixels: "portrait picture of 941x1672" came back as 981x1602 four times of four, "one tall 9:16
+ * picture" as 941x1672 (2026-12-31).
+ */
+function wholeCanvasInstruction(final: PixelSize): string {
+  const shape = final.width === final.height ? 'square' : `${final.width > final.height ? 'wide' : 'tall'} ${shapeName(final)}`;
+  return `Framing: one ${shape} picture, filled to all four edges, without bars or a border. Text, buttons and faces are whole, with a small margin to every edge.`;
 }
 
 export function codexImageInstruction(options: CodexImageOptions): string {
   const sizeHint = codexSizeHint(options);
-  // An opaque image is cropped from the canvas to the final shape; a transparent subject is fitted
-  // whole. With a key colour the cut margins are painted as bars the host can find and cut exactly.
+  // A transparent subject is fitted whole. An opaque image is drawn in its final shape; only one longer
+  // than image_gen draws is cropped from its canvas, and with a key colour the margins that go are
+  // painted as bars the host can find and cut exactly.
   const framing = options.finalSize && options.background !== 'transparent'
-    ? options.keyColor
+    ? (options.keyColor
       ? letterboxInstruction(codexImageCanvas(options.finalSize), options.finalSize, options.keyColor, 'image_gen')
-      : cropSafeAreaInstruction(codexImageCanvas(options.finalSize), options.finalSize, 'image_gen')
+      : cropSafeAreaInstruction(codexImageCanvas(options.finalSize), options.finalSize, 'image_gen'))
+      ?? wholeCanvasInstruction(options.finalSize)
     : undefined;
   return [
     `Use your built-in image_gen tool to generate exactly ${options.count ?? 1} image(s).`,
@@ -192,7 +214,9 @@ export function codexImageInstruction(options: CodexImageOptions): string {
       ...(options.keyColor ? [`If you cannot return alpha: ${keyedBackgroundInstruction(options.keyColor)}`] : [])] : []),
     ...(options.aspect ? [`Aspect ratio: ${options.aspect}.`] : []),
     ...(sizeHint ? [`Size hint: ${sizeHint}.`] : []),
-    ...(options.finalSize ? [finalSizeInstruction(options.finalSize)] : []),
+    // "864x1536" put a 9:16 picture on a 1024x1536 canvas, two times of three: where the shape is
+    // named, a size is only told when it is so small that the drawing must be simpler.
+    ...(options.finalSize && (!framing || Math.max(options.finalSize.width, options.finalSize.height) <= 256) ? [finalSizeInstruction(options.finalSize)] : []),
     ...(framing ? [`${framing} Put this framing in the image_gen prompt.`] : []),
     '', 'Image request:', options.prompt,
     ...(options.negativePrompt ? ['', 'Avoid:', options.negativePrompt] : []),
