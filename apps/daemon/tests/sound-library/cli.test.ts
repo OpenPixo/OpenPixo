@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runSoundCli } from '../../src/sound-library/cli.js';
 
@@ -99,5 +102,34 @@ it('reports a daemon error and fails', async () => {
   const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
   await runSoundCli(['add', 'ui-x', '--project', 'game']);
   expect(errors).toHaveBeenCalledWith('No sound with the id ui-x in the library.');
+  expect(process.exitCode).toBe(1);
+});
+
+it('writes the beats of a track beside it, with the tempo its record gives', async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'pixo-beats-'));
+  try {
+    // A click at 90 beats per minute. Without the record's tempo it could as well be 180.
+    const rate = 22_050, samples = Buffer.alloc(rate * 30 * 2);
+    for (let at = 0.5; at < 29; at += 60 / 90) for (let i = 0; i < 1500; i++) samples.writeInt16LE(Math.round(20_000 * Math.exp(-i / 300) * Math.sin(i * 0.1)), (Math.round(at * rate) + i) * 2);
+    const head = Buffer.alloc(44);
+    head.write('RIFF', 0); head.writeUInt32LE(36 + samples.length, 4); head.write('WAVEfmt ', 8); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+    head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write('data', 36); head.writeUInt32LE(samples.length, 40);
+    await writeFile(path.join(folder, 'cozy-walk.wav'), Buffer.concat([head, samples]));
+    await writeFile(path.join(folder, 'sound-library.json'), JSON.stringify({ files: [{ id: 'cozy-walk', bpm: 90 }] }));
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await runSoundCli(['beats', path.join(folder, 'cozy-walk.wav'), '--json']);
+    const [answer] = JSON.parse(output.mock.calls[0]![0] as string).tracks;
+    expect(answer.bpm).toBeCloseTo(90, 0);
+    expect(answer.note).toBeUndefined();
+    const { beats } = JSON.parse(await readFile(path.join(folder, 'cozy-walk.beats.json'), 'utf8')) as { beats: number[] };
+    expect(beats).toHaveLength(answer.beats);
+    expect(Math.abs(beats[0]! - 0.5)).toBeLessThan(0.015);
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
+it('says which file is missing', async () => {
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runSoundCli(['beats', 'no-such-track.ogg', '--json']);
+  expect(JSON.parse(output.mock.calls[0]![0] as string).error.message).toBe('There is no file no-such-track.ogg.');
   expect(process.exitCode).toBe(1);
 });

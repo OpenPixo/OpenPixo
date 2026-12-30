@@ -201,7 +201,7 @@ export class SoundLibraryService {
       if (body) await writeAtomic(entry.file, body);
       const record = records.get(entry.record) ?? { path: `${entry.target}/${SOUND_LIBRARY_RECORD}`, entries: [] };
       record.entries.push({ id: entry.item.id, kind: entry.item.kind, title: entry.item.title, titleZh: entry.item.titleZh,
-        file: `${entry.item.id}.mp3`, source: entry.item.url, addedAt });
+        file: `${entry.item.id}.mp3`, source: entry.item.url, ...(entry.item.bpm ? { bpm: entry.item.bpm } : {}), addedAt });
       records.set(entry.record, record);
       added.push({ id: entry.item.id, kind: entry.item.kind, title: entry.item.title, path: entry.relative, record: record.path,
         alreadyPresent: entry.present, seconds: entry.item.seconds, loop: entry.item.loop });

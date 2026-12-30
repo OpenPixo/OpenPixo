@@ -728,8 +728,9 @@ function printRootHelp() {
   ${PRODUCT_CLI_NAME} cloud-skills list|sync [--json]
       See or update the skills OpenPixo serves from its cloud for its own models.
 
-  ${PRODUCT_CLI_NAME} sound search|filters|add [opts] [--json]
+  ${PRODUCT_CLI_NAME} sound search|filters|add|beats [opts] [--json]
       Search OpenPixo's free music and sound effects and add them to a game. Downloads need a signed-in account.
+      \`beats\` finds the second of every beat in a track, for games played to their music.
 
   ${PRODUCT_CLI_NAME} font search|add [opts] [--json]
       List OpenPixo's free Chinese and English fonts and add one to a game with its licence. Downloads need a signed-in account.

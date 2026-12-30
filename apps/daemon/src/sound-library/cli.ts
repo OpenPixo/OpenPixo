@@ -5,17 +5,21 @@ import {
 } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { missingFileLines } from '../free-library/missing.js';
+import { runSoundBeatsCli } from './beats-cli.js';
 
 const USAGE = `${PRODUCT_CLI_NAME} sound search [words...] [--kind music|sfx] [--style <key>] [--genre <key>] [--category <key>]
     [--group <key>] [--feel <key> | --mood <key>] [--min-seconds <s>] [--max-seconds <s>] [--loop]
     [--limit <n>] [--offset <n>] [--json]
 ${PRODUCT_CLI_NAME} sound filters [--json]
 ${PRODUCT_CLI_NAME} sound add <id> [<id> ...] [--project <id>] [--folder <project-relative folder>] [--json]
+${PRODUCT_CLI_NAME} sound beats <file> [<file> ...] [--bpm <tempo>] [--json]
 
 OpenPixo's free sound library: music tracks by kind of game, genre and mood, and sound effects by style,
 category, group, feel and length. Downloads need a signed-in OpenPixo account. \`add\` puts each file in
 the engine's usual audio folder (or --folder) beside sound-library.json, which records where it came from.
-Files are MP3; convert a loop with \`${PRODUCT_CLI_NAME} asset audio convert --format ogg\` before looping it.`;
+Files are MP3; convert a loop with \`${PRODUCT_CLI_NAME} asset audio convert --format ogg\` before looping it.
+\`beats\` is for games played to their music: it writes <track>.beats.json beside the track, { bpm, beats, driftMs },
+with the second of every beat as it is heard. Counting beats from the tempo drifts away from most tracks.`;
 
 function itemLine(item: SoundLibraryItem): string {
   const where = item.kind === 'music' ? item.genre ?? '' : `${item.category ?? ''}/${item.group ?? ''}`;
@@ -67,6 +71,7 @@ export async function runSoundCli(args: string[]): Promise<void> {
   try {
     if (!args.length || args.includes('--help') || args.includes('-h') || args[0] === 'help') { console.log(USAGE); return; }
     const command = args[0];
+    if (command === 'beats') { await runSoundBeatsCli(args.slice(1)); return; }
     if (command !== 'search' && command !== 'add' && command !== 'filters') throw new Error(USAGE);
     const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: {
       json: { type: 'boolean' }, 'daemon-url': { type: 'string' },
