@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { playtestGame } from '../../src/game/playtest.js';
 import { copyGameTemplate } from '../../src/game/templates.js';
+import { verifyGame } from '../../src/game/verify.js';
 import { godotSmokeRunner } from './godot-smoke.js';
 
 const templatesRoot = fileURLToPath(new URL('../../../../game-templates/', import.meta.url));
@@ -174,6 +175,20 @@ describe.skipIf(!godot).each(STARTERS)('%s in a real Godot', id => {
     expect(played).toMatchObject({ status: 'passed', playtest: { completed: true, assertions: { ok: true } } });
     const seen = await play({ durationMs: 600 });
     expect(await readFile(path.join(parentDir, `${seen.steps[0]!.logRef}.log`), 'utf8')).toMatch(/SCREEN game/);
+  });
+
+  it('passes its check whole, and names a script it cannot read', { timeout: 300_000 }, async () => {
+    const parentDir = await mkdtemp(path.join(tmpdir(), 'openpixo-godot-check-'));
+    scratch.push(parentDir);
+    const project = await copyGameTemplate(templatesRoot, { parentDir, name: 'game', templateId: id });
+    const check = () => verifyGame({ projectDir: project, artifactDir: path.join(parentDir, 'checks'), request: { steps: ['check'] }, resolveTool: () => godot!,
+      profile: { detectorVersion: 1, engine: 'godot', confidence: 'certain', evidence: [], languages: [], assetRoots: [], importMetadata: 'none',
+        commands: { check: { argv: ['godot', '--headless', '--path', '.', '--import', '--quit'], cwd: '.', timeoutMs: 120_000 } }, tools: [], detectedAt: 0 } });
+    expect(await check()).toMatchObject({ status: 'passed' });
+    await appendFile(path.join(project, 'game/game.gd'), '\n\nfunc _broken() -> int:\n\treturn speeed\n');
+    const broken = await check();
+    expect(broken).toMatchObject({ status: 'failed', steps: [{ status: 'failed' }] });
+    expect(broken.steps[0]!.message).toMatch(/cannot read res:\/\/game\/game\.gd[\s\S]*speeed/u);
   });
 
   it('plays through title, settings, game, pause and a restart', { timeout: 300_000 }, async () => {

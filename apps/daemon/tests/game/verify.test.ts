@@ -59,6 +59,14 @@ beforeEach(async () => {
       console.error("ERROR: .NET Sdk not found. The required version is '9.0.7'.");
       console.error('   at: void GodotTools.GodotSharpEditor._EnablePlugin() (/root/godot/modules/mono/editor/GodotTools/GodotTools/GodotSharpEditor.cs:484)');
       if (process.env.PIXO_VERIFY_TEST_GAME_ERROR) console.error('SCRIPT ERROR: Parse Error: Identifier "speed" not declared in the current scope.');
+    } else if (mode === 'godotscripts') {
+      // Captured from Godot 4.7.1 (r3d camp-day, 2026-12-30): the import says nothing, and opening the script says it all.
+      if (!process.argv.includes('--script')) process.exit(0);
+      if (process.env.PIXO_VERIFY_TEST_GAME_ERROR) {
+        console.error('SCRIPT ERROR: Parse Error: The variable type is being inferred from a Variant value, so it will be typed as Variant. (Warning treated as error.)');
+        console.error('   at: GDScript::reload (res://game/game.gd:583)');
+        console.log('PIXO_UNREADABLE_SCRIPT res://game/game.gd');
+      } else console.error('ERROR: 1 resources still in use at exit (run with --verbose for details).');
     } else if (mode === 'godotfont') {
       // Captured from Godot 4.7.1 inside the Codex sandbox (龙骨城, 2026-12-28): the theme names a font that is imported a moment later.
       console.error('ERROR: Failed to read the root certificate store.');
@@ -80,7 +88,7 @@ beforeEach(async () => {
       process.exitCode = 1;
     } else { process.stdout.write('x'.repeat(${VERIFY_LOG_LIMIT + 1024})); }
   `);
-  for (const mode of ['ok', 'fail', 'timeout', 'server', 'godot', 'godotnet', 'godotfont', 'godotexport', 'envdump']) {
+  for (const mode of ['ok', 'fail', 'timeout', 'server', 'godot', 'godotnet', 'godotscripts', 'godotfont', 'godotexport', 'envdump']) {
     const file = path.join(bin, `${mode}${process.platform === 'win32' ? '.cmd' : ''}`);
     await writeFile(file, process.platform === 'win32'
       ? `@echo off\r\n"${process.execPath}" "${script}" ${mode} %*\r\n`
@@ -146,6 +154,17 @@ it("does not fail a GDScript project on the .NET build's missing-SDK message", a
   await writeFile(path.join(projectDir, 'Game.csproj'), '<Project Sdk="Godot.NET.Sdk/4.7.1" />');
   const csharp = await run(profile({ check: command('godotnet') }, 'godot'), { steps: ['check'] });
   expect(csharp).toMatchObject({ status: 'failed', steps: [{ status: 'failed' }] });
+});
+
+it('opens every script of a Godot game, because its import passes with one that cannot be read', async () => {
+  await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n');
+  const check = { ...command('godotscripts'), argv: ['godotscripts', '--headless', '--path', '.', '--import', '--quit'] };
+  // What Godot says on its way out is no fault of the game.
+  expect(await run(profile({ check }, 'godot'), { steps: ['check'] })).toMatchObject({ status: 'passed' });
+  vi.stubEnv('PIXO_VERIFY_TEST_GAME_ERROR', '1');
+  const broken = await run(profile({ check }, 'godot'), { steps: ['check'] });
+  expect(broken).toMatchObject({ status: 'failed', steps: [{ status: 'failed', exitCode: 0 }] });
+  expect(broken.steps[0]!.message).toMatch(/cannot read res:\/\/game\/game\.gd[\s\S]*\(res:\/\/game\/game\.gd:583\)/u);
 });
 
 /** A Godot game with a Windows export, and the templates its user installed. */

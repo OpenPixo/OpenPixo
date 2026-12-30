@@ -23,6 +23,7 @@ import { createGodotExportReader, godotTemplatesMissingText, onlyReleaseTemplate
 import { godotHomeEnv, godotTemplatesDir } from './godot-home.js';
 import { godotRunSaves } from './godot-saves.js';
 import { rememberGodotImport } from './godot-import.js';
+import { godotScriptArgs, unreadableGodotScripts, unreadableGodotScriptsText } from './godot-scripts.js';
 import { findGameTool } from './engine-detect.js';
 import { godotInConfiguredFolder } from './godot-locate.js';
 import { findUnityEditor } from './unity-locate.js';
@@ -312,6 +313,19 @@ export async function verifyGame(options: {
         if (captured && drawnInGodot) {
           drawing = await drawnInGodot();
           await judgeDrawing(step, captured, path.join(options.projectDir, ...command.cwd.split('/')));
+        }
+        const loading = name === 'check' && step.status === 'passed' ? await godotScriptArgs(argv, artifactDir) : null;
+        if (loading) {
+          const loaded = createGodotErrorCollector({ projectUsesCSharp }), left = Math.min(60_000, Math.max(1, deadline - Date.now()));
+          let output = '';
+          // One that cannot be tried this way is no fault of the game.
+          await executeGameProcess({ projectDir: options.projectDir, command: { ...command, timeoutMs: left }, argv: loading, executable: tool.executable, env: engineEnv,
+            output: chunk => { append(chunk); loaded.append(chunk); output += chunk.toString(); } }).catch(() => undefined);
+          const unreadable = unreadableGodotScripts(output);
+          if (unreadable.length) {
+            step.status = 'failed';
+            step.message = [unreadableGodotScriptsText(unreadable), ...loaded.finish().slice(0, 4)].join('\n').slice(0, 1800) + '\nOpen the step log for the full Godot output.';
+          }
         }
         // Godot's check is its import, so the next Run need not repeat it.
         if (name === 'check' && step.status === 'passed') await rememberGodotImport(path.resolve(options.projectDir, command.cwd), started);
