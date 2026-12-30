@@ -146,6 +146,8 @@ export const LEAN_CHECKER_PLAY = [
   '- Play it for real, with the game\'s own keys and mouse, from the start of the stage to its end: the way it should go, a loss and starting again after it, leaving a place and coming back, saving and loading. When the player chooses between characters, do this with each of them. Working out the result with a formula or a simulation is not playing. Say for each run how far it got and how it ended.',
   // r2, 2026-12-30: an aim line pointed past the peg the ball then hit, and a rope that promised 12 steps carried five.
   '- Believe what the game tells its player, and see whether it is true: an aim line, a number on a card or a button, a warning, what a character wears. Do what it says and measure what happens.',
+  // x1, 2026-12-30: a cat's only big action was to knock a book off its shelf, and the book fell straight through the shelf. Builder and checker had counted it.
+  '- Film with a `burst` whatever the player sets going, a thing pushed, thrown or dropped, and the spot where the hero stops. Would it move like that in this world? It goes over an edge and not through it, it lands on what is below, and nobody slides on, sinks in or stands on air.',
   '- Then look at it as the player does. Take pictures while each character stands, walks, attacks and turns: does it keep its size and its place? For every screen that has a picture, first write down from the picture alone each thing that stands in it and each line its panels show. Then look for each of them in the game, with as much on the screen as the picture shows: what is missing, what stands there instead, and what is plainer, pulled out of shape, a flat box, bare text or in another font?',
 ];
 
@@ -164,9 +166,9 @@ PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN game verify ...\`. \`--help\` a
 
 ${plainCommandRule}
 
-- Play and improve until it is good. Checks, stills and win counts do not show how it feels: a \`burst\` in a playtest does, twelve pictures close together on one sheet (\`playtest.bursts[]\`). Take the busiest moment and what the player does most: is it readable, does every action get an answer, does anything look cheap, empty or still? A small fix needs one check and one look at the part it changed.
-- \`--viewport <WIDTHxHEIGHT>\` sets the window (default 1280x720): a phone game checks its phone size, a desktop game one wide size as well. \`--wait-for <field>=<value>\`, \`--delay <seconds>\` and \`--query <name>=<value>\` bring up the state you want to see.
-- \`game verify --screenshot --compare <picture>\` puts the game beside a picture and names the differences. Put them right. A failed comparison alone never holds a stage back.
+- Play and improve until it is good. Checks, stills and win counts do not show how it feels: a \`burst\` in a playtest does, twelve pictures close together on one sheet (\`playtest.bursts[]\`). Take the busiest moment and what the player does most: is it readable, does every action get an answer, does anything look cheap, empty or still, or pass through solid things? A small fix needs one check and one look at the part it changed.
+- \`--viewport <WIDTHxHEIGHT>\` sets the window (default 1280x720): a phone game checks its phone size, a desktop game a wide one too. \`--wait-for <field>=<value>\`, \`--delay <seconds>\` and \`--query <name>=<value>\` bring up the state you want to see.
+- \`game verify --screenshot --compare <picture>\` puts the game beside a picture and names the differences. Fix them. A failed comparison alone never holds a stage back.
 - It sees the game as it opens. Let a playtest play up to any other screen and compare there: \`{"capture":"bag","compare":"concept/screen-bag.png"}\`. One script can compare several. Fill the screen as its picture is filled: an empty bag hides most of what is missing.
 - After \`failed\`, read the step's log and fix the cause before you run it again. After \`unavailable\`, say which step did not run and why. ${evidenceRule}
 - If you can view images, open the frames and judge them; if you cannot, say they were not inspected. Each image stays in this conversation, so open one once.

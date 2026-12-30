@@ -96,7 +96,7 @@ What a player notices in the first minutes:
 - **Finding yourself.** Put a finger on the player's character in every picture. Is it ever lost under others, an effect or lettering?
 - **Hitting what it touches.** Is everything the blow is drawn over hit, and nothing beyond it? Does the hit come in the picture where the two meet?
 - **Answer.** What changes in the first picture after the input? Does whoever was hit recoil, flinch or change its face, or go on as if nothing happened?
-- **Solid things.** Do walls, trees, furniture and bodies stop what walks into them, or does it pass through?
+- **Solid things.** Do walls, trees, furniture and bodies stop what walks into them, or does it pass through? Does a thing that is pushed or dropped go over the edge and land on what is below, or fall through its own shelf? Does the hero stay where it stopped, with ground under its feet?
 - **Room.** Do several enemies come at the player from different sides with room between them, or melt into one lump?
 - **Proportion.** Is an arrow, a flash or a number the size its cause deserves?
 - **Staying in the play.** Does a panel, label or tip open over the action when nobody asked for it?
