@@ -133,24 +133,27 @@ describe('Codex image_gen instruction', () => {
   it('asks for the final shape itself, because bars inside a picture of that shape cost it its sides', () => {
     // A title screen came back as 1672x941 with the bars we had asked for in it; between them it was
     // 1672x785, and the crop to 16:9 cut the logo and all buttons at the right (2026-12-31).
+    // The aspect is the nearest of the five a request can name. The size says the shape.
     for (const [aspect, width, height, canvas] of [['16:9', 1536, 864, 'one wide 16:9 picture'], ['9:16', 864, 1536, 'one tall 9:16 picture'],
-      ['3:2', 1536, 1024, 'one wide 3:2 picture'], ['1:1', 1024, 1024, 'one square picture'], ['3:1', 1536, 512, 'one wide 3:1 picture'],
-      ['2.35:1', 1504, 640, 'one wide 2.35:1 picture']] as const) {
+      ['4:3', 1536, 1024, 'one wide 3:2 picture'], ['1:1', 1024, 1024, 'one square picture'], ['16:9', 1536, 512, 'one wide 3:1 picture'],
+      ['16:9', 1504, 640, 'one wide 2.35:1 picture']] as const) {
       const asked = codexImageInstruction({ dataRoot: '.', prompt: 'A battle HUD', aspect, keyColor: [255, 0, 255], finalSize: { width, height, aspect, warnings: [] } });
       expect(asked).toContain(canvas);
       expect(asked).toContain('without bars');
+      // Only the shape itself, never the nearest name beside it.
+      expect(asked.includes('Aspect ratio:')).toBe(Math.abs(width / height / (Number(aspect.split(':')[0]) / Number(aspect.split(':')[1])) - 1) < 0.02);
       expect(asked).not.toMatch(/letterbox|pillarbox|#FF00FF/);
     }
   });
 
   it('asks for flat key-colour bars only where a shape is longer than image_gen draws', () => {
     const wide = codexImageInstruction({ dataRoot: '.', prompt: 'A long ground', keyColor: [255, 0, 255],
-      finalSize: { width: 2048, height: 512, aspect: '4:1', warnings: [] } });
+      finalSize: { width: 2048, height: 512, aspect: '16:9', warnings: [] } });
     expect(wide).toContain('2172x724 canvas');
     expect(wide).toContain('letterbox bars across the top and bottom');
     expect(wide).toContain('#FF00FF');
     const tall = codexImageInstruction({ dataRoot: '.', prompt: 'A tower', keyColor: [0, 255, 0],
-      finalSize: { width: 512, height: 2048, aspect: '1:4', warnings: [] } });
+      finalSize: { width: 512, height: 2048, aspect: '9:16', warnings: [] } });
     expect(tall).toContain('pillarbox bars down the left and right sides');
     expect(tall).toContain('#00FF00');
     // A transparent subject is fitted whole.
@@ -159,7 +162,7 @@ describe('Codex image_gen instruction', () => {
   });
 
   it('keeps UI inside the part of the canvas that survives the crop of a longer shape', () => {
-    const long = { dataRoot: '.', prompt: 'A long ground', finalSize: { width: 2048, height: 512, aspect: '4:1', warnings: [] } };
+    const long = { dataRoot: '.', prompt: 'A long ground', finalSize: { width: 2048, height: 512, aspect: '16:9' as const, warnings: [] } };
     expect(codexImageInstruction(long)).toContain('Framing: image_gen draws this on a 2172x724 canvas');
     expect(codexImageInstruction(long)).toContain('cutting 90px off the top and bottom edges');
     expect(codexImageInstruction(long)).toContain('inside the centred 2172x543 area');

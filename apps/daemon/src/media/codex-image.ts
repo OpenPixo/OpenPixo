@@ -204,6 +204,9 @@ export function codexImageInstruction(options: CodexImageOptions): string {
       : cropSafeAreaInstruction(codexImageCanvas(options.finalSize), options.finalSize, 'image_gen'))
       ?? wholeCanvasInstruction(options.finalSize)
     : undefined;
+  // The aspect is one of five names. Beside the framing of a longer shape it would ask for another picture.
+  const named = shapeRatio(options.aspect), final = framing && options.finalSize ? options.finalSize.width / options.finalSize.height : null;
+  const aspect = named !== null && final !== null && Math.abs(named / final - 1) > 0.02 ? undefined : options.aspect;
   return [
     `Use your built-in image_gen tool to generate exactly ${options.count ?? 1} image(s).`,
     'Make one image_gen call per image. Do not use API/CLI fallbacks, write code, or run shell commands.',
@@ -212,7 +215,7 @@ export function codexImageInstruction(options: CodexImageOptions): string {
     ...(options.images?.length ? ['The attached images are references or edit targets. Preserve what the request does not ask to change.'] : []),
     ...(options.background === 'transparent' ? ['Use a genuinely transparent background and preserve the alpha channel.',
       ...(options.keyColor ? [`If you cannot return alpha: ${keyedBackgroundInstruction(options.keyColor)}`] : [])] : []),
-    ...(options.aspect ? [`Aspect ratio: ${options.aspect}.`] : []),
+    ...(aspect ? [`Aspect ratio: ${aspect}.`] : []),
     ...(sizeHint ? [`Size hint: ${sizeHint}.`] : []),
     // "864x1536" put a 9:16 picture on a 1024x1536 canvas, two times of three: where the shape is
     // named, a size is only told when it is so small that the drawing must be simpler.
