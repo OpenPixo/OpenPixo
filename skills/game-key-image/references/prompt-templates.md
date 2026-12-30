@@ -10,7 +10,7 @@ A short paragraph, roughly in this order:
 2. **Colour as a player sees it:** how saturated, how contrasty, the two or three colours that dominate, what glows. Use words, since a list of HEX codes makes the model paint the scene from swatches; a palette the user set is the exception. Large areas (ground, walls, sky) are calmer; the strongest colour is for characters, pickups and lights.
 3. **Material and light.**
 4. **Shape and outline**, and what goes without one, usually terrain.
-5. **UI:** panel material and edges, button colours and type, at the world's pixel size or outline weight.
+5. **UI:** panel material and edges, button colours and type, at the world's pixel size or outline weight. What only one panel has, such as a crest, stays out: from here it would spread to every plate.
 6. How detailed, then "consistent across every screen, sprite and UI component".
 
 The signature a fan would name first goes in at full strength ("strong rim light", "neon signs reflected on wet ground"), on the play layer.

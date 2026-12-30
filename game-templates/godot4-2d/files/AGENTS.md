@@ -6,6 +6,7 @@ A 2D game made from OpenPixo's Godot 4 starter (`1280x720`, `canvas_items` stret
 
 - `ui/title_screen.tscn` opens `game/game.tscn`. Keep its pause menu (`ui/pause_menu.tscn`). Settings use `ui/settings_screen.tscn`.
 - `ui/menu_feel.gd` (autoload `MenuFeel`) gives every `BaseButton` and `Slider` a simple answer to the mouse, keys and gamepad. It is a starting point: retune, replace or remove it. `MenuFeel.open(menu)` lets a screen arrive, and its two sounds go in `audio/sfx/`. After the mouse, the first direction key only shows the choice, so a replay presses it once more to move.
+- Build a screen that has a picture from the picture itself: list what is in it in `art/picture/<screen>.json`, run `pixo game picture <screen>` and read `art/cut/README.md`, which it writes. `art/cut/<screen>/<screen>.tscn` then opens as the picture.
 - `ui/painted_frame.gd` is the plate under words, icons and keys: `around(picture, text or Control, size in the design)`. The plate keeps that size and its painted shape, and what lies on it gets smaller until it is clear of the frame. Never make a plate larger because a text is too long.
 - `game/player.gd` handles movement. Use literal `@export` defaults for values you want to expose in OpenPixo's Tune tab.
 - `autoload/settings.gd` stores volume, language and bindings in `user://settings.cfg`. `autoload/save_game.gd` calls `save_state()` on nodes in the `saved` group and writes `user://save.json`. See `game/game.gd` for restoring progress.

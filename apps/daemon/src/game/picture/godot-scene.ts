@@ -26,7 +26,7 @@ export function wordRoom(empty: Rgb, { x, y, w, h, size }: GamePictureWriting, h
   // The usual colour behind the words.
   const usual = [0, 1, 2].map(c => { const all: number[] = []; for (let py = top; py < bottom; py += 2) for (let px = Math.max(0, x); px < Math.min(empty.w, x + w); px += 2) all.push(at(px, py, c)); return all.sort((a, b) => a - b)[all.length >> 1] ?? 0; });
   const taken = (px: number) => { let n = 0; for (let py = top; py < bottom; py++) if (Math.max(...usual.map((value, c) => Math.abs(at(px, py, c) - value))) > PAINTED) n++; return n > tall * SHARE; };
-  const least = holder ? holder.x : x - w * 0.25, most = holder ? holder.x + holder.w : x + w * 1.25, air = size * 0.2;
+  const least = holder ? holder.x : x - w * 0.25, most = holder ? holder.x + holder.w : x + w * 1.25, air = size * 0.5;
   let from = x, to = x + w;
   while (from - 1 >= Math.max(0, least) && !taken(from - 1)) from--;
   while (to < Math.min(empty.w, most) && !taken(to)) to++;

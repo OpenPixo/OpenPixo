@@ -4,7 +4,7 @@ A HUD of plain rectangles and system text reads as a debug overlay, whatever its
 
 ## What to make
 
-The screen's breakdown ([screen-breakdown.md](screen-breakdown.md)) lists the frames and ornaments it needs. Make those pieces and the states this stage shows, after checking installed Workshop UI packs. Each look in the targets gets its own piece: an orange tab and a cream panel are two pieces even on one screen, and screens share a frame only where their targets show the same one.
+In a 2D Phaser or Godot game the pieces of a screen that has a picture are cut from it ([picture-parts.md](picture-parts.md)); make only what no picture shows. Elsewhere the screen's breakdown ([screen-breakdown.md](screen-breakdown.md)) lists the frames and ornaments it needs. Make those pieces and the states this stage shows, after checking installed Workshop UI packs. Each look in the targets gets its own piece: an orange tab and a cream panel are two pieces even on one screen, and screens share a frame only where their targets show the same one.
 
 Pieces a game may need, by group: buttons (main, secondary, small icon buttons), panels and dialogue boxes, bars with their fills, item slots and rarity frames, tabs, toggles and sliders, input prompts as empty key caps, badges and locks, ribbons and dividers, the game's own resource icons, and the containers its setting would use for lists (a satchel, a book spread, a cargo crate, a terminal).
 

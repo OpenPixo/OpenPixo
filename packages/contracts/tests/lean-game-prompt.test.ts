@@ -108,12 +108,16 @@ Ready for approval.`);
     expect(compose({ ...planning, lean: true })).toContain('Screens made of interface that have a picture are always built that way');
   });
 
-  // 龙骨城, 2026-12-28: a 2D Godot game was told how to cut its interface in Phaser, and nothing said that menus move.
-  it('gives a 2D Godot game its own way to its interface, and asks for menus that feel alive', () => {
-    const godot = composeOpenPixoGamePrompt({ ...building, lean: true, baseDir: 'C:/game', templateId: 'godot4-2d', gameSetup: { perspective: 'side-2d' },
-      engineProfile: { ...PHASER, engine: 'godot', engineVersion: '4.7.1' } });
-    expect(godot).toContain('Make them as art from that picture, several in one sheet');
-    expect(godot).not.toContain('2D Phaser game cut them out');
+  // 龙骨城, 2026-12-28: nothing said that menus move. camp-day, 2026-12-30: a Godot game painted its plates anew from a line of style, with
+  // corners the picture never had. An engine without the command still makes its pieces as art.
+  it('cuts the interface of a 2D Godot game from its picture too, and asks for menus that feel alive', () => {
+    const made = (engine: string, templateId?: string) => composeOpenPixoGamePrompt({ ...building, lean: true, baseDir: 'C:/game', ...(templateId ? { templateId } : {}), gameSetup: { perspective: 'side-2d' },
+      engineProfile: { ...PHASER, engine: engine as typeof PHASER.engine, engineVersion: '4.7.1' } });
+    const godot = made('godot', 'godot4-2d'), unity = made('unity');
+    expect(godot).toContain('2D Phaser or Godot game cut them out');
+    expect(godot).not.toContain('Make them as art from that picture');
+    expect(unity).toContain('Make them as art from that picture, several in one sheet');
+    expect(unity).not.toContain('cut them out');
     for (const lean of [godot, compose({ ...building, lean: true })]) {
       expect(lean).toMatch(/Menus are part of the play and should feel alive[^\n]+How is yours to design/u);
       // A font needs no yes any more (D16): the shared rule names the command.

@@ -1,6 +1,6 @@
 # Screen breakdown (拆图)
 
-For engines without `pixo game picture`. A 2D Phaser game cuts its picture instead: [picture-parts.md](picture-parts.md).
+For engines without `pixo game picture`. A 2D Phaser or Godot game cuts its picture instead: [picture-parts.md](picture-parts.md).
 
 A target is one flattened picture of a screen: a layout image, the key image, or a finished screen the user supplied. Before the screen's code, break the target into layers. The breakdown decides how each visible element gets into the game; the inventory (`src/visuals.json` or the engine's equivalent) and the art list are built from it.
 

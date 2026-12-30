@@ -1,4 +1,4 @@
-import { blur, boxOf, brightest, clamp, components, count, delta, density, enclosed, expand, grayOf, maskOf, pixels, quantile, retained, shrink, any, add, pick, type Gray, type Ids, type Mask, type Rgb } from './raster.js';
+import { blur, boxOf, brightest, clamp, components, count, delta, density, enclosed, expand, fade, grayOf, maskOf, pixels, quantile, retained, shrink, any, add, pick, type Gray, type Ids, type Mask, type Rgb } from './raster.js';
 import { bridge, matte } from './matte.js';
 import { filled, hull } from './outline.js';
 import type { PictureReport } from './report.js';
@@ -101,19 +101,25 @@ function pureHue(keep: Mask, own: Mask, art: Rgb, change: Gray, unit: number): M
   return maskOf(own, i => keep.data[i] && pure.data[i] && (whole.data[i] || !beside.data[i]));
 }
 
-/** The shine around a lit button or panel belongs to it. */
-function addGlow(colour: Rgb, alpha: Gray, art: Rgb, behind: Rgb, keep: Mask, peer: Mask, r: number): void {
-  const lift = (i: number) => (art.data[i * 3]! - behind.data[i * 3]! + art.data[i * 3 + 1]! - behind.data[i * 3 + 1]! + art.data[i * 3 + 2]! - behind.data[i * 3 + 2]!) / 3;
-  const inner = expand(keep, r), outer = expand(keep, 2 * r), wide = expand(keep, 4 * r);
-  let ring = 0, bright = 0;
-  for (let i = 0; i < keep.data.length; i++) if (outer.data[i] && !inner.data[i] && !peer.data[i]) { ring++; if (lift(i) > 35) bright++; }
-  if (!ring || bright <= 0.2 * ring) return;
+/** The shine around a lit button, badge or panel belongs to it, and fades out as it does in the picture. */
+function addGlow(colour: Rgb, alpha: Gray, art: Rgb, behind: Rgb, change: Gray, own: Mask, keep: Mask, peer: Mask, r: number): void {
+  const lift = grayOf(keep, i => (art.data[i * 3]! - behind.data[i * 3]! + art.data[i * 3 + 1]! - behind.data[i * 3 + 1]! + art.data[i * 3 + 2]! - behind.data[i * 3 + 2]!) / 3);
+  const wide = expand(keep, 4 * r), ring = (from: Mask, to: Mask) => maskOf(keep, i => to.data[i] && !from.data[i] && !peer.data[i]);
+  const mean = (where: Mask) => { let sum = 0, n = 0; for (let i = 0; i < where.data.length; i++) if (where.data[i]) { sum += lift.data[i]!; n++; } return n ? sum / n : 0; };
+  const share = (where: Mask, least: number) => count(maskOf(where, i => where.data[i] && lift.data[i]! > least)) / Math.max(1, count(where));
+  // Light that goes on past the edge and gets less, not ground that the edit painted darker.
+  const edge = ring(keep, expand(keep, 1)), ground = Math.max(0, mean(ring(expand(keep, 3 * r), wide))), lit = share(edge, ground + 8) > 0.5 && mean(edge) > 14 && ground < 0.4 * mean(edge);
+  if (!lit && share(ring(expand(keep, r), expand(keep, 2 * r)), 35) <= 0.2) return;
+  const border = quantile(pick(change, maskOf(own, i => own.data[i] && keep.data[i])), 0.5);
   for (let i = 0; i < keep.data.length; i++) {
-    if (!wide.data[i] || keep.data[i] || peer.data[i] || lift(i) <= 12) continue;
+    const over = lift.data[i]! - ground;
+    // What the cut took along of the shine is shine as well, not a rim.
+    if (!wide.data[i] || peer.data[i] || over <= 3 || keep.data[i] && (own.data[i] || !lit || change.data[i]! > 0.6 * border)) continue;
     let a = 0;
-    for (let c = i * 3; c < i * 3 + 3; c++) a = Math.max(a, (art.data[c]! - behind.data[c]!) / Math.max(255 - behind.data[c]!, 1));
-    alpha.data[i] = clamp(a, 0, 1);
+    for (let c = i * 3; c < i * 3 + 3; c++) { const by = art.data[c]! - behind.data[c]!; a = Math.max(a, by > 0 ? by / Math.max(255 - behind.data[c]!, 1) : -by / Math.max(behind.data[c]!, 1)); }
+    alpha.data[i] = clamp(a, 0.01, 1);
     for (let c = i * 3; c < i * 3 + 3; c++) colour.data[c] = behind.data[c]! + (art.data[c]! - behind.data[c]!) / alpha.data[i]!;
+    alpha.data[i]! *= fade((over - 3) / 9);
   }
 }
 
@@ -141,6 +147,12 @@ function contactShadow({ thing, art, behind, u }: CutJob, own: Mask, peer: Mask,
   add(core, shrink(maskOf(own, i => dark.data[i] && loss.data[i]! > 0.16), 2 * reach));
   const around = expand(core, 2 * reach), areas = components(maskOf(own, i => dark.data[i] && around.data[i])), touch = expand(keep, 2 * r), held = new Set<number>();
   for (let i = 0; i < touch.data.length; i++) if (touch.data[i] && areas.data[i]) held.add(areas.data[i]!);
+  if (thing.does === 'panel' || thing.does === 'button') {
+    // A plate's shadow ends beside it. Darkening that goes on is ground the edit painted in another tone, and it would end in a straight dark edge.
+    const end = maskOf(own, i => zone.data[i] && i % w && i % w < w - 1 && i >= w && i < own.data.length - w), within = shrink(end, 1), far = new Map<number, number>(), all = new Map<number, number>();
+    for (let i = 0; i < zone.data.length; i++) { const id = areas.data[i]!; if (!held.has(id)) continue; all.set(id, (all.get(id) ?? 0) + 1); if (!within.data[i] && loss.data[i]! > 0.2) far.set(id, (far.get(id) ?? 0) + 1); }
+    for (const [id, n] of far) if (n > 0.02 * all.get(id)!) held.delete(id);
+  }
   if (!held.size) return none;
   const alpha = density(maskOf(own, i => held.has(areas.data[i]!) && areas.data[i]), u), depth = blur(grayOf(own, i => clamp(loss.data[i]!, 0, 1)), u);
   const sure = maskOf(own, i => alpha.data[i]! > 0.6);
@@ -152,7 +164,17 @@ function contactShadow({ thing, art, behind, u }: CutJob, own: Mask, peer: Mask,
   return grayOf(own, i => keep.data[i] ? 0 : alpha.data[i]! * depth.data[i]!);
 }
 
+/** An edit paints the ground around a plate a little lighter or darker. In the picture's own tone, that ground is no part of the plate and no shadow of it. */
+function sameTone(behind: Rgb, art: Rgb, ids: Ids, id: number, u: number): Rgb {
+  const near = expand(maskOf(ids, i => ids.data[i]), pixels(10 * u)), around = maskOf(ids, i => !near.data[i] && brightest(behind, i) > 24 && ids.data[i] !== id);
+  if (count(around) < 60) return behind;
+  const by = [0, 1, 2].map(c => { const all = pick(grayOf(ids, i => (art.data[i * 3 + c]! + 4) / (behind.data[i * 3 + c]! + 4)), around), mid = quantile(all, 0.5); return quantile(all.map(value => Math.abs(value - mid)), 0.5) < 0.12 ? clamp(mid, 0.4, 1.6) : 1; });
+  if (by.every(value => Math.abs(value - 1) < 0.06)) return behind;
+  return { ...behind, data: behind.data.map((value, i) => clamp((value + 4) * by[i % 3]! - 4, 0, 255)) };
+}
+
 export function cutOut(job: CutJob): Cutout {
+  if (job.thing.does === 'panel' || job.thing.does === 'button') job = { ...job, behind: sameTone(job.behind, job.art, job.ids, job.id, job.u) };
   const { thing, behind, ids, u, report } = job, change = delta(job.art, behind), { own, peer, keep, hidden } = claim(job, change);
   let { art } = job;
   const guessed = any(hidden);
@@ -164,7 +186,7 @@ export function cutOut(job: CutJob): Cutout {
     report.warn(60, thing.id, 'hidden surface estimated. Put what covers it in a nearer layer');
   }
   const { colour, alpha } = matte(art, behind, keep, u, own);
-  if (thing.does === 'button' || thing.does === 'panel') addGlow(colour, alpha, art, behind, keep, peer, pixels(4 * u));
+  if (thing.does === 'button' || thing.does === 'panel') addGlow(colour, alpha, art, behind, change, own, keep, peer, pixels(4 * u));
   if (thing.solid || thing.does === 'scenery' || guessed) {
     const rim = expand(maskOf(own, i => !own.data[i]), pixels(u));
     for (let i = 0; i < own.data.length; i++) if (own.data[i] && keep.data[i] && !rim.data[i]) { alpha.data[i] = 1; for (let c = i * 3; c < i * 3 + 3; c++) colour.data[c] = art.data[c]!; }

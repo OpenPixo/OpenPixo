@@ -74,7 +74,7 @@ Sizes: the pixel size of each kind, in proportion to the heights
 Palette: only if the user set one
 ```
 
-The style line says what you can see in the anchor: technique, texture, light, outline, shading. When `art/style-bible.md` exists, its Style DNA is the style line. Changing the style means changing this sheet with the user; adding a style word to a single prompt pulls that image away from the set.
+The style line says how everything in the anchor is drawn: technique, texture, light, outline, shading. What only one piece has on it, such as a carving or a crest, belongs into the prompt of that piece. In the style line it ends up on every piece. When `art/style-bible.md` exists, its Style DNA is the style line. Changing the style means changing this sheet with the user; adding a style word to a single prompt pulls that image away from the set.
 
 Heights are the game's decision. Take them from the approved screen or the level's tiles, and judge them in the running game: what the player must notice reads first.
 

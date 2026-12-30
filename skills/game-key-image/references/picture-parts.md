@@ -1,6 +1,6 @@
 # Build a screen from its picture (拆图)
 
-For a 2D Phaser game whose screen has a picture: the key image, a layout image, or a finished screen the user gave. Other engines use [screen-breakdown.md](screen-breakdown.md).
+For a 2D Phaser or Godot game whose screen has a picture: the key image, a layout image, or a finished screen the user gave. Other engines use [screen-breakdown.md](screen-breakdown.md).
 
 The picture is the first frame of the game. `pixo game picture` cuts it into its own pixels, so the screen starts out exactly as good as the picture, and play makes it better: things move, give way, light up. Anything repainted, cropped by hand or drawn in code comes out plainer and in another look. Make new art only for what no picture shows.
 
@@ -38,12 +38,15 @@ Then open the images it names. `parts.jpg` shows every part on light and dark, `
 
 ## 3. Build the game on it
 
-The command puts the parts in `public/assets/picture/<screen>/`, the player in `src/openpixo/picture/` and the screen in `src/visuals.json`. Read `src/openpixo/picture/README.md`, then write the scene with `Picture`:
+The game opens as the picture: same places, same counts, same numbers, the player in the pictured pose. Rules start from there.
 
-- The game opens as the picture: same places, same counts, same numbers, the player in the pictured pose. Rules start from there.
-- Live words go where the painted ones stood, with `write`. Give it one bold font close to the picture's.
-- Later levels and waves are built from the same parts with `place`, `repeat` and `stack`.
-- Somebody at a counter, a window or a wall stays behind it in every new pose you paint for them: `behind(sprite, 'keeper')`. Otherwise players see the straight line where the figure was cut off.
+- **Phaser**: the parts are in `public/assets/picture/<screen>/`, the player in `src/openpixo/picture/` and the screen in `src/visuals.json`. Read `src/openpixo/picture/README.md`, then write the scene with `Picture`. Live words go where the painted ones stood, with `write`. Later levels and waves are built from the same parts with `place`, `repeat` and `stack`.
+- **Godot**: `art/cut/<screen>/<screen>.tscn` is the finished picture as a scene, with a node for every part and a label for every line of words. Read `art/cut/README.md`, put that scene into yours and give its nodes their behaviour. Look at it running before you add anything.
+
+In both:
+
+- Give the words one font close to the picture's, as bold as there.
+- Somebody at a counter, a window or a wall stays behind it in every new pose you paint for them (in Phaser `behind(sprite, 'keeper')`). Otherwise players see the straight line where the figure was cut off.
 - Every action answers: who attacks leaps and comes back, who is hit flashes and is thrown back, numbers fly up, bars run down.
 
 ## 4. Picture each later moment before building it
@@ -54,8 +57,8 @@ Winning, losing, pausing, a shop, a reward: players remember these, and the firs
 The same game screen a moment later: the player has just won. A victory panel has appeared in the middle, painted by the same artist in the same materials as the panels and buttons of this screen. On it the title "<words>", below it three gold stars in a row, at the bottom one button "<words>" in the same material as <the main button>. Everything around the panel stays exactly where it is, same size, same framing, same colours, not dimmed. No other text.
 ```
 
-Save it as `concept/screen-<moment>.png`, list only what is new in it (the button and the stars in one layer, the panel in the next, 4 to 8 edits) with `"beyond": false` beside `"picture"`, because its backdrop is never shown, cut it under its own name and bring it in with `moment`. A state the picture does not show is new art as well: a lit star, a full bar, a chosen or used-up button. Put it in one of these edits and list it as a part of its own. Drawn in code over a painted part, it is the first thing that looks cheap. One panel can serve pause and losing when its title and buttons are parts of their own. A screen that is another place, such as a map or a menu, gets a layout image and a cut of its own.
+Save it as `concept/screen-<moment>.png`, list only what is new in it (the button and the stars in one layer, the panel in the next, 4 to 8 edits) with `"beyond": false` beside `"picture"`, because its backdrop is never shown, cut it under its own name and bring it in over the screen (in Phaser with `moment`). A state the picture does not show is new art as well: a lit star, a full bar, a chosen or used-up button. Put it in one of these edits and list it as a part of its own. Drawn in code over a painted part, it is the first thing that looks cheap. One panel can serve pause and losing when its title and buttons are parts of their own. A screen that is another place, such as a map or a menu, gets a layout image and a cut of its own.
 
 ## 5. Check it
 
-`pixo game verify --steps run --screenshot --compare <picture>` looks for every part on the screen and names each one that is missing or changed. Put those back, then compare the two pictures yourself. Play it with real input: what was behind a thing that moved must look finished, and nothing may tear off with it. Open it as a tablet (1024x768) and as a long phone (844x390) too: the scenery must go on to every edge of the window.
+`pixo game verify --steps run --screenshot --compare <picture>` looks for every part on the screen and names each one that is missing or changed. Put those back, then lay the whole screen beside the picture and name every difference before you call it done. Play it with real input: what was behind a thing that moved must look finished, and nothing may tear off with it. Open it as a tablet (1024x768) and as a long phone (844x390) too: the scenery must go on to every edge of the window.

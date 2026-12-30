@@ -1040,7 +1040,7 @@ export function renderGamePlanBlock(
     const { starters, sure } = engineChosen ? plannedStarters({ gamePlan: plan, gameSetup: setup, engineProfile, templateId }) : { starters: options, sure: true };
     const now = engineChosen && !sure ? `${GAME_ENGINE_NAMES[engineProfile.engine] ?? engineProfile.engine} game now (starter \`${templateId}\`)` : null;
     return renderApprovedPlanBlock(plan, engineChosen, starters, now, canRunTools, quick, engineChosen ? gameEngineHasPlaytest(engineProfile.engine) : null, !threeDimensional,
-      !threeDimensional && (!engineChosen || engineProfile.engine === 'phaser'), lean);
+      !threeDimensional && (!engineChosen || engineProfile.engine === 'phaser' || engineProfile.engine === 'godot'), lean);
   }
 
   const engineName = engineChosen ? GAME_ENGINE_NAMES[engineProfile.engine] ?? engineProfile.engine : '';
@@ -1191,7 +1191,7 @@ function renderApprovedPlanBlock(
   hasPlaytest: boolean | null,
   /** Whether it is drawn flat, so that a screen can be built from the parts of its picture. */
   flat: boolean,
-  /** Whether `game picture` can cut its screens: drawn flat, and in Phaser or not in an engine yet. */
+  /** Whether `game picture` can cut its screens: drawn flat, and in Phaser, in Godot or not in an engine yet. */
   cuts: boolean,
   lean: boolean,
 ): string {

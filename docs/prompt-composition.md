@@ -386,7 +386,7 @@ told so for both kinds), say exactly how to try it, end with a `<question-form>`
 something, and never start the next stage before the user says so. Before writing a screen the
 style reference does not show, it makes that screen's layout image with the stage's art
 (`game-key-image` step 6), builds the screen to match it, checks it with `game verify --screenshot
---compare <image>` and names the image in the project notes. In a 2D Phaser game it cuts that image into the
+--compare <image>` and names the image in the project notes. In a 2D Phaser or Godot game it cuts that image into the
 parts the screen is built from ([picture-parts.md](picture-parts.md)), and pictures each later moment (won, lost,
 paused) before building it. Before generating art it lists
 what it will make (and the credits, when budget-paid) and waits for the user's OK. The starters

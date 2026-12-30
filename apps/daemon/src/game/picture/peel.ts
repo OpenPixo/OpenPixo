@@ -4,6 +4,7 @@ import { attach } from './attach.js';
 import { settle, wideBox, wideCanvas } from './beyond.js';
 import { compose } from './compose.js';
 import { cutOut } from './cut.js';
+import { fitMarks } from './fit.js';
 import { overlay, sprite } from './images.js';
 import { restPastEdge, thrownLights, type Lamp, type ThrownLight } from './light.js';
 import { hull, pieces } from './outline.js';
@@ -62,8 +63,11 @@ export async function peel(list: GamePictureList, source: PictureSource): Promis
 
   const lit = lightWords(list).length > 0, last = lit ? await read('unlit') : plates[layers.length]!, spill: Mask = maskOf(picture, () => false), blocked: Mask = maskOf(picture, () => false);
   const around = goesBeyond(list) ? wideBox(picture) : { x: 0, y: 0 }, parts: GamePictureScenePart[] = [], sprites = new Map<string, Sprite>(), lamps: Lamp[] = [];
-  for (const [i, { ids, things }] of found.entries()) {
-    const before = plates[i]!, below = plates[i + 1]!, deeper: Ids = found[i + 1]?.ids ?? { w, h, data: new Int32Array(w * h) }, deeperSizes = sizesOf(deeper), boxes = boxesOf(ids);
+  for (const [i, { ids: mapped, things }] of found.entries()) {
+    const before = plates[i]!, below = plates[i + 1]!, deeper: Ids = found[i + 1]?.ids ?? { w, h, data: new Int32Array(w * h) }, deeperSizes = sizesOf(deeper);
+    const ids = fitMarks(mapped, delta(before, below), deeper, u), boxes = boxesOf(ids);
+    found[i]!.ids = ids;
+    add(removed, maskOf(picture, at => ids.data[at]));
     // The original's own pixels wherever nothing nearer or lit was in the way.
     const face = i ? original(before, clean, picture, spill, blocked, writing.length > 0, u) : clean;
     for (const [k, thing] of things.entries()) {

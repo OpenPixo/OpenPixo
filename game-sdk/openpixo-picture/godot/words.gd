@@ -5,6 +5,7 @@ extends Label
 @export var letters := 24.0 ## how high the painted letters are
 
 var _seen := ""
+var _low := 0.0
 
 
 func _notification(what: int) -> void:
@@ -23,3 +24,12 @@ func _fit() -> void:
 	var fits := maxi(1, floori(minf(wish, (size.x - edge) / wide if wide > 0.0 else wish)))
 	if fits != get_theme_font_size("font_size"):
 		add_theme_font_size_override("font_size", fits)
+	# Fonts keep more room above their letters than below, or the other way round. The letters stand in the middle, as the painted ones do.
+	var font := get_theme_font("font")
+	var low := roundf(font.get_ascent(fits) - fits * 0.375 - font.get_height(fits) / 2.0) * 2.0
+	if is_equal_approx(low, _low): return
+	_low = low
+	var room := StyleBoxEmpty.new()
+	room.content_margin_bottom = maxf(low, 0.0)
+	room.content_margin_top = maxf(-low, 0.0)
+	add_theme_stylebox_override("normal", room)
