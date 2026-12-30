@@ -190,34 +190,25 @@ export function plateFault(text: Lettered, size: number, plate: GameLookPlate, p
   const at = (x: number, y: number) => picture.at(shareAt(px, u0, u1, x + 0.5), shareAt(py, v0, v1, y + 0.5)), hits: [number, number][] = [];
   /** The innermost pixel of the letters on the frame at each side, in each of their rows or columns. */
   const reach = [new Map<number, number>(), new Map<number, number>(), new Map<number, number>(), new Map<number, number>()] as const;
-  /** How many pixels of the letters lie on the frame. The lines of a curl are thin and a letter fills the gaps between them too, so one just beside a line counts half. */
-  let touch = 0, curled = false;
   for (let v = 0; v < text.high; v++) for (let u = 0; u < text.wide; u++) {
     const x = text.x + u, y = text.y + v; if (text.cells[v * text.wide + u] !== 2) continue;
     const curl = x + 0.5 >= l && x + 0.5 <= r && y + 0.5 >= t && y + 0.5 <= b; if (curl && (x + 0.5 >= cl && x + 0.5 <= cr || y + 0.5 >= ct && y + 0.5 <= cb)) continue;
-    const paint = at(x, y); if (paint && picture.usual(paint)) { if (curl && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => { const beside = at(x + a!, y + b!); return beside && !picture.usual(beside); })) touch += 0.5; continue; }
-    hits.push([x, y]); touch++; if (curl) { curled = true; continue; }
-    // In a corner the shorter way out counts.
+    const paint = at(x, y); if (paint && picture.usual(paint)) continue; hits.push([x, y]);
+    // In a corner the shorter way out counts. A line on a curl is too wide for the place between two of them.
     const across = Math.max(l - x - 0.5, x + 0.5 - r, 0), down = Math.max(t - y - 0.5, y + 0.5 - b, 0);
-    const flat = across > 0 && (!down || across <= down), side = flat ? x < l ? 0 : 2 : y < t ? 1 : 3, [line, place] = flat ? [y, x] : [x, y], before = reach[side].get(line);
+    const flat = curl || across > 0 && (!down || across <= down), side = flat ? x < (curl ? cl : l) ? 0 : 2 : y < t ? 1 : 3, [line, place] = flat ? [y, x] : [x, y], before = reach[side].get(line);
     if (before === undefined || (side < 2 ? place > before : place < before)) reach[side].set(line, place);
   }
-  if (touch < size * size * SEEN) return null;
+  if (hits.length < size * size * SEEN) return null;
   // How far in the frame reaches there: left, top, right, bottom. It may go on where no letter is, between two of them.
   const edge = reach.map((lines, side) => {
-    const flat = side % 2 === 0, way = side < 2 ? 1 : -1, end = [l, t, r, b][side]!; let most = [left, top, right, bottom][side]!;
+    const flat = side % 2 === 0, way = side < 2 ? 1 : -1, end = [cl, ct, cr, cb][side]!; let most = [left, top, right, bottom][side]!;
     for (const [line, place] of lines) {
       let on = place; for (let next = on + way; (end - next - 0.5) * way > 0; next += way) { const paint = flat ? at(next, line) : at(line, next); if (paint && picture.usual(paint)) break; on = next; }
       most = way > 0 ? Math.max(most, on + 1) : Math.min(most, on);
     }
     return most;
   }) as Four;
-  // A line on a curl has to go between those on both sides, as far as they reach where the line stands.
-  const inner: [number, number] = [l, r];
-  if (curled) {
-    for (let y = Math.floor(Math.max(top, t)); y < Math.min(bottom, b); y++) if (y + 0.5 < ct || y + 0.5 > cb) for (const [i, from, way] of [[0, l, 1], [1, r, -1]] as const) for (let x = Math.floor(i ? cr : cl); (x + 0.5 - from) * way > 0; x -= way) { const paint = at(x, y); if (paint && !picture.usual(paint)) { inner[i] = i ? Math.min(inner[1], x) : Math.max(inner[0], x + 1); break; } }
-    if (left < inner[0]) edge[0] = Math.max(edge[0], inner[0]); if (right > inner[1]) edge[2] = Math.min(edge[2], inner[1]);
-  }
   // The picture decides whether the frame is there to see: something may lie on it.
   const around = new Set<number>(), far = (text.rim ?? 2) + 4; for (const [x, y] of hits) for (let v = Math.max(0, y - far); v <= Math.min(page.high - 1, y + far); v++) for (let u = Math.max(0, x - far); u <= Math.min(page.wide - 1, x + far); u++) if (!busy[v * page.wide + u]) around.add(v * page.wide + u);
   let alike = 0, known = 0;
@@ -225,7 +216,7 @@ export function plateFault(text: Lettered, size: number, plate: GameLookPlate, p
   if (known < 4 || alike < known * SHOWN) return null;
 
   // Clear of the frame means a little beside it.
-  const air = Math.max(1.5, size * 0.1), free = [inner[0], t, inner[1], b] as const, box = [left, top, right, bottom] as const, over = box.map((end, i) => Math.abs(edge[i]! - end));
+  const air = Math.max(1.5, size * 0.1), free = [l, t, r, b] as const, box = [left, top, right, bottom] as const, over = box.map((end, i) => Math.abs(edge[i]! - end));
   const inGame = (value: number) => Math.max(1, Math.ceil(value / unit - 0.05)), off: GameLookOff[] = [], /** How much smaller it has to get, across and down. */ parts = [1, 1]; let pinned = 1, /** Something has to get smaller. */ smaller = false, growing = false;
   for (const [i, large, low, high] of [[0, 'wide', 'left', 'right'], [1, 'high', 'upper', 'lower']] as const) {
     const a = over[i]!, z = over[i + 2]!, one = a > z ? low : high, ends = i ? py : px;

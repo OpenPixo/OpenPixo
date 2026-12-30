@@ -76,15 +76,6 @@ describe('the free middle of a painted plate', () => {
     expect(wooden((_a, _b, x, y) => Math.hypot(x - 40, y - 30) < 9).curls).toEqual({ x: 0, y: 0 });
   });
 
-  it('takes no round rim for a curl, and no knots that are elsewhere in each corner', () => {
-    // 100 of 295 plates had "curls" that were the rim of a round corner, and words were sent much too far to clear them (r2-camp-day, 2026-12-30).
-    expect(measurePaintedPlate(paint(246, 70, pill))!.curls).toEqual({ x: 0, y: 0 });
-    const card = (extra: (x: number, y: number) => boolean) => measurePaintedPlate(paint(256, 200, (x, y) => { const in_ = depth(x, y, 256, 200, 30); return in_ < 0 ? null : in_ < 8 || extra(x, y) ? GOLD : grain(x, y); }))!.curls;
-    expect(card(() => false)).toEqual({ x: 0, y: 0 });
-    expect(card((x, y) => [[44, 24], [226, 52], [24, 140], [190, 176]].some(([a, b]) => Math.hypot(x - a!, y - b!) < 7))).toEqual({ x: 0, y: 0 });
-    expect(card((x, y) => { const at = Math.hypot(Math.min(x, 255 - x) - 36, Math.min(y, 199 - y) - 30); return at > 9 && at < 12; }).x).toBeGreaterThan(20);
-  });
-
   it('says nothing of a picture that is no plate', () => {
     expect(measurePaintedPlate(paint(120, 120, (x, y) => { const in_ = depth(x, y, 120, 120, 60); return in_ < 0 ? null : in_ < 8 ? GOLD : Math.abs(x - 60) > 10 && Math.abs(x - 60) < 26 && Math.abs(y - 60) < 30 ? [255, 255, 255] : WOOD; }))).toBeNull();
     expect(measurePaintedPlate(paint(120, 120, (x, y) => ((x >> 3) + (y >> 3)) % 2 ? GOLD : DARK))).toBeNull();

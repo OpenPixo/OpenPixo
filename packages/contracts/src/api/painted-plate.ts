@@ -116,22 +116,15 @@ export function measurePaintedPlate({ width, height, data }: PlatePixels): Paint
   for (let y = room.top; y <= room.bottom; y++) for (let x = room.left; x <= room.right; x++) { all++; if ([0, 1, 2].some(c => Math.abs(cells[(y * w + x) * 4 + c]! - middle[c]!) > 64)) painted++; }
   if (painted > all * 0.12) return null;
 
-  // What is painted in the corners of the room, further in than the frame is thick: the room reaches a little into a round corner, and
-  // the rim there is no curl. A plank or a gap goes on to the middle of its row or column, a curl does not.
-  const short = Math.floor(Math.min(wide, high) * 0.4), strange = (x: number, y: number): boolean => off(y * w + x, y * w + cx) > STEP * 2 && off(y * w + x, cy * w + x) > STEP * 2 && off(y * w + x, cy * w + cx) > STEP * 2;
-  const corner = (across: 1 | -1, down: 1 | -1): Uint8Array => {
-    const found = new Uint8Array(short * short), rim = Math.max(across > 0 ? thick.left : thick.right, down > 0 ? thick.top : thick.bottom) + 1.5;
-    for (let v = 0; v < short; v++) for (let u = 0; u < short; u++) { const x = across > 0 ? room.left + u : room.right - u, y = down > 0 ? room.top + v : room.bottom - v; if (far[y * w + x]! > rim && strange(x, y)) found[v * short + u] = 1; }
-    return found;
-  };
-  // Curls are painted alike in two corners, the one as a mirror of the other. Grain, knots in the wood and the things of a painting are not.
-  const alike = (one: Uint8Array, other: Uint8Array): boolean => {
-    let all = 0, same = 0;
-    one.forEach((on, i) => { if (!on) return; all++; const u = i % short, v = (i - u) / short; for (let b = Math.max(0, v - 2); b <= Math.min(short - 1, v + 2); b++) for (let a = Math.max(0, u - 2); a <= Math.min(short - 1, u + 2); a++) if (other[b * short + a]) { same++; return; } });
-    return all > 3 && same >= all * 0.6;
-  };
-  const drawn = [corner(1, 1), corner(-1, 1), corner(1, -1), corner(-1, -1)] as const; let curls = { x: 0, y: 0 };
-  for (const [a, b] of [[0, 1], [2, 3], [0, 2], [1, 3]] as const) if (alike(drawn[a], drawn[b]) && alike(drawn[b], drawn[a])) for (const one of [drawn[a], drawn[b]]) one.forEach((on, i) => { if (on) curls = { x: Math.max(curls.x, i % short + 1), y: Math.max(curls.y, Math.floor(i / short) + 1) }; });
+  // What is painted in the corners of the room. A plank or a gap goes on to the middle of its row or column, a curl does not.
+  const short = Math.min(wide, high) * 0.4, strange = (x: number, y: number): boolean => off(y * w + x, y * w + cx) > STEP * 2 && off(y * w + x, cy * w + x) > STEP * 2 && off(y * w + x, cy * w + cx) > STEP * 2;
+  const reach = [[1, 1], [-1, 1], [1, -1], [-1, -1]].map(([across, down]) => {
+    const corner = { x: 0, y: 0 }; let n = 0;
+    for (let v = 0; v < short; v++) for (let u = 0; u < short; u++) if (strange(across! > 0 ? room.left + u : room.right - u, down! > 0 ? room.top + v : room.bottom - v)) { n++; corner.x = Math.max(corner.x, u + 1); corner.y = Math.max(corner.y, v + 1); }
+    return n > 1 ? corner : { x: 0, y: 0 };
+  });
+  // A stain or a knot in the wood is in one corner only, and what is painted all over is no curl.
+  let curls = { x: 0, y: 0 }; for (const [a, b] of [[0, 1], [2, 3], [0, 2], [1, 3]]) for (const axis of ['x', 'y'] as const) if (reach[a!]!.x && reach[b!]!.x) curls[axis] = Math.max(curls[axis], Math.min(reach[a!]![axis], reach[b!]![axis]));
   if (Math.min(curls.x, curls.y) < 3 || Math.max(curls.x, curls.y) > short - 1) curls = { x: 0, y: 0 };
 
   // What can grow looks the same all along: from the middle outwards until a column or a row looks different.
