@@ -244,7 +244,8 @@ describe('the places a page names', () => {
     expect(see([thing({ type: 'Image' }, [0, 688, 1280, 720], { name: 'bar', kind: 'bar' }), small(chest)]).lines).toMatchObject([{ side: 'bottom' }]);
     expect(see([thing({ type: 'Image' }, [0, 0, 1280, 688], { name: 'wall', kind: 'wall' }), small(chest)]).lines).toEqual([]);
     for (const mask of [full, rows(y => y < 28 ? '0ffffff0' : '000ff000')]) expect(see([ring, small(mask)]).lines).toEqual([]);
-    expect(see([ring, small(chest, { isCropped: true })]).lines).toEqual([]);
+    // A crop or a mask cuts on purpose: `behind` of the picture player keeps a figure behind its counter that way.
+    for (const more of [{ isCropped: true }, { mask: {} }]) expect(see([ring, small(chest, more)]).lines).toEqual([]);
   });
   it('are where a picture that repeats fades out, only in WebGL and only when its sides are powers of two', () => {
     const half = Array.from({ length: 32 }, () => 'ffff0000').join(''), veiled = (source: object, more: object = {}) => see([thing({ type: 'Image', frame: { cutWidth: 256, cutHeight: 64, source: { width: 256, height: 64, isPowerOf2: true, scaleMode: 0, glTexture: { wrapS: 10497 }, ...source } }, ...more }, [-900, 0, 300, 720], { name: 'flood-body', kind: 'flood-body', mask: half })]).lines;
