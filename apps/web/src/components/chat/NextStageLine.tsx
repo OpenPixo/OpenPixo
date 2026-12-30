@@ -10,20 +10,20 @@
  * names what the screen with the biggest gap still lacks beside its picture, and what the plan promises
  * that no play test has seen, before the user leaves the stage behind. The Plan page has every screen.
  * Under the reply that finished the last stage it says only that.
+ * It stays closed while the question under the reply is where the user goes on (`onCard`): that card then
+ * carries what is missing (`StageCardNote`), and one choice does what two buttons did.
  * Lives in `ChatPane`'s `composerNode` like `GamePlanBar`, so it is on the pane's
  * ResizeObserver list already. Always mounted so the collapse animates.
  */
 import { useEffect, useRef, useState } from 'react';
 import { fetchStageReview } from '../../state/game-plan';
 import { Button } from '@openpixo/components';
-import { gameStageGaps, type GameFirstScreenReview, type GamePlanState, type GamePlanView, type GameStageReview } from '@openpixo/contracts';
+import { type GameFirstScreenReview, type GamePlanState, type GamePlanView, type GameStageReview } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { firstScreenChangedText } from '../game/first-screen-text';
-import { currentGameStage, endsLastStage, firstLacks, nextStageOffer, planStageReview } from '../../runtime/chat/next-stage';
+import { currentGameStage, currentStageGaps, endsLastStage, nextStageOffer, planStageReview } from '../../runtime/chat/next-stage';
+import { stageLacksText } from '../game-plan/plan-text';
 import styles from './NextStageLine.module.css';
-
-/** How many moments a line names. Our own message to the agent has them all. */
-const NAMED_MOMENTS = 3;
 
 export function NextStageLine({
   plan,
@@ -34,6 +34,7 @@ export function NextStageLine({
   messageId,
   streaming,
   viewerOnly,
+  onCard = false,
   unseen = [],
   onStart,
   onStartHere,
@@ -49,6 +50,8 @@ export function NextStageLine({
   messageId: string | undefined;
   streaming: boolean;
   viewerOnly?: boolean | undefined;
+  /** The open question under the reply is the way on from this stage. */
+  onCard?: boolean;
   /** What the plan promises for this stage and no play test has seen (`useUnseenMoments`). */
   unseen?: readonly string[] | undefined;
   onStart?: (() => Promise<boolean>) | undefined;
@@ -66,10 +69,10 @@ export function NextStageLine({
   // The plan already knows; only which screen went stale has to be asked for.
   const known = view ? planStageReview(view) : null;
   const stage = view && known === 'ready' ? currentGameStage(view) : null;
-  const gaps = stage?.state === 'ready' ? gameStageGaps(stage) : [], lacks = gaps.length > 0;
+  const gaps = stage ? currentStageGaps(view) : [], lacks = gaps.length > 0;
   const untried = stage?.state === 'ready' ? unseen : [], incomplete = lacks || untried.length > 0;
   const ended = !offer && !viewerOnly && incomplete && endsLastStage(plan, latestReply, view);
-  const open = (Boolean(offer) || ended) && !streaming;
+  const open = (Boolean(offer) || ended) && !streaming && !onCard;
   // It closes with the stage it offered. A made-up one stood there before: "start stage 1" beside a stage 1 that was built.
   const offered = useRef(offer);
   if (offer || ended) offered.current = offer;
@@ -98,12 +101,7 @@ export function NextStageLine({
   // A stale first-screen proof says which screen and what changed, so the user knows what to ask the agent for.
   const stale = status === 'needs-comparison' && current?.firstScreen?.status === 'stale' ? current.firstScreen : null;
   const staleWords = stale ? { screen: stale.screen ? t('chat.nextStage.screenName', { screen: stale.screen }) : '', changed: firstScreenChangedText(t, stale.changed) } : undefined;
-  const first = lacks ? firstLacks(gaps[0]!.lacks) : null, others = gaps.length - 1;
-  const names = (list: readonly string[]) => list.join(t('gameVerify.listSeparator')), rest = untried.length - NAMED_MOMENTS;
-  const lacking = first ? t(first.more ? 'chat.nextStage.lacksMore' : 'chat.nextStage.lacks', { screen: gaps[0]!.name, list: first.list })
-    + (others > 1 ? t('chat.nextStage.lacksOthers', { n: others }) : others ? t('chat.nextStage.lacksOther') : '') : '';
-  const unplayed = untried.length ? t(rest > 0 ? 'chat.nextStage.unseenMore' : 'chat.nextStage.unseen', { list: names(untried.slice(0, NAMED_MOMENTS)), n: rest }) : '';
-  const hint = incomplete ? `${lacking}${lacking && unplayed && !lacking.endsWith('。') ? ' ' : ''}${unplayed}`
+  const hint = incomplete ? stageLacksText(t, gaps, untried)
     : status === 'ready' ? t(onStartHere ? 'chat.nextStage.hintHere' : 'chat.nextStage.hint')
     : stale ? t('chat.nextStage.compareStale', staleWords)
     : status === 'needs-comparison' ? t('chat.nextStage.compare')
@@ -116,7 +114,7 @@ export function NextStageLine({
     : status === 'needs-record' ? t('chat.nextStage.askRecord')
     : status === 'needs-replay' ? t('chat.nextStage.askReplay')
     : incomplete ? [...(lacks ? [t('chat.nextStage.askLacks', { stage: stage!.number! })] : []),
-      ...(untried.length ? [t('chat.nextStage.askUnseen', { stage: stage!.number!, list: names(untried) })] : [])].join('\n\n') : null;
+      ...(untried.length ? [t('chat.nextStage.askUnseen', { stage: stage!.number!, list: untried.join(t('gameVerify.listSeparator')) })] : [])].join('\n\n') : null;
 
   const asksAgent = Boolean(request && onAsk);
   const whole = blocked || failed || incomplete;

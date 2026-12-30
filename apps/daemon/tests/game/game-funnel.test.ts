@@ -39,7 +39,7 @@ describe('what the game funnel may send', () => {
     expect(firstRunGuideProperties(play, { ...play, step: 'tune' })).toMatchObject({ step: 'tune' });
     expect(firstRunGuideProperties(play, { ...play, status: 'skipped' })).toMatchObject({ status: 'skipped', step: 'play' });
     // A closed hint, the same state again, and a cleared state are not moves.
-    expect(firstRunGuideProperties(play, { ...play, hintsSeen: ['plan'] })).toBeNull();
+    expect(firstRunGuideProperties(play, { ...play, hintsSeen: ['art'] })).toBeNull();
     expect(firstRunGuideProperties(play, { ...play })).toBeNull();
     expect(firstRunGuideProperties(play, undefined)).toBeNull();
     expect(sent(firstRunGuideProperties(undefined, play)!)).not.toContain('private-game-id');

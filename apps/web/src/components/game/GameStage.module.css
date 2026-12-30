@@ -34,11 +34,36 @@
   object-fit: contain;
 }
 
-.playShot {
+/* Beside a picture the user has just asked for. */
+.runBeside {
   position: absolute;
   right: 12px;
   bottom: 12px;
   gap: 6px;
+}
+
+/* A picture of a game that is not running: dimmed, with what it does in the middle. */
+.dimmed { filter: brightness(.62); }
+.overShot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.playShot { gap: 8px; min-width: 112px; justify-content: center; }
+.startingShot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: var(--radius-xlarge);
+  background: var(--bg-panel);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-md);
+  color: var(--text-strong);
+  font: var(--shell-meta-font);
+  font-weight: 600;
 }
 
 .starterNote {

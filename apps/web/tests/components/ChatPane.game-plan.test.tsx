@@ -250,15 +250,22 @@ describe('while the plan waits for approval', () => {
     expect(screen.getByTestId('next-step-suggestions')).toHaveTextContent('List every enemy');
   });
 
-  it.each([
-    ['here', 'game-plan-approve', vi.fn(async () => true)],
-    ['here, when no new conversation opens', 'game-plan-approve-new-conversation', vi.fn(async () => false)],
-  ])('puts the start in the message box when it cannot go out yet: %s', async (_name, button, onStartNextStageConversation) => {
+  it('starts stage 1 in a chat of its own once the plan is approved', async () => {
+    approveAnswer();
+    const onSend = vi.fn(), onStartNextStageConversation = vi.fn(async () => true);
+    show({ projectMetadata: planning, messages: asked.slice(0, 2), onSend, onStartNextStageConversation });
+    fireEvent.click(screen.getByTestId('game-plan-approve'));
+    await waitFor(() => expect(onStartNextStageConversation).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('puts the start in the message box when no new conversation opens and it cannot go out here yet', async () => {
     approveAnswer();
     const onSend = vi.fn(async () => 'restore-draft' as const);
-    show({ projectMetadata: planning, messages: asked.slice(0, 2), onSend, onStartNextStageConversation });
+    show({ projectMetadata: planning, messages: asked.slice(0, 2), onSend, onStartNextStageConversation: vi.fn(async () => false) });
     await flushMounts();
-    fireEvent.click(screen.getByTestId(button));
+    fireEvent.click(screen.getByTestId('game-plan-approve'));
     await waitFor(() => expect(composerText()).toBe(en['chat.gamePlan.startMessage']));
     expect(onSend).toHaveBeenCalledTimes(1);
   });
@@ -266,7 +273,7 @@ describe('while the plan waits for approval', () => {
   it('leaves alone what the user was already typing', async () => {
     approveAnswer();
     const onSend = vi.fn(async () => 'restore-draft' as const);
-    show({ projectMetadata: planning, messages: asked.slice(0, 2), onSend });
+    show({ projectMetadata: planning, messages: asked.slice(0, 2), onSend, onStartNextStageConversation: vi.fn(async () => false) });
     await flushMounts();
     await typeAndSettle('and add a boat');
     fireEvent.click(screen.getByTestId('game-plan-approve'));
@@ -311,7 +318,7 @@ describe('a message passed into the running turn', () => {
 
 describe('the next stage from the plan', () => {
   // 长夜, 2026-12-28: six stages in one conversation, because the card's "go on" was answered in place.
-  const card = ['Stage 3 is done.', '<question-form id="next" title="Next">', JSON.stringify({ questions: [
+  const card = ['Stage 3 of 4: The storm\n\nDone.', '<question-form id="next" title="Next">', JSON.stringify({ questions: [
     { id: 'go', label: 'What next?', type: 'radio', required: true, options: [{ value: 'next-stage', label: 'Go on to stage 4: The ending' }, { value: 'fix', label: 'Change stage 3 first' }] },
     { id: 'more', label: 'Anything else', type: 'text' },
   ] }), '</question-form>'].join('\n');
@@ -319,7 +326,7 @@ describe('the next stage from the plan', () => {
     plan = ready();
     const onSubmitQuestionForm = vi.fn(), onStartNextStageConversation = vi.fn(async (_note?: string) => start);
     show({ messages: reply(card), onSubmitQuestionForm, onStartNextStageConversation });
-    await waitFor(() => expect(open('next-stage-line')).toBe(true));
+    await settle();
     const turn = within(screen.getByTestId('assistant-message'));
     fireEvent.click(turn.getByRole('radio', { name: choice }));
     fireEvent.click(turn.getByRole('button', { name: 'Next step' }));
@@ -343,6 +350,62 @@ describe('the next stage from the plan', () => {
     const changing = await answerCard(/Change stage 3/, true);
     expect(changing.started).toEqual([]);
     expect(changing.sent.map(([text]) => text)).toEqual([expect.stringContaining('Change stage 3 first')]);
+  });
+
+  it('keeps the answer here in a chat that has built nothing yet, as the line above the message box does', async () => {
+    plan = ready();
+    const onSubmitQuestionForm = vi.fn(), onStartNextStageConversation = vi.fn(async () => true);
+    show({ messages: reply(card.replace('Stage 3 of 4: The storm', 'We talked about the ending.')), onSubmitQuestionForm, onStartNextStageConversation });
+    await settle();
+    const turn = within(screen.getByTestId('assistant-message'));
+    fireEvent.click(turn.getByRole('radio', { name: /Go on/ }));
+    fireEvent.click(turn.getByRole('button', { name: 'Next step' }));
+    fireEvent.click(turn.getByRole('button', { name: en['qf.submitDefault'] }));
+    await settle();
+    expect(onStartNextStageConversation).not.toHaveBeenCalled();
+    expect(onSubmitQuestionForm).toHaveBeenCalledTimes(1);
+  });
+
+  // First-time user, 2026-12-30: the card, a hint, this line with two buttons and "a question is waiting" all asked for the next stage at once.
+  it('has one place to go on: the card that offers it, with what the stage lacks beside it', async () => {
+    const view = ready(), lacking = { target: 'storm', name: 'The storm', image: null, check: 'compared' as const, faults: 0, lacks: 'the lightning' };
+    plan = { ...view, stages: view.stages.map((stage) => (stage.id === 's3' ? { ...stage, screens: [lacking] } : stage)) };
+    const { update, onRequestOpenFile } = show({ messages: reply(card) });
+    const note = await screen.findByTestId('stage-card-note');
+    expect(note).toHaveTextContent('the lightning');
+    expect(screen.getByTestId('assistant-message')).toContainElement(note);
+    expect(open('next-stage-line')).toBe(false);
+    fireEvent.click(within(note).getByRole('button', { name: en['chat.nextStage.seeLacks'] }));
+    expect(onRequestOpenFile).toHaveBeenCalledTimes(1);
+
+    // Another question is not that, and an answered card asks nothing any more.
+    update({ messages: reply(card.replace('Go on to stage 4: The ending', 'Yes').replace('next-stage', 'yes')) });
+    await waitFor(() => expect(open('next-stage-line')).toBe(true));
+    expect(screen.queryByTestId('stage-card-note')).toBeNull();
+    update({ messages: [...reply(card), { id: 'ask2', role: 'user', content: 'make the rain blue', createdAt: 4 }, ...reply('The rain is blue.').slice(1).map((message) => ({ ...message, id: 'turn2' }))] });
+    await waitFor(() => expect(open('next-stage-line')).toBe(true));
+    expect(screen.queryByTestId('stage-card-note')).toBeNull();
+  });
+
+  it.each([
+    ['playtest', 'cardReplay'], ['comparison', 'cardCompare'], ['built-note', 'cardRecord'],
+  ] as const)('says at the card what the AI does first while the %s is missing', async (missing, key) => {
+    const view = planView();
+    plan = { ...view, stages: view.stages.map((stage) => (stage.id === 's3' ? { ...stage, missing: [missing] } : stage)) };
+    show({ messages: reply(card) });
+    expect(await screen.findByTestId('stage-card-note')).toHaveTextContent(en[`chat.nextStage.${key}`]);
+    expect(open('next-stage-line')).toBe(false);
+  });
+
+  it('holds the card while a change to the plan waits above the message box', async () => {
+    plan = { ...ready(), changes: [planChange('c1', { kind: 'add', stageId: 's5', title: 'The whale', state: 'waiting', before: null, after: { title: 'The whale', text: 'A whale.' } })] };
+    show({ messages: reply(card), onSubmitQuestionForm: vi.fn() });
+    expect(await screen.findByTestId('stage-card-note')).toHaveTextContent(en['chat.nextStage.cardHeld']);
+    const turn = within(screen.getByTestId('assistant-message'));
+    fireEvent.click(turn.getByRole('radio', { name: /Go on/ }));
+    expect(turn.getByRole('button', { name: 'Next step' })).toBeDisabled();
+    fireEvent.click(screen.getByTestId('game-plan-change-yes'));
+    await waitFor(() => expect(turn.getByRole('button', { name: 'Next step' })).toBeEnabled());
   });
 
   // The card is on screen some seconds before the turn that wrote it has ended.

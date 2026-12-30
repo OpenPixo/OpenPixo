@@ -59,6 +59,10 @@ describe('the screens of a stage', () => {
     const noted = { ...view, locale: 'zh-CN' as const, stages: view.stages.map((item) => (item.id === 's3' ? { ...item, state: 'ready' as const, screens: lacking, built: '城里能走。\n还缺：Bag = 城墙、木门\n还缺：Shop = 没有' } : item)) };
     const { update } = show(noted, { locale: 'zh-CN', onAsk });
     expect(within(screen.getByTestId('game-plan-screens')).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Bag 对比过，没量出问题 还缺：城墙、木门', expect.stringMatching(/^Gate .+ 还缺：灯$/u), 'Shop 还没对比']);
+    // Written before the game last changed: nobody knows whether it is still so.
+    update({ ...noted, stages: noted.stages.map((item) => (item.id === 's3' ? { ...item, screens: lacking.map((screen) => (screen.name === 'Bag' ? { ...screen, lacksOld: true as const } : screen)) } : item)) });
+    expect(within(screen.getByTestId('game-plan-screens')).getAllByRole('listitem')[0]).toHaveTextContent('Bag 对比过，没量出问题 上次改游戏之前还缺：城墙、木门');
+    update(noted);
     // It stands beside the picture, so the note does not say it again.
     expect(stage('The storm').textContent?.match(/城墙/gu)).toHaveLength(1);
     expect(stage('The storm')).toHaveTextContent('城里能走。');

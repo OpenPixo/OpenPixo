@@ -3446,8 +3446,8 @@ legend.qf-color-legend {
   min-height: 0;
   min-width: 0;
   /* The log is the sole in-flow owner of this viewport. Keep it stretched to
-     both logical edges with an explicit grid cell while the rail / jump /
-     Plan controls remain positioned overlays. */
+     both logical edges with an explicit grid cell while the rail and
+     jump controls remain positioned overlays. */
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
@@ -3456,8 +3456,7 @@ legend.qf-color-legend {
   min-height: 0;
   min-width: 0;
 }
-/* Jump 与 Plan 严格复用同一个底部浮层位。这个宿主是两者唯一的水平定位
-   基准:左右取 composer 同一份对称内缩,子项不再各算一遍 center。 */
+/* 底部浮层位的水平定位基准:左右取 composer 同一份对称内缩,「回到最新」不再自己算 center。 */
 .chat-bottom-float-slot {
   position: absolute;
   left: var(--chat-composer-inline-inset, 16px);
@@ -3467,9 +3466,6 @@ legend.qf-color-legend {
   display: flex;
   justify-content: center;
   pointer-events: none;
-}
-.chat-bottom-float-slot.has-plan-pill {
-  z-index: 9;
 }
 .chat-jump-btn {
   width: max-content;
@@ -3486,8 +3482,7 @@ legend.qf-color-legend {
   font-size: 13px;
   box-shadow: inset 0 0 0 1px var(--line);
   cursor: pointer;
-  /* 定位与水平中线由 `.chat-bottom-float-slot` 唯一拥有;按钮只恢复自己的
-   * 命中,这样它和 Plan 不可能因为两套定位公式再次漂开。 */
+  /* 定位与水平中线由 `.chat-bottom-float-slot` 唯一拥有;按钮只恢复自己的命中。 */
   /* Default = hidden. The slide tucks below and scales down slightly to
    * read as folding into the composer. Strong ease-out curve
    * (cubic-bezier(0.23, 1, 0.32, 1)) replaces both built-in `ease` and
@@ -3595,7 +3590,7 @@ legend.qf-color-legend {
    字重稿子**一条都不写**,所以它吃面板的排版基线 500
    (`components/chat/ChatRoot.module.css` 的 `.vars` / `.root`)。这里显式写 500
    而不是删掉声明:删掉在没挂接缝的上下文里会掉回全站 body 的 400,而
-   「跟基线同重」这条不变量得有人守得住(见 `PlanPill.module.css` 同款处理)。 */
+   「跟基线同重」这条不变量得有人守得住。 */
 .assistant-footer .assistant-label {
   display: inline-flex;
   align-items: center;

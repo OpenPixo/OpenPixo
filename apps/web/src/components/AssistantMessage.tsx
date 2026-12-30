@@ -1,4 +1,4 @@
-import { Fragment, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useCharReveal } from "./chat/useCharReveal";
 import { ExecutionShell } from "./chat/ExecutionShell";
 import { RunCheckpointUndo } from "./chat/RunCheckpointUndo";
@@ -74,6 +74,7 @@ import { GAME_PLAN_FILE, gamePlanForReader, foldArtifactFocusSelections, eventsH
 import { PixoCardView } from "./PixoCard";
 import { PlanDisclosure } from "./game-plan/PlanDisclosure";
 import { ArtRequestCard } from "./chat/ArtRequestCard";
+import { StageCardContext, StageCardNote } from "./chat/StageCardNote";
 import { lastArtRequest, splitOnArtRequests, stripTrailingOpenArtRequest } from "../runtime/chat/art-request";
 import type { ArtRequestCard as ArtRequestCardData } from "@openpixo/contracts";
 import { computeSkipRanges, rangeContains } from "../artifacts/markdown-context";
@@ -3245,6 +3246,8 @@ function FormBlock({
 }) {
   const t = useT();
   const analytics = useAnalytics();
+  const stageCard = useContext(StageCardContext);
+  const goesOn = stageCard?.messageId === assistantMessageId && nextUserContent === undefined ? stageCard : null;
 
   const formKey =
     projectId && conversationId
@@ -3605,10 +3608,11 @@ function FormBlock({
         onAnswerChange={handleAnswerChange}
         onInteraction={handleInteraction}
         onSubmit={onSubmit ? (...args) => void handleSubmit(...args) : undefined}
-        submitDisabled={submitDisabled || submitting}
+        submitDisabled={submitDisabled || submitting || goesOn?.held === true}
         visualStyleContext={visualStyleContext}
         pictureSrc={projectId ? (path) => projectFileUrl(projectId, path) : undefined}
       />
+      {goesOn ? <StageCardNote card={goesOn} /> : null}
 
       {uploadError ? (
         <div className="qf-upload-error" role="alert">

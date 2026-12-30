@@ -82,8 +82,7 @@ beforeEach(() => {
     }
     if (id === 'chat-composer-layer') return rect(PANE_HEIGHT - composerHeight, composerHeight);
     if (id === 'last-message-actions') {
-      const gap = screen.queryByTestId('chat-plan-pill') ? 52 : 20;
-      return rect(CONTENT_HEIGHT - gap - scrollTop - 24, 24);
+      return rect(CONTENT_HEIGHT - 20 - scrollTop - 24, 24);
     }
     if (id === 'chat-log') return rect(0, viewportHeight());
     return rect(0, this.closest('[data-testid="chat-queued-send-strip"]') ? 48 : PANE_HEIGHT);
@@ -120,15 +119,15 @@ const messages: ChatMessage[] = [
   { id: 'u1', role: 'user', content: 'Build a game', createdAt: 1 },
   { id: 'a1', role: 'assistant', content: 'Ready.', createdAt: 2, endedAt: 3, runStatus: 'succeeded' },
 ];
-async function mountChat(withQueueAndPlan = false) {
-  const transcript: ChatMessage[] = withQueueAndPlan ? [messages[0]!, {
+async function mountChat(withQueueAndTodos = false) {
+  const transcript: ChatMessage[] = withQueueAndTodos ? [messages[0]!, {
     ...messages[1]!, endedAt: undefined, runStatus: 'running',
     events: [{ kind: 'tool_use', id: 'todo1', name: 'TodoWrite', input: { todos: [{ content: 'Build the game', status: 'in_progress' }] } }],
   }] : messages;
   const view = render(<ChatPane
-    messages={transcript} streaming={withQueueAndPlan} error={null}
+    messages={transcript} streaming={withQueueAndTodos} error={null}
     projectId="composer-footprint" projectFiles={[]}
-    queuedItems={withQueueAndPlan ? [{ id: 'q1', prompt: 'Add sound effects' }] : []}
+    queuedItems={withQueueAndTodos ? [{ id: 'q1', prompt: 'Add sound effects' }] : []}
     onEnsureProject={async () => 'composer-footprint'} onSend={() => {}} onStop={() => {}}
     conversations={[]} activeConversationId={null}
     onSelectConversation={() => {}} onDeleteConversation={() => {}}
@@ -157,7 +156,7 @@ describe('ChatPane composer footprint', () => {
     },
   );
 
-  it('observes composer, queue and log across a remount with an active plan', async () => {
+  it('observes composer, queue and log across a remount while the agent works on a list', async () => {
     const first = await mountChat();
     const previousSlot = screen.getByTestId('chat-composer-slot');
     first.unmount();
@@ -165,7 +164,6 @@ describe('ChatPane composer footprint', () => {
     const { log } = await mountChat(true);
     const slot = screen.getByTestId('chat-composer-slot');
     const queue = screen.getByTestId('chat-queued-send-strip');
-    expect(screen.getByTestId('chat-plan-pill')).toBeTruthy();
     expect(slot.getAttribute('aria-hidden')).toBe('true');
     expect(observers.some((observer) => [log, slot, queue].every((target) => observer.targets.has(target)))).toBe(true);
     composerHeight = 360;

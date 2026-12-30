@@ -19,6 +19,9 @@
  * Only the latest reply can be approved: after a question the app cannot tell an answer
  * from an agreed change. So once the chat has gone on after a plan the bar stays, says so
  * and asks for the plan again. A reply that asks something has to be answered first.
+ *
+ * There is one approve button. A second one, "approve and stay in this chat", stood beside it until 2026-12-30:
+ * a first-time user could not tell what they were choosing between, and staying only fills the chat up.
  */
 import { useId, useState } from 'react';
 import { Button, Tag } from '@openpixo/components';
@@ -39,8 +42,8 @@ export function GamePlanBar({
   streaming,
   viewerOnly,
   onAsk,
+  opensConversation = false,
   onApproved,
-  onApprovedInNewConversation,
 }: {
   projectId: string | null | undefined;
   plan: GamePlanState | null | undefined;
@@ -51,9 +54,9 @@ export function GamePlanBar({
   viewerOnly?: boolean | undefined;
   /** Sends the agent a message the app wrote, on the user's click. */
   onAsk?: ((message: string) => void | Promise<void>) | undefined;
-  onApproved: (project: Project) => void;
-  /** Approve and build stage 1 in a fresh conversation, leaving planning's long transcript behind. */
-  onApprovedInNewConversation?: ((project: Project) => void | Promise<void>) | undefined;
+  /** Stage 1 is built in a fresh conversation, leaving planning's long transcript behind. */
+  opensConversation?: boolean;
+  onApproved: (project: Project) => void | Promise<void>;
 }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
@@ -77,14 +80,12 @@ export function GamePlanBar({
     }
   }
 
-  async function approve(inNewConversation = false) {
+  async function approve() {
     if (!projectId || !proposal || busy) return;
     setBusy(true);
     setFailed(null);
     try {
-      const project = await approveGamePlan(projectId, { messageId: proposal.messageId, content: proposal.content });
-      if (inNewConversation && onApprovedInNewConversation) await onApprovedInNewConversation(project);
-      else onApproved(project);
+      await onApproved(await approveGamePlan(projectId, { messageId: proposal.messageId, content: proposal.content }));
     } catch (error) {
       console.warn('Failed to approve the game plan', error);
       setFailed({ messageId: proposal.messageId, reason: planApprovalFailureKey(error) });
@@ -113,7 +114,7 @@ export function GamePlanBar({
           ) : outdated ? <p className={styles.notice} role="status" data-testid="game-plan-outdated">{t('chat.gamePlan.outdated')}</p>
             : <p className={styles.notice}>{failure ? <span role="alert">{t(failure)}</span> : t('chat.gamePlan.notice')}</p>}
           {proposal?.visualTarget && <p className={styles.hint}>{t('chat.gamePlan.target')} <bdi>{proposal.visualTarget}</bdi></p>}
-          {onApprovedInNewConversation && !problems.length && !outdated ? <p className={styles.hint} id={hintId}>{t('chat.nextStage.approveHint')}</p> : null}
+          {opensConversation && !problems.length && !outdated ? <p className={styles.hint} id={hintId}>{t('chat.nextStage.approveHint')}</p> : null}
           {outdated ? (
             <div className={styles.foot}>
               <Button size="sm" variant="primary" disabled={busy || !onAsk} data-testid="game-plan-ask-again" onClick={() => { void ask(t('chat.gamePlan.askAgainMessage')); }}>
@@ -122,26 +123,14 @@ export function GamePlanBar({
             </div>
           ) : (
             <div className={styles.foot}>
-              {onApprovedInNewConversation ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy || !proposal}
-                  tabIndex={proposal ? 0 : -1}
-                  data-testid="game-plan-approve"
-                  onClick={() => { void approve(); }}
-                >
-                  {t('chat.nextStage.approveHere')}
-                </Button>
-              ) : null}
               <Button
                 size="sm"
                 variant={problems.length ? 'secondary' : 'primary'}
                 disabled={busy || !proposal}
                 tabIndex={proposal ? 0 : -1}
-                aria-describedby={onApprovedInNewConversation && !problems.length ? hintId : undefined}
-                data-testid={onApprovedInNewConversation ? 'game-plan-approve-new-conversation' : 'game-plan-approve'}
-                onClick={() => { void approve(true); }}
+                aria-describedby={opensConversation && !problems.length ? hintId : undefined}
+                data-testid="game-plan-approve"
+                onClick={() => { void approve(); }}
               >
                 {t('chat.gamePlan.approve')}
               </Button>

@@ -43,7 +43,7 @@
  * 数字记在上面。这一页守的是 CSS 不变量不再被改回去。
  *
  * ── 为什么自己算层叠,而不用 `getComputedStyle` ──────────────────────────
- * 和 `w95-plan-pill-bottom-reserve.test.tsx` 同一个理由:jsdom 的
+ * jsdom 的
  * `getComputedStyle` **不实现优先级**,只按源码顺序后来居上,拿它当判据会假绿。
  * 这里只借 jsdom 做**选择器匹配**(nwsapi 可靠),优先级 + 源码顺序自己算。
  *
@@ -266,24 +266,11 @@ describe('W96 · 流水里的行不许被 flex 压扁', () => {
     expect(effectiveFlexShrink(mountLogChild('up'))).toBe('0');
   });
 
-  /**
-   * ★ 反向 3:**底部让位那笔账一分没动。**
-   * 让位只为**浮在流水上方**的东西算(药丸 44 + 呼吸 8 = 52)。余额卡是流水里的
-   * 一行,随内容滚,一寸让位都不需要 —— 把它记进那 52px 里,有药丸没卡、有卡
-   * 没药丸的场面都会多出一块死空白。
-   * (52 与 20 这两个数各自的账见 `w95-plan-pill-bottom-reserve.test.tsx`;
-   *  地板与 anchor 顶补之和恒定见 `w95-reserve-vs-anchor-spacer.test.ts`。)
-   */
-  it('底部让位没被改动:皮肤仍是 20px,药丸档仍是 52px', () => {
+  /** ★ 反向 3:余额卡是流水里的一行,随内容滚,底部一寸让位都不需要。 */
+  it('底部让位没被改动:皮肤仍是 20px', () => {
     const routines = readFileSync(resolve(SRC, 'styles/viewer/routines.css'), 'utf-8')
       .replace(/\/\*[\s\S]*?\*\//g, '');
     expect(/\.app \.chat-log\s*\{[^}]*padding:\s*18px 18px 20px/.test(routines))
       .toBe(true);
-    const reserve = ruleBody(
-      chatCss(),
-      /\.chat-log\.has-plan-pill-reserve\.has-plan-pill-reserve\s*\{([^}]*)\}/,
-    );
-    expect(/padding-bottom:\s*52px/.test(reserve)).toBe(true);
-    expect(/scroll-padding-bottom:\s*52px/.test(reserve)).toBe(true);
   });
 });

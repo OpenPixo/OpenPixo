@@ -5,6 +5,7 @@ import {
   latestTodoWriteInputForPinnedCard,
   parseTodoWriteInput,
   unfinishedTodosFromEvents,
+  todosDeclaredByLatestTurn,
 } from '../../src/runtime/todos';
 import type { AgentEvent } from '../../src/types';
 
@@ -305,6 +306,20 @@ describe('todo event helpers', () => {
       { content: 'Add annotation card', status: 'stopped', activeForm: undefined },
       { content: 'Run focused tests', status: 'pending', activeForm: undefined },
     ]);
+  });
+});
+
+describe('todosDeclaredByLatestTurn', () => {
+  const list = (id: string, content: string) => [{ kind: 'tool_use' as const, id, name: 'TodoWrite', input: { todos: [{ content, status: 'in_progress' }] } }];
+  const first = [{ role: 'user' }, { role: 'assistant', events: list('t1', 'Build the level') }, { role: 'user' }];
+
+  it('says nothing for a turn that declared no list, whatever the turn before was doing', () => {
+    expect(todosDeclaredByLatestTurn([...first, { role: 'assistant', events: [] }])).toEqual([]);
+  });
+
+  it('reads the list the turn declared itself', () => {
+    expect(todosDeclaredByLatestTurn([...first, { role: 'assistant', events: list('t2', 'Fix the jump') }]).map((todo) => todo.content))
+      .toEqual(['Fix the jump']);
   });
 });
 

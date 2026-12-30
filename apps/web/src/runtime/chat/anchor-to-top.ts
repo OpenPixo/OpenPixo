@@ -79,7 +79,7 @@ export function anchorScrollTop(messageTopInContent: number): number {
  * 用户自己滚开(`anchorReleasedByScroll`)之后,占位块就不再收缩了 —— 原话是
  * 「预留的空白留着当真实可滚区域,往下滚才不会突然到底」。代价是它**冻在那儿**:
  * 一轮开始撑到 200~300px,整轮不动,而回复在这期间长了好几百像素。用户一旦回到
- * 底部,眼前就是「内容只占上面一小块,下面一大片空白,浮动药丸孤零零挂在最底」。
+ * 底部,眼前就是「内容只占上面一小块,下面一大片空白」。
  *
  * 收它的条件不是「用户离底部多少像素」这种拍出来的门槛,而是**这块空白到底有没有
  * 戳进视口**:
@@ -101,7 +101,6 @@ export function anchorScrollTop(messageTopInContent: number): number {
 /**
  * 露出这么多空白才动手。
  *
- * 52 = 药丸让位(`.chat-log.has-plan-pill-reserve` 的 `padding-bottom`)。
  * 比这还小的一条缝就是流水底部本来就该有的呼吸位,为它挪动画面不划算 ——
  * 而且这个下限就是边界抖动的护栏:门槛以下一次都不动手。
  */

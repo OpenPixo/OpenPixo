@@ -88,7 +88,7 @@ describe('a new user on credits', () => {
     await waitFor(() => expect(view.onFinish).toHaveBeenCalledOnce());
     expect(view.onStartGuide).not.toHaveBeenCalled();
     expect(view.last()).toMatchObject({ gameExperience: 'experienced' });
-    expect(readFirstRunGuide()).toMatchObject({ status: 'skipped', hintsSeen: ['plan', 'art', 'stage', 'share'] });
+    expect(readFirstRunGuide()).toMatchObject({ status: 'skipped', hintsSeen: ['art', 'share'] });
   });
 
   it('can go Home without answering, leaving the question and the walkthrough for later', async () => {

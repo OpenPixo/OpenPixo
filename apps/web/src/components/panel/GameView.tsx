@@ -242,8 +242,8 @@ function newestShot(
   const frame = frames.length ? frames[frameIndex] : undefined;
   // A playtest only exists for this page's session; a stored verify result has no time, so it is older.
   const playtestNewer = frame && (!verifyRef || frames.some(item => item.ref === verifyRef) || (playtest.completedAt ?? 0) >= (verify.pictureAt ?? 0));
-  if (frame && playtestNewer) return { src: playtest.artifactBase + frame.ref, alt: t('gamePlaytest.frame', { n: frameIndex + 1 }), source: 'playtest' };
-  if (verifyRef) return { src: `${verify.base}/${verifyRef}`, alt: t('panel.game.lastScreenshot'), source: 'verify' };
+  if (frame && playtestNewer) return { src: playtest.artifactBase + frame.ref, alt: t('gamePlaytest.frame', { n: frameIndex + 1 }), asked: true };
+  if (verifyRef) return { src: `${verify.base}/${verifyRef}`, alt: t('panel.game.lastScreenshot'), asked: verify.fresh };
   return null;
 }
 

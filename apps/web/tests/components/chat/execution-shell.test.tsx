@@ -170,10 +170,10 @@ describe('有清单:按 todo 分段', () => {
     ...call('t2', 'Write', { file_path: 'card.html', content: 'x\ny' }),
   ];
 
-  it('清单卡先出「执行计划 · N 步」', () => {
+  it('清单卡先出「AI 的待办 · N 项」', () => {
     const shells = shellsOf(events, 'succeeded');
     render(shellView(nth(shells, shells.length - 1)));
-    expect(screen.getByText('执行计划 · 3 步')).toBeTruthy();
+    expect(screen.getByText('AI 的待办 · 3 项')).toBeTruthy();
   });
 
   it('做过事的那条可展开;一次性关掉、名下没内容的那条划线且没有箭头(D35)', () => {

@@ -110,7 +110,7 @@ function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewe
                     <span>{screen.name}</span>
                     {/* What is still open is only news once the stage was begun. */}
                     {stage.state !== 'todo' ? <>{' '}<span className={styles.quiet}>{planScreenText(t, screen)}</span></> : null}
-                    {stage.state !== 'todo' && screen.lacks ? <>{' '}<span className={styles.lacks}>{t('gamePlan.screen.lacks', { list: screen.lacks })}</span></> : null}
+                    {stage.state !== 'todo' && screen.lacks ? <>{' '}<span className={styles.lacks}>{t(screen.lacksOld ? 'gamePlan.screen.lacksOld' : 'gamePlan.screen.lacks', { list: screen.lacks })}</span></> : null}
                   </li>
                 ))}
               </ul>

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 /**
- * W73 · 输入框三格 + Plan「当前这一步」的墨色,逐格对稿。
+ * W73 · 输入框三格的墨色,逐格对稿。
  *
  * 基线:`729fa43ce7`(`origin/design/chat-cards-surface` 头)。
  * `chat-panel-next.html` 是构建产物,一律不看;期望值全部来自把
  * `docs/design/chat-panel/src/*.css` 放到 `src/body-components.html` 上
- * **真算一遍**的胜出值,不是抄稿子的注释。算出来的三组:
+ * **真算一遍**的胜出值,不是抄稿子的注释:
  *
  *   ① 输入框   `729fa43ce7:components.css:3098-3117`
  *        .composer .ta      { font-size: var(--t-body); line-height: var(--lh-body) }
@@ -17,15 +17,6 @@
  *                             (产品还改 color → --text、border-color → --border)
  *      稿子那段注释把理由写在旁边:底栏这几个是「你要伸手去够的东西」,提到最深
  *      之后 hover 不能再靠变深,只留底色。—— 注释归注释,上面三个数是算出来的。
- *
- *   ② Plan 当前步 / 收起药丸   `729fa43ce7:components.css:2007-2016, 2070`
- *        .steps, .pmini { --plan-current-text: #353535; --plan-other-text: #848484 }
- *        .steps li.is-now { color: var(--plan-current-text) }   → **#353535**
- *        .pmini .pill     { color: var(--plan-current-text) }   → **#353535**
- *      产品两处都写的 `--chat-text-strong`(#202020),深了一档。
- *      非当前步那一档 `#848484` 和产品的 `--chat-text-soft` 逐字节相同,不动。
- *      稿子**没有**给这两枚变量任何暗色覆盖(整份 src 里只有这一处声明),
- *      所以接缝的亮暗两个作用域按约定同值。
  *
  * ── 量法与它的边界(先读这段) ─────────────────────────────────────────
  * jsdom 不做层叠、不解 `var()`,`getComputedStyle` 在这里恒为空串。
@@ -52,7 +43,6 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import chatRootStyles from '../../../src/components/chat/ChatRoot.module.css';
-import planStyles from '../../../src/components/chat/PlanPill.module.css';
 import {
   createResolver,
   hashed,
@@ -64,7 +54,6 @@ import {
 } from '../../helpers/chat-mirror-cascade';
 import { I18nProvider } from '../../../src/i18n';
 import { ChatRoot } from '../../../src/components/chat/ChatRoot';
-import { PlanPill } from '../../../src/components/chat/PlanPill';
 import { LexicalComposerInput } from '../../../src/components/composer/LexicalComposerInput';
 
 afterEach(cleanup);
@@ -88,10 +77,6 @@ const DRAFT = {
   textMuted: '#5c5c5c',
   /** `--bg-fill-secondary` tokens.css:43 —— 底栏 hover 唯一变的那一样 */
   fillSecondary: 'rgba(0, 0, 0, 0.06)',
-  /** `--plan-current-text` components.css:2008 —— 当前这一步 / 收起药丸 */
-  planCurrent: 'var(--text)',
-  /** `--plan-other-text`  components.css:2009 —— 非当前的那几步 */
-  planOther: '#5c5c66',
 } as const;
 
 /* ── 产品的表,顺序照 `src/index.css` + `app/layout.tsx` ────────────────
@@ -112,10 +97,6 @@ const SHEETS = (): string[] => [
   hashed(
     read('src/components/chat/ChatRoot.module.css'),
     chatRootStyles as unknown as Record<string, string>,
-  ),
-  hashed(
-    read('src/components/chat/PlanPill.module.css'),
-    planStyles as unknown as Record<string, string>,
   ),
 ];
 
@@ -395,83 +376,6 @@ describe('①-3 底栏「+」的 hover —— 底栏控件统一一套', () => {
 
   it('静止态没有底 —— 只是一枚图标', () => {
     expect(state(hovered(), 'background')).toBe('transparent');
-  });
-});
-
-/* ══ ② Plan 当前步 / 收起药丸 ═══════════════════════════════════════════ */
-
-const PLAN_CSS = stripComments(read('src/components/chat/PlanPill.module.css'));
-const SEAM = stripComments(read('src/components/chat/ChatRoot.module.css'));
-
-/** 稿子那枚 `--plan-current-text` 在产品这一侧的接缝别名。 */
-const PLAN_CURRENT_ALIAS = '--chat-plan-current-text';
-
-const mountPlan = (): HTMLElement =>
-  render(
-    <I18nProvider initial="zh-CN">
-      <ChatRoot>
-        <PlanPill
-          running
-          todos={[
-            { content: '第一步', status: 'completed' },
-            { content: '第二步', status: 'in_progress' },
-            { content: '第三步', status: 'pending' },
-          ]}
-        />
-      </ChatRoot>
-    </I18nProvider>,
-  ).container;
-
-describe('② 当前这一步 / 收起药丸的墨色 —— 稿子 `--plan-current-text`(729fa43ce7:2008)', () => {
-  it('防真空:量尺盖到了这几行,color 不是「没人声明」', () => {
-    const root = mountPlan();
-    const now = pick(root, 'li[class*="now"]');
-    expect(CSS.resolved(now)['color'], '样式链没盖到当前这一步').not.toBe(UNSET);
-    // 反向对照:同一条规则里的字重早就对上了(稿子 600),证明读的确实是这条规则。
-    expect(CSS.resolved(now)['font-weight']).toBe('600');
-  });
-
-  it('① 当前这一步走 plan 自己那枚接缝别名,不再复用「最深的正文色」', () => {
-    const now = pick(mountPlan(), 'li[class*="now"]');
-    expect(CSS.resolved(now)['color']).toBe(`var(${PLAN_CURRENT_ALIAS})`);
-  });
-
-  it('① 收起态的药丸和展开态的当前步同一枚别名 —— 它俩是同一件事的两个形态', () => {
-    expect(PLAN_CSS).toMatch(
-      new RegExp(String.raw`\.wrap \.pill\s*\{[^{}]*color:\s*var\(${PLAN_CURRENT_ALIAS}\)`),
-    );
-  });
-
-  it('② 当前步骤沿用各主题的正文颜色', () => {
-    const decls = [...SEAM.matchAll(new RegExp(`${PLAN_CURRENT_ALIAS}:\\s*([^;]+);`, 'g'))].map(
-      (m) => m[1]!.trim().toLowerCase(),
-    );
-    expect(decls.length, '接缝里没有两处声明(亮 + 暗各一次)').toBe(2);
-    for (const value of decls) expect(value).toBe(DRAFT.planCurrent);
-    expect(TOKENS['--text']?.toLowerCase()).toBe('#26262b');
-  });
-
-  it('非当前步骤使用次要文字颜色', () => {
-    const root = mountPlan();
-    // 「没开始」那一档 `className` 是 `undefined`(PlanPill.tsx:114),所以按「没有类名的 li」找。
-    const pending = pick(root, 'ol[class] > li:not([class])');
-    // 同样是「量到别名 + 单独核别名」两步 —— 接缝变量量尺解不开,只做一步会被骗。
-    expect(CSS.resolved(pending)['color']).toBe('var(--chat-text-soft)');
-    expect(PLAN_CSS).toMatch(/\.steps li\s*\{[^{}]*color:\s*var\(--chat-text-soft\)/);
-    expect(PLAN_CSS).toMatch(/\.steps li\.done\s*\{[^{}]*color:\s*var\(--chat-text-soft\)/);
-    // 那枚别名在亮暗两个作用域都映射到 `--text-soft`,同时核对亮色主题的实际颜色。
-    const soft = [...SEAM.matchAll(/--chat-text-soft:\s*([^;]+);/g)].map((m) => m[1]!.trim());
-    expect(soft.length, '接缝里没有两处声明(亮 + 暗各一次)').toBe(2);
-    for (const value of soft) expect(value).toBe('var(--text-soft)');
-    expect(TOKENS['--text-soft']?.toLowerCase()).toBe(DRAFT.planOther);
-  });
-
-  it('反向对照:这几条一律走 --chat-* 接缝,PlanPill 里没有写死的色值', () => {
-    for (const m of PLAN_CSS.matchAll(/color:\s*([^;]+);/g)) {
-      expect(m[1]!.trim(), '组件 Module 里出现了硬编码色值(chat/AGENTS.md §2)').not.toMatch(
-        /#[0-9a-fA-F]{3,8}\b/,
-      );
-    }
   });
 });
 

@@ -87,16 +87,6 @@
   --chat-pick: var(--selected);
   /* 所有动效统一墨色:上传流光、呼吸点、文字流光、步骤转圈、光标 */
   --chat-anim-ink: var(--accent);
-  /* Plan 卡「当前这一步」/ 收起药丸的字色。稿子把它单独立成一枚变量,
-     只在 Plan 这一族里用(`729fa43ce7:components.css:2007-2009`):
-       .steps, .pmini { --plan-current-text: #353535; --plan-other-text: #848484 }
-     所以这里也单独立一枚,不复用 `--chat-text-strong`(#202020)——
-     那是正文最深的一档,比它深整整一格,「当前这一步」会重得像标题。
-     另一半 `--plan-other-text: #848484` 和 `--chat-text-soft` 逐字节相同,
-     直接用现成那枚,不再多立一个同值别名。
-     ⚠️ 稿子**没有**给这两枚任何暗色覆盖(整份 `src/` 里只有上面那一处声明),
-     所以按接缝约定亮暗两个作用域同值,不自己发明暗色。 */
-  --chat-plan-current-text: var(--text);
   /* 「设计系统工作区 · 自动创建」那张状态卡的四枚色号。稿子
      `729fa43ce7:components.css:344-364` 全部写的是字面值,没有走任何 token:
        .user-status-card        { background: #121212; color: #fff }
@@ -295,10 +285,6 @@
   --chat-pick: var(--selected);
   /* 设计稿按明度镜像补的值,不是产品给的 */
   --chat-anim-ink: var(--accent);
-  /* 稿子的 `--plan-current-text: #353535` 没有暗色覆盖,按接缝约定同值。
-     ⚠️ 暗色方案真要落地时这一枚得单独看:#353535 在暗底上几乎不可读,
-     但那是「补一版暗色稿」的活,不是这里凭空发明一个值。 */
-  --chat-plan-current-text: var(--text);
   /* 状态卡这四枚稿子没给暗色覆盖,按接缝约定同值(原委见亮色作用域那段注释)。
      ⚠️ 暗色方案真要落地时这一族得整张卡一起看,而不是在这儿凭空反色。 */
   --chat-status-card-surface: var(--bg-subtle);

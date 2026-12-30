@@ -1,12 +1,12 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { Button, Card } from '@openpixo/components';
 import type { GameTemplateSummary } from '@openpixo/contracts';
 import { ArrowRight, Play } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { useProjectOpenIntent } from '../../hooks/useProjectOpenIntent';
+import { queueProjectGameStart } from '../../state/game-start-request';
 import type { Project } from '../../types';
 import { relativeTimeLong } from '../../utils/chatTime';
-import { notifyStarterFactsChanged } from '../project-start/events';
 import { useQuestProgress } from '../quest/useQuestProgress';
 import { templateCover } from './HomeTemplates';
 import { useHomeProjectFacts } from './useHomeProjectFacts';
@@ -27,8 +27,6 @@ export function HomeContinue({ projects, templates, loading, onOpenProject, onVi
   const project = projects.reduce<Project | null>((latest, item) => !latest || item.updatedAt > latest.updatedAt ? item : latest, null);
   const facts = useHomeProjectFacts(project);
   const quest = useQuestProgress(project?.id ?? null);
-  const [launching, setLaunching] = useState<string | null>(null);
-  const launchRef = useRef(false);
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(() => new Set());
   if (loading && !project) return <div className={`${styles.section} ${styles.loading}`} role="status" aria-label={t('home.continueLoading')} />;
   if (!project) return null;
@@ -44,20 +42,11 @@ export function HomeContinue({ projects, templates, loading, onOpenProject, onVi
   const thumbnail = [facts.thumbnail, styleCover, fallbackCover]
     .find((source): source is string => typeof source === 'string' && !failedImages.has(source));
   const verified = quest.data?.steps.some(step => step.id === 'verify' && step.status === 'done');
-  const run = async () => {
-    if (launchRef.current) return;
-    launchRef.current = true;
-    setLaunching(project.id);
-    try {
-      const request = fetch(`/api/projects/${encodeURIComponent(project.id)}/game/run`, { method: 'POST' });
-      onOpenProject(project.id);
-      const response = await request;
-      if (response.ok) notifyStarterFactsChanged(project.id);
-    } catch { /* Opening the project remains available when the run API is unavailable. */ }
-    finally {
-      launchRef.current = false;
-      setLaunching(null);
-    }
+  // The project page starts it, so that it says so from the first moment. Asked for from here, that page read "not
+  // running" before the start had arrived and showed the last picture of the game for 15 s (first-time user, 2026-12-30).
+  const run = () => {
+    queueProjectGameStart(project.id);
+    onOpenProject(project.id);
   };
 
   return <section className={styles.section} aria-labelledby={titleId}>
@@ -75,7 +64,7 @@ export function HomeContinue({ projects, templates, loading, onOpenProject, onVi
         {verified && <span className={styles.verified}><span className={styles.dot} aria-hidden="true" />{t('home.continueVerified')}</span>}
       </div>
       <div className={styles.actions} {...openIntent(project.id)}>
-        <Button variant="ghost" disabled={launching !== null} onClick={() => void run()}><Play size={13} fill="currentColor" aria-hidden="true" />{launching === project.id ? t('home.continueRunning') : t('home.continueRun')}</Button>
+        <Button variant="ghost" onClick={run}><Play size={13} fill="currentColor" aria-hidden="true" />{t('home.continueRun')}</Button>
         <Button variant="primary" onClick={() => onOpenProject(project.id)}>{t('home.continueOpen')}</Button>
       </div>
     </Card>

@@ -134,6 +134,14 @@ function labelGoesOn(label: string, stage: number | null): boolean {
   return named.length ? named.every((number) => number === (stage ?? named[0])) : NEXT_IN_WORDS.test(label);
 }
 
+const goesOnTo = (option: { value: string; label: string }, next: NextGameStage | null) =>
+  option.value === NEXT_STAGE_ANSWER || labelGoesOn(option.label, next?.stage ?? null);
+
+/** Whether the question has a choice that goes on to `next`, or to any stage while that is not known. */
+export function offersNextStage(form: Pick<QuestionForm, 'questions'>, next: NextGameStage | null): boolean {
+  return form.questions.some((question) => question.options?.some((option) => goesOnTo(option, next)) ?? false);
+}
+
 /**
  * Whether the answer to the question at the end of a stage goes on to `next`, with what the user
  * wrote beside that choice as text for the next stage's first message. Null for any other answer:
@@ -147,7 +155,7 @@ export function nextStageAnswer(form: Pick<QuestionForm, 'questions'>, answers: 
     const given = answers[question.id], values = (Array.isArray(given) ? given : [given ?? '']).map((value) => value.trim()).filter(Boolean);
     if (!values.length) continue;
     const chosen = values.map((value) => question.options?.find((option) => option.value === value || option.label === value));
-    if (values.length === 1 && chosen[0] && (chosen[0].value === NEXT_STAGE_ANSWER || labelGoesOn(chosen[0].label, next?.stage ?? null))) goesOn = true;
+    if (values.length === 1 && chosen[0] && goesOnTo(chosen[0], next)) goesOn = true;
     else beside.push(`${question.label} ${values.map((value, index) => chosen[index]?.label ?? value).join(', ')}`);
   }
   return goesOn ? { note: beside.join('\n') } : null;

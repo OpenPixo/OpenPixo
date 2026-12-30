@@ -132,23 +132,15 @@ function messageEndedByAskingUser(
 }
 
 /**
- * The task list the CURRENT turn declared — the plan pill's one source.
+ * The task list the CURRENT turn declared, for the status line above the composer.
  *
  * It stops at the newest assistant message and answers from that message alone:
- * a turn that re-listed nothing returns `[]`, and the pill is gone. That is the
- * same rule the transcript card has always followed (D24, every turn shows only
- * its own content), and it is deliberate rather than incidental — recall hands
- * an earlier plan back to the AGENT as a fact it decides about, and the client
- * "only recognizes items the agent chose to re-emit". A pill that kept showing
- * the previous plan would be the client making that decision instead: the user
- * asked an unrelated question, the agent listed nothing, and the composer still
- * read "Step 3 of 4".
- *
- * Contrast `latestTodoWriteInputFromMessages` below, which scans the WHOLE
- * conversation for the newest snapshot. That is the right answer for a pinned
- * card that outlives a turn, and the wrong one for anything that speaks about
- * the turn in progress. The pill used it until W99 only because it predates the
- * cross-turn recall model by two months.
+ * a turn that re-listed nothing returns `[]`. That is the same rule the transcript
+ * card has always followed (D24, every turn shows only its own content) — recall
+ * hands an earlier plan back to the AGENT as a fact it decides about, and the client
+ * "only recognizes items the agent chose to re-emit". `latestTodoWriteInputFromMessages`
+ * below scans the WHOLE conversation, which is wrong for anything that speaks about
+ * the turn in progress.
  *
  * Reads the turn through `latestTodosFromEvents`, the same primitive
  * `previousTodosByAssistantMessageId` uses for the card's side of the pair, so

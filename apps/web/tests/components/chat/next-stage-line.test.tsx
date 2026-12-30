@@ -193,6 +193,19 @@ describe('for a plan the app keeps', () => {
     expect(screen.queryByTestId('next-stage-finish')).toBeNull();
   });
 
+  // First-time user, 2026-12-30: "still missing: the bell" stood there long after a later turn had put the bell in.
+  it('does not claim what the game may have by now', () => {
+    const shop = { name: 'Shop', target: 'concept/shop.png', check: 'compared' as const, faults: 0, lacks: 'the bell', gap: 1 };
+    renderLine({ view: at({ state: 'ready', screens: [{ ...shop, lacksOld: true }] }) });
+    expect(line().textContent).not.toContain('the bell');
+    expect(line().textContent).toContain(en['chat.nextStage.hint']);
+  });
+
+  it('stays closed while the question under the reply is the way on', () => {
+    renderLine({ view: at({ state: 'ready' }), onCard: true });
+    expect(line()).toHaveAttribute('aria-hidden', 'true');
+  });
+
   // 夏令营 (r1, 2026-12-29): "everyone grows antlers", said the message. The game had none, and no check had played that evening.
   it('names what no playtest has seen, and has the AI play it on a click', async () => {
     const onAsk = vi.fn(async () => {}), unseen = ['The ritual', 'First snow', 'The pier', 'The lighthouse'];

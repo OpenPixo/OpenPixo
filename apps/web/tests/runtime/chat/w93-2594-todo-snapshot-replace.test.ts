@@ -7,16 +7,13 @@
  *   快照 2(9 条):… Build local mirror…(in_progress)/ Strip tracking… / Serve locally… / Final compare…
  * 两份快照在 6 条内容上重合 → 走「部分重叠」那一支。
  *
- * 「卡片外」= 输入框上方那枚药丸 + 悬停浮层,它读**最新那份快照**(`planPillState`);
+ * 「卡片外」= 输入框上方那一行状态,它读**最新那份快照**;
  * 「卡片内」= 执行记录壳里那一列 todo 行,它读 `buildTurnBlocks` 的结果。
- * 票说的两件事就是这两边对不上:
- *   ① 数量  —— 药丸说 9 条,壳里排出 11 条
- *   ② 顺序  —— 药丸说「第 6 步」,壳里当前那条排在第 9 位
+ * 票说的两件事就是这两边对不上:快照 9 条而壳里排出 11 条;当前那条在快照里第 6,在壳里第 9。
  */
 import { describe, expect, it } from 'vitest';
 import type { PersistedAgentEvent } from '@openpixo/contracts';
 import { buildTurnBlocks } from '../../../src/runtime/chat/build-turn-blocks';
-import { planPillState } from '../../../src/runtime/chat/plan-pill';
 import type { ExecutionShell, TodoSegment, TurnBlock } from '../../../src/runtime/chat/contract';
 
 /** 真实记录的形状(取自生产库 `messages.events_json`:只有 tool_use,没有 tool_result) */
@@ -44,7 +41,7 @@ const NEW_BUILD = 'Build local mirror: rewrite refs to assets/, localize fonts/e
 const NEW_STRIP = 'Strip tracking (GA/PostHog/RUM/attribution) + write NOTES.md';
 const NEW_SERVE = 'Serve locally + real-browser verify + screenshot compare';
 
-/** 最新那份快照 —— 药丸(卡片外)看到的就是它 */
+/** 最新那份快照 —— 卡片外看到的就是它 */
 const LATEST: Array<[string, 'pending' | 'in_progress' | 'completed']> = [
   [INIT, 'completed'],
   [SEARCH, 'completed'],
@@ -85,27 +82,16 @@ function transcriptRows(blocks: TurnBlock[]): TodoSegment[] {
 
 describe('OPEND-2594 · 替换式 todo 快照:卡片内外要说同一件事', () => {
   const blocks = buildTurnBlocks({ events: EVENTS, runStatus: 'running' });
-  const pill = planPillState(
-    LATEST.map(([content, status]) => ({ content, status })),
-    true,
-  );
-  if (!pill) throw new Error('药丸没出来,夹具不对');
-
   /** 还算数的行 —— 作废(划线)的不参与计数与排序 */
   const live = transcriptRows(blocks).filter((s) => !s.abandoned);
 
-  it('先证夹具能看见缺陷:药丸确实说「第 6 / 9 步」', () => {
-    expect(pill.total).toBe(9);
-    expect(pill.current).toBe(6);
-  });
-
-  it('① 数量:壳里还算数的 todo 行数 === 药丸的总步数', () => {
+  it('① 数量:壳里还算数的 todo 行 === 最新快照', () => {
     expect(live.map((s) => s.content)).toEqual(LATEST.map(([content]) => content));
   });
 
-  it('② 顺序:当前那条在壳里排第几 === 药丸说的第几步', () => {
-    const currentIndex = live.findIndex((s) => s.status === 'in_progress');
-    expect(currentIndex + 1).toBe(pill.current);
+  it('② 顺序:当前那条在壳里和在最新快照里排同一位', () => {
+    const current = LATEST.findIndex(([, status]) => status === 'in_progress');
+    expect(live.findIndex((s) => s.status === 'in_progress')).toBe(current);
   });
 
   /*
