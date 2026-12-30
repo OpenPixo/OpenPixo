@@ -1,4 +1,7 @@
+import path from 'node:path';
 import type { GamePictureList } from '@openpixo/contracts';
+import { writeRgb } from '../../../src/game/picture/images.js';
+import type { PaintOrder, Painter } from '../../../src/game/picture/painter.js';
 import type { PictureSource } from '../../../src/game/picture/peel.js';
 import type { Rgb } from '../../../src/game/picture/raster.js';
 
@@ -50,4 +53,19 @@ export function moved(from: Rgb, scale: number, dx: number, dy: number): Rgb {
     data.set(from.data.subarray((j * from.w + i) * 3, (j * from.w + i) * 3 + 3), (y * from.w + x) * 3);
   }
   return { ...from, data };
+}
+
+/** Paints from the known scene, and remembers what it was asked. */
+export function painterIn(root: string, answer: (key: string, order: PaintOrder) => Rgb | Error | null = key => saved[key]!) {
+  const orders: PaintOrder[] = [], keyOf = (order: PaintOrder) => /tries\/(.+?)-[0-9a-f]{12}/u.exec(order.output)![1]!;
+  const painter: Painter = {
+    async order(edit) { orders.push(edit); return String(orders.length - 1); },
+    async finished(task) {
+      const order = orders[Number(task)]!, got = answer(keyOf(order), order);
+      if (got instanceof Error) throw got;
+      if (got) await writeRgb(path.join(root, order.output), got);
+      return got !== null;
+    },
+  };
+  return { painter, orders, keys: () => orders.map(keyOf) };
 }

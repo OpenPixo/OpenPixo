@@ -20,7 +20,7 @@ Open the picture and look closely, region by region. Write `art/picture/<screen>
   {"name": "furniture", "parts": [{"id": "crate", "what": "the wooden crate in the middle", "does": "solid", "breaks": "wood"}]}]}
 ```
 
-- **Everything that moves, changes, can be pressed, collected or broken is a part of its own.** What only stands there stays in the backdrop. Count repeats and give the number in `count`.
+- **Everything that moves, changes, can be pressed, collected or broken is a part of its own.** What only stands there stays in the backdrop. Several that look the same are one part: say in `what` where they all stand and give their number in `count`. One you leave out is taken off the stage as well and cut as `<id>2`.
 - **The picture shows one case.** Ask of each thing in it what stands there after another choice: another car on the podium, another flag on the mast, a lost round. Whatever differs is a part too, and each case gets its own art. A victory page with the red car on it is wrong for the player who drove the blue one.
 - **Nearest layer first.** Things that overlap go in different layers: what stands on a shelf before the shelf, an icon before its panel. Up to 16 names a layer, and few layers: each one costs two edits.
 - `what` tells an image model where the thing is and what belongs to it, with its rim and attachments. `solid: true` for anything filled to its rim, never for an arch.
@@ -32,7 +32,7 @@ Open the picture and look closely, region by region. Write `art/picture/<screen>
 
 ## 2. Cut it
 
-`pixo game picture <screen>` paints the edits, up to four at once, and cuts. It ends with exit code 2 while some are still being painted: run the same command again. A changed list repaints only what changed.
+`pixo game picture <screen>` paints the edits, up to four at once, repairs one that went wrong with one more, and cuts. It ends with exit code 2 while some are still being painted: run the same command again. A changed list repaints only what changed.
 
 Then open the images it names. `parts.jpg` shows every part on light and dark, `empty.jpg` the stage without them, `again.jpg` all of it put back together. A part that is torn, holds a piece of its neighbour or left a ghost on the stage needs better words in the list. Fix those and what the command says under "Change in the list" now, not in the game.
 

@@ -29,8 +29,13 @@ function claim({ thing, id, art, behind, ids, deeper, deeperSizes, u, report }: 
   const holes = enclosed(own), changed = new Array<number>(holes.sizes.length).fill(0);
   for (let i = 0; i < holes.data.length; i++) if (holes.data[i] && change.data[i]! > 24 && !peer.data[i]) changed[holes.data[i]!]!++;
   const patch = maskOf(own, i => { const hole = holes.data[i]!; return hole && (solid || changed[hole]! > 0.27 * holes.sizes[hole]!); });
+  // One that is open at a crack, as a nose between a cheek and a paw or a hut at its foot. All of it went away with the thing. Through an
+  // opening some of the place behind shows, and the edit left that alike.
+  const reach = pixels(8 * u), nearly = enclosed(expand(own, reach)), inner = expand(maskOf(own, i => nearly.data[i]), reach), pockets = components(maskOf(own, i => inner.data[i] && !own.data[i] && !holes.data[i] && !ids.data[i])), lost = new Array<number>(pockets.sizes.length).fill(0);
+  for (let i = 0; i < own.data.length; i++) if (pockets.data[i] && change.data[i]! > 24) lost[pockets.data[i]!]!++;
+  add(patch, maskOf(own, i => { const pocket = pockets.data[i]!; return pocket && lost[pocket]! > 0.95 * pockets.sizes[pocket]!; }));
   // A hole through to something known is an opening.
-  const opening = maskOf(own, i => holes.data[i] && deeper.data[i] && !solid);
+  const opening = maskOf(own, i => (holes.data[i] || patch.data[i]) && deeper.data[i] && !solid);
   add(own, maskOf(own, i => patch.data[i] && !opening.data[i]));
   const size = count(own), hidden = maskOf(own, i => patch.data[i] && peer.data[i] && holes.sizes[holes.data[i]!]! > (12 * u) ** 2), near = expand(own, r);
   let keep = maskOf(own, i => own.data[i] || (near.data[i] && !peer.data[i] && !opening.data[i] && change.data[i]! > 26));

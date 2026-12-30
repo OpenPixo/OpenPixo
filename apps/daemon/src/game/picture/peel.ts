@@ -5,15 +5,15 @@ import { settle, wideBox, wideCanvas } from './beyond.js';
 import { compose } from './compose.js';
 import { cutOut } from './cut.js';
 import { fitMarks } from './fit.js';
+import { thingsOf, type Alike } from './flaws.js';
 import { overlay, sprite } from './images.js';
 import { restPastEdge, thrownLights, type Lamp, type ThrownLight } from './light.js';
 import { hull, pieces } from './outline.js';
 import { overhang } from './overhang.js';
 import { add, blur, boxOf, boxesOf, count, crop, delta, density, expand, fade, grayOf, grown, maskOf, mix, nearest, pixels, resample, type Box, type Ids, type Mask, type Rgb, type Size, type Sprite } from './raster.js';
-import { seat } from './register.js';
 import { PictureReport } from './report.js';
 import { cutLayers, EXTEND, liveWriting, thrownLights as lightWords, walkPrompt } from './requests.js';
-import { layerThings, readMap, type LayerThings } from './segment.js';
+import type { LayerThings } from './segment.js';
 import { shards } from './shards.js';
 import { emptyStage, retone } from './stage.js';
 import { walkFrames, walkSheet } from './walk.js';
@@ -28,6 +28,10 @@ export interface PictureSource {
   read(key: string): Promise<Rgb>;
   /** An edit of something that only exists after the cut. The cut goes on without it when there is none. */
   late(key: string, input: Rgb, prompt: string): Promise<Rgb | null>;
+  /** More of a listed kind, which went away with the last layer. */
+  readonly taken?: Alike[];
+  /** What is wrong with the edits themselves. */
+  readonly notes?: Array<[id: string, action: string]>;
 }
 export interface PeeledPicture {
   scene: GamePictureScene;
@@ -44,22 +48,24 @@ export interface PeeledPicture {
 
 /** Takes a picture apart by its list. Reads saved edits and never asks for one that costs, except through `late`. */
 export async function peel(list: GamePictureList, source: PictureSource): Promise<PeeledPicture> {
-  const picture = await source.read('plate0'), { w, h } = picture, u = Math.min(w, h) / 1000, canonical = { w: Math.round(w / u), h: Math.round(h / u) };
+  const picture = await source.read('plate0'), { w, h } = picture, u = Math.min(w, h) / 1000;
   const read = async (key: string) => resample(await source.read(key), picture, 'lanczos'), report = new PictureReport(), layers = cutLayers(list), words = liveWriting(list);
   const { clean, writing } = words ? takeWriting(picture, { erased: await source.read('writing'), map: await source.read('writing-map') }, u) : { clean: picture, writing: [] };
   if (words && !writing.length) report.warn(95, 'writing', 'no text. Specify the exact words in "remove"');
   const plates = [clean];
   for (let i = 1; i <= layers.length; i++) plates.push(await read(`plate${i}`));
 
-  const removed: Mask = { w, h, data: new Uint8Array(w * h) }, found: LayerThings[] = [];
+  for (const [id, action] of source.notes ?? []) report.warn(92, id, action);
+
+  const removed: Mask = { w, h, data: new Uint8Array(w * h) }, found: LayerThings[] = [], alike = source.taken ?? [];
   for (const [i, layer] of layers.entries()) {
-    const map = await source.read(`map${i + 1}`), seated = seat(readMap(map, canonical, layer.parts!.length), delta(plates[i]!, plates[i + 1]!));
-    const { ids, things } = layerThings(layer, seated.labels, resample(i ? plates[i]! : picture, canonical, 'lanczos'), report);
+    const map = await source.read(`map${i + 1}`), { ids, things, seated } = thingsOf(layer, map, { scene: i ? plates[i]! : picture, before: plates[i]!, after: plates[i + 1]!, alike: i + 1 === layers.length ? alike : [] }, report);
     if (seated.off) { const back = nearest(seated.labels, picture); add(removed, maskOf(picture, at => back.data[at])); }
     else { const flat = resample(map, picture, 'linear'); add(removed, maskOf(picture, at => Math.max(flat.data[at * 3]!, flat.data[at * 3 + 1]!, flat.data[at * 3 + 2]!) > 100)); }
-    found.push({ ids: nearest(ids, picture), things });
-    add(removed, maskOf(picture, at => found[i]!.ids.data[at]));
+    found.push({ ids, things });
   }
+  takeAlong(alike, found, report);
+  for (const { ids } of found) add(removed, maskOf(picture, at => ids.data[at]));
 
   const lit = lightWords(list).length > 0, last = lit ? await read('unlit') : plates[layers.length]!, spill: Mask = maskOf(picture, () => false), blocked: Mask = maskOf(picture, () => false);
   const around = goesBeyond(list) ? wideBox(picture) : { x: 0, y: 0 }, parts: GamePictureScenePart[] = [], sprites = new Map<string, Sprite>(), lamps: Lamp[] = [];
@@ -131,6 +137,24 @@ export async function peel(list: GamePictureList, source: PictureSource): Promis
   return { scene, sprites, stage, ...(beyond ? { beyond } : {}), lights, ...(rest ? { rest: restPastEdge(rest, u) } : {}), again, report: report.lines() };
 }
 
+/** More of a listed kind: cut like the listed one, as things of the last layer with numbers of their own. */
+function takeAlong(alike: Alike[], found: LayerThings[], report: PictureReport): void {
+  const last = found[found.length - 1]!, names = new Set(found.flatMap(({ things }) => things.flatMap(thing => [thing.id, thing.name])));
+  for (const { like, dx, dy, at: place } of alike) {
+    const from = found.find(({ things }) => things.some(thing => thing.name === like)), at = from ? from.things.findIndex(thing => thing.name === like) + 1 : 0;
+    if (!from) continue;
+    const { light: _, walks: __, ...thing } = from.things[at - 1]!, { w, h } = last.ids, own: number[] = [];
+    from.ids.data.forEach((id, i) => { const x = i % w + dx, y = Math.floor(i / w) + dy; if (id === at && x >= 0 && y >= 0 && x < w && y < h) own.push(y * w + x); });
+    // On a panel of the list it is painted on that panel, and nobody has seen what is under it.
+    const under = found.find(({ ids }) => own.filter(i => ids.data[i]).length > 0.5 * own.length);
+    if (under) { report.warn(60, like, `another one at ${place.x},${place.y} stays painted on ${under.things[under.ids.data[own.find(i => under.ids.data[i])!]! - 1]!.name}. Raise "count" and say in "what" where both are, if it changes in play`); continue; }
+    let n = 2;
+    while (names.has(thing.id + n)) n++;
+    names.add(thing.id + n);
+    last.things.push({ ...thing, name: thing.id + n });
+    for (const i of own) if (!last.ids.data[i]) last.ids.data[i] = last.things.length;
+  }
+}
 function sizesOf(ids: Ids): Map<number, number> {
   const sizes = new Map<number, number>();
   for (const id of ids.data) if (id) sizes.set(id, (sizes.get(id) ?? 0) + 1);
