@@ -832,6 +832,8 @@ artifacts, with packages as hard links in a folder of their own. `pixo game veri
 `--frozen <id>` to use that copy. The last two copies of a run are kept, and all go when it ends. What happens on a copy
 proves nothing about the game as it is: such a result keeps its own record, but it neither finishes a stage, stands as a
 screen comparison, nor replaces the latest result in the game view.
+The builder has those minutes for the stage's big moment. In the test round of 2026-12-30 builders ran a bot for one to
+three minutes and then waited eight to thirteen for the checker, while the moment nobody had watched was the game's weakest.
 
 [Agent adapters](agent-adapters.md#waiting-and-workers) has each runtime's tools and limits.
 
