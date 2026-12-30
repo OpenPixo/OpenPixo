@@ -11,7 +11,7 @@ import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
 import { changeDiffItem, PANEL_PLAN_ROOT, PANEL_PLAN_SCREENS, panelViewStorageKey } from '../../src/components/panel/panel-nav';
 import { I18nProvider } from '../../src/i18n';
 import type { OpenTabsState, ProjectFile } from '../../src/types';
-import { planView, waitingPlanView } from '../helpers/game-plan';
+import { planStage, planView, waitingPlanView } from '../helpers/game-plan';
 import { panelShownItem, showLibraryFiles, showPanelView } from '../helpers/project-panel';
 
 vi.mock('../../src/providers/registry', async () => ({
@@ -236,5 +236,35 @@ describe('during a turn', () => {
     const before = planReads();
     rerender(<Harness runInFlight={false} />);
     await waitFor(() => expect(planReads()).toBe(before + 1));
+  });
+});
+
+// A first-time user of 2026-12-30 looked at "press Run and your game opens here" through a whole first build.
+describe('Game while a new game is not there yet', () => {
+  const stage = () => screen.getByTestId('panel-game-stage').textContent!;
+  const first = (state: 'doing' | 'ready') => planView({ stages: [planStage('s1', { state }), planStage('s2')], currentStageId: 's1' });
+
+  it('says that the plan comes first', async () => {
+    render(<Harness gamePlanApproved={false} newGame={{ planning: true, notifies: true }} />);
+    await settle();
+    expect(stage()).toContain('once you approve the plan');
+  });
+
+  it('says that the first stage is being built, and stops once there is one to try', async () => {
+    plan = first('doing');
+    const view = render(<Harness runInFlight newGame={{ planning: false, notifies: true }} />);
+    await waitFor(() => expect(stage()).toContain('The AI is building it now'));
+    expect(stage()).toContain('You will be told');
+    plan = first('ready');
+    await act(async () => { await refreshGamePlan('game'); });
+    await waitFor(() => expect(stage()).toContain('Nothing running yet'));
+    view.unmount();
+  });
+
+  it('leaves other games alone', async () => {
+    plan = first('doing');
+    render(<Harness runInFlight />);
+    await ready();
+    expect(stage()).toContain('Nothing running yet');
   });
 });

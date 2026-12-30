@@ -49,7 +49,7 @@ A character or enemy the player watches move has real frames for every state the
 
 - First the design: one full-body image in the idle pose. Every sheet copies it with \`--image <design>\`, or repeats its description word for word.
 ${canLoop ? LEAN_LOOP_RECIPES : LEAN_SHEETS_ONLY}
-- ${canLoop ? 'Any other state is one sheet' : 'A state is one sheet'}, the price of one image: \`--sheet 3x2 --frames --size 128x128 --image <design>\` (4 frames as 2x2, 6 as 3x2, 8 as 4x2), with the motion described frame by frame.
+- ${canLoop ? 'Any other state comes' : 'States come'} from sheets, and each has to look like one movement: the player sees a blow coming, sees it land and sees the body recover. That takes about eight pictures, a walk or run six to eight, an idle four. With two or three the figure jumps between stills. Four cells or sixteen cost the same image, so make the sheet bigger instead of the movements shorter: \`--sheet 4x4 --frames --clips sweep,slam --no-loop --size 256x256 --image <design>\` is two whole blows, \`4x2\` one with more detail for a large figure. Describe each moment.
 - A character keeps its size and its footing in every state, although the model draws it at another size in every sheet. Make the idle first: the host measures it and gives the other states its size (\`--match\`, \`${CLI} asset frames\`). Read the \`sprite-animation-pipeline\` skill before the first sheet. It has the commands for that and for each engine. The host measures the frames; \`--clips\` joins them.
 - Switch clips from the character's state in code and watch them in a playtest: a still cannot show an animation.
 

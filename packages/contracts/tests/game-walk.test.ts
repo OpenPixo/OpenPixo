@@ -174,6 +174,10 @@ describe('the request and the report of a walk', () => {
     expect(report).not.toHaveProperty('trail');
     expect(checkedGameWalkReport({ ...report, note: 'x' } as never)).toEqual(report);
     expect(checkedGameWalkReport({ ...report, steps: -1 })).toBeNull();
+    // What the maps say about the walk comes along, in words only and not without end.
+    const mapped = gameWalkReport(trace, {}, ['hall: The hero walked through what the map calls solid.']);
+    expect(checkedGameWalkReport(mapped)).toEqual(mapped);
+    expect(checkedGameWalkReport({ ...mapped, maps: [7, '', 'x'.repeat(900), ...Array(40).fill('y')] } as never)!.maps).toHaveLength(GAME_WALK_LIMITS.maps);
   });
 
   it('follows a script, not a preset', () => {

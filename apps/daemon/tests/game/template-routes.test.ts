@@ -127,8 +127,12 @@ it('uses folder import authorization and registration, rejecting before copying'
     const parentToken = token(parentDir);
     expect(await check(newInput, parentToken)).toMatchObject({ status: 'available' });
     expect(fs.existsSync(parentDir)).toBe(false);
-    const newGame = await post('/api/projects/game-from-template', newInput, parentToken);
+    // Named after the user's own sentence, while the folder keeps its plain name and the setup says nothing of a title.
+    const newGame = await post('/api/projects/game-from-template', { ...newInput, projectName: ' 小猫在夜市里接小鱼干 ' }, parentToken);
     expect(newGame.status).toBe(200);
+    const named = (await newGame.json() as CreateGameFromTemplateResponse).project;
+    expect(named.name).toBe('小猫在夜市里接小鱼干');
+    expect(named.metadata?.gameSetup?.title).toBeUndefined();
     expect(fs.existsSync(path.join(parentDir, 'new-game', 'project.godot'))).toBe(true);
     const blockedParent = path.join(data, 'missing', 'games');
     const deniedParent = await post('/api/projects/game-from-template', { ...newInput, parentDir: blockedParent }, token(blockedParent));

@@ -99,7 +99,7 @@ describe('what a run is told about the art budget', () => {
   it('plans credits only for pictures that would be paid with them', () => {
     const plan = (mediaExecution: object, extra: object = {}) => {
       const prompt = composeGameSystemPrompt({ gamePlan: { status: 'planning' }, baseDir: '/game', mediaExecution: mediaExecution as never, ...extra });
-      return prompt.slice(prompt.indexOf('4. **Plan**'), prompt.indexOf('5. **Build**'));
+      return prompt.slice(prompt.indexOf('**Plan** (计划)'));
     };
     for (const planTool of [true, false]) {
       expect(plan({ mode: 'enabled', usableProviders: ['codex-cli'] }, { planTool })).toContain('say nothing about credits or an art budget');

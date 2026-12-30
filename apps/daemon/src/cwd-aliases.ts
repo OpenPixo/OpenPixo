@@ -30,7 +30,8 @@
 
 import { createReadStream, createWriteStream } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { chmod, cp, lstat, mkdir, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, mkdtemp, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
@@ -135,6 +136,35 @@ async function ignoreAliasRootInGit(aliasRoot: string): Promise<void> {
 }
 
 /**
+ * Resolve every symlink inside the skill so the staged copy is a fully self-contained set of regular files. This is
+ * what makes the copy a true write barrier — no entry under `.pixo-skills/...` can resolve back to a real file
+ * outside the project cwd.
+ */
+const COPY_OPTIONS = { recursive: true, dereference: true, preserveTimestamps: true };
+
+/**
+ * Copies the skill beside the game and moves it in as one. The dev server of a running game watches its whole folder,
+ * and on Windows it dies with EBUSY when it looks at a file that is still being written: a game that was open while a
+ * turn started ended with an error (2026-12-30). False when the copy or the move is refused, for example because the
+ * game is on another drive; the caller then copies in place.
+ */
+async function moveWholeCopy(sourceDir: string, stagedPath: string, copy: SkillCopyFn): Promise<boolean> {
+  let beside: string | undefined;
+  try {
+    beside = await mkdtemp(path.join(tmpdir(), 'openpixo-skill-'));
+    const whole = path.join(beside, 'skill');
+    await copy(sourceDir, whole, COPY_OPTIONS);
+    await mkdir(path.dirname(stagedPath), { recursive: true });
+    await rename(whole, stagedPath);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (beside) await rm(beside, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
  * Copy `<sourceDir>` to `<cwd>/.pixo-skills/<folderName>/` so an agent can
  * reach skill side files via a cwd-relative path. Idempotent and
  * non-throwing — failures are logged and surfaced via the result so the
@@ -215,17 +245,12 @@ export async function stageActiveSkill(
     // reflected and a partially-failed previous run cannot leave junk
     // behind.
     await rm(stagedPath, { recursive: true, force: true });
+    if (await moveWholeCopy(sourceDir, stagedPath, nativeCopy)) {
+      await ignoreAliasRootInGit(aliasRoot);
+      return { staged: true, stagedPath };
+    }
     try {
-      await nativeCopy(sourceDir, stagedPath, {
-        recursive: true,
-        // Resolve every symlink we find inside the skill so the staged
-        // copy is a fully self-contained set of regular files. This is
-        // what makes the copy a true write barrier — no entry under
-        // `.pixo-skills/...` can resolve back to a real file outside the
-        // project cwd.
-        dereference: true,
-        preserveTimestamps: true,
-      });
+      await nativeCopy(sourceDir, stagedPath, COPY_OPTIONS);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? '';
       if (!RECOVERABLE_COPY_CODES.has(code)) throw err;

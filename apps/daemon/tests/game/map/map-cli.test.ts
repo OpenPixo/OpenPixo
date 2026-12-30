@@ -10,6 +10,7 @@ import type { GameMap, GameMapResult, GameMapsResponse } from '@openpixo/contrac
 import { runGameMapCli } from '../../../src/game/map/map-cli.js';
 import { registerGameMapRoutes, type RegisterGameMapRoutesDeps } from '../../../src/routes/game-map.js';
 import { toolTokenRegistry } from '../../../src/tool-tokens.js';
+import { paintFloor } from './over/paint.js';
 import { cellar, piece, yard } from './places.js';
 
 const meanwhile = vi.hoisted(() => ({ edit: async () => {} }));
@@ -229,5 +230,59 @@ describe('pixo game map', () => {
       expect((await ask('game', end)).status).toBe(200);
       expect((await ask('other', end)).status).toBe(403);
     }
+  });
+});
+
+describe('pixo game map --over', () => {
+  const plan = { width: 900, height: 560, wide: 8, deep: 8, origin: [450, 60] as [number, number], x: [52, 26] as [number, number], z: [-52, 26] as [number, number], loose: 1, rows: ['........', '..#.....', '........', '.....~~~', '.....~~~', '........', '........', '........'] };
+  const corners = '458,66 860,266 450,470 40,270';
+  beforeEach(async () => { await mkdir(path.join(game, 'art')); await writeFile(path.join(game, 'art/hall.png'), (await paintFloor(plan)).image); });
+
+  it('reads a place off a painting, draws the grid on it and lets the agent correct the file', async () => {
+    const { answer, code } = await run('hall', '--over', 'art/hall.png', '--corners', corners, '--cells', '8x8');
+    expect(code).toBe(0);
+    expect(answer).toMatchObject({ file: 'maps/hall.json', ok: true, over: { file: 'art/hall.png', grids: [{ cells: [8, 8], sure: 'painted' }] }, reader: { state: 'installed' }, unused: expect.stringContaining('maps/hall.json is not named anywhere') });
+    expect(answer.drawing![0]).toBe('art/maps/hall.png');
+    for (const file of answer.drawing!) expect((await sharp(await readFile(path.join(game, file))).metadata()).format).toBe('png');
+    const map = await read('hall');
+    expect(map.ground.rows[3]!.slice(5)).toBe('xxx');
+    expect(map).toMatchObject({ tile: expect.any(Number), over: { points: [{ cell: [0, 0] }, { cell: [8, 0] }, { cell: [8, 8] }, { cell: [0, 8] }] }, pictures: [{ width: 900 }] });
+    // Whatever somebody corrects stays, and nothing is measured again without a reason.
+    map.ground.kinds.w = { name: 'water', walk: false }; map.ground.rows[4] = '.....www';
+    await write('hall', { ...map, mood: 'calm' });
+    expect((await run('hall')).answer).toMatchObject({ ok: true, own: ['mood'] });
+    const again = await read('hall');
+    expect(again).toEqual({ ...map, mood: 'calm' });
+    const text = await readFile(path.join(game, 'maps/hall.json'), 'utf8');
+    await run('hall');
+    expect(await readFile(path.join(game, 'maps/hall.json'), 'utf8')).toBe(text);
+    // The list knows such a place as well.
+    expect((await run<GameMapsResponse>()).answer.maps).toEqual([expect.objectContaining({ id: 'hall', ok: true, over: expect.objectContaining({ file: 'art/hall.png' }) })]);
+  });
+
+  it('lays a road that is given as points, and needs no reader for a flat place', async () => {
+    const { answer } = await run('road', '--over', 'art/hall.png');
+    expect(answer).toMatchObject({ ok: true, flat: true });
+    expect(answer.reader).toBeUndefined();
+    await write('road', { ...await read('road'), ways: [{ id: 'orcs', width: 40, points: [[250, 220], [700, 220]] }] });
+    expect((await run('road')).answer).toMatchObject({ ok: true, over: { lines: expect.any(Array) }, drawing: expect.arrayContaining(['art/maps/road.png']) });
+    // The app shows the painting with the road on it as well.
+    const shown = await fetch(`${base}/api/projects/game/game/maps/road/drawing`);
+    expect(shown.status).toBe(200);
+    expect(await sharp(Buffer.from(await shown.arrayBuffer())).metadata()).toMatchObject({ format: 'png', width: 900 });
+  });
+
+  it('never writes over a map, and says what is wrong with what it was given', async () => {
+    const fails = async (...args: string[]) => { const { answer, code } = await run<{ error: { message: string } }>(...args); expect(code).toBe(1); return answer.error.message; };
+    await write('hall', yard());
+    expect(await fails('hall', '--over', 'art/hall.png', '--corners', corners, '--cells', '8x8')).toContain('is there already');
+    expect(await read('hall')).toEqual(yard());
+    expect(await fails('new', '--over', 'art/none.png', '--corners', corners, '--cells', '8x8')).toContain('art/none.png');
+    expect(await fails('new', '--over', '../hall.png')).toContain('outside of the project');
+    expect(await fails('new', '--over', 'art/hall.png', '--corners', corners)).toContain('--cells');
+    expect(await fails('new', '--corners', corners)).toContain('Usage');
+    await expect(stat(path.join(game, 'maps/new.json'))).rejects.toThrow();
+    expect((await run('new', '--over', 'art/hall.png', '--corners', corners, '--cells', '8x8')).code).toBe(0);
+    expect(await fails('new', '--ground')).toContain('no ground left to paint');
   });
 });

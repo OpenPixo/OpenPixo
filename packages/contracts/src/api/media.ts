@@ -1,4 +1,4 @@
-import type { MediaImageSheetRequest, MediaSheetPiece, MediaSheetResult } from './media-sheet.js';
+import type { MediaDrawnBox, MediaImageSheetRequest, MediaSheetPiece, MediaSheetResult } from './media-sheet.js';
 import type { ArtSpendingMode } from './art-budget.js';
 /** A provider voice choice used by the speech asset picker. */
 export interface AudioVoiceOption {
@@ -231,6 +231,11 @@ export interface ProjectMediaTaskFile {
   height?: number;
   /** True when an image output was requested transparent and carries alpha. */
   transparent?: boolean;
+  /**
+   * Where the drawing sits in a transparent file, in the file's pixels. A picture is fitted whole and
+   * centred, so a wide pose in a tall file has empty rows under its feet.
+   */
+  drawn?: MediaDrawnBox;
   /** Pixel size the provider rendered, before the daemon resized it. */
   renderedWidth?: number;
   renderedHeight?: number;

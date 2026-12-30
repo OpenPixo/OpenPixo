@@ -27,6 +27,7 @@ Write `art/breakdown/<screen>.md`: one row per visible element of the target, to
 
 Choose the route by what the element does in play:
 
+- The target shows one case. Ask of each thing in it what stands there after another choice: other boots on the anvil, other armour on the hero, a lost round. Whatever differs is a sprite with art for every case, never part of the backdrop: a victory page with the sword painted in is wrong for the player who forged boots.
 - The surround of a play area is backdrop while it stays still. Repeated pieces fit only a structure the game changes one part at a time.
 - Screens share a layer where their targets show the same thing. A phase with its own target (a report, a battle, a tally) gets its own backdrop, frames and ornaments.
 - Each look of a frame in the target gets its own piece. A shared piece covers the elements that look alike. A silver rim and a gold rim are two pieces: tinting one into the other muddies the metal.

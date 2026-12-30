@@ -451,7 +451,9 @@ describe('wizard answers', () => {
     const quick = kickoffPrompt(translate(en), { ...filled(), scope: 'quick' });
     expect(quick).toMatch(/share as a link/);
     expect(quick).toMatch(/short/);
-    expect(english).toMatch(/one step at a time/i);
+    // "One step at a time" was taken at its word: six question cards before a cozy fishing game (r1 bench).
+    expect(english).toMatch(/Ask me only what you still need to know, then show me the plan/);
+    expect(english + chinese).not.toMatch(/step at a time|一步一步/);
     expect(kickoffPrompt(translate(zhCN), { ...filled(), scope: 'quick' })).toContain('小游戏');
   });
 

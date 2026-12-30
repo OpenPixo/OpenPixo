@@ -132,6 +132,8 @@ export const AGENT_EVENTS = {
     delivery: 'both',
     toChatEvent: (data) => (typeof data.delta === 'string' ? { kind: 'text', text: data.delta } : null),
   },
+  /** It adds nothing: whoever keeps the reply takes text back, see `withoutTrailingText`. */
+  reply_restarted: { delivery: 'neither' },
   /** An empty delta still says the model is thinking: some runtimes withhold the text. */
   thinking_delta: {
     delivery: 'both',
@@ -453,6 +455,27 @@ export function isAgentOutput(event: PersistedAgentEvent): boolean {
     default:
       return false;
   }
+}
+
+/** How much of the text sent so far the agent has given up to write it again, or 0. */
+export function restartedReplyChars(payload: { type?: unknown; chars?: unknown } | null | undefined): number {
+  return payload?.type === 'reply_restarted' ? tokenCount(payload.chars) : 0;
+}
+
+/**
+ * The events without their last `chars` characters of text. What came in between, such as
+ * a status or a tool call, stays: only the text is written again.
+ */
+export function withoutTrailingText<E extends { kind?: unknown; text?: unknown }>(events: readonly E[], chars: number): E[] {
+  const kept = [...events];
+  for (let index = kept.length - 1, left = chars; index >= 0 && left > 0; index -= 1) {
+    const event = kept[index]!;
+    if (event.kind !== 'text' || typeof event.text !== 'string') continue;
+    if (event.text.length <= left) kept.splice(index, 1);
+    else kept[index] = { ...event, text: event.text.slice(0, event.text.length - left) };
+    left -= event.text.length;
+  }
+  return kept;
 }
 
 function chatEventFor(event: string, data: unknown, surface: 'live' | 'saved', receivedAt: number): PersistedAgentEvent | null {

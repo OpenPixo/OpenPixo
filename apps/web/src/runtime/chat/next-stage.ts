@@ -30,6 +30,16 @@ export function nextStageOffer(plan: GamePlanState | null | undefined, latestRep
   return label && (!plan.stageCount || label.total === plan.stageCount) ? nextGameStage(label, label.locale) : null;
 }
 
+/**
+ * The reply that finished the last stage, or the only one: nothing follows it to go on to, but the user
+ * hears what is missing here too. Only under that reply, so a game that is done keeps no line above the box.
+ */
+export function endsLastStage(plan: GamePlanState | null | undefined, latestReply: string | null | undefined, view: GamePlanView | null): boolean {
+  if (plan?.status !== 'approved' || !view || !finishedGameStage(latestReply) || planQuestion(view, false) || hasAgreedWork(view)) return false;
+  const current = currentGameStage(view);
+  return current?.state === 'ready' && !approvedGameStages(view).some((stage) => stage.state === 'todo');
+}
+
 /** Something agreed for the stage the user is trying is not in the game yet: “go on” builds that first. */
 export function hasAgreedWork(view: GamePlanView): boolean {
   return currentGameStage(view)?.state === 'ready' && view.changes.some((change) => change.work === 'build' && change.stageId === view.currentStageId);

@@ -2,7 +2,7 @@
 // Verify in the 游戏 view (specs/current/openpixo-game-panel.md §4): the same
 // `POST /game/verify` the dialog made, guidance inline under the toolbar,
 // and a 上次验证 row that expands to step logs and screenshots.
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameVerifyResult } from '@openpixo/contracts';
 import { takeProjectComposerPrefill } from '../../src/state/composer-prefill';
@@ -483,4 +483,16 @@ it.each([
   fireEvent.click(notes.getByRole('button', { name: locale === 'en' ? 'Have the AI fix this' : '让 AI 改好' }));
   const asked = takeProjectComposerPrefill('game')!.text;
   for (const line of lines) expect(asked).toContain(`- ${line}`);
+});
+
+// First-time user, 2026-12-30: "上次验证 失败" stood in red under a game the AI was still building.
+it('holds back the agent’s own failed check while a new game is built for the first time', async () => {
+  const failed: GameVerifyResult = { ...passed, status: 'failed', steps: [{ name: 'run', status: 'failed', argv: [], exitCode: 1, durationMs: 1, logRef: 'run', timedOut: false }] };
+  vi.stubGlobal('fetch', routeFetch((path) => path.endsWith('/game/verify/latest') ? Response.json(failed) : undefined));
+  const view = renderGameView({ agentRunning: true, notYet: 'building' });
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/game/verify/latest'))).toBe(true));
+  await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+  expect(screen.queryByTestId('game-verify-summary')).toBeNull();
+  view.rerenderGame({ agentRunning: false, notYet: undefined });
+  expect(await screen.findByTestId('game-verify-summary')).toBeTruthy();
 });

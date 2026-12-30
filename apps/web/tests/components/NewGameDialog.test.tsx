@@ -218,6 +218,7 @@ describe('NewGameDialog (1-screen launcher)', () => {
         templateId: 'threejs-vite',
         parentDir: 'C:\\Games',
         name: 'my-game',
+        projectName: '3D cozy floating-island builder',
         setup: expect.objectContaining({
           scope: 'crafted',
           pitch: 'A 3D cozy floating-island builder',

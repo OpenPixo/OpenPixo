@@ -154,7 +154,7 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
       frame: (atMs, label) => { gameTime = atMs; return frame(label); },
     }, { viewport: page.viewportSize()!, keyName: gamePlaytestKey });
     return { completed: run.completed, frames, durationMs: run.durationMs, fps: null, console: messages, pageErrors, states: run.states, freezes: run.freezes,
-      ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.walk ? { walk: run.walk } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
+      ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.walk ? { walk: run.walk } : {}), ...(run.watch ? { watch: run.watch } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
   }
   let next = script.captureIntervalMs;
   const wait = async (ms: number) => {

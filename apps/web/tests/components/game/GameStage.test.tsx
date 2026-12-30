@@ -58,3 +58,49 @@ describe('empty stage while the game starts', () => {
     expect(screen.getByRole('button')).toBeTruthy();
   });
 });
+
+// First-time user, 2026-12-30: "press Run and your game opens here" opened the empty starter, a green square.
+describe('stage while the plan is still being made', () => {
+  it('says that the game comes later instead of offering to run the empty starter', () => {
+    render(<I18nProvider initial="zh-CN"><GameStage content={gameStageContent({ running: false, liveUrl: null, shot: null })} onRun={() => {}} notYet="planning" /></I18nProvider>);
+    expect(screen.getByTestId('panel-game-stage').textContent).toContain('你批准计划以后，AI 才开始做');
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it.each([['building-notifies', true], ['building', false]] as const)('says how long the first build takes, and promises a notice only when one will come (%s)', (notYet, promised) => {
+    const empty = gameStageContent({ running: false, liveUrl: null, shot: null });
+    const view = render(<I18nProvider initial="zh-CN"><GameStage content={empty} onRun={() => {}} notYet={notYet} /></I18nProvider>);
+    const stage = screen.getByTestId('panel-game-stage');
+    expect(stage.textContent).toContain('半小时到一个半小时');
+    expect(stage.textContent!.includes('做好了会提醒你')).toBe(promised);
+    expect(screen.queryByRole('button')).toBeNull();
+    // The first picture of the game takes its place, without a word over it.
+    const shot = gameStageContent({ running: false, liveUrl: null, shot: { src: '/shot.png', alt: 'shot', source: 'verify' } });
+    view.rerender(<I18nProvider initial="zh-CN"><GameStage content={shot} onRun={() => {}} notYet={notYet} /></I18nProvider>);
+    expect(screen.getByTestId('panel-game-shot')).toBeTruthy();
+    expect(stage.textContent).not.toContain('你的游戏会出现在这里');
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+
+  // The first build of 2026-12-30 took about 40 minutes. The game ran from about minute 20, and only the word Run above the panel hinted at it.
+  it('says that a half finished game can be tried once the AI\'s own check passed', () => {
+    const shot = gameStageContent({ running: false, liveUrl: null, shot: { src: '/shot.png', alt: 'shot', source: 'verify' } });
+    const stage = (props: Partial<Parameters<typeof GameStage>[0]>) => <I18nProvider initial="zh-CN"><GameStage content={shot} onRun={() => {}} notYet="building" {...props} /></I18nProvider>;
+    const view = render(stage({ playable: true }));
+    expect(screen.getByRole('note').textContent).toContain('已经可以试玩');
+    expect(screen.getByRole('button').textContent).toContain('运行');
+    // Not after a failed check, not where nothing can run, not while it starts, and not once the stage is done.
+    for (const props of [{ playable: false }, { playable: true, onRun: undefined }, { playable: true, startingLabel: '正在启动' }, { playable: true, notYet: undefined }]) {
+      view.rerender(stage(props as Partial<Parameters<typeof GameStage>[0]>));
+      expect(screen.queryByRole('note')).toBeNull();
+    }
+  });
+
+  it('names a starter that runs anyway for what it is', () => {
+    const content = gameStageContent({ running: true, liveUrl: 'http://127.0.0.1:5173/', shot: null, engine: 'phaser' });
+    const view = render(<I18nProvider initial="en"><GameStage content={content} notYet="planning" /></I18nProvider>);
+    expect(screen.getByRole('note').textContent).toContain('not your game yet');
+    view.rerender(<I18nProvider initial="en"><GameStage content={content} /></I18nProvider>);
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+});

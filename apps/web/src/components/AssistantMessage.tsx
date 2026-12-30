@@ -65,12 +65,14 @@ import {
 import { questionsFormTrackingId } from "@openpixo/contracts/analytics";
 import {
   hasUnterminatedQuestionForm,
+  keepLastQuestionForms,
   splitOnQuestionForms,
   stripTrailingOpenQuestionForm,
   type QuestionForm,
 } from "../artifacts/question-form";
-import { GAME_PLAN_FILE, foldArtifactFocusSelections, eventsHaveAuthenticatedDoneConclusion, declaredArtifactCards, narrowProducedFilesToFocus, pickPrimaryArtifacts, stripArtifactFocusMarkers, stripCritiqueGrammar, stripTrailingOpenPixoCard, todoStatusIsUnfinished, type ChatSessionMode, type PixoCard, type RunContextSelection, type WorkspaceContextItem } from "@openpixo/contracts";
+import { GAME_PLAN_FILE, gamePlanForReader, foldArtifactFocusSelections, eventsHaveAuthenticatedDoneConclusion, declaredArtifactCards, narrowProducedFilesToFocus, pickPrimaryArtifacts, stripArtifactFocusMarkers, stripCritiqueGrammar, stripTrailingOpenPixoCard, todoStatusIsUnfinished, type ChatSessionMode, type PixoCard, type RunContextSelection, type WorkspaceContextItem } from "@openpixo/contracts";
 import { PixoCardView } from "./PixoCard";
+import { PlanDisclosure } from "./game-plan/PlanDisclosure";
 import { ArtRequestCard } from "./chat/ArtRequestCard";
 import { lastArtRequest, splitOnArtRequests, stripTrailingOpenArtRequest } from "../runtime/chat/art-request";
 import type { ArtRequestCard as ArtRequestCardData } from "@openpixo/contracts";
@@ -576,7 +578,7 @@ function AssistantMessageImpl({
    *
    * 加工链一个字没换,只是拆成两半跑,好让分组边界活到渲染:
    *  · 两道 strip 是**逐块的过滤**,按组各跑一遍与拍平跑一遍等价;
-   *  · 表单去重是**整轮**的 first-wins(第一张留下、后面同 id 的清掉),必须跨组共享
+   *  · 表单去重是**整轮**的 last-wins(同 id 只留最后一张完整的),必须跨组共享
    *    那本账,所以拍平之后跑;它是逐块 `map`、长度不变,再按各组块数切回来就是原样。
    */
   const proseGroups = useMemo(() => {
@@ -2961,6 +2963,7 @@ function ProseBlock({
   onRequestOpenFile?: (name: string) => void;
   onOpenAccount?: () => void;
 }) {
+  const t = useT();
 
   const cleaned = useMemo(() => {
     /*
@@ -3134,9 +3137,15 @@ function ProseBlock({
     >
       {renderable.map((seg) => {
         if (seg.kind === "text") {
+          const markdown = (part: string) => renderMarkdown(part, { onLinkClick, resolveImageSrc, onImageClick });
+          // A plan to approve: what only the agent that builds it needs is folded away.
+          const plan = gamePlanForReader(seg.text);
+          if (!plan) return <Fragment key={seg.key}>{markdown(seg.text)}</Fragment>;
           return (
             <Fragment key={seg.key}>
-              {renderMarkdown(seg.text, { onLinkClick, resolveImageSrc, onImageClick })}
+              {markdown(plan.plan)}
+              <PlanDisclosure label={t("gamePlan.builderNotes")} testId="plan-builder-notes">{markdown(plan.notes)}</PlanDisclosure>
+              {markdown(plan.ending)}
             </Fragment>
           );
         }
@@ -3598,6 +3607,7 @@ function FormBlock({
         onSubmit={onSubmit ? (...args) => void handleSubmit(...args) : undefined}
         submitDisabled={submitDisabled || submitting}
         visualStyleContext={visualStyleContext}
+        pictureSrc={projectId ? (path) => projectFileUrl(projectId, path) : undefined}
       />
 
       {uploadError ? (
@@ -3996,29 +4006,12 @@ function stripEmptyThinkingBlocks(blocks: Block[]): Block[] {
   });
 }
 
-// The prompt asks for one discovery form and then a stop, but LLMs can still
-// emit a tailored discovery form followed by the default Quick brief in the
-// same assistant turn. Keep the first form for each id and drop later repeats.
+/** One card per question in a turn, the one asked last (`keepLastQuestionForms`). */
 function suppressDuplicateQuestionForms(blocks: Block[]): Block[] {
-  const seenFormIds = new Set<string>();
-  return blocks.map((block) => {
-    if (block.kind !== "text") return block;
-    const segments = splitOnQuestionForms(block.text);
-    let changed = false;
-    const nextText = segments
-      .map((segment) => {
-        if (segment.kind === "text") return segment.text;
-        const formKey = segment.form.id.trim().toLowerCase();
-        if (seenFormIds.has(formKey)) {
-          changed = true;
-          return "";
-        }
-        seenFormIds.add(formKey);
-        return segment.raw;
-      })
-      .join("");
-    return changed ? { ...block, text: nextText } : block;
-  });
+  const texts = keepLastQuestionForms(blocks.map((block) => (block.kind === "text" ? block.text : "")));
+  return blocks.map((block, index) =>
+    block.kind === "text" && texts[index] !== block.text ? { ...block, text: texts[index]! } : block,
+  );
 }
 
 function buildBlocks(events: AgentEvent[]): Block[] {

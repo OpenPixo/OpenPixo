@@ -1,12 +1,13 @@
 import { performance } from 'node:perf_hooks';
 import type Database from 'better-sqlite3';
 import type { PersistedAgentEvent } from '@openpixo/contracts';
-import { savedChatEvent } from '@openpixo/contracts';
+import { restartedReplyChars, savedChatEvent } from '@openpixo/contracts';
 import type { RunFinishedProps } from '@openpixo/contracts/analytics';
 import {
   appendMessageAgentEvents,
   clearMessageAgentEventBatches,
   dropTrailingMessageAgentDeltas,
+  dropTrailingMessageText,
   finalizeMessageAgentEvents,
   upsertMessage,
 } from '../db.js';
@@ -237,6 +238,17 @@ function retireSupersededAttemptProse(db: SqliteDb, run: ChatRunMessageState): v
   }
 }
 
+/** The agent writes the reply it was in the middle of again: what it had written of it goes. */
+function dropRestartedReply(db: SqliteDb, run: ChatRunMessageState, chars: number): void {
+  flushRunMessageEvents(run);
+  try {
+    dropTrailingMessageText(db, run.assistantMessageId!, chars);
+  } catch (err) {
+    ensureRunMessageEventPersistenceTelemetry(run).persistenceErrorCount += 1;
+    console.warn('[runs] restarted reply cleanup failed', err);
+  }
+}
+
 export function persistRunEventToAssistantMessage(
   db: SqliteDb,
   run: ChatRunMessageState,
@@ -245,6 +257,11 @@ export function persistRunEventToAssistantMessage(
 ): void {
   if (!run.assistantMessageId) return;
   if (event === 'start') retireSupersededAttemptProse(db, run);
+  const restartedChars = event === 'agent' ? restartedReplyChars(data as { type?: unknown } | null) : 0;
+  if (restartedChars > 0) {
+    dropRestartedReply(db, run, restartedChars);
+    return;
+  }
   const persisted = runSseEventToPersistedAgentEvent(event, data);
   if (!persisted) {
     if (event === 'end' || event === 'close') flushRunMessageEvents(run);

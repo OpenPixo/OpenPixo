@@ -29,7 +29,7 @@ Follow **one player goal** from the reason to act to an observable consequence. 
 
 ## Where to start
 
-- **New game.** Work inside the existing planning steps. Put the first meaningful action and its visible result in the first minute. Ground style samples in that moment. Fold screen purposes and outcomes into the relevant plan stages. Keep planning read-only. The first build still starts with one playable screen.
+- **New game.** Work inside planning, without questions of its own. Put the first meaningful action and its visible result in the first minute. Ground style samples in that moment. Fold screen purposes and outcomes into the relevant plan stages. Keep planning read-only. The first build still starts with one playable screen.
 - **Existing game.** Trace a real entry point through the current rules, controls and state owners. Separate what works from what only appears in artwork and what remains unknown. Keep working behavior. Identify the first place the player loses the thread and the smallest change that resolves it.
 - **Local change.** Follow the changed rule or control to affected screens and outcomes only. A cosmetic adjustment calls for a legibility and interaction check on that surface. Skip unrelated work.
 

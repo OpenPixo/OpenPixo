@@ -1,8 +1,10 @@
-import { GAME_BURST, GAME_FREEZE_MS, GAME_FREEZE_START_MS, GAME_PLAYTEST_LIMITS, gameBurstTimes, gameFastStateFields, gamePlaytestFreezes, parseGameBurst, type GameFastState,
-  type GamePlaytestBurst, type GamePlaytestFreeze, type GamePlaytestPoint, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
+import { GAME_BURST, GAME_FREEZE_MS, GAME_FREEZE_START_MS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, GameWatcher, gameBurstTimes, gameFastStateFields, gamePlaytestFreezes, isGameBlindPlayer, parseGameBurst, type GameFastState,
+  type GamePlaytestBurst, type GamePlaytestFreeze, type GamePlaytestPoint, type GameWatchReport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
+import { readGodotBlindRound } from './playtest-godot-blind.js';
 import { godotFrameSamples, readPlaybackBytes, scriptsWith } from './playtest-godot-input.js';
 import { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
 import { readGodotWalk } from './playtest-godot-walk.js';
+import { readGodotWatch } from './playtest-godot-watch.js';
 
 /**
  * A Godot game on its own clock, as fast as this PC can work it out.
@@ -34,7 +36,12 @@ export interface GodotFastRound {
   freezes: GamePlaytestFreeze[];
   /** What a walk wrote down. Its pictures are among the frames. */
   walk?: string;
+  /** What the round looked like beside what counted in it. */
+  watch?: GameWatchReport;
 }
+
+/** A round nobody plays has nothing to compare, and a walk makes its own notes. */
+export const watchesGodotRound = (request: ParsedGamePlaytestRequest): boolean => !request.walk && (request.player !== undefined || request.script.length > 0);
 
 const lastFrame = (request: ParsedGamePlaytestRequest) => Math.ceil(request.durationMs * GODOT_MOVIE_FPS / 1000);
 
@@ -46,7 +53,9 @@ export function godotFastSchedule(request: ParsedGamePlaytestRequest, scriptEnd:
     // When the pictures of a player's burst are due, in thousandths of its length.
     film: { shares: gameBurstTimes({ seconds: 1 }), seconds: GAME_BURST.seconds, shortest: GAME_BURST.minSeconds, longest: GAME_BURST.maxSeconds, zoom: GAME_BURST.maxZoom,
       scripted, most: GAME_BURST.perPlaytest - scripted.length },
-    seen: SEEN_FRAMES, think: THINK_FRAMES, scriptEnd, realMs, player: request.player ?? '', walk: request.walk === true, health: request.health ?? '',
+    seen: SEEN_FRAMES, think: THINK_FRAMES, scriptEnd, realMs, player: request.player ?? '', walk: request.walk === true, health: request.health ?? '', watch: watchesGodotRound(request),
+    // One that sees nothing presses in vain by design.
+    aims: !isGameBlindPlayer(request.player),
     sample: Math.round(Math.max(1000, request.durationMs / 12) * GODOT_MOVIE_FPS / 1000),
   };
 }
@@ -86,8 +95,11 @@ export async function readGodotFastRound(copy: string, name: string, request: Pa
   const stalls = Array.isArray(value.stalls) ? (value.stalls as unknown[]).filter((item): item is [number, number] => Array.isArray(item) && item.length === 2 && item.every(Number.isFinite)) : [];
   const walked = request.walk ? await readGodotWalk(copy, name, PICTURE_BYTES) : null;
   frames.push(...(walked?.pictures ?? []).map(({ label, picture }) => ({ atMs: 0, label, picture })));
+  const watcher = watchesGodotRound(request) ? new GameWatcher(request.viewport ?? GAME_VIEWPORT_DEFAULT) : null;
+  watcher?.add(await readGodotWatch(copy, name));
+  if (watcher && isGameBlindPlayer(request.player)) watcher.round = await readGodotBlindRound(copy, name) ?? undefined;
   return {
-    ...(walked ? { walk: walked.walk } : {}),
+    ...(walked ? { walk: walked.walk } : {}), ...(watcher ? { watch: watcher.report() } : {}),
     durationMs: atMs(value.frame), completed: value.done === true, played: value.played === true, frames, bursts,
     freezes: gamePlaytestFreezes(stalls.map(([frame, ms]) => ({ atMs: atMs(frame), ms })), GAME_FREEZE_START_MS.fast),
     ...(typeof value.problem === 'string' && value.problem ? { problem: value.problem.slice(0, GAME_PLAYTEST_LIMITS.messageLength) } : {}),
@@ -107,6 +119,9 @@ var releases := []
 var wanted := {}
 var player: Object
 var walker: Object
+var watcher: Object
+# How many arguments its play() takes: the third is what a player sees.
+var takes := 2
 var played := false
 var finished := false
 var problem := ""
@@ -136,15 +151,44 @@ func _drive() -> void:
         return _finish(true)
     if Time.get_ticks_msec() > schedule.realMs:
         return _finish(false)
+    if schedule.watch or schedule.player != "":
+        _watch()
     if tick > 0 and tick % int(schedule.sample) == 0:
         _note_state(tick)
     played = played or (cursor < schedule.events.size() and schedule.events[cursor].frame <= tick and not schedule.events[cursor].has("snapshot"))
+    if schedule.watch:
+        _note_script()
     _follow_script()
     _release_due()
     if (schedule.player != "" or schedule.walk) and tick >= schedule.scriptEnd and (tick - int(schedule.scriptEnd)) % int(schedule.think) == 0:
         _ask_player()
     if not finished:
         tick += 1
+
+func _ms() -> int:
+    return int(tick * 1000.0 / ${GODOT_MOVIE_FPS})
+
+func _watch() -> void:
+    if watcher == null:
+        watcher = load(stem + "_watch.gd").new()
+        watcher.root = get_tree().root
+        watcher.window = Vector2(schedule.viewport.width, schedule.viewport.height)
+        if schedule.watch:
+            watcher.output = FileAccess.open(stem + ".watch.jsonl", FileAccess.WRITE)
+    watcher.now = _ms()
+    if schedule.watch:
+        watcher.look(tick, _ms(), _state)
+
+# What the script is about to do. A key held for longer is a way to walk, not a wish of its own.
+func _note_script() -> void:
+    var next := cursor
+    while next < schedule.events.size() and schedule.events[next].frame <= tick:
+        var item: Dictionary = schedule.events[next]
+        next += 1
+        if item.get("kind") == "down":
+            watcher.input(_ms(), "click", Vector2(item.point[0], item.point[1]))
+        elif item.has("key") and item.down and schedule.events.slice(next, next + 8).any(func(other): return other.get("key") == item.key and not other.down and other.frame - item.frame <= 6):
+            watcher.input(_ms(), "press", item.key)
 
 func _state() -> Dictionary:
     var scene := get_tree().current_scene
@@ -197,6 +241,8 @@ func _film(wish: Dictionary) -> void:
         if at == null:
             return _stop("it films around " + str(wish.around) + ", outside the window")
         burst["around"] = [wish.around[0], wish.around[1]]
+    if wish.get("moment") != null:
+        burst["moment"] = wish.moment
     filmed.append(burst)
     var place := shots.size()
     for index in schedule.film.shares.size():
@@ -229,6 +275,8 @@ func _finish(done: bool) -> void:
     _let_go()
     _write(done)
     _write_walk()
+    if watcher:
+        watcher.output = null
     if player is Node:
         player.free()
     get_tree().quit()
@@ -240,6 +288,11 @@ func _exit_tree() -> void:
         _write_walk()
 
 func _write_walk() -> void:
+    if player and not schedule.aims:
+        var told := FileAccess.open(stem + ".blind.json", FileAccess.WRITE)
+        if told:
+            told.store_string(JSON.stringify(player.report()))
+            told.close()
     var output := FileAccess.open(stem + ".walk.json", FileAccess.WRITE) if walker else null
     if output:
         output.store_string(JSON.stringify(walker.written()))
@@ -284,6 +337,9 @@ func _ask_player() -> void:
         player = script.new()
         if not player.has_method("play"):
             return _stop("it has no function play(state: Dictionary, ms: int) -> Dictionary")
+        for method in player.get_method_list():
+            if method.name == "play":
+                takes = method.args.size()
         # What the script left down is the player's now, to keep or to let go.
         for id in held:
             wanted[id] = true
@@ -291,10 +347,11 @@ func _ask_player() -> void:
         walker = load(stem + "_walk.gd").new()
         walker.root = get_tree().root
         walker.helper = player
+        walker.seen_by_helper = watcher if takes > 2 else null
         walker.health = schedule.health
         for id in held:
             wanted[id] = true
-    var wish: Variant = (walker if walker else player).call("play", _state(), int(tick * 1000.0 / ${GODOT_MOVIE_FPS}))
+    var wish: Variant = (walker if walker else player).callv("play", [_state(), _ms()] + ([watcher] if takes > 2 and not walker else []))
     if wish == null:
         wish = {}
     if not wish is Dictionary:
@@ -332,6 +389,8 @@ func _ask_player() -> void:
         played = true
         _mouse("move", at)
         if kind == "click":
+            if schedule.watch and schedule.aims:
+                watcher.input(_ms(), "click", Vector2(wish.click[0], wish.click[1]))
             _mouse("down", at, button)
             releases.append({"frame": tick + 2, "point": at, "button": button})
     if wish.get("press") != null:
@@ -340,6 +399,8 @@ func _ask_player() -> void:
             return _stop("it asked for the key " + str(wish.press) + ". Use playtest key names such as D, ArrowUp, Space or Enter")
         if not held.has(id):
             played = true
+            if schedule.watch and schedule.aims:
+                watcher.input(_ms(), "press", id)
             _key(id, true)
             releases.append({"frame": tick + 2, "key": id})
     if wish.get("done") == true:

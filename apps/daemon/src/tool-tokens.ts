@@ -42,6 +42,7 @@ export const CHAT_TOOL_ENDPOINTS = [
   '/api/projects/:id/game/verify/capture',
   '/api/projects/:id/game/verify/latest',
   '/api/projects/:id/game/verify/:ref',
+  '/api/projects/:id/game/moments',
   '/api/projects/:id/game/maps',
   '/api/projects/:id/game/maps/reader',
   '/api/projects/:id/game/maps/:map/drawing',

@@ -18,7 +18,6 @@ import {
   GAME_ENGINE_BLOCK_HEADING,
   GAME_EXPERIENCE_BLOCK_HEADING,
   GAME_MEDIA_CONTRACT_HEADING,
-  GAME_PLAN_STEPS,
   renderGameExperienceBlock,
   renderGamePlanTurnNote,
   renderLanguageRule,
@@ -33,6 +32,15 @@ import {
 import { renderGamePlanEditRules, renderGamePlanFileRules } from '../src/prompts/game-plan-progress.js';
 import { gamePlanArtFacts, renderGameMediaGenerationContract, type GameMediaModelCatalog } from '../src/prompts/media-contract.js';
 import { orchard } from './game-plan-view-fixture.js';
+
+/** One paragraph of the planning block, up to the next one of these. */
+const PARTS = ['**Gameplay** (玩法)', '**Size**', '**Look** (画风)', '**Engine** (引擎)', '**Plan** (计划)'];
+function partOf(block: string, part: 'Gameplay' | 'Size' | 'Look' | 'Engine' | 'Plan'): string {
+  const at = PARTS.findIndex(mark => mark.startsWith(`**${part}**`));
+  const start = block.indexOf(PARTS[at]!);
+  expect(start).toBeGreaterThanOrEqual(0);
+  return block.slice(start, PARTS[at + 1] ? block.indexOf(PARTS[at + 1]!) : undefined);
+}
 
 const engineOptions: GameEngineOption[] = [
   { engine: 'phaser', name: 'Phaser', templates: [{ id: 'phaser3-vite', name: 'Phaser 3 · 2D' }], available: true, missingTools: [] },
@@ -57,70 +65,74 @@ describe('a new game is planned before it is built', () => {
   const prompt = composeOpenPixoGamePrompt({ gamePlan: planning });
   const block = blockOf(prompt, GAME_PLAN_BLOCK_HEADING);
 
-  it('walks gameplay, art, engine and tech, the plan and the build in that order', () => {
-    const order = ['Gameplay', 'Art', 'Engine and tech', 'Plan', 'Build'].map(step => block.indexOf(`**${step}**`));
+  it('covers how it plays, its size, its look and its engine, then the plan', () => {
+    const order = PARTS.map(part => block.indexOf(part));
     expect(order.every(index => index >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
-  it('labels every planning reply with its step, in the user\'s language', () => {
-    expect(block).toContain('Start every planning reply with the step label in the user\'s language');
-    expect(block).toContain('"第 2 步 / 共 5 步：画风" / "Step 2 of 5: Art"');
+  // r1 bench, 2026-12-30: "Step 1 of 5" stood above three replies in a row, and then came step 4.
+  it('counts no steps in front of the user, and says what comes after a question instead', () => {
+    for (const input of [{}, { lean: true }, { planTool: false }, { streamFormat: 'plain' as const }]) {
+      const text = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, ...input }), GAME_PLAN_BLOCK_HEADING);
+      expect(text).not.toMatch(/step \d|\d of 5|第 \d 步|step label/i);
+      expect(text).toMatch(/Say in a line what comes after it \([^)]+, or the plan\)/);
+    }
   });
 
   it('asks through question forms with concrete choices and recommendations, a few at a time', () => {
-    expect(block).toContain('<question-form>');
-    expect(block).toMatch(/at most 3 questions/i);
-    expect(block).toMatch(/concrete options a beginner can pick from/);
-    expect(block).toMatch(/recommended one listed first/);
-  });
-
-  it('has the user confirm every step before the next, and never skips one because setup answered it', () => {
-    expect(block).toMatch(/A step may take several turns/);
+    expect(block).toMatch(/one short <question-form> per reply: at most 3 questions, with concrete options that each say what the player will do or see/);
+    expect(block).toMatch(/the one you would take first and marked "\(recommended\)"/);
     expect(block).toMatch(/end the turn and wait/);
-    expect(block).toMatch(/End every step by asking the user to confirm it, and go on to the next step only once they have/);
-    expect(block).toMatch(/Two steps never share a form/);
-    expect(block).toMatch(/Never skip a step because Game setup answers it/);
-    expect(block).toMatch(/starting points to confirm, not settled facts/);
-    expect(block).toMatch(/\*\*Plan\*\* \(计划\): only once steps 1 to 3 are confirmed/);
-    // The old rules this replaces (owner decision 2026-11-10).
-    expect(block).not.toMatch(/Skip whatever/);
   });
 
-  it('settles gameplay with concrete examples and a one-minute description the user confirms', () => {
-    expect(block).toMatch(/what the player does second to second, the goal or signs of progress, any win or loss conditions, the controls, what makes it fun or different, and how big the first version is/);
-    expect(block).toContain('玩一分钟是这样的');
-    expect(block).toMatch(/Ask the user to confirm it or correct it/);
+  // r1 bench, 2026-12-30: "Make me a cozy fishing game." took eleven questions in six forms, three of which only asked
+  // whether the answers just given were right. A complete two-page design took three rounds of "confirm".
+  it('asks only what is open, and lets the approval be the one confirmation', () => {
+    expect(block).toMatch(/The approval is the one confirmation, and the user can correct anything in chat at any time/);
+    expect(block).toMatch(/chose in Game setup is decided, and so is what follows from it/);
+    expect(block).toMatch(/Open each reply with a line or two on what you took as decided and what you chose\. Never ask whether that is right/);
+    expect(block).toMatch(/A short idea takes two or three forms at most/);
+    expect(block).toMatch(/A complete design takes none, or one for gaps that change the game/);
+    expect(block).toMatch(/Once nothing is open, the same reply is the plan/);
+    expect(block).not.toMatch(/confirm (?:it|each|every|them)|until the user confirms|starting points/i);
+  });
+
+  it('takes its own recommendation for what the user leaves to it', () => {
+    expect(block).toMatch(/A question the user leaves to you takes your recommendation\. When they leave the rest to you, ask nothing more: that reply is the plan/);
+    expect(QUESTION_FORM_CONTRACT).toMatch(/"\(skipped\)" leaves that choice to you: take the one you recommended/);
+  });
+
+  it('settles gameplay with concrete examples, and puts one minute of play into the plan', () => {
+    const gameplay = partOf(block, 'Gameplay');
+    expect(gameplay).toMatch(/what the player does second to second, what they are after, how it can go wrong and what makes it fun or different/);
+    expect(gameplay).toMatch(/examples to pick from .*, not abstract questions/);
+    expect(partOf(block, 'Plan')).toContain('玩一分钟是这样的');
   });
 
   /*
    * 2026-11-10 beginner audit: a first-timer picked 「一整座小基地、5 种作物、4 种设施、完整四季」
    * over the small version; the agent said 「做的过程仍会分几步」 and moved on.
    */
-  it('says once what a bigger first version costs and recommends starting small, then respects the choice', () => {
-    const gameplay = block.slice(block.indexOf('1. **Gameplay**'), block.indexOf('2. **'));
-    expect(gameplay).toMatch(/bigger first version than the one you recommended/);
-    expect(gameplay).toMatch(/more stages, more time and more credits/);
-    expect(gameplay).toMatch(/recommend starting with the small version/);
-    expect(gameplay).toMatch(/Say it once/);
+  // r1 bench: the bigger choice became four builds and four approvals, and only the plan said so.
+  it('says in each option for the size what it asks of the user, and recommends one that can be played today', () => {
+    const size = partOf(block, 'Size');
+    expect(size).toMatch(/each option says what the game then has and what that asks of them: how many build stages, each with a wait, an approval of its art and a stop to try it, more credits for more pictures, and how long until they can first play/);
+    expect(size).toMatch(/Recommend the one a beginner is happiest with: small enough to play today, and made to grow/);
+    expect(size).toMatch(/say what the first version is instead/);
   });
 
   /*
    * 2026-12-02 Flash test: with design-lenses.md only linked from the skill, 8 of 8 gameplay
    * turns answered from the prompt and never opened it; the gameplay step has to name it.
    */
-  it('points the gameplay step at the design lenses when tools can read them', () => {
-    const gameplay = block.slice(block.indexOf('1. **Gameplay**'), block.indexOf('2. **'));
-    expect(gameplay).toContain('`game-design-doc` skill is listed');
-    expect(gameplay).toContain('`references/design-lenses.md`');
-    expect(gameplay).toMatch(/keeping the game as it is/);
-    // Same test: two platformer runs searched for the file (the staged skill folder is hidden from
-    // file search) at 4-5 credits a turn, and 5 of 8 replies printed the step label twice.
-    // The planning tool opens it by path. A runtime without that tool may not have it at all.
-    expect(gameplay).not.toContain('if its text is available');
+  it('points the first question at the design lenses when tools can read them', () => {
+    expect(block).toContain('read `references/design-lenses.md` of `game-design-doc`:');
+    expect(block).toMatch(/a twist it describes can be an option in a form, never a form of its own/);
+    // Two platformer runs searched for the file (the staged skill folder is hidden from file search) at 4-5
+    // credits a turn. The planning tool opens it by path. A runtime without that tool may not have it at all.
+    expect(block).not.toContain('if its text is available');
     expect(composeOpenPixoGamePrompt({ gamePlan: planning, planTool: false })).toContain('if its text is available in this turn (skip missing references)');
-    expect(gameplay).not.toContain('open that path directly');
-    expect(gameplay).toMatch(/do not repeat the label after it/);
     const plain = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, streamFormat: 'plain' }), GAME_PLAN_BLOCK_HEADING);
     expect(plain).not.toContain('design-lenses.md');
   });
@@ -131,7 +143,7 @@ describe('a new game is planned before it is built', () => {
    * and offered 「继续剩余任务」, pushing against one stage per turn.
    */
   it('keeps the stages out of the to-do list, while planning and while building', () => {
-    expect(block).toMatch(/Do not put the steps or the build stages in your to-do or plan tool/);
+    expect(block).toMatch(/Do not put planning or the build stages in your to-do or plan tool/);
     const building = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
     expect(building).toMatch(/to-do or plan tool holds only this stage's own steps, never the later stages/);
   });
@@ -150,13 +162,13 @@ describe('a new game is planned before it is built', () => {
     expect(new TextEncoder().encode(draft).length).toBeLessThan(new TextEncoder().encode(build).length / 2);
   });
 
-  it('shows two or three style samples of the confirmed game and keeps the picked one as the reference', () => {
+  it('shows two or three style samples of the agreed game and keeps the picked one as the reference', () => {
     expect(block).toContain('`pixel-16-bit`');
     expect(block).toContain('16-bit pixel');
-    expect(block).toMatch(/Make 2 or 3 small style samples of this game/);
+    expect(block).toMatch(/Make 2 or 3 small style samples\./);
     // A sample is a key image of the game in play, made by the game-key-image skill (2026-11-20:
     // samples asked for as "a mock gameplay screen" came back as posters, and the game copied them).
-    expect(block).toMatch(/Each sample is a key image: a screenshot of the confirmed game in play/);
+    expect(block).toMatch(/Each sample is a key image: a screenshot of the agreed game in play/);
     expect(block).toContain('`game-key-image` skill');
     expect(block).toContain('pixo_plan');
     expect(block).toContain('concept/style-<n>.png');
@@ -188,7 +200,7 @@ describe('a new game is planned before it is built', () => {
     const compare = (setup: GameProjectSetup, extra: object = {}) => blockOf(composeOpenPixoGamePrompt({
       gamePlan: { ...planning, artStyles: looks }, gameSetup: setup, ...extra }), GAME_PLAN_BLOCK_HEADING);
     const text = compare({ art: { styleOptions: ['cel-anime', 'low-poly-3d'] } });
-    expect(text).toMatch(/Make 2 small style samples of this game/);
+    expect(text).toMatch(/Make 2 small style samples\./);
     expect(text).toMatch(/make exactly one sample in each/);
     expect(text).toContain('`cel-anime`: Cel anime. Style notes: hard-edged shadow bands Avoids: photo textures');
     expect(text).toContain('`low-poly-3d`: Low-poly 3D. Style notes: flat facets Avoids: smooth shading');
@@ -196,18 +208,21 @@ describe('a new game is planned before it is built', () => {
     expect(text).not.toContain('Candidate styles: pick from these');
     // The user's own count wins over the two samples a quick game gets.
     const three = compare({ scope: 'quick', art: { styleOptions: ['cel-anime', 'low-poly-3d', 'pixel-16-bit'] } });
-    expect(three).toMatch(/with 3 style samples and 3 stages/);
+    expect(three).toMatch(/One or two short forms, 3 style samples and at most 3 stages/);
     // A provider with no tools can only describe them.
     const words = compare({ art: { styleOptions: ['cel-anime', 'low-poly-3d'] } }, { streamFormat: 'plain' });
     expect(words).toMatch(/Describe each of them for this game/);
     expect(words).not.toContain('`cel-anime`');
   });
 
-  it('offers engines with what this machine really has, and asks for a recommendation', () => {
-    expect(block).toContain('`phaser3-vite`');
-    expect(block).toMatch(/Godot.*not found on this machine/);
-    expect(block).toMatch(/Recommend one that is ready on this machine/);
-    expect(block).toMatch(/picks one that is not on this machine, say plainly that it has to be installed/);
+  it('chooses an engine that is ready here itself, and asks only a user who knows engines', () => {
+    const engine = partOf(block, 'Engine');
+    expect(engine).toContain('`phaser3-vite`');
+    expect(engine).toMatch(/Godot.*not found on this machine/);
+    expect(engine).toMatch(/: choose one that is ready on this machine and fits the game\. Say which and why in a sentence\./);
+    expect(engine).toMatch(/one that is not on this machine.*say plainly that it has to be installed/);
+    const expert = partOf(blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, gameExperience: 'experienced' }), GAME_PLAN_BLOCK_HEADING), 'Engine');
+    expect(expert).toMatch(/ask the user, who knows engines, unless they named one/);
   });
 
   it('raises an engine the starter chose but this computer lacks, offering the ready ones', () => {
@@ -215,14 +230,14 @@ describe('a new game is planned before it is built', () => {
     const prompt = composeOpenPixoGamePrompt({ gamePlan: planning, engineProfile: godot });
     const engineStep = blockOf(prompt, GAME_PLAN_BLOCK_HEADING);
     expect(engineStep).toMatch(/already chosen: Godot, so do not ask which engine again/);
-    expect(engineStep).toMatch(/`godot` is not found on this computer/);
-    expect(engineStep).toMatch(/install it .* or switch to an engine that runs here \(Phaser\)/);
+    expect(engineStep).toMatch(/`godot` is not found on this computer.*a real choice, so ask it in your first form/);
+    expect(engineStep).toMatch(/will install it .* or switch to an engine that runs here \(Phaser\)/);
     expect(engineStep).toMatch(/the written plan starts with installing it/);
     // The engine block says the same for every later turn.
     expect(blockOf(prompt, GAME_ENGINE_BLOCK_HEADING)).toMatch(/wait for their answer/);
     // A ready engine is neither questioned nor flagged.
     const ready = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, engineProfile: { ...godot, tools: [{ id: 'godot', resolved: true }] } }), GAME_PLAN_BLOCK_HEADING);
-    expect(ready).toMatch(/already chosen: Godot, and it is ready here\. Do not ask which engine again/);
+    expect(ready).toMatch(/already chosen: Godot, and it is ready here\. Do not ask about it/);
     expect(ready).not.toMatch(/not found on this computer/);
   });
 
@@ -250,7 +265,7 @@ describe('a new game is planned before it is built', () => {
   });
 
   it('has the written plan estimate the art, and keeps plan approval separate from the budget', () => {
-    expect(block).toMatch(/List the art to be made/);
+    expect(block).toMatch(/The art to be made in all/);
     expect(block).toMatch(/how many images that is and what it costs/);
     expect(block).toContain(`about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a new image`);
     expect(block).toMatch(/art budget line above the message box.*approving the game plan itself does not spend credits and you cannot set the budget/);
@@ -260,27 +275,38 @@ describe('a new game is planned before it is built', () => {
     expect(block).toMatch(/The media rule about making art applies only after approval; before it, make only the style samples/);
   });
 
-  it('writes a short plan of build stages, each with what the user can try and the art it needs', () => {
-    expect(block).toMatch(/3 to 6 build stages \(阶段\)/);
-    expect(block).toMatch(/stage 1 is the smallest playable version of the core loop/);
-    expect(block).toMatch(/what the user will be able to try at its end, which screens it adds and which art it needs/);
-    expect(block).toMatch(/in the user's language and plain words/);
+  it('writes as few build stages as the size needs, each with what the user can try and the art it needs', () => {
+    expect(block).toMatch(/build stages \(阶段\), as few as the size needs, at most 6: each is a wait, an approval of its art and a stop/);
+    expect(block).toMatch(/Stage 1 is the smallest playable version of the core loop/);
+    expect(block).toMatch(/what the user will be able to try at its end, which screens it adds/);
     // The app compares this number after every turn, so more pictures wait for the user's yes.
-    expect(block).toContain('When a stage needs pictures, end its text with their number on a line of its own, "Pictures: 8" or "图片：8"');
+    expect(block).toContain('When it needs pictures, their number: "Pictures: 8" or "图片：8"');
+  });
+
+  // r1 bench: a beginner had to approve 1,800 words with file paths, engine lines and art lists between the stages.
+  it('puts what the user reads first, and what only the builder needs under a heading the app folds away', () => {
+    for (const input of [{}, { lean: true }, { planTool: false, lean: true }, { streamFormat: 'plain' as const }]) {
+      const plan = partOf(blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, ...input }), GAME_PLAN_BLOCK_HEADING), 'Plan');
+      expect(plan).toMatch(/What the user reads and approves comes first: in their language, in words they know, read in two minutes/);
+      const notes = plan.indexOf('"## Notes for the builder" or "## 制作备注"');
+      expect(notes).toBeGreaterThan(plan.indexOf('"Stage 1: <short name>"'));
+      expect(plan.slice(notes)).toMatch(/nothing they have to agree to stands only there/);
+      for (const technical of ['"Engine: <name>"', '"Gameplay target: <path>"', 'The art to be made in all']) expect(plan.indexOf(technical), technical).toBeGreaterThan(notes);
+    }
   });
 
   // The whole line became the stage's title, repeated at the top of every building reply.
   // 堕天, 2026-12-29: "4 to 8 weeks for one full-time developer" for a stage that was built in about an hour.
   it('answers how long it takes with its own time, not a human team\'s weeks', () => {
     const plan = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning }), GAME_PLAN_BLOCK_HEADING);
-    expect(plan).toContain('give your own time: a stage is one sitting');
-    expect(plan).toContain('Never answer with the weeks or months people would need.');
+    expect(plan).toContain('Give your own time, never the weeks or months people would need: a stage is one sitting');
+    // Without a heading of its own this text went into the last stage of the plan file.
+    expect(plan).toContain('"## How long it takes" or "## 要多久", or what follows counts as part of the last stage');
   });
 
   it('has each stage open with a short name and hold the rest below it', () => {
-    expect(block).toContain('Open each stage with a plain line of its own, "Stage 1: <short name>" or "阶段 1：<短名字>", numbered consecutively');
-    expect(block).toMatch(/Write the rest of the stage below that line: what to try, its screens, its art and its "Pictures:" or "图片：" line/);
-    expect(block).toMatch(/Start whatever follows the last stage, such as the art list, with a heading \("## Art", "## 美术"\), or it counts as part of that stage/);
+    expect(block).toContain('Open each with a plain line of its own, "Stage 1: <short name>" or "阶段 1：<短名字>", numbered consecutively');
+    expect(block).toMatch(/Below it say what the user will be able to try/);
     expect(block).not.toMatch(/Stage 1: <what to try>|可试玩的内容/);
     const written = gamePlanDocument('第 4 步 / 共 5 步：计划\n灯塔。\n\n阶段 1：过礁\n跳过一片礁石。新画面：海滩。\n图片：8\n\n## 美术\n一共八张。\n\n等待批准。')!;
     expect(written.stages).toEqual([{ id: 's1', title: '过礁', body: '跳过一片礁石。新画面：海滩。\n图片：8' }]);
@@ -294,24 +320,18 @@ describe('a new game is planned before it is built', () => {
 
   it('aims the plan well under 8,000 characters and states the hard limit the host enforces', () => {
     expect(GAME_PLAN_RECORD_MAX_CHARS).toBe(16000);
-    expect(block).toContain('Aim for well under 8,000 characters: the user reads the whole plan before approving.');
-    expect(block).toContain('A step 4 reply over 16,000 characters cannot be approved.');
+    expect(block).toContain('Aim for well under 8,000 characters in all; a reply over 16,000 cannot be approved.');
     expect(block).not.toContain('at most 8000 characters');
   });
 
   // 暗影锻炉 run, 2026-12-06: screens built without a picture to match came out as webpages.
   it('gives every screen beyond the style reference its own layout before it is built', () => {
-    expect(block).toMatch(/Every screen the style reference does not show .* gets its own layout image before it is built; count those images in the art/);
+    expect(block).toMatch(/Every screen the style reference does not show .* gets its own layout image before it is built; count those images too/);
     const textOnly = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'planning' }, streamFormat: 'plain' }), GAME_PLAN_BLOCK_HEADING);
     expect(textOnly).toContain('what the player needs to see first, where the controls and supporting information sit');
     expect(textOnly).not.toContain('well-known games');
     expect(textOnly).not.toMatch(/place in the game/);
     expect(textOnly).not.toMatch(/layout image/);
-  });
-
-  it('follows these steps even when the app\'s kickoff message names a shorter route', () => {
-    expect(block).toMatch(/When it calls the setup answers decided, confirm them briefly instead of asking them again/);
-    expect(block).toMatch(/when it names a shorter route .*still follow these steps/);
   });
 
   it('says the run is read-only and drops the build-time blocks', () => {
@@ -465,31 +485,30 @@ describe('the view and gameplay systems travel from setup through approval', () 
 // the idea they were about (camouflage never used, neighbours never considered).
 describe('a finished game has its finishing parts and needs its own idea', () => {
   const planBlock = (input: Parameters<typeof composeOpenPixoGamePrompt>[0]) => blockOf(composeOpenPixoGamePrompt(input), GAME_PLAN_BLOCK_HEADING);
-  const between = (block: string, from: string, to: string) => block.slice(block.indexOf(from), block.indexOf(to));
 
   it.each([
     ['any size', {}],
     ['quick', { gameSetup: { scope: 'quick' as const } }],
     ['text only', { streamFormat: 'plain' as const }],
-  ])('settles what the idea asks of the player and why to play again in the gameplay step (%s)', (_name, extra) => {
-    const gameplay = between(planBlock({ gamePlan: planning, ...extra }), '1. **Gameplay**', '2. **Art**');
-    expect(gameplay).toMatch(/what goes wrong for a player who ignores it/);
-    expect(gameplay).toMatch(/why play again/i);
-    expect(gameplay).toMatch(/from a pool clearly larger than what is shown at once/);
-    expect(gameplay).toMatch(/A story told once needs no reason to play again/);
+  ])('has the agent work out what the idea asks of the player and why to play again, without asking (%s)', (_name, extra) => {
+    const size = partOf(planBlock({ gamePlan: planning, ...extra }), 'Size');
+    expect(size).toMatch(/Work these out yourself and put them in the plan/);
+    expect(size).toMatch(/what goes wrong for a player who ignores it/);
+    expect(size).toMatch(/why play again/i);
+    expect(size).toMatch(/from a pool clearly larger than what is shown at once/);
+    expect(size).toMatch(/A story told once needs no reason to play again/);
     // An eight-minute build had handed out its last new thing at 4:49, and one win paid for every upgrade.
-    expect(gameplay).toMatch(/what new thing arrives when, up to its last minute/);
-    expect(gameplay).toMatch(/still buy after the first win/);
+    expect(size).toMatch(/What new thing arrives when, up to the last minute/);
+    expect(size).toMatch(/still buys after the first win/);
     // Three museum rooms had three looks and one solution: hide, run to the jewel, run to the door.
-    expect(gameplay).toMatch(/In a game of levels or rooms, say what each asks of the player that the one before did not/);
+    expect(size).toMatch(/what each level asks that the one before did not/);
   });
 
-  it('has the written plan name the finishing parts, give each a stage and count their art', () => {
-    const written = planBlock({ gamePlan: planning }).split('4. **Plan**')[1]!;
+  it('has the written plan name the finishing parts and give each a stage', () => {
+    const written = partOf(planBlock({ gamePlan: planning }), 'Plan');
     for (const part of ['title screen', 'controls', 'pause', 'music and effects volume', 'ending', 'saved']) expect(written).toContain(part);
-    expect(written).toMatch(/Put each in a stage/);
-    expect(written).toMatch(/count its art/);
-    expect(written).toMatch(/say so in the plan/);
+    expect(written).toMatch(/each with its stage/);
+    expect(written).toMatch(/no use for one, or the user does not want it, say so/);
   });
 
   // The gecko build drew 14 pose and prop sheets for a 3D game; none was ever on screen, and the
@@ -497,7 +516,7 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
   it('has a 3D plan say how its characters are made and count only pictures the player sees', () => {
     const three: EngineProfile = { ...phaser, engine: 'threejs' };
     for (const input of [{ engineProfile: three }, { gameSetup: { perspective: 'top-down-3d' as const } }]) {
-      const written = planBlock({ gamePlan: planning, ...input }).split('4. **Plan**')[1]!;
+      const written = partOf(planBlock({ gamePlan: planning, ...input }), 'Plan');
       expect(written).toMatch(/how its characters and props are made/);
       expect(written).toMatch(/look simpler than the sample, so tell the user/);
       expect(written).toMatch(/Count only pictures the player will see/);
@@ -524,15 +543,17 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     // Three finished games (2026-12-25) promised 40, 20 and 25 minutes in their plans. Played through, the first took
     // 21 seconds, the second 87 and the third about 12 minutes. Every report called them complete without a word about it.
     const plan = planBlock({ gamePlan: planning });
-    expect(plan).toMatch(/How long it lasts: .* where the minutes come from, in numbers/);
-    expect(plan).toMatch(/each stage says how much of that length it adds/);
+    expect(plan).toMatch(/How long it lasts and where the minutes come from, in numbers/);
+    expect(plan).toMatch(/how much of the agreed length it brings/);
     const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
     expect(build).toMatch(/Measure how long it lasts: .* beside the length the plan or the user named/);
     expect(build).toMatch(/Do this already in the stage that lays out the whole world or all the rounds/);
     expect(build).toMatch(/Under half of the promised length, the game is not finished/);
     // Asked for longer runs, an agent raised health and damage: a sensible first try died after ten seconds.
     expect(build).toMatch(/Never stretch it with .* tougher enemies alone, and keep the opening easy/);
-    expect(build).toMatch(/Give both numbers in your reply/);
+    expect(build).toMatch(/Give the measured time in your reply/);
+    expect(build).toMatch(/for someone who wants to play, not for whoever checks your work/);
+    expect(build).toMatch(/game moments/);
     const textOnly = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' }, streamFormat: 'plain' });
     expect(textOnly).toMatch(/how many minutes .* beside the length the plan names/);
   });
@@ -549,7 +570,7 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
     expect(build).toMatch(/from the title to an ending and into a second game/);
     // Playtests used to end after 30 seconds, so nobody saw that standing still reached minute eight.
-    expect(build).toMatch(/play one whole round at its planned length as three different players: one who only confirms menus, one who makes sensible moves but ignores the rule the game is about .*, and one who uses it/);
+    expect(build).toMatch(/play one whole round at its planned length as three different players: one who never looks \(`--player masher`\), one who makes sensible moves but ignores the rule the game is about .*, and one who uses it/);
     expect(build).toMatch(/`game playtest --fast --player`/);
     expect(build).toMatch(/The first two have to lose or do clearly worse/);
     expect(build).toMatch(/something new has to arrive until close to the end/);
@@ -588,8 +609,8 @@ it('requires an inventory before art, a single playable screen and a bounded com
 describe('a runtime without the host planning tool makes the style samples first thing after approval', () => {
   const prompt = composeOpenPixoGamePrompt({ gamePlan: planning, planTool: false });
   const block = blockOf(prompt, GAME_PLAN_BLOCK_HEADING);
-  const art = block.slice(block.indexOf('2. **Art**'), block.indexOf('3. **Engine and tech**'));
-  const written = block.slice(block.indexOf('4. **Plan**'));
+  const art = partOf(block, 'Look');
+  const written = partOf(block, 'Plan');
 
   it('promises no tool the run lacks', () => {
     expect(prompt).not.toContain('pixo_plan');
@@ -602,31 +623,30 @@ describe('a runtime without the host planning tool makes the style samples first
     expect(review).not.toContain('pixo_plan');
   });
 
-  it('says plainly that the samples come right after approval, then settles the look in words', () => {
+  it('says plainly that the samples come right after approval, and settles the look in words', () => {
     expect(art).toMatch(/no image tool/);
-    expect(art).toMatch(/Say so plainly/);
-    expect(art).toMatch(/right after they approve the plan, stage 1 begins by making 2 or 3 style samples/);
+    expect(art).toMatch(/Say in one sentence a beginner understands that stage 1 begins by making 2 or 3 style samples/);
     expect(art).toMatch(/before any other art or screen/);
-    expect(art).toMatch(/describe 2 or 3 candidate looks .* in words, using concrete differences in rendering, lighting and composition/);
+    expect(art).toMatch(/describe 2 or 3 candidate looks .* in words, by how they differ in rendering, lighting and composition/);
     expect(art).toContain('`pixel-16-bit`');
     expect(art).toMatch(/never impose a style's own palette/);
+    // Without pictures to show, the look can stand in the same form as the rest.
+    expect(block).toMatch(/how it plays, how big it is and its look, together where you can/);
     const quick = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, gameSetup: { scope: 'quick' }, planTool: false }), GAME_PLAN_BLOCK_HEADING);
     expect(quick).toMatch(/stage 1 begins by making 2 style samples/);
   });
 
-  it('opens stage 1 of the written plan with the samples and counts them in the art', () => {
-    expect(written).toMatch(/Stage 1 opens with the style samples: its text says first that it makes/);
-    expect(written).toMatch(/（先出 \d 张画风样图供你挑选，再……）|\(先出 \d 张画风样图供你挑选，再……\)/);
-    expect(written).not.toMatch(/its line says first|阶段 1：先出/);
-    expect(written).toMatch(/count them in the art/);
-    expect(written).not.toMatch(/style reference image by its path/);
-    expect(block).toMatch(/Omit that line when samples were skipped/);
+  it('opens stage 1 of the written plan with the samples and counts them in its pictures', () => {
+    expect(written).toMatch(/It opens with the style samples: say first that it makes/);
+    expect(written).toMatch(/\(先出 \d 张画风样图供你挑选，再……\)/);
+    expect(written).toMatch(/count them in its pictures/);
+    expect(written).toMatch(/never invent a path for samples nobody made/);
   });
 
   it('builds stage 1 from the samples once the plan defers them, waiting for the user to pick one', () => {
     const building = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
     expect(building).toMatch(/If the plan defers the style samples to stage 1/);
-    expect(building).toMatch(/end the turn with a <question-form> asking the user to pick one/);
+    expect(building).toMatch(/end the turn with a <question-form> that shows each on its option and asks the user to pick one/);
     expect(building).toContain('style reference "$PIXO_PROJECT_ID" <path>');
   });
 
@@ -634,7 +654,7 @@ describe('a runtime without the host planning tool makes the style samples first
     const withTool = composeOpenPixoGamePrompt({ gamePlan: planning, planTool: true });
     expect(withTool).toBe(composeOpenPixoGamePrompt({ gamePlan: planning }));
     expect(withTool).toContain('action: "concept"');
-    expect(withTool).not.toMatch(/Stage 1 opens with the style samples/);
+    expect(withTool).not.toMatch(/It opens with the style samples/);
   });
 
   // 2026-12-23: every read-only turn was told to use only the skill text it was given, and since 1.1.0
@@ -651,35 +671,31 @@ describe('a runtime without the host planning tool makes the style samples first
   });
 });
 
-describe('a quick game keeps every step, each one short', () => {
+describe('a quick game is planned in one or two short forms', () => {
   const quick = (extra: Parameters<typeof composeOpenPixoGamePrompt>[0] = {}) => blockOf(
     composeOpenPixoGamePrompt({ gamePlan: planning, gameSetup: { genre: 'puzzle', scope: 'quick' }, ...extra }), GAME_PLAN_BLOCK_HEADING);
 
-  it('walks the same steps, short, with two samples and three stages, still confirming each', () => {
+  it('takes its size as settled, with two samples and at most three stages, and still needs the approval', () => {
     const block = quick();
-    for (const step of ['Gameplay', 'Art', 'Engine and tech', 'Plan']) expect(block).toContain(`**${step}**`);
-    expect(block).toMatch(/Keep every step short/);
-    expect(block).toMatch(/still confirm each step with the user/);
+    expect(block).toMatch(/This is a quick game \(Size in Game setup\), so its size is settled/);
+    expect(block).toMatch(/One or two short forms, 2 style samples and at most 3 stages are enough/);
     expect(block).toMatch(/shareable as a link/);
     expect(block).toMatch(/Make 2 small style samples/);
-    expect(block).toMatch(/Then 3 build stages/);
+    expect(block).toMatch(/build stages \(阶段\), as few as the size needs, at most 3/);
     expect(block).toContain(GAME_PLAN_APPROVE_LABELS.en);
     expect(block).toMatch(/cannot approve for them/);
-    // The one-round shortcut is gone (owner decision 2026-11-10).
-    expect(block).not.toMatch(/one short round/);
-    expect(block).not.toMatch(/3 to 5 lines/);
   });
 
   it('preselects Phaser and still allows Godot, with its install note', () => {
     const block = quick();
-    expect(block).toMatch(/preselect Phaser/);
+    expect(block).toMatch(/For a quick game that is Phaser when it fits the view and systems/);
     expect(block).toMatch(/Godot is fine when the user asks for it.*installing first.*desktop games/);
     expect(block).toContain('`phaser3-vite`');
     expect(block).toMatch(/Godot.*not found on this machine/);
   });
 
-  it('confirms an engine the starter already chose in one sentence', () => {
-    expect(quick({ engineProfile: phaser })).toMatch(/already chosen: Phaser, and it is ready here\. Do not ask which engine again: confirm it in one sentence/);
+  it('names an engine the starter already chose in one sentence, without a question', () => {
+    expect(quick({ engineProfile: phaser })).toMatch(/already chosen: Phaser, and it is ready here\. Do not ask about it, or about resolution, scaling or controls: say what the game is built in, in one sentence/);
   });
 
   it("treats the stage count as advice the user's own number replaces", () => {
@@ -689,11 +705,11 @@ describe('a quick game keeps every step, each one short', () => {
     }
   });
 
-  it('keeps crafted and long games on the full walk', () => {
+  it('leaves the size of crafted and long games open', () => {
     for (const scope of ['crafted', 'long'] as const) {
       const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, gameSetup: { genre: 'puzzle', scope } }), GAME_PLAN_BLOCK_HEADING);
-      expect(block).toMatch(/3 to 6 build stages/);
-      expect(block).not.toMatch(/Keep every step short/);
+      expect(block).toMatch(/as few as the size needs, at most 6/);
+      expect(block).not.toMatch(/This is a quick game/);
     }
   });
 });
@@ -750,8 +766,8 @@ describe('after approval, and for games that already exist', () => {
     expect(block).toMatch(/Take the current stage from your last stage label in this conversation\./);
     expect(block).toMatch(/A conversation the user opened for the next stage starts with their message naming it: build that stage/);
     expect(block).toMatch(/Otherwise the first build turn is stage 1/);
-    expect(block).toMatch(/Build only the current stage\. Then run it and playtest its loop with real input as Verification defines it, and say what you tried and what happened/);
-    expect(block).toMatch(/exactly how to try it/);
+    expect(block).toMatch(/Build only the current stage\. Then run it and playtest its loop with real input as Verification defines it\./);
+    expect(block).toMatch(/they know how to start the game \(the Run button in this app, no other program\) and which keys or clicks do what/);
     expect(block).toMatch(/End the turn with a <question-form>: go on to the next stage \(name it\), or what to change first/);
     expect(block).toMatch(/Never start the next stage until the user says so/);
   });
@@ -778,7 +794,7 @@ describe('after approval, and for games that already exist', () => {
   // 弹弓小巫师 run, 2026-12-26: twelve screens were given as pictures and four were ever compared.
   it('matches each picture to a screen in the plan, and has every one of them compared close up', () => {
     const planning = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'planning' } }), GAME_PLAN_BLOCK_HEADING);
-    expect(planning).toMatch(/"Screen target: <screen> = <path>" or "界面目标：<界面> = <路径>"/);
+    expect(planning).toMatch(/"Screen target: World map = concept\/screen-map\.png" or "界面目标：<界面> = <路径>"/);
     expect(planning).toMatch(/a picture without a line is not checked/);
     const block = blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' } }), GAME_PLAN_BLOCK_HEADING);
     expect(block).toMatch(/Compare every screen of the stage that has a "Screen target" line this way, not only the first/);
@@ -907,9 +923,7 @@ describe('an approved plan kept as a file in the project', () => {
 describe('a game is a game, not a webpage', () => {
   it('keeps screen content tied to the first minute and to the affected path in existing games', () => {
     const fresh = composeOpenPixoGamePrompt({ gamePlan: planning });
-    const gameplay = blockOf(fresh, GAME_PLAN_BLOCK_HEADING).split('2. **Art**')[0]!;
-    expect(gameplay).toContain('`game-flow-review` is listed');
-    expect(gameplay).toContain('before settling the first minute');
+    expect(blockOf(fresh, GAME_PLAN_BLOCK_HEADING)).toContain('Read `game-flow-review` before you settle the first minute');
     expect(fresh).toContain('same player decision, information and available actions');
     for (const gamePlan of [null, { status: 'approved' as const }]) {
       const prompt = composeOpenPixoGamePrompt({ gamePlan });
@@ -1041,7 +1055,7 @@ describe('the user reads their own language, at their own level', () => {
     expect(block).toMatch(/Do not bring up engines, frameworks, file formats or code unless/);
     expect(prompt.indexOf(GAME_SETUP_BLOCK_HEADING)).toBeLessThan(prompt.indexOf(GAME_EXPERIENCE_BLOCK_HEADING));
     expect(prompt.indexOf(GAME_EXPERIENCE_BLOCK_HEADING)).toBeLessThan(prompt.indexOf(GAME_PLAN_BLOCK_HEADING));
-    expect(blockOf(prompt, GAME_PLAN_BLOCK_HEADING)).toMatch(/a sentence a beginner understands/);
+    expect(blockOf(prompt, GAME_PLAN_BLOCK_HEADING)).toMatch(/in a sentence a beginner understands, with no engine jargon/);
   });
 
   it('says nothing about experience the user has not given', () => {
@@ -1051,15 +1065,17 @@ describe('the user reads their own language, at their own level', () => {
     expect(renderGameExperienceBlock('experienced')).toMatch(/standard terms without explaining them/);
   });
 
-  it('treats setup answers as starting points while planning and as requirements afterwards', () => {
+  it('takes setup answers as decided while planning and as requirements afterwards', () => {
     const setup = { genre: 'platformer' };
-    expect(blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, gameSetup: setup }), GAME_SETUP_BLOCK_HEADING)).toMatch(/starting points to confirm with the user, not settled facts/);
+    const planned = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, gameSetup: setup }), GAME_SETUP_BLOCK_HEADING);
+    expect(planned).toMatch(/Take them as decided and say in a line what you took from them\. What the user says in chat wins over them/);
     expect(blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' }, gameSetup: setup }), GAME_SETUP_BLOCK_HEADING)).toMatch(/Treat them as requirements/);
   });
 
-  it('repeats the step or stage label and the language every turn, outside the stable prompt', () => {
+  it('repeats what to do and the language every turn, outside the stable prompt', () => {
     const planningNote = renderGamePlanTurnNote('planning', 'zh-CN');
-    expect(planningNote).toMatch(/label of the step you are on/);
+    expect(planningNote).toMatch(/say in a line or two what you took as decided, then ask only what is still open .* or, when nothing is, write the complete plan/);
+    expect(planningNote).not.toMatch(/label|step/);
     expect(planningNote).toContain('in Simplified Chinese unless the user writes in another language');
     const buildingNote = renderGamePlanTurnNote('approved', 'en');
     expect(buildingNote).toMatch(/label of the stage you are on/);
@@ -1088,9 +1104,6 @@ describe('the user reads their own language, at their own level', () => {
     expect(approvedVisualTarget('Plan\nNo sample')).toBeUndefined();
   });
 
-  it('labels each planning step in both UI languages', () => {
-    expect(GAME_PLAN_STEPS.map(step => step['zh-CN'])).toEqual(['玩法', '画风', '引擎与技术', '计划', '制作']);
-  });
 });
 
 // Findings of 2026-12-25 (planning review and the three Neon runs). Full starter list, as the daemon sends it.
@@ -1108,45 +1121,42 @@ describe('planning goes by the user\'s own words and what this computer can do',
   const plan = { ...planning, engineOptions: shipped };
   const onPhaser = { gamePlan: plan, engineProfile: phaser, templateId: 'phaser3-vite' };
   const planBlock = (input: Parameters<typeof composeOpenPixoGamePrompt>[0]) => blockOf(composeOpenPixoGamePrompt(input), GAME_PLAN_BLOCK_HEADING);
-  const step = (input: Parameters<typeof composeOpenPixoGamePrompt>[0], from: string, to?: string) => {
-    const block = planBlock(input);
-    return block.slice(block.indexOf(from), to ? block.indexOf(to) : undefined);
-  };
-  const written = (input: Parameters<typeof composeOpenPixoGamePrompt>[0]) => step(input, '4. **Plan**');
+  const engine = (input: Parameters<typeof composeOpenPixoGamePrompt>[0]) => partOf(planBlock(input), 'Engine');
+  const written = (input: Parameters<typeof composeOpenPixoGamePrompt>[0]) => partOf(planBlock(input), 'Plan');
 
   // The approve bar opens only for a complete plan in the latest reply; "OK, go ahead" closed it for good (G1).
-  it('repeats the complete plan under any answer at step 4, because the button goes with it', () => {
+  it('repeats the complete plan under any answer to it, because the button goes with it', () => {
     expect(written({ gamePlan: planning })).toMatch(/button is there only while your latest reply is the complete plan/);
-    expect(written({ gamePlan: planning })).toMatch(/a question or a yes in chat.*in a line or two under the step label, then give the complete plan again, unchanged unless they asked for a change/);
-    expect(written({ gamePlan: planning })).toMatch(/Before step 4, when the user only wants a question answered, answer it/);
+    expect(written({ gamePlan: planning })).toMatch(/a question or a yes in chat.*in a line or two above the plan and give the complete plan again, unchanged unless they asked for a change/);
+    expect(planBlock({ gamePlan: planning })).toMatch(/When the user only wants something answered, answer it/);
     expect(renderGamePlanTurnNote('planning', 'en')).not.toMatch(/button/);
   });
 
-  it('prints a view nobody chose as open, and settles it in step 1 (PR2)', () => {
+  it('prints a view nobody chose as open, and lets the user\'s own words settle it (PR2)', () => {
     const open = composeOpenPixoGamePrompt({ ...onPhaser, gameSetup: { pitch: kart } });
-    expect(blockOf(open, GAME_SETUP_BLOCK_HEADING)).toContain('- View: not decided. Settle it in step 1.');
-    expect(step({ ...onPhaser, gameSetup: { pitch: kart } }, '1. **Gameplay**', '2. **Art**')).toMatch(/Settle the view too \(flat or 3D; .*\).*the user's own words .* win over the starter/);
+    expect(blockOf(open, GAME_SETUP_BLOCK_HEADING)).toContain('- View: not decided. It follows from how the game plays.');
+    expect(partOf(planBlock({ ...onPhaser, gameSetup: { pitch: kart } }), 'Gameplay')).toMatch(/The user's own words about the view \(flat or 3D; .*\).* win over the starter/);
     expect(blockOf(composeOpenPixoGamePrompt({ ...onPhaser, gameSetup: { pitch: kart, perspective: 'side-2d' } }), GAME_SETUP_BLOCK_HEADING)).not.toContain('not decided');
     expect(blockOf(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' }, gameSetup: { pitch: kart } }), GAME_SETUP_BLOCK_HEADING)).not.toContain('not decided');
   });
 
-  it('offers the starter that fits when the confirmed view does not fit the current one (PR2)', () => {
-    const engineStep = step({ ...onPhaser, gameSetup: { pitch: kart } }, '3. **Engine and tech**', '4. **Plan**');
-    expect(engineStep).toMatch(/When .* does not fit the view confirmed in step 1 or what the user asked for, do not ask them to confirm it/);
+  it('takes the starter that fits when the view does not fit the current one (PR2)', () => {
+    const engineStep = engine({ ...onPhaser, gameSetup: { pitch: kart } });
+    expect(engineStep).toMatch(/When this starter does not fit the view the game needs, plan with the one below that does and say so in a sentence/);
     expect(engineStep).toContain('Three.js: `threejs-vite` (Three.js · 3D); ready on this machine.');
     expect(engineStep).toMatch(/Godot: `godot4-3d` \(Godot 4 · 3D\); not found on this machine/);
     expect(engineStep).not.toMatch(/phaser3-vite|godot4-2d|godot4-story/);
     expect(engineStep).toContain('"Engine: Three.js (`threejs-vite`)"');
     // The 2D and the 3D starter of one engine are different starters too.
     const godot: EngineProfile = { ...phaser, engine: 'godot', tools: [{ id: 'godot', resolved: true }] };
-    expect(step({ gamePlan: plan, engineProfile: godot, templateId: 'godot4-2d' }, '3. **Engine and tech**', '4. **Plan**')).toContain('`godot4-3d`');
+    expect(engine({ gamePlan: plan, engineProfile: godot, templateId: 'godot4-2d' })).toContain('`godot4-3d`');
     // A view picked in the dialog, which chose the starter by it, leaves nothing to offer.
-    expect(step({ ...onPhaser, gameSetup: { perspective: 'side-2d' } }, '3. **Engine and tech**', '4. **Plan**')).not.toMatch(/threejs-vite|godot4/);
+    expect(engine({ ...onPhaser, gameSetup: { perspective: 'side-2d' } })).not.toMatch(/threejs-vite|godot4/);
   });
 
   it('lists the starters that run here when the engine of the project is missing', () => {
     const godot: EngineProfile = { ...phaser, engine: 'godot', tools: [{ id: 'godot', resolved: false }] };
-    const engineStep = step({ gamePlan: plan, engineProfile: godot, templateId: 'godot4-2d', gameSetup: { perspective: 'side-2d' } }, '3. **Engine and tech**', '4. **Plan**');
+    const engineStep = engine({ gamePlan: plan, engineProfile: godot, templateId: 'godot4-2d', gameSetup: { perspective: 'side-2d' } });
     expect(engineStep).toMatch(/switch to an engine that runs here \(Phaser\)/);
     expect(engineStep).toContain('Phaser: `phaser3-vite` (Phaser 3 · 2D); ready on this machine.');
     expect(engineStep).toContain('"Engine: Phaser (`phaser3-vite`)"');
@@ -1262,12 +1272,12 @@ describe('planning goes by the user\'s own words and what this computer can do',
     });
     expect(block).not.toContain('game scaffold');
     // A plan with this line is read there and nowhere else, so planning always asks for it.
-    expect(planBlock({ gamePlan: planning }).split('4. **Plan**')[1]).toMatch(/the engine on a line of its own \("Engine: <name>" or "引擎：<名字>"\) that names no other engine/);
+    expect(written({ gamePlan: planning })).toMatch(/Plain lines for the engine, "Engine: <name>" or "引擎：<名字>", that names no other engine/);
   });
 
   it('keeps the number or size the user gave as the finished game (N4)', () => {
-    const gameplay = step({ gamePlan: planning }, '1. **Gameplay**', '2. **Art**');
-    expect(gameplay).toMatch(/A number or size the user gave \(ten rooms, eight islanders\) is the finished game: plan for it, reach it through the stages, and never recommend less/);
+    const gameplay = partOf(planBlock({ gamePlan: planning }), 'Size');
+    expect(gameplay).toMatch(/a number or size the user gave \(ten rooms, eight islanders\) is the finished game: plan for it, reach it through the stages, and never recommend less/);
     expect(gameplay).toMatch(/too much.*in one sentence and let them decide/);
   });
 
@@ -1280,7 +1290,7 @@ describe('planning goes by the user\'s own words and what this computer can do',
       expect(block).not.toMatch(/more credits|credits a new image|art budget line/);
       const paid = blockOf(composeOpenPixoGamePrompt({ gamePlan: planning, planTool, planArt: { credits: true, picturePerDirection: false } }), GAME_PLAN_BLOCK_HEADING);
       expect(paid).toContain(`about ${ART_BUDGET_ESTIMATE_CREDITS.image} credits a new image`);
-      expect(paid).toMatch(/more stages, more time and more credits/);
+      expect(paid).toMatch(/more credits for more pictures/);
     }
   });
 
@@ -1290,11 +1300,11 @@ describe('planning goes by the user\'s own words and what this computer can do',
     for (const input of [{ engineProfile: godot, templateId: 'godot4-3d' }, { engineProfile: three }]) {
       expect(gameIs3d(input)).toBe(true);
       expect(written({ gamePlan: planning, ...input })).toMatch(/how its characters and props are made/);
-      expect(written({ gamePlan: planning, ...input })).not.toMatch(/one image each/);
+      expect(written({ gamePlan: planning, ...input })).not.toMatch(/A sheet is one image/);
     }
     for (const input of [{ engineProfile: godot, templateId: 'godot4-2d' }, { engineProfile: three, gameSetup: { perspective: 'hd-2d' as const } }, { engineProfile: godot, templateId: 'godot4-3d', gameSetup: { perspective: 'side-2d' as const } }]) {
       expect(gameIs3d(input)).toBe(false);
-      expect(written({ gamePlan: planning, ...input })).toMatch(/one image each/);
+      expect(written({ gamePlan: planning, ...input })).toMatch(/A sheet is one image/);
     }
   });
 
@@ -1311,19 +1321,22 @@ describe('planning goes by the user\'s own words and what this computer can do',
   // 堕天, 2026-12-29: a picture for every direction came to 2,415 for the game. Four directions drawn on one sheet matched.
   it('counts the sheets that hold the directions where no clip can be made (PR3)', () => {
     const count = (picturePerDirection: boolean) => written({ gamePlan: planning, planArt: { credits: false, picturePerDirection } });
-    expect(count(true)).toMatch(/for each state the sheets that hold the directions it faces/);
-    expect(count(true)).toMatch(/four directions of four frames are one image/);
-    expect(count(false)).toMatch(/its states, one image each, plus its design/);
+    expect(count(true)).toMatch(/its movements in every direction it faces \(eight when it moves freely seen from above, five when both sides look the same and are mirrored, one in a side view\)/);
+    expect(count(false)).not.toMatch(/every direction it faces/);
+    // Two boss duels (r1, r2) put idle, walk and jump on one six-cell sheet: two pictures each, and a stiff game.
+    for (const each of [true, false]) {
+      expect(count(each)).toMatch(/A sheet is one image of up to 16 pictures\. A blow takes about eight of them, a walk six to eight, an idle four/);
+      expect(count(each)).toMatch(/two whole blows fit one image, and so do four directions of four pictures\. Plan the sheets so that no movement is cut short/);
+    }
   });
 
   it('asks the plan what each screen shows, and leaves sizes and files to the build (PR6)', () => {
     const plan = written({ gamePlan: planning });
-    expect(plan).toMatch(/For each screen say what it shows and what the player can do there/);
+    expect(plan).toMatch(/which screens it adds and what the player does there/);
     // "Other": the plan still names the chosen picture by its path.
     expect(plan).toMatch(/Leave pixel sizes, other file and folder names and version numbers to the build/);
     expect(plan).not.toMatch(/dimensions|asset files|scaling rules/);
-    expect(plan).toContain('Never invent a path');
-    expect(plan).toMatch(/frames, controls, bars and the main subject in the art/);
+    expect(plan).toContain('never invent a path');
     expect(written({ gamePlan: planning, gameExperience: 'experienced' })).not.toMatch(/Leave pixel sizes/);
   });
 

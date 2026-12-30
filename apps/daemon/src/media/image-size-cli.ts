@@ -94,6 +94,7 @@ export const IMAGE_SHEET_CLI_HELP = [
   '                            same order. The new frames show it at that size; without this every sheet comes out at',
   '                            its own size and the character grows and shrinks between states.',
   '  --clips run               With --frames: also join the frames into the sheet the engine loads, <sheet>-clips.png',
-  '                            and its files, one clip per equal run of frames (--clips idle,run: half each).',
+  '                            and its files, one clip per equal run of frames: --sheet 4x4 --clips sweep,slam is two',
+  '                            blows of eight pictures for the price of one image.',
   '                            --fps <n> (default 8) and --no-loop (plays once) say how they play.',
 ].join('\n');

@@ -10,7 +10,7 @@
 // "daemon not reachable" error - the server itself still launches so
 // the client can list its tool schema.
 
-import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
+import { PRODUCT_CLI_NAME, restartedReplyChars } from '@openpixo/contracts';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -2699,7 +2699,7 @@ async function fetchRunAgentMessage(
     });
     if (!resp.ok) return null;
     const body = await resp.text();
-    const parts: string[] = [];
+    let message = '';
     for (const block of body.split(/\n\n/)) {
       if (!block.trim()) continue;
       let eventName = '';
@@ -2710,15 +2710,13 @@ async function fetchRunAgentMessage(
       }
       if (eventName !== 'agent' || !dataLine) continue;
       try {
-        const data = JSON.parse(dataLine) as { type?: string; delta?: unknown };
-        if (data?.type === 'text_delta' && typeof data.delta === 'string') {
-          parts.push(data.delta);
-        }
+        const data = JSON.parse(dataLine) as { type?: string; delta?: unknown; chars?: unknown };
+        message = message.slice(0, message.length - restartedReplyChars(data));
+        if (data?.type === 'text_delta' && typeof data.delta === 'string') message += data.delta;
       } catch {
         // Non-JSON data lines (rare) are skipped silently.
       }
     }
-    const message = parts.join('');
     return message.length > 0 ? message : null;
   } catch {
     return null;

@@ -621,7 +621,7 @@ it('runs CLI verification locally with PIXO_PROJECT_ID and returns registered ab
   const result = JSON.parse(String(output.mock.calls[0]?.[0]));
   expect(result).toMatchObject({ status: 'passed', runId: 'agent-run', screenshots: [{ path: expect.stringContaining(artifactDir) }] });
   expect(path.isAbsolute(result.screenshots[0].path)).toBe(true);
-  expect(request.mock.calls.map(call => String(call[0]).split('/').at(-1))).toEqual(['context', 'register']);
+  expect(request.mock.calls.map(call => String(call[0]).split('/').at(-1))).toEqual(['context', 'register', 'moments']);
 });
 
 const loggedEnv = async (logRef: string) => JSON.parse((await readFile(path.join(artifactDir, `${logRef}.log`), 'utf8'))
@@ -1002,4 +1002,16 @@ it('tells beside a passed check what players would notice, and keeps it with the
   expect(result).toMatchObject({ status: 'passed', shipping: [{ kind: 'window', setting: 'integer' }] });
   expect((await registerGameVerifyResult(artifactDir, result, 'agent')).shipping).toEqual(result.shipping);
   await expect(registerGameVerifyResult(artifactDir, { ...result, shipping: [{ kind: 'other' }] as never })).rejects.toThrow(/shipping/);
+});
+
+// night-shop, 2026-12-30: its shop was laid out without a mistake, and the game never opened the file.
+it('says beside a passed check that no code loads a map', async () => {
+  await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n');
+  await mkdir(path.join(projectDir, 'maps'));
+  await writeFile(path.join(projectDir, 'maps', 'shop.json'), JSON.stringify({ map: 1, name: 'Shop' }));
+  const result = await run(profile({ check: command('ok'), build: command('ok') }, 'godot'));
+  expect(result.status).toBe('passed');
+  expect(result.steps.map(({ message }) => message ?? null)).toEqual([expect.stringContaining('maps/shop.json is not named anywhere'), null]);
+  await writeFile(path.join(projectDir, 'main.gd'), 'var map = PixoMap.new("res://maps/shop.json")\n');
+  expect((await run(profile({ check: command('ok') }, 'godot'))).steps[0]!.message).toBeUndefined();
 });

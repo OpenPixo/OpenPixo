@@ -9,7 +9,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { realpath } from 'node:fs/promises';
+import { cp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -221,6 +221,24 @@ describe('stageActiveSkill', () => {
     expect(messages.some((m) => m.includes('replacing legacy symlink'))).toBe(
       true,
     );
+  });
+
+  // 2026-12-30: Vite watches the whole game folder and died on a SKILL.md that was still being copied into it.
+  it('never shows a running game a half-written skill', async () => {
+    const fs = fresh();
+    const cwd = path.join(fs, 'project');
+    const sourceDir = writeSampleSkill(path.join(fs, 'skills'), 'blog-post');
+    mkdirSync(cwd);
+    const destinations: string[] = [];
+    const result = await stageActiveSkill(cwd, 'blog-post', sourceDir, () => {}, async (source, destination, options) => {
+      destinations.push(destination);
+      await cp(source, destination, options);
+    });
+    expect(result.staged).toBe(true);
+    expect(destinations).toHaveLength(1);
+    expect(path.relative(cwd, destinations[0]!)).toMatch(/^\.\./);
+    expect(existsSync(destinations[0]!)).toBe(false);
+    expect(readFileSync(path.join(result.stagedPath!, 'SKILL.md'), 'utf8')).toBe(readFileSync(path.join(sourceDir, 'SKILL.md'), 'utf8'));
   });
 
   it('refuses to stage when the alias root is a regular file', async () => {

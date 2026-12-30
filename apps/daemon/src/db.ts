@@ -17,6 +17,7 @@ import {
   latestTodoWriteInputFromEvents,
   NEXT_STAGE_KICKOFF_OPENINGS,
   stripArtifactFocusMarkers,
+  withoutTrailingText,
   stripDoneMarkers,
   stripNextStepMarkers,
   turnEndedByAskingUser,
@@ -2314,6 +2315,25 @@ export function dropTrailingMessageAgentDeltas(
   db.prepare(`UPDATE messages SET content = ?, events_json = ? WHERE id = ?`)
     .run(nextContent, serializeRunEventsForStorage(kept), messageId);
   return dropped.length;
+}
+
+/**
+ * Take back the last `chars` characters of text of a running reply, because the agent lost its
+ * connection inside it and writes it again (`reply_restarted`). Everything that is not text stays.
+ *
+ * Unlike above, the length is known. An agent may finish one message and lose the next without a
+ * tool row between them, and the finished one has to stay.
+ */
+export function dropTrailingMessageText(db: SqliteDb, messageId: string, chars: number): void {
+  const events = finalizeMessageAgentEvents(db, messageId);
+  if (!events) return;
+  // The body holds the same text without its protocol markers.
+  const body = (list: readonly DbRow[]) => stripArtifactFocusMarkers(stripNextStepMarkers(stripDoneMarkers(
+    list.filter((event) => event?.kind === 'text' && typeof event.text === 'string').map((event) => event.text).join(''),
+  )));
+  const kept = withoutTrailingText(events, chars);
+  db.prepare(`UPDATE messages SET content = ?, events_json = ? WHERE id = ?`)
+    .run(body(kept), serializeRunEventsForStorage(kept), messageId);
 }
 
 export function appendMessageAgentEvent(

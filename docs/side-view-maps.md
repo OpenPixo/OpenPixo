@@ -3,7 +3,8 @@
 `pixo game map <name>` also takes places of platformers, runners and side-scrollers: a file with `"side": 1`. It
 checks the jumps, draws the place, lays painted ground of any length along it and gives the engine the code that
 reads it. The command, the app's 场景 row and the installing of the reader are those of
-[isometric maps](isometric-maps.md).
+[isometric maps](isometric-maps.md). A board or a road seen from the front, in a picture that is there already, is a
+flat file and no side-view one: [places that are painted already](isometric-maps.md#places-that-are-painted-already).
 
 ## Why
 

@@ -66,6 +66,25 @@ describe('createBufferedTextUpdates pending text accounting', () => {
     buf.cancel();
   });
 
+  it('takes back the text of a reply the agent begins again', () => {
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+
+    let msg = { content: '', events: [] } as unknown as ChatMessage;
+    const buf = createBufferedTextUpdates({ updateMessage: (u) => { msg = u(msg); }, persistSoon: () => {} });
+    const say = (text: string) => { buf.appendContent(text); buf.appendEvent({ kind: 'text', text }); };
+    say('I read your pictures. ');
+    say('Step 1: Gamep');
+    buf.appendEvent({ kind: 'status', label: 'agent_reconnecting', detail: '1/8' });
+    buf.dropText('Step 1: Gamep'.length);
+    expect(msg.content).toBe('I read your pictures. ');
+    say('Step 1: Gameplay');
+    buf.flush();
+    expect(msg.content).toBe('I read your pictures. Step 1: Gameplay');
+    expect(msg.events?.filter((event) => event.kind === 'text').map((event) => event.text).join('')).toBe(msg.content);
+    buf.cancel();
+  });
+
   it('drops an identical snapshot burst without losing a later state change', () => {
     vi.stubGlobal('requestAnimationFrame', () => 0);
     vi.stubGlobal('cancelAnimationFrame', () => {});

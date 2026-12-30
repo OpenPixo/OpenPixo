@@ -37,6 +37,8 @@ type ParserState = {
   /** Workers this turn started, by row id. agy says when it starts one, never when one is done. */
   antigravityWorkers: Map<string, { description: string }>;
   antigravityTextEmitted: boolean;
+  /** The reply being written: its step, how much text it has, and whether agy lost it. */
+  antigravityReply: { step: string; chars: number; lost: boolean; failures: number } | null;
 };
 
 type Usage = {
@@ -1072,6 +1074,15 @@ function handleCodexEvent(obj: unknown, onEvent: StreamEventHandler, state: Pars
 // `agent_response` (text arrives as `text_delta`), `tool`, `system_message`,
 // `error_message` and the like; only responses and tools carry anything shown.
 // Tool names are mapped onto the canonical cards the chat already renders.
+//
+// When its connection to the model breaks inside a reply, agy closes that
+// `agent_response` step with `state: "ERROR"`, writes one `error_message` step
+// per failed attempt and gets the whole reply again as a new step (recorded on
+// 1.6.5). The lost text stays in the stream, so it is taken back here, but only
+// once the next step has begun: a reply that never comes keeps what it had.
+/** agy asks this often again before it gives up (1.6.5). */
+const ANTIGRAVITY_MODEL_RETRIES = 8;
+
 const ANTIGRAVITY_FILE_TOOLS: Record<string, string> = {
   write_file: 'Write',
   write_to_file: 'Write',
@@ -1114,6 +1125,14 @@ function settleAntigravityWorker(id: string, status: 'completed' | 'failed' | 's
   onEvent({ type: 'tool_result', toolUseId: id, content: status, isError: status === 'failed' });
 }
 
+/** Takes back the reply agy lost, now that a new step has begun in its place. */
+function dropLostAntigravityReply(onEvent: StreamEventHandler, state: ParserState): void {
+  const reply = state.antigravityReply;
+  if (!reply?.lost) return;
+  state.antigravityReply = null;
+  if (reply.chars > 0) onEvent({ type: 'reply_restarted', chars: reply.chars });
+}
+
 function handleAntigravityEvent(obj: unknown, onEvent: StreamEventHandler, state: ParserState): boolean {
   if (!isRecord(obj) || typeof obj.event !== 'string') return false;
 
@@ -1129,12 +1148,30 @@ function handleAntigravityEvent(obj: unknown, onEvent: StreamEventHandler, state
     const step = isRecord(obj.step_update) ? obj.step_update : null;
     if (!step) return false;
     if (step.step_type === 'agent_response') {
+      const id = String(step.step_index ?? '');
+      if (state.antigravityReply?.step !== id) {
+        dropLostAntigravityReply(onEvent, state);
+        state.antigravityReply = { step: id, chars: 0, lost: false, failures: 0 };
+      }
+      const reply = state.antigravityReply!;
       if (typeof step.text_delta === 'string' && step.text_delta.length > 0) {
         state.antigravityTextEmitted = true;
-        onEvent({ type: 'text_delta', delta: step.text_delta });
+        onEvent({ type: 'text_delta', delta: step.text_delta, ...(reply.chars === 0 ? { startsReply: true } : {}) });
+        reply.chars += step.text_delta.length;
+      }
+      if (step.state === 'ERROR') reply.lost = true;
+      return true;
+    }
+    if (step.step_type === 'error_message') {
+      // What failed is on `result` if agy gives up; until then the chat says it is reconnecting.
+      const reply = state.antigravityReply;
+      if (reply?.lost && reply.failures < ANTIGRAVITY_MODEL_RETRIES) {
+        reply.failures += 1;
+        onEvent({ type: 'status', label: 'agent_reconnecting', detail: `${reply.failures}/${ANTIGRAVITY_MODEL_RETRIES}` });
       }
       return true;
     }
+    if (step.step_type === 'tool' || step.step_type === 'subagent') dropLostAntigravityReply(onEvent, state);
     if (step.step_type === 'tool') {
       const toolInfo = isRecord(step.tool_info) ? step.tool_info : {};
       const rawName = typeof toolInfo.name === 'string'
@@ -1171,8 +1208,7 @@ function handleAntigravityEvent(obj: unknown, onEvent: StreamEventHandler, state
       }
       return true;
     }
-    // user_input echoes the prompt; system_message, checkpoint and
-    // error_message carry nothing to show (a failure's text is on `result`).
+    // user_input echoes the prompt; system_message and checkpoint carry nothing to show.
     return true;
   }
 
@@ -1229,6 +1265,7 @@ function createParserState(): ParserState {
     antigravityToolUses: new Set<string>(),
     antigravityWorkers: new Map(),
     antigravityTextEmitted: false,
+    antigravityReply: null,
   };
 }
 

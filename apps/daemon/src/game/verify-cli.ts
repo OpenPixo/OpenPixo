@@ -8,6 +8,7 @@ import { GAME_RUN_USAGE, runGameRunCli } from './run-cli.js';
 import { GAME_PLAYTEST_USAGE, runGamePlaytestCli } from './playtest-cli.js';
 import { GAME_PLAN_USAGE, runGamePlanCli } from './plan-cli.js';
 import { GAME_FREEZE_USAGE, runGameFreezeCli } from './freeze-cli.js';
+import { GAME_MOMENTS_USAGE, gameMomentNotes, runGameMomentsCli } from './moments-cli.js';
 import { GAME_WORKER_USAGE, runGameWorkerCli } from './worker-cli.js';
 import { frozenGameDir } from './frozen-copy.js';
 import { gameReportPathFromArgs, withPlayerNotes, writeGameErrorReport, writeGameReport } from './cli-report.js';
@@ -33,6 +34,7 @@ export function firstScreenLine(review: GameFirstScreenReview | undefined, statu
 export async function runGameCli(args: string[]): Promise<void> {
   if (args[0] === 'playtest') { await runGamePlaytestCli(args); return; }
   if (args[0] === 'freeze') { await runGameFreezeCli(args); return; }
+  if (args[0] === 'moments') { await runGameMomentsCli(args); return; }
   if (args[0] === 'worker') { await runGameWorkerCli(args); return; }
   if (args[0] === 'export') { await (await import('./export-cli.js')).runGameExportCli(args); return; }
   if (args[0] === 'picture') { await (await import('./picture/picture-cli.js')).runGamePictureCli(args); return; }
@@ -42,7 +44,7 @@ export async function runGameCli(args: string[]): Promise<void> {
   let json = args.includes('--json');
   const reportFile = gameReportPathFromArgs(args);
   try {
-    if (args.includes('--help') || args.includes('-h') || args.length === 0) { console.log(USAGE + '\n' + GAME_PLAYTEST_USAGE + '\n' + GAME_FREEZE_USAGE + '\n' + GAME_WORKER_USAGE + '\n' + GAME_PLAN_USAGE + '\n' + (await import('./export-cli.js')).GAME_EXPORT_USAGE + '\n' + (await import('./picture/picture-cli.js')).GAME_PICTURE_USAGE + '\n' + (await import('./map/map-cli.js')).GAME_MAP_USAGE); return; }
+    if (args.includes('--help') || args.includes('-h') || args.length === 0) { console.log(USAGE + '\n' + GAME_PLAYTEST_USAGE + '\n' + GAME_FREEZE_USAGE + '\n' + GAME_MOMENTS_USAGE + '\n' + GAME_WORKER_USAGE + '\n' + GAME_PLAN_USAGE + '\n' + (await import('./export-cli.js')).GAME_EXPORT_USAGE + '\n' + (await import('./picture/picture-cli.js')).GAME_PICTURE_USAGE + '\n' + (await import('./map/map-cli.js')).GAME_MAP_USAGE); return; }
     if (args[0] !== 'verify') throw new Error(`Usage: ${USAGE}`);
     const { values } = parseArgs({ args: args.slice(1), options: {
       project: { type: 'string' }, steps: { type: 'string' }, screenshot: { type: 'boolean' }, json: { type: 'boolean' },
@@ -89,7 +91,9 @@ export async function runGameCli(args: string[]): Promise<void> {
     });
     const registration: GameVerifyRegisterRequest = { result: { ...result, ...(values.frozen !== undefined ? { frozen: values.frozen } : {}) }, ...(runId ? { runId } : {}) };
     const registered = await api<GameVerifyResult>('/register', registration);
-    const told = withPlayerNotes(registered);
+    // Of the game as it is, and only when it was run: a quick build check is no time to look at moments.
+    const moments = registered.status !== 'unavailable' && values.frozen === undefined && (!steps || steps.includes('run')) ? await gameMomentNotes({ base, projectId, headers }) : null;
+    const told = { ...withPlayerNotes(registered), ...moments?.json };
     const saved = await writeGameReport(values.report, told);
     if (json) process.stdout.write(`${JSON.stringify(told, null, 2)}\n`);
     else {
@@ -116,6 +120,7 @@ export async function runGameCli(args: string[]): Promise<void> {
       if (registered.drawing?.length && !registered.comparison) console.log(['Measured on the screenshot:', ...registered.drawing.map(gameDrawingFaultText)].join('\n- '));
       if (registered.visual?.measured === false) console.log(GAME_VISUAL_NOT_MEASURED);
       if (registered.shipping?.length) console.log(['Players of the finished game would notice:', ...registered.shipping.map(gameShippingNoteText)].join('\n- '));
+      for (const line of moments?.lines ?? []) console.log(line);
       if (saved) console.log(`Report: ${saved}`);
     }
     // The same codes as `game playtest`: a check that could not run is not a pass.

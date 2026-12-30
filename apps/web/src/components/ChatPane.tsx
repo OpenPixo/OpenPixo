@@ -1,4 +1,4 @@
-import { PRODUCT_NAME, gamePlanIsPending, nextStageAnswer, pendingAgentReconnect } from '@openpixo/contracts';
+import { PRODUCT_NAME, gamePlanIsPending, nextStageAnswer, parseGameStageLabel, pendingAgentReconnect } from '@openpixo/contracts';
 import { Button, ConfirmDialog } from '@openpixo/components';
 import { composerDraftKey } from '../runtime/chat/composer-draft';
 import type { QueueHold } from '../runtime/chat/queue-hold';
@@ -117,6 +117,7 @@ import { GamePlanChangeLine } from './chat/GamePlanChangeLine';
 import { NextStageLine } from './chat/NextStageLine';
 import { ArtBudgetLine } from './chat/ArtBudgetLine';
 import { useGamePlan } from './game-plan/useGamePlan';
+import { useUnseenMoments } from './game-plan/useUnseenMoments';
 import { PANEL_PLAN_ROOT, PANEL_PLAN_SCREENS } from './panel/panel-nav';
 import { useProjectRunActive } from '../hooks/useProjectRunStatuses';
 import { useRunSilentSince } from '../hooks/useRunSilentSince';
@@ -3439,6 +3440,7 @@ export function ChatPane({
   const planApproved = projectMetadata?.gamePlan?.status === 'approved';
   const gamePlan = useGamePlan(projectId, { enabled: planApproved && !viewerOnly, running: streaming });
   const planKnown = gamePlan.settled && !gamePlan.behind;
+  const unseenMoments = useUnseenMoments(projectId, planKnown && !viewerOnly ? gamePlan.view : null);
   const projectRunActive = useProjectRunActive(projectId, { enabled: gamePlan.view !== null });
   const planHeld = streaming || projectRunActive;
   const artAsks = planApproved && latestTurn !== undefined && !nextUserContentByAssistantId.has(latestTurn.id) && lastArtRequest(latestAssistantText) !== null;
@@ -3448,6 +3450,9 @@ export function ChatPane({
   );
   const stageOffer = onStartNextStageConversation && !viewerOnly ? nextStageOffer(projectMetadata?.gamePlan, latestAssistantText, gamePlan.view) : null;
   const nextStageOffered = stageOffer !== null;
+  // A stage starts in a chat of its own because building fills one up. A chat opened to talk about the next
+  // stage has built nothing: another new one would leave that talk behind (r1 bench, 2026-12-30).
+  const chatHasBuilt = useMemo(() => messages.some((message) => message.role === 'assistant' && parseGameStageLabel(message.content) !== null), [messages]);
   // A whole game built in one conversation ran for five hours and was cut down to a summary four
   // times (长夜, 2026-12-28), because the card's "go on" kept the user in it. The daemon still
   // checks the stage: when it refuses, the answer goes to this conversation as before.
@@ -3531,7 +3536,9 @@ export function ChatPane({
       // The daemon starts no stage while any chat of the game has a turn.
       streaming={planHeld}
       viewerOnly={viewerOnly}
+      unseen={unseenMoments}
       onStart={onStartNextStageConversation}
+      onStartHere={chatHasBuilt || sendDisabled ? undefined : sendForUser}
       onAsk={sendDisabled ? undefined : sendForUser}
       onSeeLacks={onRequestOpenFile ? () => onRequestOpenFile(PANEL_PLAN_SCREENS) : undefined}
     />
@@ -3545,6 +3552,7 @@ export function ChatPane({
     <ChatComposer
       ref={composerRef}
       agentId={config?.mode === 'daemon' ? config.agentId : undefined}
+      planning={gamePlanIsPending(projectMetadata)}
       quotes={quotes}
       onClearQuotes={clearQuotes}
       onRestoreQuotes={setQuotes}

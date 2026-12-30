@@ -8,7 +8,7 @@ const VISUAL_REVIEW = 'Start directly on the playable screen during its review. 
 export const GAME_PICTURE_PLAN_ART = 'In a 2D Phaser game every screen with a picture is then cut into the parts the game is built from, which takes 5 to 14 picture edits, and each later moment of it that matters (won, lost, paused, a shop over it) takes one edit for its picture and 4 to 8 to cut it: count those too, in the stage that builds them.';
 
 /** For planning's art step: a picture the user wants the game to look like leaves no look to choose. */
-export const GAME_PICTURE_IS_THE_LOOK = '   This comes before every rule on style samples: when the user gave a picture of a screen of this game and wants the game to look like it, that picture is the look. Make no samples, plan none for stage 1, offer no other looks and do not ask for one. Say in a sentence that the game takes its look from the picture, name its path as the style reference and the gameplay target, and use this step for what the picture leaves open, such as how things move or the screens it does not show.';
+export const GAME_PICTURE_IS_THE_LOOK = '   This comes before every rule on style samples: when the user gave a picture of a screen of this game and wants the game to look like it, that picture is the look. Make no samples, plan none for stage 1, offer no other looks and do not ask for one. Say in a sentence that the game takes its look from the picture, name its path as the style reference and the gameplay target, and settle only what the picture leaves open, such as how things move or the screens it does not show.';
 
 /** For a building turn whose plan was approved without samples. */
 export const GAME_PICTURE_STYLE_REFERENCE = 'When the look is a picture the user gave, make no samples: record that picture as the reference and go on with the stage.';
@@ -22,6 +22,8 @@ export function renderGamePictureBuildRules(cli: string, flat: boolean): string[
       + 'It cuts the picture into parts, puts them and their player into the game and enters the screen in src/visuals.json. Build the scene with that player so that the game opens as the picture, then make it better in motion. Make other art only for what no picture shows. '
       + `In other engines ${layers}`,
     '- Before you build a later moment of a screen (won, lost, paused, a reward or shop over it), make its picture as an edit of that screen\'s own picture, in the same materials, and take it apart the same way. A panel drawn in code beside painted art is a fault.',
+    // r1, 2026-12-30: three games laid their fields over a finished painting by eye. Figures stood beside their tiles, tables could be walked through, and one map file was never loaded.
+    `- When a picture the game shows already has its floor, board or road in it, figures stand and walk on what is painted there: \`${cli} game map <name> --over <picture>\` finds the painted tiles or road, and the game reads its file. "Painted already" in \`references/isometric-map.md\` of the \`game-art-set\` skill has the steps.`,
     `- A Phaser screen without a picture follows the starter's VISUALS.md with src/visual-kit.ts. ${VISUAL_REVIEW}`,
   ];
 }

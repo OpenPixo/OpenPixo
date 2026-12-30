@@ -1,10 +1,12 @@
-import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
-import { GAME_MAP_DIR, GAME_MAP_TRIPS, gameMapAreaFaults, gameMapFaults, gameMapThings, isGameMapArea, isGameMapName, isGameSideMap, PRODUCT_CLI_NAME, type EngineProfile, type GameMap, type GameMapArea, type GameMapReport, type GameSideMap } from '@openpixo/contracts';
+import { GAME_MAP_DIR, GAME_MAP_TRIPS, gameMapAreaFaults, gameMapFaults, gameMapThings, isGameFlatMap, isGameMapArea, isGameMapName, isGameMapPainted, isGameSideMap, PRODUCT_CLI_NAME, type EngineProfile, type GameFlatMap, type GameMap, type GameMapArea, type GameMapReport, type GameSideMap } from '@openpixo/contracts';
+import { renameHeld } from '../../held-rename.js';
 import { isWebProject, webProjectCwd } from '../../publish/web-project.js';
 import { checkMap as check, type CheckedMap } from './check.js';
+import { layOver, type Laid } from './over/lay.js';
 import { unlike } from './rooms.js';
 import { checkSide } from './side/check.js';
 import { layTrips } from './trips.js';
@@ -49,17 +51,28 @@ export async function readMapFile(projectDir: string, folder: string, name: stri
 export async function writeWhole(file: string, data: string | Buffer): Promise<void> {
   const part = `${file}.${randomBytes(4).toString('hex')}.tmp`;
   await mkdir(path.dirname(file), { recursive: true });
-  try { await writeFile(part, data); await rename(part, file); } catch (error) { await rm(part, { force: true }); throw error; }
+  try { await writeFile(part, data); await renameHeld(part, file); } catch (error) { await rm(part, { force: true }); throw error; }
+}
+
+/** The measured corners of a grid take a line for each row of cells. */
+const formatGrid = (grid: object, by: string): string => `{\n${Object.entries(grid).filter(([, value]) => value !== undefined).map(([key, value]) => `${by}  ${JSON.stringify(key)}: ${
+  (key === 'nodes' || key === 'rows') && Array.isArray(value) ? `[\n${value.map(row => `${by}    ${JSON.stringify(row)}`).join(',\n')}\n${by}  ]` : JSON.stringify(value)}`).join(',\n')}\n${by}}`;
+
+/** A painted place that is no isometric room. */
+export function formatFlatMap(map: GameFlatMap): string {
+  const list = (items: readonly unknown[], one: (item: unknown) => string) => items.length ? `[\n${items.map(item => `    ${one(item)}`).join(',\n')}\n  ]` : '[]';
+  return `{\n${Object.entries(map).filter(([, value]) => value !== undefined).map(([key, value]) => `  ${JSON.stringify(key)}: ${
+    !Array.isArray(value) ? JSON.stringify(value) : list(value, item => key === 'grids' ? formatGrid(item as object, '    ') : JSON.stringify(item))}`).join(',\n')}\n}\n`;
 }
 
 /** One line for each thing, so that a person or an agent can find and move it. */
 export function formatMap(map: GameMap): string {
   const list = (items: readonly unknown[]) => items.length ? `[\n${items.map(item => `    ${JSON.stringify(item)}`).join(',\n')}\n  ]` : '[]';
-  const named = (items: object, by = '    ') => `{\n${Object.entries(items).map(([key, item]) => `${by}${JSON.stringify(key)}: ${JSON.stringify(item)}`).join(',\n')}\n${by.slice(2)}}`;
+  const named = (items: object, by = '    ') => !Object.keys(items).length ? '{}' : `{\n${Object.entries(items).map(([key, item]) => `${by}${JSON.stringify(key)}: ${JSON.stringify(item)}`).join(',\n')}\n${by.slice(2)}}`;
   const ground = ({ kinds, rows, ...own }: GameMap['ground']) => `{\n${[`    "kinds": ${named(kinds, '      ')}`, ...Object.entries(own).map(([key, value]) => `    ${JSON.stringify(key)}: ${JSON.stringify(value)}`),
     `    "rows": [\n${rows.map(row => `      ${JSON.stringify(row)}`).join(',\n')}\n    ]`].join(',\n')}\n  }`;
   return `{\n${Object.entries(map).filter(([, value]) => value !== undefined).map(([key, value]) => `  ${JSON.stringify(key)}: ${
-    key === 'ground' ? ground(map.ground)
+    key === 'ground' ? ground(map.ground) : key === 'over' && isGameMapPainted(map) ? formatGrid(map.over, '  ')
       : key === 'kinds' ? named(value as object) : Array.isArray(value) && value.some(item => item && typeof item === 'object' && !Array.isArray(item)) ? list(value) : JSON.stringify(value)}`).join(',\n')}\n}\n`;
 }
 
@@ -71,7 +84,7 @@ export function formatSideMap(map: GameSideMap): string {
     key === 'pictures' ? pictures(value as object) : Array.isArray(value) && value.some(item => item && typeof item === 'object') ? list(value, '  ') : JSON.stringify(value)}`).join(',\n')}\n}\n`;
 }
 
-export interface LookedAt { report: GameMapReport; map?: GameMap; /** A place seen from the side. */ side?: GameSideMap; checked?: CheckedMap; area?: GameMapArea; trips?: Array<{ map: GameMap; checked: CheckedMap }>; /** The map this one is held against. */ like?: string }
+export interface LookedAt { report: GameMapReport; map?: GameMap; /** A place seen from the side. */ side?: GameSideMap; checked?: CheckedMap; /** A place that is laid over its painting. */ laid?: Laid; area?: GameMapArea; trips?: Array<{ map: GameMap; checked: CheckedMap }>; /** The map this one is held against. */ like?: string }
 
 /** What came of a file nobody expected, such as one that only looks like a map, is a fault of that file. The others are still told. */
 function checkMap(value: unknown): CheckedMap {
@@ -90,10 +103,20 @@ export async function lookAtMap(projectDir: string, folder: string, name: string
       return { report, ...(report.faults.length ? {} : { side: value }) };
     } catch (error) { return broken([message(error)], String(value.name ?? name)); }
   }
+  let laid: Laid | undefined;
+  if (isGameFlatMap(value) || isGameMapPainted(value)) {
+    const title = String(value.name ?? name);
+    try {
+      const done = await layOver(projectDir, folder, value);
+      if ('faults' in done) return broken(done.faults, title);
+      laid = done; value = done.value;
+      if (isGameFlatMap(value)) return { laid, report: { id: name, file, name: title, ok: true, faults: [], findings: [], flat: true, size: [done.painting.width, done.painting.height], over: done.report } };
+    } catch (error) { return broken([message(error)], title); }
+  }
   if (!isGameMapArea(value)) {
-    const checked = checkMap(value);
-    if (!checked.floor) return { report: { id: name, file, ...checked.report }, checked };
-    const map = value as GameMap, { like } = map, looked: LookedAt = { report: { id: name, file, ...checked.report }, checked, map, ...(like && like !== name ? { like } : {}) };
+    const checked = checkMap(value), over = laid ? { over: laid.report } : {};
+    if (!checked.floor) return { report: { id: name, file, ...checked.report, ...over }, checked };
+    const map = value as GameMap, { like } = map, looked: LookedAt = { report: { id: name, file, ...checked.report, ...over }, checked, map, ...(laid ? { laid } : {}), ...(like && like !== name ? { like } : {}) };
     if (looked.like && !only) {
       let fault: string | undefined;
       try {

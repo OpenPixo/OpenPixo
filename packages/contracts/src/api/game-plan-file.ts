@@ -8,7 +8,7 @@
 // Everything here is pure: the format, reading it back, and comparing two plans.
 import { parseGameCompareTarget } from './game-compare.js';
 import { GAME_PLAN_APPROVE_LABELS } from './game-plan.js';
-import { FENCE, fencedLines, HEADING, isStep4Label, plain, planInReply, PROPOSED_STAGE, STAGE_ID } from './game-plan-reply.js';
+import { FENCE, fencedLines, HEADING, isPlanLabel, plain, planInReply, planNotesStart, PROPOSED_STAGE, STAGE_ID } from './game-plan-reply.js';
 import { GAME_STAGE_MAX } from './game-stage.js';
 
 /** In the root of the game's folder. */
@@ -176,12 +176,12 @@ const withoutRule = (lines: readonly string[]) => {
  * approved before a plan had to list them: those keep the approved text as it is.
  */
 export function gamePlanDocument(approved: string | null | undefined): GamePlanDocument | null {
-  const { lines, stages: found } = planInReply(approved ?? '');
+  const { title, lines, stages: found } = planInReply(approved ?? '');
   if (!found.length || found.length > GAME_STAGE_MAX || found.some((stage, i) => stage.number !== i + 1)) return null;
   const source = lines.map(line => HOST_LINE.test(line) ? '' : line.replace(MARKS, ''));
   for (let line = source.at(-1); line !== undefined && source.length > found.at(-1)!.at + 1; line = source.at(-1)) {
     const kept = withoutApproveWords(line);
-    if (kept.trim() && !RULE.test(kept) && !READY.test(plain(kept)) && !isStep4Label(kept)) { source[source.length - 1] = kept; break; }
+    if (kept.trim() && !RULE.test(kept) && !READY.test(plain(kept)) && !isPlanLabel(kept)) { source[source.length - 1] = kept; break; }
     source.pop();
   }
   const fenced = fencedLines(source);
@@ -194,6 +194,8 @@ export function gamePlanDocument(approved: string | null | undefined): GamePlanD
     const heading = fenced[i] ? null : HEADING.exec(source[i]!);
     if (heading && heading[1]!.length <= Math.max(lastLevel, lastLevel ? 0 : 3)) end = i;
   }
+  const notes = planNotesStart(source);
+  if (notes > last.at) end = Math.min(end, notes);
   // Nothing is built yet, so a line of the plan that starts like the note on how a stage came out gets another word.
   const toBuild = (line: string) => BUILT_LINE.test(line) ? line.replace(BUILT_WORD, word => word ? 'To build' : '要') : line;
   const planned = source.map((line, at) => fenced[at] ? line : toBuild(line));
@@ -203,7 +205,7 @@ export function gamePlanDocument(approved: string | null | undefined): GamePlanD
   if (before.length && HEADING.test(before.at(-1)!)) before.pop();
   return {
     locale: found[0]!.zh ? 'zh-CN' : 'en',
-    about: tidy(before.join('\n')),
+    about: tidy([...(title ? [`# ${title}`, ''] : []), ...before].join('\n')),
     stages: found.map((stage, i) => {
       const { title, text } = splitTitle(tidyTitle(stage.title));
       return { id: `s${i + 1}`, title, body: tidyBody([toBuild(text), '', ...planned.slice(stage.at + 1, i + 1 < found.length ? found[i + 1]!.at : end)]) };
@@ -315,6 +317,18 @@ export function gameStageScreenLacks(stage: Pick<GamePlanStage, 'body' | 'built'
 export function gameStageTextWithoutScreens(text: string, screens: readonly GameScreenTarget[] = []): string {
   const said = new Set(lacksSaid(text).flatMap(line => lacksOf(line, screens) ? line.at : []));
   return text.split('\n').filter((line, at) => !screenOfLine(line) && !said.has(at)).join('\n').replace(/\n{3,}/gu, '\n\n').trim();
+}
+
+/**
+ * A plan in the chat as its reader needs it: what they approve, and apart from it what only the builder reads.
+ * Works while the reply is still arriving. Null for a reply without such a part, as every plan up to 1.1.4.
+ */
+export function gamePlanForReader(reply: string): { plan: string; notes: string; ending: string } | null {
+  const lines = reply.split(/\r?\n/u), from = planNotesStart(lines);
+  if (from < 0) return null;
+  const notes = lines.slice(from + 1), last = lastIndex(notes, line => Boolean(line.trim()));
+  const ready = last >= 0 && READY.test(plain(notes[last]!));
+  return { plan: gameStageTextWithoutScreens(lines.slice(0, from).join('\n')), notes: notes.slice(0, ready ? last : undefined).join('\n').trim(), ending: ready ? notes[last]!.trim() : '' };
 }
 
 /** Whether a stage says how it came out: its `Built:` note, and for each of its screens that has a picture what that one still lacks. */

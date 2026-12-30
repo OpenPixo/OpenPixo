@@ -69,7 +69,7 @@ export default (state) => ({ hold: ['KeyD'], ...(state.enemiesNear >= 5 ? { burs
 ```
 
 - When your player gets stuck, or something it does has no effect, find out why before you teach it a way around. A person will stand in the same spot with the same axe. In one build a tenth of all swings hit nothing because a candle stand was in the way, and only the test player had learned to step aside.
-- Reach a moment through the game's own rules and input. For a rare one, open a seed or a test start just before it, and remove any shortcut afterwards.
+- Reach a moment through the game's own rules and input. For a rare one, open a seed or a test start just before it, and leave no shortcut a player could find.
 - Film the routine and the peak for the same number of seconds, so they can be compared.
 - Each picture carries its time. When a web game's pictures lie further apart than you asked, film again in a smaller window.
 - For Unity, Unreal and Bevy the command is unavailable: ask the user for a short recording, or give them the questions below to answer while playing.

@@ -29,6 +29,7 @@ describe('workers in the main prompt', () => {
     const checker = renderGameWorkersBlock({ note: NOTE, art: false, checker: true });
     expect(checker).toContain('**Checker**: when a stage is built, or a round of changes the user asked for after one');
     expect(checker).not.toContain('**Art worker**');
+    expect(checker).toContain('A finding is gone when you have looked at the same moment again');
     const art = renderGameWorkersBlock({ note: NOTE, art: true, checker: false });
     expect(art).toContain('**Art worker**');
     expect(art).not.toContain('game freeze');
@@ -51,7 +52,10 @@ describe('workers in the main prompt', () => {
     }
     for (const input of [{}, { gameSetup: { perspective: 'isometric-3d' } }, { gameSetup: { perspective: 'isometric-2d', architecture: { world: 'board' } } },
       { ...planned, gameSetup: { perspective: 'top-down-2d' } }] as const) {
-      expect(composeOpenPixoGamePrompt({ ...input, workers } as Parameters<typeof composeOpenPixoGamePrompt>[0])).not.toContain('game map');
+      const prompt = composeOpenPixoGamePrompt({ ...input, workers } as Parameters<typeof composeOpenPixoGamePrompt>[0]);
+      expect(prompt).not.toContain('## Isometric places');
+      // Every flat game may have a board or a road in a picture it shows, and then the command finds it there.
+      expect(prompt.replaceAll('game map <name> --over', '')).not.toContain('game map');
     }
     expect(composeOpenPixoGamePrompt({ gameSetup: { perspective: 'isometric-2d' }, sessionMode: 'plan' })).not.toContain('## Isometric places');
   });
@@ -63,7 +67,7 @@ describe('workers in the main prompt', () => {
       expect(prompt).toContain('## Side-view places');
       expect(prompt).toContain('pixo game map <name>');
       expect(prompt).toContain('references/side-view-map.md');
-      expect(prompt).not.toContain('references/isometric-map.md');
+      expect(prompt).not.toContain('## Isometric places');
       expect(renderGameWorkerGuide('art', { ...input, lean })).toContain('references/side-view-map.md');
       expect(renderGameWorkerGuide('checker', { ...input, lean })).not.toContain('side-view-map.md');
     }

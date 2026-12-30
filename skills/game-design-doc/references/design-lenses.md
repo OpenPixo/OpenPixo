@@ -5,7 +5,7 @@ zh_name: 打磨玩法亮点
 
 # Sharpening the gameplay
 
-Part of the game-design-doc skill; read its SKILL.md first. This file is for two jobs: offering the user a few optional twists that make the game they chose more distinctive, during the gameplay step of planning; and finding why a built game feels flat when the user says so. It works on the user's own game. It never decides the genre, setting, theme, size, camera or look: the user's choices in setup and planning, and the style reference, do.
+Part of the game-design-doc skill; read its SKILL.md first. This file is for two jobs: offering the user a few optional twists that make the game they chose more distinctive, while planning; and finding why a built game feels flat when the user says so. It works on the user's own game. It never decides the genre, setting, theme, size, camera or look: the user's choices in setup and planning, and the style reference, do.
 
 ## When to use it
 
@@ -70,7 +70,7 @@ Each lens is a question to ask of the user's game. Keep a lens only when the ans
 1. Say the game in one line, from what the user chose: its kind, theme, core action and goal.
 2. Run through the lenses and keep at most three whose answer is "not yet" and that fit the confirmed size. A twist must be buildable within one stage of the plan and need no art beyond what the plan can list.
 3. Write each kept lens as one twist in the game's own nouns, in the user's language and plain words: what the player does, what changes, and what they would notice. Do not name the lens.
-4. Offer the twists as options in the gameplay step's `<question-form>`, with "keep it as it is" as an option. Recommend one when one clearly fits best.
+4. Offer the twists as options in a `<question-form>` about how the game plays that planning asks anyway, with "keep it as it is" among them. When it asks none, write the one that fits best into the plan and say that it is yours. Recommend one when one clearly fits best.
 5. Only the twists the user picks go into the one minute of play and the plan. A twist the user turns down is not offered again in this game.
 
 When looking for why a built game feels flat, play or inspect it first, name the two or three lenses whose answer is clearly "no", and propose the fix in the same way. Changes to the core loop, verbs or win and loss rules go to the user via `<question-form>`, as the parent skill says.

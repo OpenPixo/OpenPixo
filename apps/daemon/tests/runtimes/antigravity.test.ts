@@ -246,6 +246,38 @@ test('recorded resume keeps the same conversation id', () => {
   assert.equal(text(events), 'hello.txt\n');
 });
 
+// The connection to the model broke inside a reply. agy closes that reply as an error, asks the
+// model again and gets the whole reply a second time (bench round r1: five planning replies).
+for (const [name, failedAttempts] of [
+  ['v1.6.5-connection-lost-mid-card', 1],
+  ['v1.6.5-connection-lost-after-card', 1],
+  ['v1.6.5-connection-lost-and-refused', 3],
+] as const) {
+  test(`recorded lost connection (${name}): the reply it broke is taken back once the next one begins`, () => {
+    const events = replay(`${name}.stdout.ndjson`);
+    const restart = events.findIndex((event) => event.type === 'reply_restarted');
+    const lost = text(events.slice(0, restart));
+    assert.match(lost, /First try/);
+    assert.deepEqual(events[restart], { type: 'reply_restarted', chars: lost.length });
+    assert.equal(events.filter((event) => event.type === 'reply_restarted').length, 1);
+    const result = fixture(`${name}.stdout.ndjson`).trim().split('\n').map((line) => JSON.parse(line)).at(-1).result;
+    assert.equal(text(events.slice(restart)), result.response);
+    // While it waits, the chat says that the agent is reconnecting, as for Codex.
+    assert.deepEqual(
+      events.slice(0, restart).filter((event) => event.label === 'agent_reconnecting').map((event) => event.detail),
+      Array.from({ length: failedAttempts }, (_, index) => `${index + 1}/8`),
+    );
+  });
+}
+
+test('a connection that never comes back keeps what was written and ends in an error', () => {
+  const events = replay('v1.6.5-connection-never-back.stdout.ndjson');
+  assert.match(text(events), /^Step 1 of 5: Gameplay\n\nFirst try/);
+  assert.equal(events.some((event) => event.type === 'reply_restarted'), false);
+  assert.equal(events.filter((event) => event.label === 'agent_reconnecting').at(-1)!.detail, '8/8');
+  assert.match(String(events.find((event) => event.type === 'error')!.message), /network issue/);
+});
+
 test('recorded failures (agy 1.3.1) surface their error text', () => {
   const quota = replay('v1.3.1-quota-exhausted.stdout.ndjson').filter((event) => event.type === 'error');
   assert.equal(quota.length, 1);

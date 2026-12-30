@@ -53,7 +53,7 @@ When the task is one of these, also read the file named here before making or pl
 
 | Job | Read |
 | --- | --- |
-| Places in an isometric (2:1) game: the map file, `pixo game map` to check and draw it, rooms and their walls, the painted ground, solid things, ways, the small map. Read it before any other isometric work | [references/isometric-map.md](references/isometric-map.md) |
+| Places in an isometric (2:1) game: the map file, `pixo game map` to check and draw it, rooms and their walls, the painted ground, solid things, ways, the small map. Read it before any other isometric work. Also for any floor, board or road a finished picture already shows, in any view | [references/isometric-map.md](references/isometric-map.md) |
 | Isometric (2:1) art: the `pixo asset iso` kit for blocks, walls and furniture, ground blocks, wall runs, props, characters at one scale | [references/isometric-kit.md](references/isometric-kit.md) |
 | Putting isometric sprites in the engine: foot anchors, solid cells, draw order, walls from the floor, light, facing | [references/isometric-world.md](references/isometric-world.md) |
 | Places in a painted side-view game (platformer, runner, side-scroller): the map file, `pixo game map` to check its jumps and draw it, ground with slopes and cliffs of any length from one painted sheet, ledges, what lies behind, feet in the grass. Not for pixel art | [references/side-view-map.md](references/side-view-map.md) |
@@ -87,7 +87,7 @@ Every call also takes `--size` from the style sheet. When the host attaches the 
 | Kind | What its prompt adds | Usual flags |
 | --- | --- | --- |
 | Character design | single character, full body, facing the way the game draws it, neutral pose, plain background, no ground or shadow | `--image <anchor> --transparent` |
-| Character state | "the same character as image 1", then each frame's pose; same proportions, colours and outline throughout | `--sheet 3x2 --frames --image <design> --image <anchor> --transparent` |
+| Character state | "the same character as image 1", then each frame's pose; same proportions, colours and outline throughout | `--sheet 4x2 --frames --image <design> --image <anchor> --transparent`, or `4x4` for two movements of eight frames |
 | Small set: pickups, icons, small props | each piece with its features, whole and centred, a silhouette that reads small | `--sheet <grid> --names <a,b,…> --image <anchor> --transparent` |
 | Single prop | the whole object, plain background | `--image <anchor> --transparent` |
 | Variant of an approved asset | "the same slime as image 1", then only the change | `--image <original> --image <anchor> --transparent` |

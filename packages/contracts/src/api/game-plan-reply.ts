@@ -12,7 +12,13 @@ export const HEADING = /^(#{1,6})\s+(.*)$/u;
 export const STAGE_ID = /<!--\s*(s\d{1,4})\s*-->/iu;
 /** A stage as the plan proposal writes it: its number, the total when it names one, and the title. */
 export const PROPOSED_STAGE = /^(?:stage\s+|阶段\s*)(\d+)(?:\s*(?:of\s+|[/／]\s*(?:共\s*)?)(\d+))?\s*[:：]\s*(\S.*)$/iu;
+/** How plans opened up to 1.1.4, when planning was five numbered steps. */
 const STEP_4 = /^(?:step\s+4\s+of\s+5\b|第\s*4\s*步\s*[/／]\s*共\s*5\s*步)/iu;
+/** How they open now, with the name of the game: `Game plan: Tide`. */
+const PLAN_TITLE = /^(?:game\s+plan|游戏计划)\s*(?:[*_]*\s*(?:[:：]|[-–—]+)|$)/iu;
+/** The part of a plan only its builder needs. The user reads what stands above it. */
+export const GAME_PLAN_NOTES_HEADINGS = { en: 'Notes for the builder', 'zh-CN': '制作备注' } as const;
+const NOTES_HEADING = /^(?:notes\s+for\s+the\s+builder|制作备注)\s*[:：]?$/iu;
 /** A stage heading without the colon form above, such as `Stage 2 – …` or `Stage 2 (optional): …`; not a sentence about a stage. */
 const LOOSE_STAGE = /^(?:stage\s+|阶段\s*)(\d+)\s*(?:[-–—.、|(（)）]|$)/iu;
 /** A table row about a stage. Under a head such as `| Stage | What you can try |` the number alone names it. */
@@ -41,7 +47,17 @@ export function fencedLines(lines: readonly string[]): boolean[] {
   return inside;
 }
 
-export const isStep4Label = (line: string) => STEP_4.test(plain(line));
+/** The line a plan opens with, in the form of this version or an earlier one. */
+export const isPlanLabel = (line: string) => STEP_4.test(plain(line)) || PLAN_TITLE.test(plain(line));
+
+/** Where the builder's notes begin, or -1. A plan that has a stage only below them has no such part: no stage may get lost in it. */
+export function planNotesStart(lines: readonly string[]): number {
+  const fenced = fencedLines(lines);
+  const notes = lines.findIndex((line, at) => !fenced[at] && NOTES_HEADING.test(plain(line)));
+  const stagesIn = (part: readonly string[], from = 0) => part.flatMap((line, at) => fenced[from + at] ? [] : PROPOSED_STAGE.exec(plain(line))?.[1] ?? []);
+  const above = new Set(notes < 0 ? [] : stagesIn(lines.slice(0, notes)));
+  return above.size && stagesIn(lines.slice(notes), notes).every(number => above.has(number)) ? notes : -1;
+}
 
 export interface PlanStageLine {
   /** Its place in `PlanInReply.lines`. */
@@ -53,8 +69,10 @@ export interface PlanStageLine {
 }
 
 export interface PlanInReply {
-  /** The reply has the step 4 label. */
+  /** The reply has the line a plan opens with. */
   labelled: boolean;
+  /** The game's name, when that line gives it. */
+  title?: string;
   /** What follows that label, or the whole reply without one. */
   lines: string[];
   /** The stages in the order they are written, whatever their numbers. */
@@ -101,13 +119,20 @@ function stageLines(lines: readonly string[]): Pick<PlanInReply, 'stages' | 'loo
 }
 
 /**
- * Some runtimes stream notes on their work first or open the step twice, and a reply can repeat
+ * Some runtimes stream notes on their work first or open the plan twice, and a reply can repeat
  * the label at its end. The plan follows the last label that still has a stage behind it.
  */
 export function planInReply(text: string): PlanInReply {
   const all = withoutHostMarkers(text).split(/\r?\n/u);
-  const labels = all.flatMap((line, at) => isStep4Label(line) ? [at] : []).reverse();
-  const from = (at: number) => { const lines = all.slice(at + 1); return { labelled: at >= 0, lines, ...stageLines(lines) }; };
+  const at = (label: RegExp) => all.flatMap((line, i) => label.test(plain(line)) ? [i] : []);
+  // Under a step label, "Game plan: …" is a line of the plan itself.
+  const steps = at(STEP_4), labels = (steps.length ? steps : at(PLAN_TITLE)).reverse();
+  const from = (label: number) => {
+    const lines = all.slice(label + 1), notes = planNotesStart(lines);
+    const title = label >= 0 && !steps.length ? plain(all[label]!).replace(PLAN_TITLE, '').replace(/[*_]+/gu, '').trim() : '';
+    // The builder's notes can go through the art stage by stage.
+    return { labelled: label >= 0, ...(title ? { title } : {}), lines, ...stageLines(notes < 0 ? lines : lines.slice(0, notes)) };
+  };
   const plans = [...labels, -1].map(from);
   return plans.find(plan => plan.stages.length) ?? plans.find(plan => plan.loose.length) ?? plans[0]!;
 }

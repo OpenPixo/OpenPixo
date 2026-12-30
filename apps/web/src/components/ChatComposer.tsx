@@ -252,6 +252,8 @@ interface ComposerSendSnapshot {
 
 interface Props {
   agentId?: string | null;
+  /** The game has no approved plan yet: the daemon keeps the AI from changing anything, and all it does is ask. */
+  planning?: boolean;
   /**
    * 正文取词(设计稿组件 23)攒下的引用。输入框上方那枚「N 条注释」芯片就是它,
    * 发送时作为引文前缀带给 agent。
@@ -485,6 +487,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
   function ChatComposer(
     {
       agentId,
+      planning,
       projectId,
       projectFiles,
       streaming,
@@ -2759,7 +2762,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
           {quotes && quotes.length > 0 ? (
             <QuotedRefs quotes={quotes} onClear={() => onClearQuotes?.()} />
           ) : null}
-          {noApproval ? <p className={styles.runtimeHint}>{t('chat.runtimeHint.noApproval')}</p> : null}
+          {noApproval && !planning ? <p className={styles.runtimeHint}>{t('chat.runtimeHint.noApproval')}</p> : null}
           <div
             className="composer-input-wrap"
             onFocus={() => {
@@ -2961,7 +2964,8 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
                 "+", as on Home; the right edge holds only approvals and Send. */}
             {footerAccessory}
             <span className="composer-spacer" />
-            {projectId ? <ApprovalModePicker agentId={agentId} unsupported={noApproval} /> : null}
+            {/* The line above the box already says it; a greyed-out "Approvals unavailable" beside it only raised questions. */}
+            {projectId && !noApproval ? <ApprovalModePicker agentId={agentId} unsupported={noApproval} /> : null}
             {showAdmissionPendingButton ? (
               <button
                 type="button"

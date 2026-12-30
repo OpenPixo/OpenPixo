@@ -52,6 +52,7 @@ export const exampleAgentPayloads = {
   fabricated_role_marker: { type: 'fabricated_role_marker', marker: '## user' },
   tool_loop: { type: 'tool_loop', reason: 'repeated-failure', action: 'halt', toolName: 'Edit', signature: 'Edit game.js', count: 6 },
   text_delta: { type: 'text_delta', delta: 'Hello' },
+  reply_restarted: { type: 'reply_restarted', chars: 5 },
   thinking_delta: { type: 'thinking_delta', delta: 'Consider the jump arc.' },
   done_key: { type: 'done_key', key: 'a7f3c91ed2b40561' },
   next_steps: { type: 'next_steps', suggestions: ['Add a second level', 'Tune the jump', 'Add a pause menu'] },

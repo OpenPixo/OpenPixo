@@ -32,6 +32,7 @@
 // uniform zero on PostHog and made the same funnel useless from the
 // other direction.
 
+import { restartedReplyChars } from '@openpixo/contracts';
 import type { TrackingRunResult } from '@openpixo/contracts/analytics';
 import { emittedRenderableQuestionForm } from '../question-form-detect.js';
 
@@ -241,10 +242,11 @@ export function reconstructAssistantText(
   for (const rec of events) {
     if (rec?.event !== 'agent') continue;
     const data = rec.data as
-      | { type?: unknown; text?: unknown; delta?: unknown }
+      | { type?: unknown; text?: unknown; delta?: unknown; chars?: unknown }
       | null
       | undefined;
     if (!data) continue;
+    text = text.slice(0, text.length - restartedReplyChars(data));
     if (data.type !== 'text_delta' && data.type !== 'text') continue;
     if (typeof data.delta === 'string') text += data.delta;
     else if (typeof data.text === 'string') text += data.text;

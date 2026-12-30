@@ -506,6 +506,7 @@ export async function generateCodexImageFiles(options: CodexImageFilesOptions) {
       ...(shaped?.width ? { width: shaped.width } : {}), ...(shaped?.height ? { height: shaped.height } : {}),
       ...(shaped?.sourceWidth && shaped.sourceHeight ? { renderedWidth: shaped.sourceWidth, renderedHeight: shaped.sourceHeight } : {}),
       ...(shaped?.transparent ? { transparent: true } : {}),
+      ...(shaped?.drawn ? { drawn: shaped.drawn } : {}),
       ...(shaped?.letterboxed ? { letterboxed: true } : {}),
       assetProvenance: {
         contentHash: createHash('sha256').update(output.bytes).digest('hex'), provider: 'codex-cli', model: 'codex-image',

@@ -285,6 +285,10 @@ export function useConversationChat(
           if (!acceptsCallback()) return;
           textBuffer.appendContent(delta);
         },
+        onReplyRestarted: (chars: number) => {
+          if (!acceptsCallback()) return;
+          textBuffer.dropText(chars);
+        },
         onAgentEvent: (ev: AgentEvent) => {
           if (!acceptsCallback()) return;
           textBuffer.appendEvent(ev);

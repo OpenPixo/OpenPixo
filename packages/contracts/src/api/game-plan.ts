@@ -14,7 +14,7 @@ export const GAME_PLAN_STATUSES = ['planning', 'approved'] as const;
 export type GamePlanStatus = (typeof GAME_PLAN_STATUSES)[number];
 
 /**
- * The longest step 4 proposal that can be approved, and the most the daemon records of it.
+ * The longest proposal that can be approved, and the most the daemon records of it.
  * The recorded plan sits in the cached part of every build turn's prompt, so a long plan
  * costs little; the limit only stops a runaway reply from riding along in every turn.
  * 8,000 refused an ordinary 8,700-character plan for a six-stage game (2026-12-16).
@@ -96,9 +96,7 @@ export interface GamePlanProposal extends PlanProposal {
 export type GamePlanProposalProblem =
   /** The reply is longer than the plan the daemon records. */
   | { code: 'too-long'; length: number; max: number }
-  /** It ends waiting for approval but has no step 4 label. */
-  | { code: 'heading' }
-  /** It opens step 4 and lists stages but its last line is not the approval line. */
+  /** It opens like a plan and lists stages but its last line is not the approval line. */
   | { code: 'ending' }
   /** No stage line, or more than a stage label can name. */
   | { code: 'stages'; found: number; max: number }
@@ -124,7 +122,7 @@ const READY_LINE = /^(?:ready for approval\.|等待批准。)$/iu;
  * The approvable proposal in a turn, or why a turn that reads as one is not. Preserve the
  * exact turn for optimistic concurrency. A heading alone may be a partial reply, and one stage
  * named under it an answer about that stage: a reply reads as a plan when it ends waiting for
- * approval, or opens step 4 and lists the stages from the first one on. In a form that is not
+ * approval, or opens like a plan and lists the stages from the first one on. In a form that is not
  * counted, such as a table, that can be an answer too, unless it names the approve button.
  *
  * The user decides how many stages the game has. The prompt recommends a count, and any
@@ -142,7 +140,6 @@ export function gamePlanProposalCheck(turn: PlanTurn | null | undefined): GamePl
   if (!ending && !(labelled && named.has(1) && named.size > 1 && (stages.length || button))) return { proposal: null, problems: [] };
   const problems: GamePlanProposalProblem[] = [];
   if (turn.content.length > GAME_PLAN_RECORD_MAX_CHARS) problems.push({ code: 'too-long', length: turn.content.length, max: GAME_PLAN_RECORD_MAX_CHARS });
-  if (!labelled) problems.push({ code: 'heading' });
   if (!ending) problems.push({ code: 'ending' });
   const unread = loose.find(stage => stage.line && stage.number > stages.length);
   if (stages.length <= GAME_STAGE_MAX && unread) problems.push({ code: 'stage-line', line: unread.line.slice(0, 200) });

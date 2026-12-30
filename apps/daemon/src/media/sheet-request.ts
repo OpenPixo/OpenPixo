@@ -67,7 +67,7 @@ export function resolveSheetRequest(body: Record<string, unknown>, provider: str
     plan: { columns, rows, frames, names, pieceSize, transparent, pixelArt: false, ...(clips ? { clips } : {}) },
     body: {
       ...rest,
-      prompt: mediaSheetPrompt(prompt, { columns, rows, frames }, names),
+      prompt: mediaSheetPrompt(prompt, { columns, rows, frames, clips }, names),
       aspect: mediaSheetAspect(columns, rows, sheetAspectsFor(provider)),
       ...(transparent ? { background: 'transparent' } : {}),
     },

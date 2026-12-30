@@ -93,7 +93,6 @@ function reviewText(text: string): string {
 export function proposalProblemText(problem: GamePlanProposalProblem): string {
   switch (problem.code) {
     case 'too-long': return `The reply is ${problem.length} characters; a plan can have at most ${problem.max}.`;
-    case 'heading': return 'The first line is not the step label "Step 4 of 5: …" (第 4 步 / 共 5 步：…).';
     case 'ending': return 'The last line is not "Ready for approval." (等待批准。) on its own.';
     case 'stages': return `It lists ${problem.found} stage lines ("Stage 1: …" or "阶段 1：…"); a plan needs 1 to ${problem.max}.`;
     case 'stage-line': return `"${reviewText(problem.line)}" is not written as "Stage 2: …" (阶段 2：…), so it would be left out.`;

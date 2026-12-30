@@ -2,6 +2,7 @@ import type {
   ApproveGamePlanRequest,
   ApproveGamePlanResponse,
   DecideGamePlanChangeRequest,
+  GameMomentsResponse,
   GamePlanResponse,
   GamePlanView,
   GamePlanViewResponse,
@@ -65,6 +66,13 @@ export async function fetchGamePlan(projectId: string, signal?: AbortSignal): Pr
   const response = await fetch(planRoute(projectId), { cache: 'no-store', ...(signal ? { signal } : {}) });
   if (!response.ok) throw new Error(`Reading the plan failed (${response.status})`);
   return (await response.json() as GamePlanResponse).view ?? null;
+}
+
+/** What the plan promises for the stage at hand and no play test has seen; same endpoint as `pixo game moments`. */
+export async function fetchUnseenMoments(projectId: string, signal: AbortSignal): Promise<string[]> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/game/moments`, { cache: 'no-store', signal });
+  if (!response.ok) throw new Error(`Reading the moments failed (${response.status})`);
+  return (await response.json() as GameMomentsResponse).unseen ?? [];
 }
 
 /** The user's yes to a waiting change, or taking back one that is not built. */

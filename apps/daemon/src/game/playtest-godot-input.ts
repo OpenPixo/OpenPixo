@@ -3,12 +3,14 @@ import { constants } from 'node:fs';
 import { appendFile, lstat, open, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, gameBurstOf, gamePlaytestHostSteps, isGameSnapshot,
-  type GameDrawing, type GamePlaytestButton, type GamePlaytestPoint, type GameSnapshot, type GameViewport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
+  isGameBlindPlayer, type GameDrawing, type GamePlaytestButton, type GamePlaytestPoint, type GameSnapshot, type GameViewport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { copyGameFiles } from './project-copy.js';
 import { addGodotEye, GODOT_LOOK, readGodotDrawing } from './playtest-godot-drawing.js';
-import { GODOT_FAST_CLOCK, godotFastSchedule, godotRealClockNotes, readGodotFastRound } from './playtest-godot-fast.js';
+import { GODOT_FAST_CLOCK, godotFastSchedule, godotRealClockNotes, readGodotFastRound, watchesGodotRound } from './playtest-godot-fast.js';
 import { GODOT_MOVIE_FPS, GODOT_MOVIE_SETTINGS } from './playtest-godot-movie.js';
 import { addGodotWalker } from './playtest-godot-walk.js';
+import { addGodotWatcher } from './playtest-godot-watch.js';
+import { addGodotBlindPlayer } from './playtest-godot-blind.js';
 import { godotWindowKeeper, godotWindowSettings } from './playtest-godot-window.js';
 export { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
 
@@ -183,6 +185,7 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
   const name = 'pixo_input_' + id;
   const { captures, scriptEnd, ...schedule } = godotInputTimeline(request);
   const fast = request.fast ? godotFastSchedule(request, scriptEnd, options.realMs) : undefined;
+  if (fast && isGameBlindPlayer(request.player)) fast.player = await addGodotBlindPlayer(copy, name, request.player);
   const notes = fast || schedule.events.some(event => 'kind' in event) ? await realMouseNotes(copy) : [];
   if (fast) notes.push(...await godotRealClockNotes(copy));
   if (request.viewport && !fast && /^window\/stretch\/mode="viewport"\s*$/m.test(await readFile(config, 'utf8'))) {
@@ -191,6 +194,7 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
   await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, ownScript: (request.script.length > 0 || request.player !== undefined || request.walk === true) && !request.preset, ...fast, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
   if (captures.some(({ look }) => look !== undefined)) await addGodotEye(copy, name);
   if (request.walk) await addGodotWalker(copy, name);
+  if (fast && (request.player || watchesGodotRound(request))) await addGodotWatcher(copy, name);
   await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_HANDS + GODOT_LOOK + (fast ? GODOT_FAST_CLOCK : GODOT_RECORDED_CLOCK), { flag: 'wx' });
   await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n');
   return {

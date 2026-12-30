@@ -5,11 +5,54 @@ zh_name: 等角场景：一处地方一个地图文件
 
 # Isometric places in map files
 
+**Does a picture already show the place, and will the game show that picture?** Then don't measure tiles by eye and don't paint the place anew. `pixo game map <name> --over <picture>` lays a grid, a board or a road over it, shows you where it lies and writes the file: [Painted already](#painted-already). This goes for boards, fields and roads of any game, not only isometric ones.
+
 Part of the game-art-set skill. This file lays out the places of an isometric (2:1) game: towns, houses, dungeons, the wild between them. [isometric-kit.md](isometric-kit.md) paints their pieces, and [isometric-world.md](isometric-world.md) says how pieces are lit and how characters move.
 
 A place should feel built by somebody who lives there. The smithy has a yard, the road leads to a gate, a lamp stands where people walk at night. The hero goes around things and never through them, disappears behind a tall house and comes out on the other side, and finds the way back on the small map. Things placed at random, or in rows, never feel like that.
 
 So each place is **one file**, laid out by hand from its picture. The drawing, the walls nobody walks through, the ways, the small map and where enemies appear all come from it.
+
+## Painted already
+
+What the player sees and what the game counts are the same thing: a figure stands in the middle of its painted tile, water and pillars stop it, and whoever follows a road keeps to the painted one. So the tiles are measured in the painting.
+
+```sh
+pixo game map bridge --over art/bridge.png --corners "840,82 1348,399 688,763 180,446" --cells 8x10
+```
+
+1. **Name the four corners of the floor** in pixels of the file itself, not of a smaller view of it, and count the tiles: from the far corner down to the right, then down to the left. On a board it is across and down. Take the picture the game shows, without figures and signs on it. A third of a tile beside the corner is near enough, because the painted joints say the rest.
+2. **Open the drawings it names.** The grid lies on the painting with its numbers at two edges, red is closed, and small tiles come enlarged. Every line has to lie on a painted joint, at all four sides and in the middle. If you cannot see pictures, ask `pixo look <drawing> --question "Do the drawn lines lie on the painted joints? Where not?"` (text-only runs on OpenPixo credits only).
+3. **Believe what it says about itself.** *Lies on the painted tiles*: the grid is measured. *Fits some painted lines* or *only as its points say*: the painting did not decide it, and your eyes do. `Count the tiles again` means what it says.
+4. **Correct the file and run `pixo game map bridge`** until the drawing is right. In `over.points` any corner of a cell can be named, so add one where the grid is off. `"exact": true` beside them switches the measuring off. `ground.rows` begins as a guess from the colours, so go through it tile by tile: give water, walls and raised stone their own kinds. A kind that is painted higher than the floor says how much, in cells: `"up": 1`. Cells that look unlike the rest of their kind are listed. Then add what stands there as `objects`, with the numbers of the drawing as `covers` and `at`.
+5. **Put the painting into the game.** Everything else on this page works as for any map, and there is no ground to paint. With `pictures` in the file, the painting keeps to the reader's own tiles: show it at `left`, `top`, `width` and `height`. When the command says that its tiles are not even diamonds, show it at 0,0 in its own size and place things with `over.nodes`, the corners `nodes[z][x]` in its pixels, instead of `to_screen`. Walking, ways and drawing order stay in cells.
+
+```gdscript
+func on_painting(cell: Vector2, up := 0.0) -> Vector2:
+	var nodes: Array = map.data.over.nodes
+	var x := clampi(floori(cell.x), 0, nodes[0].size() - 2)
+	var z := clampi(floori(cell.y), 0, nodes.size() - 2)
+	var at := func(i: int, j: int) -> Vector2: return Vector2(nodes[j][i][0], nodes[j][i][1])
+	var far: Vector2 = at.call(x, z).lerp(at.call(x + 1, z), cell.x - x)
+	var near: Vector2 = at.call(x, z + 1).lerp(at.call(x + 1, z + 1), cell.x - x)
+	return far.lerp(near, cell.y - z) - Vector2(0, up * map.data.over.up)
+```
+
+A click belongs to the tile whose four corners are around it.
+
+**A board, a field, a road, a race track** seen from the front or from above makes a flat file, all of it in pixels of the painting. Corners that form a board start one, and `--over` without corners starts one for roads only.
+
+```json
+{
+  "flat": 1, "name": "Mill road", "over": { "file": "public/assets/field.png" },
+  "grids": [{ "id": "field", "cells": [6, 2], "points": [{ "cell": [0, 0], "at": [109, 309] }, { "cell": [6, 2], "at": [633, 447] }], "rows": ["......", "...x.."] }],
+  "ways": [{ "id": "orcs", "width": 56, "points": [[474, 172], [410, 248], [92, 260], [28, 375], [74, 496], [560, 515]] }]
+}
+```
+
+The command adds `nodes` to each grid, as above. For a way it draws the band with its numbered points and says where something else is painted under it, such as the side of a bridge or water, and where it leaves the middle of the road. A bridge is another colour than the road, so it is named as well: look whether the way runs along it from end to end. There is no reader for flat files. Load the JSON and take tiles, clicks and the way from it, scaled like the painting.
+
+Whatever you correct, correct it in the file, and let the game read it from there. Numbers typed into the code a second time drift apart from what is painted. `pixo game verify` tells when no code loads a map.
 
 ## Order of work
 

@@ -104,6 +104,8 @@ export interface FormOption {
   label: string;
   value: string;
   description?: string;
+  /** A picture in the project this option stands for, project-relative. The user sees it on the option. */
+  picture?: string;
   /**
    * 这一项归属的分组名。**只对「查找型单选」有意义**,而且一律可选 ——
    * 缺了就是今天那条平铺的选项列表,逐元素一致。
@@ -221,6 +223,32 @@ export function readQuestionFormPayloadAt(input: string, openStart: number): Ran
   const body = input.slice(openEnd, closeStart);
   if (!parseForm(body, parseAttrs(match[2] ?? '')).form) return null;
   return [openEnd, closeStart + closeTag.length];
+}
+
+/**
+ * The texts of one reply, in order, with every card only where it was asked last. An agent may
+ * ask a second time while its question is still open, for example when a background command ends
+ * and wakes it up. It then uses the same id, and the user should see one card, the newest.
+ */
+export function keepLastQuestionForms(texts: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const kept = [...texts];
+  for (let index = texts.length - 1; index >= 0; index -= 1) {
+    const segments = splitOnQuestionForms(texts[index]!);
+    const parts: string[] = [];
+    let repeated = false;
+    for (const segment of segments.reverse()) {
+      const id = segment.kind === 'form' ? segment.form.id.trim().toLowerCase() : null;
+      if (id !== null && seen.has(id)) {
+        repeated = true;
+        continue;
+      }
+      if (id !== null) seen.add(id);
+      parts.unshift(segment.kind === 'form' ? segment.raw : segment.text);
+    }
+    if (repeated) kept[index] = parts.join('');
+  }
+  return kept;
 }
 
 export function splitOnQuestionForms(input: string): FormSegment[] {
@@ -1105,6 +1133,13 @@ function parseOptions(raw: unknown): FormOption[] | undefined {
   return options.length > 0 ? options : undefined;
 }
 
+/** Only a picture inside the project: the agent writes this, and the app loads it. */
+function parsePicture(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const path = raw.trim().replaceAll('\\', '/').replace(/^\.\//u, '');
+  return /^[^/:?#%][^:?#%]*\.(?:png|jpe?g|webp)$/iu.test(path) && !path.split('/').some((part) => part === '' || part === '..' || part === '.') ? path : undefined;
+}
+
 function parseOption(raw: unknown): FormOption | null {
   if (typeof raw === 'string') {
     const label = raw.trim();
@@ -1132,10 +1167,12 @@ function parseOption(raw: unknown): FormOption | null {
     typeof obj.trailingLabel === 'string' && obj.trailingLabel.trim().length > 0
       ? obj.trailingLabel.trim()
       : undefined;
+  const picture = parsePicture(obj.picture);
   return {
     label,
     value,
     ...(description ? { description } : {}),
+    ...(picture ? { picture } : {}),
     ...(group ? { group } : {}),
     ...(trailingLabel ? { trailingLabel } : {}),
   };
@@ -1213,11 +1250,14 @@ function parseDirectionCards(raw: unknown): DirectionCard[] | undefined {
 export function formatFormAnswers(
   form: QuestionForm,
   answers: Record<string, string | string[]>,
+  /** Said above the answers in the user's words, such as "Decide the rest for me." No reader takes it for an answer. */
+  note?: string,
 ): string {
   const lines: string[] = [];
   // Form IDs originate in model output. Keep the routing header on a single line.
   const id = form.id.replace(/[\[\]\r\n]/g, ' ').trim() || 'form';
   lines.push(`[form answers — ${id}]`);
+  if (note) lines.push(note);
   for (const q of form.questions) {
     const v = answers[q.id];
     let display: string;

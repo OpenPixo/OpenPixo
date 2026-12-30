@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { mediaSheetStem, type ImageOutputSize, type MediaSheetClips, type MediaSheetPiece, type MediaSheetResult, type ProjectMetadata } from '@openpixo/contracts';
+import { mediaSheetStem, type ImageOutputSize, type MediaDrawnBox, type MediaSheetClips, type MediaSheetPiece, type MediaSheetResult, type ProjectMetadata } from '@openpixo/contracts';
 import { resolveProjectWritePath } from '../projects.js';
 import { alignFrames, cropRgba, cutDrawings, encodePng, fitPiece, measureFrame, readRgba, sheetCells, summarizeFrames, type FrameMatch, type Rgba } from '../assets/ops/frames.js';
 import { planSpritesheet } from '../assets/ops/export-spritesheet.js';
@@ -28,7 +28,7 @@ export interface ImageSheetPlan {
 
 export interface CutSheet {
   sheet: MediaSheetResult;
-  pieces: { cell: number; name: string; bytes: Buffer; width: number; height: number; empty: boolean; touchesEdge: boolean }[];
+  pieces: { cell: number; name: string; bytes: Buffer; width: number; height: number; empty: boolean; touchesEdge: boolean; drawn?: MediaDrawnBox }[];
   warnings: string[];
 }
 
@@ -63,7 +63,8 @@ export async function cutImageSheet(bytes: Buffer, plan: ImageSheetPlan): Promis
     const touchesEdge = drawings?.cut[index] === true;
     if (empty) warnings.push(`cell ${index + 1} (${plan.names[index]}) came out empty`);
     if (touchesEdge) warnings.push(`cell ${index + 1} (${plan.names[index]}) runs into the drawing next to it or off the sheet, so part of it is missing or not its own`);
-    pieces.push({ cell: index + 1, name: plan.names[index]!, bytes: await encodePng(shaped[index]!), width: shaped[index]!.width, height: shaped[index]!.height, empty, touchesEdge });
+    const drawn = plan.transparent && !plan.frames ? measureFrame(shaped[index]!).bounds : null;
+    pieces.push({ cell: index + 1, name: plan.names[index]!, ...(drawn ? { drawn } : {}), bytes: await encodePng(shaped[index]!), width: shaped[index]!.width, height: shaped[index]!.height, empty, touchesEdge });
   }
   if (plan.frames) warnings.push(...summarizeFrames(shaped.map(measureFrame), plan.match, { faulty: false }).issues);
   return {
@@ -97,7 +98,7 @@ export async function writeImageSheetPieces(input: {
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, piece.bytes);
     await stat(target);
-    pieces.push({ cell: piece.cell, name, width: piece.width, height: piece.height, ...(piece.empty ? { empty: true } : {}), ...(piece.touchesEdge ? { touchesEdge: true } : {}) });
+    pieces.push({ cell: piece.cell, name, width: piece.width, height: piece.height, ...(piece.empty ? { empty: true } : {}), ...(piece.touchesEdge ? { touchesEdge: true } : {}), ...(piece.drawn ? { drawn: piece.drawn } : {}) });
   }
   // From here on the game shows the pieces.
   const projectRoot = path.resolve(source, ...input.sheetName.split('/').map(() => '..'));
@@ -132,6 +133,27 @@ async function joinClips(input: { projectsRoot: string; projectId: string; metad
   return { files: plan.outputs, names, framesEach, fps, loop };
 }
 
+/** Below this share of its height the empty strip under a drawing does not show in a game. */
+const NOTABLE_GAP = 0.04;
+
+/**
+ * Where the feet are. Two poses of one figure come out with other strips under them: a card game set
+ * both on the floor by the picture's height, and its figures hung 50 pixels over their shadows
+ * (2026-12-30). A picture small enough to be an icon stands on nothing.
+ */
+function feetNote(pictures: readonly { name?: string | undefined; height?: number | undefined; drawn?: MediaDrawnBox | undefined }[]): string {
+  const gaps = pictures.flatMap(({ name, height, drawn }) => {
+    const gap = height && height > 128 && drawn ? height - drawn.top - drawn.height : 0;
+    return height && drawn && gap >= height * NOTABLE_GAP ? [{ name, height, gap, drawn }] : [];
+  });
+  if (!gaps.length) return '';
+  if (pictures.length === 1) {
+    const { height, gap, drawn } = gaps[0]!;
+    return ` The drawing is ${drawn.width}x${drawn.height} of that, with ${gap}px (${Math.round(gap / height * 100)}%) empty under it: what stands on the ground stands on row ${drawn.top + drawn.height}, not on the picture's lower edge.`;
+  }
+  return ` Empty rows under the drawing, so what stands on the ground stands that much higher: ${gaps.map(({ name, gap }) => `${name?.split('/').pop() ?? 'a piece'} ${gap}px`).join(', ')}.`;
+}
+
 /**
  * The tool facts an agent otherwise learns too late: what the service rendered, what
  * the file became, and what it cost. Sizes and credits only; never a vendor or a link.
@@ -141,7 +163,7 @@ export function imageGenerationNote(file: {
   name?: string | undefined;
   width?: number | undefined; height?: number | undefined; renderedWidth?: number | undefined; renderedHeight?: number | undefined;
   transparent?: boolean | undefined; creditsCharged?: number | undefined; pieces?: readonly MediaSheetPiece[] | undefined; sheet?: MediaSheetResult | undefined;
-  letterboxed?: boolean | undefined;
+  letterboxed?: boolean | undefined; drawn?: MediaDrawnBox | undefined;
 }): string | undefined {
   const rendered = file.renderedWidth && file.renderedHeight ? `${file.renderedWidth}x${file.renderedHeight}` : null;
   const final = file.width && file.height ? `${file.width}x${file.height}` : null;
@@ -160,7 +182,7 @@ export function imageGenerationNote(file: {
       : file.name?.startsWith('public/') ? ` The uncut ${file.name} ships with the game as long as it is there. Keep it in a folder outside public/ once the ${file.sheet.frames ? 'frames' : 'pieces'} are right.` : '';
     const { clips } = file.sheet;
     const joined = clips ? ` Joined for the engine as ${clips.files.join(', ')}: ${clips.names.length === 1 ? `clip ${clips.names[0]}` : `clips ${clips.names.join(', ')}`} of ${clips.framesEach} frames at ${clips.fps} a second${clips.loop ? '' : ', played once'}.` : '';
-    return `${parts.join(', ')}.${file.sheet.steady ? ' Measured: every frame is there, whole and steady.' : ''}${joined}${size}${sheet}`;
+    return `${parts.join(', ')}.${file.sheet.steady ? ' Measured: every frame is there, whole and steady.' : ''}${feetNote(file.pieces)}${joined}${size}${sheet}`;
   }
   if (!rendered && !cost) return undefined;
   // An opaque image of another shape lost edges to the crop; the agent should know which.
@@ -175,5 +197,5 @@ export function imageGenerationNote(file: {
     ...(cost ? [cost] : []),
   ];
   const small = file.width && file.height && Math.max(file.width, file.height) <= 256 && rendered && final !== rendered;
-  return `${parts.join(', ')}${small ? '; small images in one style cost less made together as one sheet (--sheet)' : ''}.`;
+  return `${parts.join(', ')}${small ? '; small images in one style cost less made together as one sheet (--sheet)' : ''}.${feetNote([file])}`;
 }
