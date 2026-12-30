@@ -4,6 +4,9 @@ import { goesBeyond, type GamePictureList, type GamePicturePart } from '@openpix
  * What the image model is asked for. Every edit starts from one saved picture and keeps its framing:
  * `plate0` is the picture itself, `plate1` the same without the nearest layer, and so on to the empty
  * stage. A map paints each thing of one layer in a flat colour, so that a tool can cut along it.
+ * Live words go first: the plates start from `clean`, the picture without them. A plate painted from the
+ * picture itself brings them back, and a "24/24" with two balls that did not exist stood on a play screen
+ * for the whole game (pinball-fight, 2026-12-30).
  */
 export interface PictureEdit {
   /** Saved picture it starts from, and the name of the result. */
@@ -53,7 +56,7 @@ export function pictureEdits(list: GamePictureList): PictureEdit[] {
   }
   layers.forEach((layer, i) => edits.push(
     { from: `plate${i}`, key: `map${i + 1}`, prompt: mapPrompt(layer.parts!), steady: false },
-    { from: `plate${i}`, key: `plate${i + 1}`, prompt: platePrompt(layer.remove || layer.parts!.map(told).join('; '), layer.note), steady: true }));
+    { from: words && !i ? 'clean' : `plate${i}`, key: `plate${i + 1}`, prompt: platePrompt(layer.remove || layer.parts!.map(told).join('; '), layer.note), steady: true }));
   if (lights.length) {
     edits.push({ from: `plate${layers.length}`, key: 'unlit', steady: true, prompt: `Edit image 1. Take away only this light, its reflections and the shadows inside it: ${lights.join('; ')}. `
       + `What remains is the same surface in the unlit colours of the rest of the scene. All other lights stay. Keep everything else exactly as it is. ${SAME}` });

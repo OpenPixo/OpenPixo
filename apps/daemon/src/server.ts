@@ -599,6 +599,7 @@ import {
 } from './plugins/marketplace-seed.js';
 import { PLUGIN_SHARE_ACTION_LABELS, USER_PLUGIN_SOURCE_KINDS, copyPluginFolderForProjectContext, detectSkillPluginCandidateOnRunSuccess, githubRepoNameFromPluginName, hasGeneratedPluginArtifacts, isPluginAuthoringRun, normalizePluginShareAction, reconcileAssistantMessageOnRunEnd, renderPluginBriefTemplate, renderPluginSharePrompt } from './plugins/share-helpers.js';
 import { sanitizeArchiveFilename } from './projects/archive-filename.js';
+import { keepReadFilesFree } from './read-files-free.js';
 import {
   isLoopbackHostname,
   isLoopbackPeerAddress,
@@ -1938,6 +1939,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   inheritedEnvironment = () => ({}),
 }: StartServerOptions = {}) {
   host = normalizeDaemonBindHost(host);
+  keepReadFilesFree();
   let resolvedPort = port;
   let daemonShuttingDown = false;
   const extraAllowedOrigins = configuredAllowedOrigins();

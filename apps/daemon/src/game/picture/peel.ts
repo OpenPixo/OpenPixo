@@ -45,7 +45,7 @@ export interface PeeledPicture {
 export async function peel(list: GamePictureList, source: PictureSource): Promise<PeeledPicture> {
   const picture = await source.read('plate0'), { w, h } = picture, u = Math.min(w, h) / 1000, canonical = { w: Math.round(w / u), h: Math.round(h / u) };
   const read = async (key: string) => resample(await source.read(key), picture, 'lanczos'), report = new PictureReport(), layers = cutLayers(list), words = liveWriting(list);
-  const { clean, writing } = words ? takeWriting(picture, await read('writing'), resample(await source.read('writing-map'), picture, 'linear'), u) : { clean: picture, writing: [] };
+  const { clean, writing } = words ? takeWriting(picture, { erased: await source.read('writing'), map: await source.read('writing-map') }, u) : { clean: picture, writing: [] };
   if (words && !writing.length) report.warn(95, 'writing', 'no text. Specify the exact words in "remove"');
   const plates = [clean];
   for (let i = 1; i <= layers.length; i++) plates.push(await read(`plate${i}`));

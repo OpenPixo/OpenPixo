@@ -1,11 +1,11 @@
 import type { GamePictureWriting } from '@openpixo/contracts';
-import { boxOf, boxesOf, components, count, crop, delta, expand, farFrom, maskOf, middleColour, retained, type Mask, type Rgb } from './raster.js';
+import { boxOf, boxesOf, components, count, crop, delta, expand, farFrom, maskOf, middleColour, pixels, resample, retained, spread, type Mask, type Rgb } from './raster.js';
 
 const hex = (colour: readonly number[]) => '#' + colour.map(value => Math.round(value).toString(16).padStart(2, '0')).join('');
 
 /** Takes live words and numbers out of the picture, and says where they stood and how they looked. */
-export function takeWriting(source: Rgb, erased: Rgb, map: Rgb, u: number): { clean: Rgb; writing: GamePictureWriting[] } {
-  const { w, h } = source, red = maskOf(source, i => map.data[i * 3]! > 110 && map.data[i * 3]! > Math.max(map.data[i * 3 + 1]!, map.data[i * 3 + 2]!) + 55);
+export function takeWriting(source: Rgb, edits: { erased: Rgb; map: Rgb }, u: number): { clean: Rgb; writing: GamePictureWriting[] } {
+  const { w, h } = source, erased = resample(edits.erased, source, 'lanczos'), map = resample(edits.map, source, 'linear'), red = maskOf(source, i => map.data[i * 3]! > 110 && map.data[i * 3]! > Math.max(map.data[i * 3 + 1]!, map.data[i * 3 + 2]!) + 55);
   const marks = retained(red, red, Math.max(1, 2 * u * u)), mark = maskOf(source, i => marks.data[i]);
   if (!marks.n) return { clean: source, writing: [] };
   const change = delta(source, erased), close = expand(mark, Math.round(4 * u)), wide = expand(mark, Math.round(6 * u));
@@ -26,7 +26,9 @@ export function takeWriting(source: Rgb, erased: Rgb, map: Rgb, u: number): { cl
     writing.push({ x: box.x + at.x, y: box.y + at.y, w: at.w, h: at.h, size: boxOf(fill).h, color: hex(middleColour(art, fill)),
       ...(count(rim) > 0.12 * count(fill) ? { edge: hex(middleColour(art, rim)) } : {}) });
   }
+  // An outline, a shadow or the frame of a small bar goes with what was marked: the edit took them away as well.
+  const along = spread(marks, maskOf(source, i => close.data[i] || change.data[i]! > 26), Math.round(60 * u)), beside = expand(maskOf(source, i => along.data[i]), pixels(4 * u));
   const data = source.data.slice();
-  for (let i = 0; i < region.data.length; i++) if (region.data[i]) data.set(erased.data.subarray(i * 3, i * 3 + 3), i * 3);
+  for (let i = 0; i < region.data.length; i++) if (region.data[i] || along.data[i] || (beside.data[i] && change.data[i]! > 5)) data.set(erased.data.subarray(i * 3, i * 3 + 3), i * 3);
   return { clean: { w, h, data }, writing };
 }
