@@ -3570,6 +3570,7 @@ export const en = {
   'panel.game.asksBody': "The AI has a question for you in the chat. It goes on once you have answered.",
   'panel.game.planningBody': "First agree in the chat on what to make. The AI starts building once you approve the plan, so there is nothing to play yet.",
   'panel.game.starterNote': "This is only the empty starting point, not your game yet.",
+  'panel.game.stillBuildingNote': "Not finished: the AI is still building. Things may be missing or broken for now.",
   'panel.game.halfDoneNote': "Half finished, but you can already try it. The AI goes on building meanwhile.",
   'panel.game.mark': "Show the AI",
   'panel.game.markTip': "Holds the picture of this moment. Circle what is wrong on it and tell the AI what to change",

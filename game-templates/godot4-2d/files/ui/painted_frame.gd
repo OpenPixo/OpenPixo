@@ -1,6 +1,7 @@
 extends Container
 ## A painted plate, such as a panel, a sign, a pill or a key cap, and what lies on it. The plate keeps the size it has in the design and
-## its painted shape. What lies on it gets smaller until it is clear of the frame. The picture is measured, so there are no numbers to guess.
+## its painted shape. Letters and icons have their size in the design too, and get smaller only until they are clear of the frame. The
+## picture is measured, so there are no numbers to guess.
 ##
 ##	const PaintedFrame := preload("res://ui/painted_frame.gd")
 ##	var day := PaintedFrame.around(load("res://art/ui/pill.png"), "Day 1", Vector2(144, 52)) # always this size

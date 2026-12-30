@@ -107,6 +107,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Beside the chat every word counts: a size cut down to "1.." and a status cut down to "正..." say nothing, and pushed the name
+   off "Show the AI" (first-time user, 2026-12-30). The size is in the playtest editor too, and Stop says that the game runs.
+   What the user waits for, or what failed, stays. */
+@container (max-width: 600px) {
+  .viewport { display: none; }
+  .status[data-calm] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 .spinner { flex-shrink: 0; animation: game-view-spin 1s linear infinite; }
 @keyframes game-view-spin { to { transform: rotate(360deg); } }
 
@@ -193,8 +200,8 @@
 /* Screen size for playtests and Run + screenshot: a compact select at the toolbar's 28px button height. */
 .viewport {
   width: auto;
-  /* In a narrow panel this gives way first, as its list says it in full, then the status and "Show the AI", which keeps its
-     pen, and the other buttons last. */
+  /* This gives way first, as its list says it in full, then the status and "Show the AI", which keeps its pen, and the
+     other buttons last. */
   flex-shrink: 1000000000;
   min-width: 56px;
   max-width: 190px;

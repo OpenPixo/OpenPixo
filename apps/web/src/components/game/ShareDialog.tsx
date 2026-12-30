@@ -53,8 +53,8 @@ export function useShareAvailable(projectId: string, enabled: boolean, refreshKe
 export function ShareButton({ onClick }: { onClick: () => void }) {
   const t = useT();
   return (
-    <Button size="sm" variant="secondary" className={styles.shareButton} aria-haspopup="dialog" data-testid="game-share" onClick={onClick}>
-      <Share2 size={13} aria-hidden="true" />{t('gameShare.open')}
+    <Button size="sm" variant="secondary" className={styles.shareButton} aria-haspopup="dialog" aria-label={t('gameShare.open')} title={t('gameShare.open')} data-testid="game-share" onClick={onClick}>
+      <Share2 size={13} aria-hidden="true" /><span>{t('gameShare.open')}</span>
     </Button>
   );
 }

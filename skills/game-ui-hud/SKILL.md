@@ -99,7 +99,8 @@ A card, puzzle or strategy game, or a portrait screen, has its own arrangement. 
 - **What looks like a button works like one.** Where there is a mouse or a touch screen, Start, Resume, Play again, cards and sliders answer a click as well as the key written on them. When only the keyboard plays, show the key itself instead of a button.
 - **Menus feel alive:** what can be pressed answers when it is reached and pressed, in this game's own way ([menu-feel.md](references/menu-feel.md)).
 - **Text holds up on the busiest frame:** at least `4.5:1` contrast, from an outline, a shadow or the art behind it, whichever suits the style.
-- **Crisp text at zoom 1:** at `1280×720`, minimum text size is `16 px` (`18 px` for CJK, `20–24 px` for body/menus). Even in pixel-art games, keep the HUD Scene / `CanvasLayer` at `zoom = 1` so CJK and Latin text never pixel-shatter; style panels with integer-scaled 9-slice art or Workshop UI packs (`assets/packs/`). On web, await `document.fonts.ready` before measuring custom fonts.
+- **Letters and icons are as large as in the picture of the screen.** Measure a few there and count them up to the game's own height: 30 px in a picture 900 px high are 36 px in a game 1080 px high. Without a picture, at `1280×720` the least is `16 px` (`18 px` for CJK, `20–24 px` for body/menus), and at `1920×1080` half as much again.
+- **Crisp text at zoom 1:** even in pixel-art games, keep the HUD Scene / `CanvasLayer` at `zoom = 1` so CJK and Latin text never pixel-shatter; style panels with integer-scaled 9-slice art or Workshop UI packs (`assets/packs/`). On web, await `document.fonts.ready` before measuring custom fonts.
 - **Title screens** ([title-screens.md](references/title-screens.md)) use full-bleed cover art, a stylized logo or display font and a clear entry action. Show only supported choices.
 
 ## Godot 4.3: pause and focus

@@ -2,7 +2,8 @@ import Phaser from 'phaser';
 
 /**
  * A painted plate, such as a panel, a sign, a pill or a key cap, and what lies on it. The plate keeps the size it has in the design and its
- * painted shape. What lies on it gets smaller until it is clear of the frame. The picture is measured, so there are no numbers to guess.
+ * painted shape. Letters and icons have their size in the design too, and get smaller only until they are clear of the frame. The picture
+ * is measured, so there are no numbers to guess.
  *
  *   const day = plate(this, 640, 40, 'pill', 'Day 1', { width: 144, height: 52, style: { fontFamily, fontSize: 28 } });  // always this size
  *   day.text!.setText('Day 100');
