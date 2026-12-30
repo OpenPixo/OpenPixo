@@ -22,7 +22,7 @@ import { chatImageSrc, resolveChatImageTarget } from "../runtime/chat/chat-image
 import { ImageLightbox, type LightboxImageItem } from "./image-viewer/ImageLightbox";
 import { sendImageItemToChat } from "./image-viewer/send-image-to-chat";
 import { languageOfPath } from "../runtime/chat/tool-preview";
-import { turnChangeRows, type TurnChangeRow } from "../runtime/chat/turn-changes";
+import { isPageToBuild, turnChangeRows, type TurnChangeRow } from "../runtime/chat/turn-changes";
 import { indexArtifactRefs, messageArtifactRefs } from "../runtime/chat/artifact-refs";
 import { assistantMessageNeverHadARun } from "../runtime/chat/host-authored-message";
 import {
@@ -841,13 +841,15 @@ function AssistantMessageImpl({
    * (`show` / `open`),没人声明的也进列表。没有项目就没有改动视图可去,那一档照旧。
    */
   const isQuietChange = useCallback((path: string) => {
-    if (!projectId || producedArtifactCardKind(path) !== 'doc' || isTurnMediaPath(path)) return false;
+    if (!projectId) return false;
+    if (isPageToBuild(path, projectFiles)) return true;
+    if (producedArtifactCardKind(path) !== 'doc' || isTurnMediaPath(path)) return false;
     // 游戏计划有自己的视图,永远不出卡(`TurnPlanChanges` 说这一轮改了什么)。
     if (path.replace(/^\.\//, '') === GAME_PLAN_FILE) return true;
     const language = languageOfPath(path);
     if (language && language !== 'markdown') return true;
     return !artifactFocus.show && path.replace(/^\.\//, '') !== artifactFocus.open;
-  }, [artifactFocus, projectId]);
+  }, [artifactFocus, projectFiles, projectId]);
   const turnArtifactPanelEntries = useMemo(
     () => withoutGalleryImages(rawTurnArtifactPanelEntries, turnAssets).filter((entry) => !isQuietChange(entry.path)),
     [isQuietChange, rawTurnArtifactPanelEntries, turnAssets],

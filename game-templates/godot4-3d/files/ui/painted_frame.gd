@@ -1,101 +1,178 @@
-extends RefCounted
-## Painted panels, cards and buttons, and words that stay inside their frame. The picture is measured: how far
-## its corners reach and where its free middle begins, so there are no numbers to guess.
-##
-## A plate that grows with what is in it. Its corners keep their size, only the plain middle grows:
+extends Container
+## A painted plate, such as a panel, a sign, a pill or a key cap, and what lies on it. The plate keeps the size it has in the design and
+## its painted shape. What lies on it gets smaller until it is clear of the frame. The picture is measured, so there are no numbers to guess.
 ##
 ##	const PaintedFrame := preload("res://ui/painted_frame.gd")
-##	var box := PanelContainer.new()
-##	box.add_theme_stylebox_override("panel", PaintedFrame.look(load("res://art/ui/panel.png")))
-##	box.add_child(lines) # a VBoxContainer with one Label for each line
+##	var day := PaintedFrame.around(load("res://art/ui/pill.png"), "Day 1", Vector2(144, 52)) # always this size
+##	day.content.text = "Day 100"
+##	var goods := PaintedFrame.around(load("res://art/ui/pill.png"), row, Vector2(0, 36)) # always this high, as wide as the row of
+##	                                                                                      # icons and numbers (an HBoxContainer) needs
+##	var page := PaintedFrame.around(load("res://art/ui/panel.png"), lines) # as large as what is in it
 ##
-## A plate that has one shape and size, such as a sign or an illustrated button. Its words lie in the free
-## middle, and when they are too long the letters get smaller, also after a new text:
-##
-##	var day := PaintedFrame.words(plate, "Day 1", 28) # plate: a TextureRect or a TextureButton
-##	day.text = "Day 100"
-##
-## A Button takes a look under "normal", "hover", "pressed" and "disabled".
+## What should fill the plate, such as a list that scrolls, has SIZE_EXPAND_FILL. A Button takes `look(picture, height)` as its "normal",
+## "hover", "pressed" and "disabled".
 
+const LEAST := 16 # smaller letters are hard to read, and the game says so in its output
+const AIR := Vector2(0.15, 0.02) # what stays free between the frame and what lies on the plate, as a part of its height
 const SMALL := 96 # the picture is measured on a copy this large
 const STEP := 24 # so much darker or lighter is a frame and no grain of wood
 
 static var _measured := {}
 
+var content: Control
+var _plate: Dictionary
+var _wish: Vector2
+var _letters := 0 # of a single text, as large as they may get
+var _said := ""
 
-## `shown`: how big the border is drawn. 0.5 suits a picture painted at twice the size.
-## `air`: the room between the frame and what is in it.
-static func look(picture: Texture2D, shown := 1.0, air := 6.0) -> StyleBoxTexture:
+
+## `on_it` is a text or a Control. `wish` is the size in the design. An axis that is 0 follows what lies on the plate.
+static func around(picture: Texture2D, on_it: Variant, wish := Vector2.ZERO, letters := 28) -> Container:
+	var plate: Container = new()
+	plate._plate = _measure(picture)
+	for side in 4:
+		plate._plate.box.set_texture_margin(side, plate._plate.corners[side])
+	plate._wish = wish
+	if on_it is Control:
+		plate.content = on_it
+	else:
+		plate.content = Label.new()
+		plate.content.text = str(on_it)
+		plate.content.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		plate.content.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		plate.content.add_theme_font_size_override("font_size", letters)
+	if plate.content is Label:
+		plate._letters = plate.content.get_theme_font_size("font_size")
+	# In a row or a column it keeps its shape instead of being pulled to the height of its neighbours.
+	plate.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	plate.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	plate.add_child(plate.content)
+	return plate
+
+
+## The same picture for a Button that is about `height` high. It grows with its text.
+static func look(picture: Texture2D, height := 0.0) -> StyleBoxTexture:
 	var plate := _measure(picture)
 	var image: Image = plate.image
-	if shown != 1.0:
+	var shown := minf(1.0, height / image.get_height()) if height > 0 else 1.0
+	if shown < 1.0:
 		image = image.duplicate()
-		var size := (Vector2(image.get_size()) * shown).round().max(Vector2.ONE)
-		image.resize(int(size.x), int(size.y), Image.INTERPOLATE_LANCZOS if shown < 1.0 else Image.INTERPOLATE_NEAREST)
+		image.resize(maxi(1, roundi(image.get_width() * shown)), maxi(1, roundi(image.get_height() * shown)), Image.INTERPOLATE_LANCZOS)
 	var box := StyleBoxTexture.new()
 	box.texture = ImageTexture.create_from_image(image)
 	for side in 4:
-		# Corners that met in the middle would leave nothing to grow.
-		var length: float = image.get_width() if side % 2 == 0 else image.get_height()
-		box.set_texture_margin(side, clampf(plate.corners[side] * shown, 1.0, maxf(1.0, length / 2.0 - 1.0)))
-		box.set_content_margin(side, plate.room[side] * shown + (air if side % 2 == 0 else air / 3.0))
+		box.set_texture_margin(side, plate.corners[side] * shown)
+		box.set_content_margin(side, (plate.room[side] + plate.image.get_height() * AIR[side % 2]) * shown)
 	return box
 
 
-## A Label in the free middle of `plate`. `largest` is the size of its letters when there is room enough, `least` the smallest
-## a player can read: a text that needs smaller ones has to be shorter, and the game says so in its output.
-static func words(plate: Control, text: String, largest := 28, least := 16) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	plate.add_child(label)
-	var said := [""]
-	var fit := func() -> void:
-		said[0] = label.text
-		_fit(plate, label, largest, least)
-	plate.resized.connect(fit)
-	label.draw.connect(func() -> void: # a new text
-		if label.text != said[0]:
-			fit.call_deferred())
-	fit.call_deferred()
-	return label
+func _get_minimum_size() -> Vector2:
+	return _fit(_wish).size if content else Vector2.ZERO
 
 
-static func _fit(plate: Control, label: Label, largest: int, least: int) -> void:
-	var picture: Texture2D = plate.texture_normal if plate is TextureButton else plate.texture
-	var known := _measure(picture)
-	var whole := Vector2(picture.get_size())
-	var drawn := plate.size
-	# A picture that keeps its shape does not fill its box.
-	if plate.stretch_mode == (TextureButton.STRETCH_KEEP_ASPECT_CENTERED if plate is TextureButton else TextureRect.STRETCH_KEEP_ASPECT_CENTERED):
-		drawn = whole * minf(plate.size.x / whole.x, plate.size.y / whole.y)
-	var by := drawn / whole
-	var room := Rect2(known.at.x + known.room[0], known.at.y + known.room[1], known.image.get_width() - known.room[0] - known.room[2], known.image.get_height() - known.room[1] - known.room[3])
-	room = Rect2((plate.size - drawn) / 2 + room.position * by, room.size * by)
-	# A line is a third higher than its letters, and that rim may lie on the frame.
-	var fits := func(size: int, width: float) -> bool:
-		var needs := _needs(label, size, width)
-		return needs.x <= room.size.x and needs.y - size * 0.35 <= room.size.y
-	# In one line as long as the letters stay two thirds as large, then in as many as there is room for.
-	var size := largest
-	while size > maxi(least, largest * 2 / 3) and not fits.call(size, -1):
-		size -= 1
-	if not fits.call(size, -1):
-		size = largest
-		while size > least and not fits.call(size, room.size.x):
-			size -= 1
-		if not fits.call(size, room.size.x):
-			push_warning("\"%s\" does not fit its plate with letters of %d px. Make it shorter or the plate larger." % [label.text, least])
-	label.add_theme_font_size_override("font_size", size)
-	label.size = Vector2(room.size.x, maxf(room.size.y, _needs(label, size, room.size.x).y))
-	label.position = room.position + (room.size - label.size) / 2
+func _notification(what: int) -> void:
+	if not content:
+		return
+	match what:
+		NOTIFICATION_SORT_CHILDREN:
+			_lay()
+		NOTIFICATION_DRAW:
+			var shown: float = _fit(size).shown
+			# The picture is drawn smaller than it was painted, so its rim gets thinner with it.
+			draw_set_transform(Vector2.ZERO, 0, Vector2(shown, shown))
+			draw_style_box(_plate.box, Rect2(Vector2.ZERO, size / shown))
 
 
-static func _needs(label: Label, size: int, width: float) -> Vector2:
-	return label.get_theme_font("font").get_multiline_string_size(label.text, HORIZONTAL_ALIGNMENT_CENTER, width, size)
+func _lay() -> void:
+	var fit := _fit(size)
+	var room: Rect2 = fit.room
+	var by: float = fit.by
+	if _letters:
+		content.add_theme_font_size_override("font_size", maxi(1, floori(_letters * by)))
+		content.autowrap_mode = TextServer.AUTOWRAP_WORD if fit.broken else TextServer.AUTOWRAP_OFF
+		by = 1.0
+	content.scale = Vector2(by, by)
+	var needs := content.get_combined_minimum_size()
+	var across := content.size_flags_horizontal & SIZE_EXPAND or content is Label or content is RichTextLabel
+	content.size = Vector2(room.size.x / by if across else needs.x, room.size.y / by if content.size_flags_vertical & SIZE_EXPAND else needs.y)
+	content.position = room.position + (room.size - content.size * by) / 2
+	_say(fit.by)
+	queue_redraw()
+
+
+## How large the picture is drawn, where its free middle is and how large what lies on it can be, for a plate of this size.
+func _fit(wish: Vector2) -> Dictionary:
+	var painted: Vector2 = _plate.image.get_size()
+	var edge := Vector2(_plate.room[0] + _plate.room[2], _plate.room[1] + _plate.room[3]) + 2 * AIR * painted.y
+	var ends := Vector2(_plate.corners[0] + _plate.corners[2], _plate.corners[1] + _plate.corners[3])
+	var needs := _needs(1.0)
+	var by := 1.0
+	var shown := 1.0
+	var whole := wish
+	var broken := false
+	# A few rounds, because smaller things need a smaller plate, and that has a thinner rim.
+	for i in 6:
+		shown = minf(1.0, wish.y / painted.y if wish.y > 0 else needs.y / maxf(1.0, painted.y - edge.y))
+		if wish.x > 0:
+			shown = minf(shown, wish.x / maxf(ends.x, 1.0))
+		var room := wish - edge * shown
+		var next := 1.0
+		if wish.x > 0:
+			next = minf(next, room.x / maxf(1.0, _needs(1.0).x))
+		if wish.y > 0:
+			next = minf(next, room.y / maxf(1.0, _needs(1.0).y))
+		by = clampf(next, 0.05, 1.0)
+		needs = _needs(by)
+		# A single text goes on in a second line before it is too small to read.
+		if _letters and _letters * by < LEAST and minf(wish.x, wish.y) > 0 and _lines(LEAST, room.x).y <= room.y and _lines(LEAST, room.x).x <= room.x:
+			by = float(LEAST) / _letters
+			broken = true
+		if wish.y > 0:
+			break
+	# Never narrower than it was painted: a square key cap stays square.
+	var least := minf(painted.x, painted.y) * shown
+	if wish.x <= 0:
+		whole.x = ceilf(maxf(needs.x + edge.x * shown, least))
+	if wish.y <= 0:
+		whole.y = ceilf(maxf(needs.y + edge.y * shown, least if wish.x <= 0 else 0.0))
+	var from := (Vector2(_plate.room[0], _plate.room[1]) + AIR * painted.y) * shown
+	return {"size": whole, "shown": shown, "by": by, "broken": broken, "room": Rect2(from, (whole - edge * shown).max(Vector2.ONE))}
+
+
+func _needs(by: float) -> Vector2:
+	if not _letters:
+		return (content.get_combined_minimum_size() - Vector2(0, _empty(content))) * by
+	return _lines(maxi(1, floori(_letters * by)), -1)
+
+
+func _lines(letters: int, width: float) -> Vector2:
+	return content.get_theme_font("font").get_multiline_string_size(content.text, HORIZONTAL_ALIGNMENT_LEFT, width, letters) - Vector2(0, letters * 0.3)
+
+
+## A line is a third higher than its letters. What is empty above and below them needs no room.
+func _empty(one: Control) -> float:
+	if one is Label:
+		return one.get_theme_font_size("font_size") * 0.3
+	var inside: Array[Node] = one.get_children().filter(func(child: Node) -> bool: return child is Control and child.visible)
+	if one is HBoxContainer and inside:
+		return one.get_combined_minimum_size().y - inside.map(func(child: Control) -> float: return child.get_combined_minimum_size().y - _empty(child)).max()
+	if one is VBoxContainer and inside:
+		return (_empty(inside[0]) + _empty(inside[-1])) / 2
+	return 0.0
+
+
+func _say(by: float) -> void:
+	if by >= 1.0:
+		return
+	var all: Array[Node] = content.find_children("*", "Label", true, false)
+	all.append(content)
+	for one in all:
+		if one is Label and one.text:
+			var letters: float = _letters * by if _letters else one.get_theme_font_size("font_size") * by
+			if letters < LEAST and one.text != _said:
+				_said = one.text
+				push_warning("\"%s\" has letters of %d px on its plate. Make it shorter, or put less on the plate." % [one.text, letters])
+				return
 
 
 ## What the picture says about itself: `image` without the empty rim around it, where that began (`at`), and from its left, top,
@@ -110,7 +187,11 @@ static func _measure(picture: Texture2D) -> Dictionary:
 	var used := _seen(image)
 	image = image.get_region(used)
 	var short := mini(used.size.x, used.size.y)
-	var known := {"image": image, "at": used.position, "room": [0, 0, 0, 0], "corners": [short / 3, short / 3, short / 3, short / 3]}
+	var smooth := image.duplicate() # drawn smaller without losing its thin lines
+	smooth.generate_mipmaps()
+	var box := StyleBoxTexture.new()
+	box.texture = ImageTexture.create_from_image(smooth)
+	var known := {"image": image, "box": box, "at": used.position, "room": [0, 0, 0, 0], "corners": [short / 3, short / 3, short / 3, short / 3]}
 	_measured[picture] = known
 	var small: Image = image.duplicate()
 	var by := maxf(1.0, maxi(used.size.x, used.size.y) / float(SMALL))

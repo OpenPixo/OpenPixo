@@ -4,6 +4,8 @@
  * A message carries its files by name only, so the name says what the picture is. Without that the AI takes the line for a part
  * of the game: it would look for the red ring in the code, or paint one.
  */
+/** Out of the way of the game's own files. The user may delete it at any time. */
+export const GAME_MARK_DIR = 'screenshots';
 const MARKED = 'marked-game';
 const UNMARKED = 'shown-game';
 /** The daemon adds `-1` to a name that is taken. */

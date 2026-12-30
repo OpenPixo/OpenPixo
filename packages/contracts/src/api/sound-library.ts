@@ -217,6 +217,8 @@ export interface SoundLibraryRecordEntry {
   file: string;
   /** Where it was downloaded from. */
   source: string;
+  /** Music only: the tempo the library gives. `pixo sound beats` finds where the beats really are. */
+  bpm?: number;
   addedAt: string;
 }
 

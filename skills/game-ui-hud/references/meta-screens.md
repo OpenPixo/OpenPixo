@@ -46,7 +46,7 @@ Then check the lines against the webpage signs below before writing code.
 ## Build it
 
 - **One builder per screen.** Each screen lays out its own subject, panel and actions to match its layout image. A shared helper may draw panels, slots, badges and buttons, never paint a flat full-screen rectangle in place of the game scene.
-- **Panels from the art**, 9-slice where they stretch (`nineslice` in Phaser, `NinePatchRect` in Godot, sprite borders in Unity), with the grid and the words laid out in their free middle (`pixo asset plate <pictures>` measures it, the Godot and Phaser starters do it by themselves).
+- **Panels from the art**, 9-slice where they stretch (`nineslice` in Phaser, `NinePatchRect` in Godot, sprite borders in Unity), with the grid and the words laid out in their free middle (the Godot and Phaser starters have a plate that does it, `pixo asset plate <pictures>` measures it for others).
 - **Scrolling lists**: Phaser, a `Container` under a `GeometryMask` of the panel's inner box, moved by drag and wheel with clamping and a short ease; Godot, a `ScrollContainer` inside the panel's `NinePatchRect`; Unity, a `ScrollRect` with a `RectMask2D`.
 - **Grids** keep the inventory-grids rules ([inventory-grids.md](inventory-grids.md)): icon first, selection unmistakable, rarity by tint and shape.
 - **Transitions** use a short slide or fade (150–250 ms) when appropriate. Follow the game's pause rules and consume the triggering input so it cannot activate the next screen.

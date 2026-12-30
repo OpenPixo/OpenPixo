@@ -57,7 +57,7 @@ export const GAME_LOOK_LIMITS = {
   pictures: 6,
   /** Game time between two questions whether there is something to look at. */
   everyMs: 1000,
-  notes: 100, copies: 24, name: 80, each: 5, chars: 4 * 1024 * 1024,
+  notes: 100, copies: 48, name: 80, each: 5, chars: 4 * 1024 * 1024,
 } as const;
 
 /** Named as the pictures of a film are, so a capture host keeps them apart from the frames of the report. */
@@ -97,7 +97,7 @@ export class GameLooker {
   /** `pictured`: a picture was taken of this moment. */
   add(value: unknown, atMs: number, pictured: boolean): GameLookNote {
     const { note, copies, inks } = parseGameLookNote(value, atMs);
-    for (const words of note.texts ?? []) if ('ink' in words) words.ink += this.shift;
+    for (const words of note.texts ?? []) { if ('ink' in words) words.ink += this.shift; if (words.plate) words.plate.copy += this.shift; }
     for (const ink of inks) this.inks.push({ ...ink, id: ink.id + this.shift });
     for (const line of note.lines) if (line.copy !== undefined) line.copy += this.shift;
     for (const [id, png] of copies) if (this.copies.length < GAME_LOOK_LIMITS.copies) this.copies.push([id + this.shift, png]);

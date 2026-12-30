@@ -36,7 +36,7 @@ export async function lookAtPlaytest(options: {
   if (notes?.notes.length) {
     const copies = new Map<number, GameLookPixels>();
     for (const [id, png] of notes.copies) { const copy = await pixelsOf(Buffer.from(png, 'base64'), 4, GAME_LOOK_PAGE.copy); if (copy) copies.set(id, copy); }
-    const judge = new GameLookJudge(notes, copies), words = new GameLookTextJudge(notes), width = (options.viewport ?? GAME_VIEWPORT_DEFAULT).width;
+    const judge = new GameLookJudge(notes, copies), words = new GameLookTextJudge(notes, copies), width = (options.viewport ?? GAME_VIEWPORT_DEFAULT).width;
     const due = options.capture.frames.filter(({ atMs }) => judge.asks(atMs) || words.asks(atMs)), open = (i: number) => due[i] ? pixelsOf(Buffer.from(due[i].imageBase64, 'base64'), 3, 8192) : null;
     // The next picture is opened, on another thread, while this one is looked at. So never more than two are open.
     for (let i = 0, next = open(0); i < due.length; i++) {

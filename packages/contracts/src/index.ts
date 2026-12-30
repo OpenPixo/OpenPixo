@@ -52,6 +52,7 @@ export * from './api/game-watch.js';
 export * from './api/game-watch-page.js';
 export * from './api/game-look.js';
 export * from './api/game-look-page.js';
+export * from './api/game-look-plate.js';
 export * from './api/game-look-text.js';
 export * from './api/painted-plate.js';
 export * from './api/game-heard.js';

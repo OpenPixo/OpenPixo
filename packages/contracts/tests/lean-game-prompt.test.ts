@@ -143,6 +143,7 @@ Ready for approval.`);
     // Its second stage ordered 94 pictures and laid out 20 rooms while its two layout pictures were still being painted.
     expect(lean).toMatch(/Before you lay out a screen or place that has no picture yet, or order its art, make its layout image[^\n]+and take both from it/u);
     expect(lean).toMatch(/piece by piece and line by line[^\n]+no frame is pulled out of its shape/u);
+    expect(lean).toContain('`PaintedFrame.around`, `plate`');
     // Its town stayed made up after a repair: the approved pictures were used up, and nobody asked for more.
     expect(lean).toMatch(/`Still missing: World map = [^`]+`[^\n]+Make what is missing before the completion line\. Ask first for all the art that takes, with the number of pictures, also when the project notes call the art finished/u);
     // Its first lines listed the game's additions and work of later stages, in the order of the plan.

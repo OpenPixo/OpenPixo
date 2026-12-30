@@ -139,22 +139,22 @@ function turn(overrides: Partial<ChatMessage> = {}): ChatMessage {
   } as ChatMessage;
 }
 
-function turnElement(message: ChatMessage) {
+function turnElement(message: ChatMessage, projectFiles: ProjectFile[] = ALL_PRODUCED) {
   return (
     <ProjectPreviewProvider value={{ ...(projectCollabValue()), projectResourceAuthority: 'local' }}>
       <AssistantMessage
         message={message}
         streaming={false}
         projectId={PROJECT_ID}
-        projectFiles={ALL_PRODUCED}
+        projectFiles={projectFiles}
         isLast
       />
     </ProjectPreviewProvider>
   );
 }
 
-function renderTurn(message: ChatMessage) {
-  return render(turnElement(message));
+function renderTurn(message: ChatMessage, projectFiles?: ProjectFile[]) {
+  return render(turnElement(message, projectFiles));
 }
 
 /**
@@ -191,6 +191,30 @@ describe('the plan of the game', () => {
     renderTurn(turn({ producedFiles: [plan, DELIVERABLE], events: [...writeEvents([DELIVERABLE, plan])!, focusEvent(['openpixo-plan.md', 'index.html'])] }));
     expect(resultPanelNames()).toEqual(['index.html']);
     expect(screen.queryByTestId('chat-turn-change-openpixo-plan.md')).toBeNull();
+  });
+});
+
+// 第一次用的人，2026-12-30：聊天里一大块黑的，摆了半小时；改完以后，摆出来的是自己画了红线的那张旧图。
+describe('what is no result of a turn', () => {
+  it('the page of a game that has to be built first, which shows nothing by itself', () => {
+    const files = [...ALL_PRODUCED, pf('package.json', 'code', 'application/json')];
+    renderTurn(turn({ producedFiles: [DELIVERABLE] }), files);
+    expect(resultPanelNames()).toEqual([]);
+    cleanup();
+    renderTurn(turn({ producedFiles: [DELIVERABLE], events: [...writeEvents([DELIVERABLE])!, focusEvent(['index.html'])] }), files);
+    expect(resultPanelNames()).toEqual([]);
+  });
+
+  it('but another page of such a game is one', () => {
+    const report = pf('docs/report.html', 'html', 'text/html; charset=utf-8');
+    renderTurn(turn({ producedFiles: [report], events: writeEvents([report]) }), [report, pf('package.json', 'code', 'application/json')]);
+    expect(resultPanelNames()).toEqual(['docs/report.html']);
+  });
+
+  it.each(['marked-game-20261230-185720.png', 'screenshots/shown-game-20261230-185720.png'])('the picture the user has shown to the AI: %s', (name) => {
+    const shown = pf(name, 'image', 'image/png');
+    renderTurn(turn({ producedFiles: [shown], events: writeEvents([]) }), [shown]);
+    expect(resultPanelNames()).toEqual([]);
   });
 });
 
