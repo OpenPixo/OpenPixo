@@ -122,7 +122,7 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     }
     result.playtest = normalizeGamePlaytestReport(value.playtest, result.screenshots, overview, comparisons, films, walk);
     if (result.status === 'passed' && (!result.playtest.completed || !result.playtest.frames.length || result.playtest.assertions?.ok === false
-      || result.playtest.pageErrors.length || result.playtest.console.some(message => message.level === 'error'))) throw new Error('Invalid passing playtest result');
+      || result.playtest.walk?.short || result.playtest.pageErrors.length || result.playtest.console.some(message => message.level === 'error'))) throw new Error('Invalid passing playtest result');
   }
   if (value.comparison !== undefined) {
     result.comparison = await storedComparison(dir, value, value.comparison);

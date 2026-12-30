@@ -14,6 +14,7 @@ import { parseGameUrlQuery } from './game-capture.js';
 import { parseGamePlayerPath, type GameFastState } from './game-fast-playtest.js';
 import { GAME_BURST, GAME_BURST_FIELDS, gameBurstTimes, parseGameBurst, type GamePlaytestBurst } from './game-playtest-burst.js';
 import { GAME_RELOAD } from './game-reload.js';
+import { GAME_HIDDEN } from './game-hidden.js';
 import { GAME_WALK_LIMITS } from './game-walk.js';
 import { GAME_LOOK_LIMITS } from './game-look.js';
 import { parseGameMoment, type GameMomentClaim } from './game-moments.js';
@@ -443,7 +444,7 @@ export interface GameTemplateGitResult {
 export const GAME_PLAYTEST_LIMITS = {
   durationMs: 30_000, frames: 24, steps: 128, scriptBytes: 32_768,
   /** What a capture host may hand back: the frames of the report and the pictures its bursts are made of. */
-  pictures: 24 + GAME_BURST.pictures * GAME_BURST.perPlaytest + GAME_WALK_LIMITS.views + GAME_WALK_LIMITS.hits + GAME_LOOK_LIMITS.pictures,
+  pictures: 24 + GAME_BURST.pictures * GAME_BURST.perPlaytest + GAME_WALK_LIMITS.views + GAME_WALK_LIMITS.hits + GAME_HIDDEN.shots + GAME_LOOK_LIMITS.pictures,
   /** Longest game time on the fast clock (`fast`): a whole round. */
   fastDurationMs: 3_600_000, fastStates: 40,
   consoleMessages: 200, pageErrors: 100, messageLength: 2000,

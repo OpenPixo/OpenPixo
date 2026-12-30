@@ -332,6 +332,18 @@ it('sends the hero everywhere from the menu and shows where it went, without tou
   expect([...shown.querySelectorAll('img')].map(image => image.getAttribute('src')?.split('/').at(-1))).toEqual(['walk', 'hits']);
 });
 
+it('says at the top that a walk saw only a part of the place, and blames no error for it', async () => {
+  const walk = { ended: 'keys-stopped', hero: { name: 'fox', size: [87, 74] }, way: 'sides', crossed: [], stoppedBy: [], touched: [], lostApart: 0, unseen: 0, steps: 433, stops: 0, lost: 21, short: { part: 0.03, at: [551, 674], times: 21, fell: true } };
+  vi.stubGlobal('fetch', playtestFetch(() => Response.json({ status: 'failed', steps: [], screenshots: [], missingTools: [],
+    playtest: report({ fast: true, frames: [], walk: walk as never }) })));
+  renderGameView();
+  openMenu();
+  await act(async () => { fireEvent.click(menuItem('See where the hero can walk')); });
+  const shown = screen.getByTestId('game-playtest-summary').textContent!;
+  expect(shown).toContain('The hero got through only 3% of this place');
+  expect(shown).not.toContain('Playtesting found errors');
+});
+
 it('shows a named picture beside the picture its script compares it with', async () => {
   const shot = (ref: string) => ({ ref, width: 32, height: 32 });
   vi.stubGlobal('fetch', playtestFetch(() => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],

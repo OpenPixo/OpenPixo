@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_WALK_FLIES, GAME_WALK_HEALTH, GAME_WALK_LIMITS } from '@openpixo/contracts';
+import { GAME_HIDDEN, GAME_WALK_FLIES, GAME_WALK_HEALTH, GAME_WALK_LIMITS } from '@openpixo/contracts';
+import { addGodotHider } from './playtest-godot-hidden.js';
 import { readPlaybackBytes } from './playtest-godot-input.js';
 
 /**
@@ -17,6 +18,7 @@ var trace := {"ended": "time", "views": [], "trail": [], "stops": [], "lost": []
 var root: Window
 # The project's own player answers its menus. Where to go is decided here.
 var helper: Object
+var hider: Object
 var seen_by_helper: Object
 var health := ""
 var wish := {}
@@ -53,6 +55,8 @@ var known := {}
 var touches := {}
 var hit_kinds := {}
 var painted := {}
+# Cells of a picture that are looked at in each direction.
+var fine := 96
 var health_name := RegEx.create_from_string("(?i)${GAME_WALK_HEALTH}")
 var number_end := RegEx.create_from_string("[-_ ]*[0-9]+$")
 
@@ -61,6 +65,7 @@ func play(fields: Dictionary, ms: int) -> Dictionary:
     state = fields
     if not over:
         _watch()
+        _look_for()
     if helper and not over:
         var help: Variant = helper.callv("play", [fields, ms] + ([seen_by_helper] if seen_by_helper else []))
         if help is Dictionary and (help.get("press") != null or help.get("click") != null):
@@ -168,6 +173,10 @@ func _note(node: CanvasItem, outer: Transform2D, alpha: float) -> void:
         thing.box = to_world * Rect2(area.position + area.size * firm.position, area.size * firm.size)
         var glows: bool = node.material is CanvasItemMaterial and node.material.blend_mode == CanvasItemMaterial.BLEND_MODE_ADD
         thing.picture = not look.soft and not glows and alpha > 0.5
+        var turn := Vector2(-1 if flips[0] else 1, -1 if flips[1] else 1)
+        # Its id only: the walk is still waiting for its next turn when the game quits, and a picture it held on to would count as leaked.
+        thing.merge({"texture": texture.get_instance_id(), "part": part, "alpha": alpha, "soft": look.soft or glows,
+            "cut": thing.lens * to_world * Transform2D(Vector2(area.size.x * turn.x, 0), Vector2(0, area.size.y * turn.y), Vector2(area.end.x if flips[0] else area.position.x, area.end.y if flips[1] else area.position.y))})
     shown[node] = thing
 
 # The part of a picture that is painted, in parts of it, and whether it is only a soft light or a shadow.
@@ -181,7 +190,7 @@ func _painted(texture: Texture2D, part: Rect2) -> Dictionary:
     if image and (not image.is_compressed() or image.decompress() == OK) and Rect2(Vector2.ZERO, image.get_size()).encloses(part) and int(part.size.x) > 0 and int(part.size.y) > 0:
         image = image.get_region(Rect2i(part))
         image.convert(Image.FORMAT_RGBA8)
-        image.resize(mini(image.get_width(), 96), mini(image.get_height(), 96), Image.INTERPOLATE_TRILINEAR)
+        image.resize(mini(image.get_width(), fine), mini(image.get_height(), fine), Image.INTERPOLATE_TRILINEAR)
         var w := image.get_width()
         var h := image.get_height()
         var data := image.get_data()
@@ -244,6 +253,8 @@ func _step(hold: Array) -> Variant:
     await _view()
     wish = {"hold": hold}
     await asked
+    if gone and not waiting and now - gone.from >= 250 and stood.get(gone.name, 0) < 2 and not await _wait_unseen(gone.name):
+        return null
     var here: Variant = _feet()
     if here == null:
         return null
@@ -266,9 +277,13 @@ func _step(hold: Array) -> Variant:
         away += 1
     if trace.trail.size() < ${GAME_WALK_LIMITS.trail} and (trail_last == null or at.distance_to(trail_last) > 3):
         if trail_last != null and at.distance_to(trail_last) > leap:
+            # Up out of a hole and back where it was before, it starts over. Anything else that moves it, such as a door or its own way down, is no loss.
+            if trace.way == "sides" and trail_last.y - at.y > tall * 0.5 and absf(trail_last.x - at.x) > wide * 0.5 and trace.trail.any(func(been): return been != null and at.distance_to(Vector2(been[0], been[1])) < leap):
+                _lose(trail_last, false)
             trace.trail.append(null)
         trace.trail.append([snappedf(at.x, 0.1), snappedf(at.y, 0.1)])
         trail_last = at
+    _note_place(thing.node)
     var body := Rect2(at.x - wide * 0.35, at.y - tall * 0.85, wide * 0.7, tall * 0.75)
     var names := {}
     for other in _places().values():
@@ -324,6 +339,41 @@ func _step(hold: Array) -> Variant:
                     await _shoot(hold, at, k, 0.0, [touch.name], 1)
     return at
 
+# All that the game's camera may show. A side without a limit is none.
+func _note_place(node: Node) -> void:
+    var camera := node.get_viewport().get_camera_2d()
+    if camera == null or camera.get("limit_enabled") == false:
+        return
+    var across: bool = camera.limit_right > camera.limit_left and camera.limit_right - camera.limit_left < 1000000
+    var down: bool = camera.limit_bottom > camera.limit_top and camera.limit_bottom - camera.limit_top < 1000000
+    if not across:
+        return
+    var now_is := [camera.limit_left, camera.limit_top if down else 0, camera.limit_right, camera.limit_bottom if down else 0]
+    var p: Array = trace.get("place", now_is)
+    trace.place = [mini(p[0], now_is[0]), mini(p[1], now_is[1]), maxi(p[2], now_is[2]), maxi(p[3], now_is[3])]
+
+# The hero is gone or starts over. Where it fell, the ground ended before that, and there it jumps the next time.
+var edges := []
+func _lose(last: Vector2, is_gone: bool) -> void:
+    var edge := last
+    var index: int = trace.trail.size() - 1
+    while index > 0 and trace.trail[index] != null and trace.trail[index - 1] != null and trace.trail[index - 1][1] < trace.trail[index][1]:
+        index -= 1
+        edge = Vector2(trace.trail[index][0], trace.trail[index][1])
+    var fell := last.y - edge.y > tall * 0.8
+    if not is_gone and not fell:
+        return
+    var x := edge.x if fell else last.x
+    var v: float = way.across.length() if way.across != null else way.down.length()
+    # A jump that fell short began at the edge it knows.
+    var known := edges.filter(func(one): return absf(one.x - x) < v * 0.8)
+    if known.is_empty():
+        edges.append({"x": x, "fell": fell, "times": 1})
+    else:
+        known[0].times += 1
+    if trace.lost.size() < ${GAME_WALK_LIMITS.lost}:
+        trace.lost.append([last.x, last.y])
+
 func _shoot(hold: Array, at: Vector2, k: Array, lost: float, by: Array, most: int) -> void:
     var kind := str(by) + ("" if lost else " pushes")
     var before: int = hit_kinds.get(kind, 0)
@@ -335,6 +385,86 @@ func _shoot(hold: Array, at: Vector2, k: Array, lost: float, by: Array, most: in
     trace.hits.append({"picture": picture, "lost": snappedf(lost, 0.1), "by": by.slice(0, 8), "box": [(at.x - wide / 2) * k[0] + k[1], (at.y - tall) * k[2] + k[3], (at.x + wide / 2) * k[0] + k[1], at.y * k[2] + k[3]]})
     wish = {"hold": hold, "view": picture}
     await asked
+
+# ---- Whether a player can see the hero. Something that turns see-through needs a moment, so the hero stops where it is gone.
+var gone: Variant = null
+var waiting := false
+var stood := {}
+
+func _look_for() -> void:
+    var seen_now: Variant = hider.see(_places(), group, now)
+    var here: Variant = _feet() if seen_now and hero and now - moved_at < 2500 else null
+    if here == null or seen_now.part < ${GAME_HIDDEN.back}:
+        gone = null
+        return
+    if not trace.has("hidden"):
+        trace.hidden = {"moments": [], "shots": []}
+    if trace.hidden.moments.size() < ${GAME_HIDDEN.moments}:
+        trace.hidden.moments.append([now, seen_now.part, seen_now.name, snappedf(here.at.x, 0.1), snappedf(here.at.y, 0.1)])
+    gone = null if gone == null and seen_now.part < ${GAME_HIDDEN.gone} else {"name": seen_now.name, "from": gone.from if gone and gone.name == seen_now.name else now, "box": seen_now.box}
+
+func _wait_unseen(name: String) -> bool:
+    stood[name] = stood.get(name, 0) + 1
+    waiting = true
+    var here := true
+    var until: int = gone.from + ${GAME_HIDDEN.leastMs}
+    while here and gone and now < until:
+        here = await _step([]) != null
+    if here and gone and trace.hidden.shots.size() < ${GAME_HIDDEN.shots} and not trace.hidden.shots.any(func(shot): return shot.name == name):
+        var picture := "pixo-hidden#" + str(trace.hidden.shots.size())
+        var size := root.get_visible_rect().size
+        trace.hidden.shots.append({"picture": picture, "name": name, "box": [gone.box.position.x / size.x, gone.box.position.y / size.y, gone.box.end.x / size.x, gone.box.end.y / size.y].map(func(value): return snappedf(value, 0.0001))})
+        wish = {"view": picture}
+        await asked
+    # Whoever counts how long a key moves it nowhere begins anew, as after a menu.
+    waiting = false
+    helped += 1
+    return here
+
+# Goes behind the things that are big enough to hide the hero: on the way from here to there it mostly passes in front of them.
+var tried_behind := {}
+
+func _behind(most: int) -> String:
+    var near := Vector2(maxf(6, way.across.length() * 0.05), maxf(6, way.down.length() * 0.05))
+    for turn in most:
+        var here: Variant = _feet()
+        if here == null:
+            return "hero-gone"
+        var k := _lens(here.thing)
+        var goal: Variant = null
+        var best := INF
+        for thing in _places().values():
+            if group.has(thing.node) or tried_behind.has(thing.node) or not thing.picture or thing.canvas != here.thing.canvas or (known.has(thing.node) and known[thing.node].moved) or not _solid(thing, k) or thing.box.size.y < tall * 0.8:
+                continue
+            var far: float = Vector2(thing.box.get_center().x, thing.box.end.y).distance_to(here.at)
+            if far >= best:
+                continue
+            var spots: Variant = hider.behind(_places(), group, thing.node)
+            if spots == null or tried_behind.get(spots.name, 0) >= 3 or stood.get(spots.name, 0) >= 2:
+                tried_behind[thing.node] = 1
+                continue
+            best = far
+            goal = {"node": thing.node, "name": spots.name, "box": thing.box, "by": spots.by}
+        if goal == null:
+            return ""
+        tried_behind[goal.node] = 1
+        tried_behind[goal.name] = tried_behind.get(goal.name, 0) + 1
+        var b: Rect2 = goal.box
+        for spot in goal.by:
+            var to: Vector2 = here.at + spot
+            var side := Vector2(b.position.x - wide * 0.6 if absf(here.at.x - b.position.x) < absf(here.at.x - b.end.x) else b.end.x + wide * 0.6, to.y)
+            var before: int = stood.get(goal.name, 0)
+            for goes in [side, to]:
+                var got: String = await _go(goes, near, 1200 + best / minf(way.across.length(), way.down.length()) * 1500)
+                if got in ENDS:
+                    return ENDS[got]
+            var until := now + 400
+            while now < until or (gone and now < until + ${GAME_HIDDEN.leastMs}):
+                if await _step([]) == null:
+                    return "hero-gone"
+            if stood.get(goal.name, 0) != before:
+                break
+    return ""
 
 # The way the hero went beyond what the held keys do. In a side view a jump and a fall are its own.
 var was: Variant = null
@@ -944,6 +1074,8 @@ func _sideways() -> String:
     var v: float = way.across.length() if way.across != null else way.down.length()
     var begin: Variant = _feet()
     var went := 0.0
+    var hop_from := -1000000
+    var hop_twice := false
     for side in ["right", "left"]:
         var first: Variant = _feet()
         if first == null:
@@ -951,11 +1083,18 @@ func _sideways() -> String:
         var last: Vector2 = first.at
         var since := now
         var tries := 0
+        var helps := helped
         var ahead_is := 1.0 if side == "right" else -1.0
         while tries < 4:
             var place: Variant = _feet()
-            var risky: bool = place != null and trace.lost.any(func(spot): return (spot[0] - place.at.x) * ahead_is > -v * 0.1 and (spot[0] - place.at.x) * ahead_is < v * 0.35)
-            var at: Variant = await _step([keys[side], jump if jump != "" else "Space"] if risky else [keys[side]])
+            var near := edges.filter(func(one): return (one.x - place.at.x) * ahead_is > -v * 0.1 and (one.x - place.at.x) * ahead_is < v * (0.12 if one.fell else 0.35)) if place != null else []
+            # Over a gap it jumps as late as it can, and every other time once more in the air.
+            if not near.is_empty() and now - hop_from > 1000:
+                hop_from = now
+                hop_twice = near[0].times % 2 == 0
+            var air := now - hop_from
+            var up_now := air < 450 or hop_twice and air >= 550 and air < 950
+            var at: Variant = await _step([keys[side], jump if jump != "" else "Space"] if up_now else [keys[side]])
             if at == null:
                 return "hero-gone"
             var ahead: float = (at.x - last.x) * ahead_is
@@ -966,6 +1105,9 @@ func _sideways() -> String:
                 if ahead > tall:
                     tries = 0
                 continue
+            if helped != helps:
+                helps = helped
+                since = now
             if now - since < 500:
                 continue
             if _frozen():
@@ -1010,7 +1152,11 @@ func _rounds() -> void:
         trace.ended = "everywhere" if all else "time"
         var ended := ""
         if trace.way == "all":
-            ended = await _meet()
+            ended = await _behind(2)
+            if ended == "":
+                ended = await _meet()
+            if ended == "":
+                ended = await _behind(6)
             if ended == "":
                 ended = await _everywhere()
         else:
@@ -1022,8 +1168,8 @@ func _rounds() -> void:
             if not trace.has("health") or touches.is_empty():
                 return
             continue
-        if trail_last != null and ended == "hero-gone" and trace.lost.size() < ${GAME_WALK_LIMITS.lost}:
-            trace.lost.append([trail_last.x, trail_last.y])
+        if trail_last != null and ended == "hero-gone":
+            _lose(trail_last, true)
         trace.trail.append(null)
         trail_last = null
         # Most games start over on one of these.
@@ -1038,6 +1184,7 @@ func _rounds() -> void:
 
 export async function addGodotWalker(copy: string, name: string): Promise<void> {
   await writeFile(path.join(copy, name + '_walk.gd'), GODOT_WALKER, { flag: 'wx' });
+  await addGodotHider(copy, name);
 }
 
 /** What the walk wrote down and its pictures, by name. Checked later as a web game's is. */
@@ -1045,7 +1192,7 @@ export async function readGodotWalk(copy: string, name: string, pictureBytes: nu
   const walk = (await readPlaybackBytes(copy, name + '.walk.json', GAME_WALK_LIMITS.chars))?.toString('utf8');
   if (!walk) return null;
   const pictures: { label: string; picture: Buffer }[] = [];
-  for (const [kind, most] of [['pixo-walk', GAME_WALK_LIMITS.views], ['pixo-hit', GAME_WALK_LIMITS.hits]] as const) for (let index = 0; index < most; index++) {
+  for (const [kind, most] of [['pixo-walk', GAME_WALK_LIMITS.views], ['pixo-hit', GAME_WALK_LIMITS.hits], ['pixo-hidden', GAME_HIDDEN.shots]] as const) for (let index = 0; index < most; index++) {
     const picture = await readPlaybackBytes(copy, `${name}.${kind}-${index}.jpg`, pictureBytes);
     if (picture) pictures.push({ label: `${kind}#${index}`, picture });
   }
