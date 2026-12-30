@@ -50,6 +50,24 @@ describe('the free middle of a painted plate', () => {
     expect((240 - room.left - room.right) * (180 - room.top - room.bottom)).toBeGreaterThan(240 * 180 * 0.35);
   });
 
+  it('finds the board of a sign and not the ropes it hangs on, nor the bar above them, nor the post below', () => {
+    const board = (x: number, y: number): Colour | null => { const in_ = depth(x, y, 240, 80, 12); return in_ < 0 ? null : in_ < 6 ? DARK : grain(x, y); };
+    const hung = (bar: boolean): PlatePixels => paint(240, 240, (x, y) => (y >= 130 && y < 210 ? board(x, y - 130) : y >= 210 ? (Math.abs(x - 120) < 12 ? DARK : null) : Math.abs(Math.abs(x - 120) - 60) < 8 ? GOLD : bar && y < 14 ? DARK : null));
+    for (const bar of [false, true]) {
+      const { room, corners } = measurePaintedPlate(hung(bar))!;
+      expect(room.top).toBeGreaterThanOrEqual(135); expect(room.top).toBeLessThan(144); expect(room.bottom).toBeGreaterThanOrEqual(35); expect(room.bottom).toBeLessThan(44); expect(room.left).toBeLessThan(16);
+      // The ropes keep their thickness.
+      expect(corners.left).toBeGreaterThanOrEqual(67); expect(corners.right).toBeGreaterThanOrEqual(66);
+    }
+  });
+
+  it('keeps a thin curl in a corner from being pulled long', () => {
+    const curl = (x: number, y: number): boolean => { const at = Math.hypot(x - 40, y - 28); return at > 10 && at < 13; };
+    const { corners } = measurePaintedPlate(paint(256, 256, (x, y) => { const in_ = depth(x, y, 256, 256, 14), a = Math.min(x, 255 - x), b = Math.min(y, 255 - y); return in_ < 0 ? null : in_ < 8 || curl(a, b) ? GOLD : y % 64 < 3 ? DARK : grain(x, y); }))!;
+    for (const side of [corners.left, corners.right]) { expect(side).toBeGreaterThanOrEqual(50); expect(side).toBeLessThan(70); }
+    for (const side of [corners.top, corners.bottom]) { expect(side).toBeGreaterThanOrEqual(38); expect(side).toBeLessThan(58); }
+  });
+
   it('says nothing of a picture that is no plate', () => {
     expect(measurePaintedPlate(paint(120, 120, (x, y) => { const in_ = depth(x, y, 120, 120, 60); return in_ < 0 ? null : in_ < 8 ? GOLD : Math.abs(x - 60) > 10 && Math.abs(x - 60) < 26 && Math.abs(y - 60) < 30 ? [255, 255, 255] : WOOD; }))).toBeNull();
     expect(measurePaintedPlate(paint(120, 120, (x, y) => ((x >> 3) + (y >> 3)) % 2 ? GOLD : DARK))).toBeNull();

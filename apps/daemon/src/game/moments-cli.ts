@@ -4,7 +4,7 @@ import { resolveDaemonUrl } from '../daemon-url.js';
 
 export const GAME_MOMENTS_USAGE = `${PRODUCT_CLI_NAME} game moments [--project <id>] [--json]
   Lists the places and story moments of the plan's "The whole game" with the picture a playtest took of each, or "not seen yet".
-  A playtest adds to it: name what a picture shows, {"capture":"dusk","moment":"The ritual"} or {"burst":"dance","moment":"The ritual"} in a --script, and { burst: 'dance', moment: 'The ritual' } from a --player. A capture beside the one picture the plan names for a moment counts without a name.
+  A playtest adds to it: name what a picture shows, {"capture":"last","moment":"The launch"} or {"burst":"liftoff","moment":"The launch"} in a --script, and { burst: 'liftoff', moment: 'The launch' } from a --player. A capture beside the one picture the plan names for a moment counts without a name.
   A picture only proves that the moment was reached. Whether it shows what the plan promises there is for you to look at.`;
 
 const STATE = { todo: 'not started', doing: 'being built', ready: 'built, the user is trying it', done: 'finished' } as const;

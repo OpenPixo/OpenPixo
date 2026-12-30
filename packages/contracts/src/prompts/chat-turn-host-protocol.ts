@@ -85,8 +85,8 @@ export function renderChatTurnHostProtocolInstructions(
     'Follow-up suggestions:',
     'As the very last thing in this turn — after your summary, delivery note, or <artifact> block — emit exactly three self-closing follow-up markers:',
     renderNextStepMarkerExample(key, [
-      'Add an archer that shoots from behind the graves',
-      'Make the heavy swing stop the picture for a moment when it hits',
+      'Add a rival that takes the shorter way',
+      'Give the winning move a sound of its own',
       'Paint the missing pause screen',
     ]),
     'Rules: exactly three markers, one suggestion in each value attribute, no bullets, no numbering, no trailing punctuation, and no paired opening/closing tag.',

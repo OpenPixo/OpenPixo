@@ -48,7 +48,7 @@ Adding never spends anything.
 
 `pixo sound beats` runs on the user's own computer and also takes the user's own tracks. It writes
 `<track>.beats.json` with the second of every beat, followed through the whole track
-(`apps/daemon/src/assets/beats.ts`). An even count from the tempo is up to a fifth of a second
+(`apps/daemon/src/assets/beats.ts`), how strongly each beat is struck and how loud the music is there. An even count from the tempo is up to a fifth of a second
 wrong in tracks whose beat wanders. The tempo comes from `sound-library.json`, or `--bpm`.
 Without either it is a guess that can be half or double.
 

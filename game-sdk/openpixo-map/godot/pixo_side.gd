@@ -207,7 +207,7 @@ func build() -> Node2D:
 
 
 ## Another stretch of the same look at the right end, for a runner that never stops. Gives back its node: add it to
-## the one that `build()` made. Its ledges get a number before their names: "1-root", "2-root".
+## the one that `build()` made. Its ledges get a number before their names: "1-beam", "2-beam".
 func add(source: Variant) -> Node2D:
 	var before := ledges.size()
 	_take(_read(source))

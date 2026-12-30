@@ -128,6 +128,12 @@ it('tells the agent so in words, before the empty list', () => {
   expect(withPlayerNotes({ visual: { ...visual, measured: true } })).not.toHaveProperty('notes');
 });
 
+// Agents ask for JSON, where a measured fault stood only as a number far down.
+it('puts what the comparisons with pictures measured among the notes', () => {
+  const comparisons = [{ step: 'day', target: 'concept/day.png', image: { path: 'day.jpg' }, drawing: [{ kind: 'small-text' as const, name: '第一天', size: 14, least: 18, by: 1.5 }] }];
+  expect(withPlayerNotes({ playtest: { comparisons } })).toMatchObject({ notes: [expect.stringMatching(/One text is too small to read.*21 px.*27 px/u)] });
+});
+
 // pinball-fight, 2026-12-30: "0 drawing issues" while two scraps of the picture and a face behind its own bar were on the screen.
 it('says that only the cut parts were looked for on a screen built from its picture', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'visual-cut-'));

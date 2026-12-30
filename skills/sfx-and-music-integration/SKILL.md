@@ -94,8 +94,9 @@ The `Sound:` notes of a fast playtest measure the files at the volume the game p
 ### Games played to their music
 
 - Whoever presses on the note they hear is right. In every mode, also at the end of a long run, notes and music are still together.
-- Use a real track with a steady beat, not music made in code: `pixo sound beats <track>` writes `<track>.beats.json` with the second of every beat and says when a track is not steady. Convert the track to OGG first and measure that file.
+- Use a real track with a steady beat, not music made in code: `pixo sound beats <track>` writes `<track>.beats.json` with the second of every beat (`beats`), how strongly each is struck (`accents`, 0 to 1) and how loud the music is there (`loudness`), and says when a track is not steady. Convert the track to OGG first and measure that file.
 - Everything reads the time from the music itself, never from frames or a second count of the tempo: `context.currentTime` minus the start in a browser (less `context.outputLatency`), in Godot `get_playback_position() + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency()`. For a faster mode play the same track faster and scale its beats with it.
+- What is special in the game falls on what is special in the music: a big note on a strong beat, a rest where the music rests, more to do where it swells.
 - A press that is off says which way, too early or too late, where the player is looking.
 - When the window loses the focus the music and the game stop together.
 - The test player that reads the notes from the state always hits. Let one press on `beats.json` alone, up to the end of the longest mode, and see that it is judged perfect.
@@ -111,7 +112,7 @@ pixo sound search rain --kind sfx --loop --json             # seamless loops onl
 pixo sound search --kind music --style horror --mood tense --json
 pixo sound add character-step-grass-1 character-step-grass-2 --json
 pixo sound add ui-soft-tap --folder src/assets/sounds --json   # where this game already keeps audio
-pixo sound beats public/assets/audio/music/cozy-fishing-at-dawn.ogg --json   # the second of every beat
+pixo sound beats public/assets/audio/music/<track>.ogg --json   # the second of every beat
 ```
 
 - Words match titles in English and Chinese, ids and every filter label, so `雨`, `rain` and `weather` all work. A filter takes the key `filters` prints. Another word is refused with the list of keys.

@@ -57,7 +57,7 @@ export class PixoSide {
 
   /**
    * Another stretch of the same look at the right end, for a runner that never stops. Gives back the pictures that
-   * are new. Its ledges, things, spawn points and exits get a number before their names: `1-root`, `2-root`.
+   * are new. Its ledges, things, spawn points and exits get a number before their names: `1-beam`, `2-beam`.
    */
   add(data: SideData): Shown[] {
     const key = ({ file, x, depth }: Shown) => `${file} ${x} ${depth}`, before = new Set(this.pictures().map(key));

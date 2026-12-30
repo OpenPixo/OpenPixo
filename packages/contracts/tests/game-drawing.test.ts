@@ -1,6 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
+  gameComparisonLines,
   checkedGameDrawingFaults, GAME_CLOSEUP_COUNT, GAME_CLOSEUP_SIZE, GAME_DRAWING_HOOK, GAME_DRAWING_MAX_CHARS, GAME_DRAWING_PROBE, gameCloseups, gameDrawingFaults, gameDrawingFaultText,
   parseGameDrawing, type GameDrawing, type GameDrawingFault, type GameDrawnItem,
 } from '../src/index.js';
@@ -49,9 +50,17 @@ describe('what a player would see as wrong', () => {
   });
 
   it('measures text for a phone, larger for Chinese, whatever size the game draws at', () => {
-    expect(gameDrawingFaults(drawing(text('需 18 星', 21), text('Best 1200', 25), text('最高分', 27)))).toEqual([{ kind: 'small-text', name: '需 18 星', size: 14, least: 18 }]);
+    expect(gameDrawingFaults(drawing(text('需 18 星', 21), text('Best 1200', 25), text('最高分', 27)))).toEqual([{ kind: 'small-text', name: '需 18 星', size: 14, least: 18, by: 1.5 }]);
     // The same letters on an upright game of 720 px.
     expect(gameDrawingFaults({ ...drawing(text('最高分', 18)), width: 720, height: 1280 })).toEqual([]);
+  });
+
+  it('says in words and in the game\'s own pixels which letters are too small, all in one line', () => {
+    const day = gameDrawingFaults(drawing(text('需 18 星', 21), text('最高分', 24), text('Best 1200', 30))), evening = gameDrawingFaults(drawing(text('需 18 星', 21), picture('sign', [0.3, 0.6, 0.15, 0.15], [1, 0.6])));
+    const lines = gameComparisonLines([{ drawing: day }, { drawing: evening }, {}]);
+    expect(lines[0]).toMatch(/^2 texts are too small to read, such as "需 18 星": letters of 21 px, where 27 px is the least\./u);
+    expect(lines).toHaveLength(2); expect(lines[1]).toMatch(/^sign .*squeezed/u);
+    expect(gameComparisonLines([{ drawing: [{ kind: 'size', name: 'owl', shown: [40, 40], wanted: [50, 50] }] }])).toEqual([]);
   });
 
   it('names a font the game never loaded and a missing picture, each once and the worst first', () => {

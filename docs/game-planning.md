@@ -490,7 +490,7 @@ evening never pressed a key of the ritual. So OpenPixo keeps a list of its own.
 - `gamePlanMoments` (`packages/contracts/src/api/game-moments.ts`) reads the places and story moments from the
   plan's "The whole game" / "整个游戏", each with its stage: list items, plain lines or a table, in either language. A
   big moment that is a screen of the stage and is left out there is added. A plan without that section has no list, and nothing is said.
-- A capture or burst names what it shows: `{"capture":"dusk","moment":"The ritual"}`, or `moment` beside `burst` in a
+- A capture or burst names what it shows: `{"capture":"last","moment":"The launch"}`, or `moment` beside `burst` in a
   player's answer. Without a name only two things count: a picture called exactly like the moment, and a capture put
   beside the one picture the plan names for it. A label such as `boss` alone says nothing.
 - The daemon keeps the newest picture of each beside the project's test results (`game/moments-store.ts`), apart from the

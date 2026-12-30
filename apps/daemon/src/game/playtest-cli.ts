@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BLIND_PLAYERS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, GAME_RELOAD, gameDrawingFaultText, gameFreezeText, gameReloadLines, gamePlaytestPreset,
-  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, gameLookLines, gameWalkLines, gameWatchLines, GAME_WALK_LIMITS, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
+  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, gameLookLines, gameWalkLines, gameWalkShortLines, gameWatchLines, GAME_WALK_LIMITS, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
   randomGamePlaytestSeed, type GamePlaytestReport, type GameViewport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { decodeAgentTextBytes } from '../text-file-decoding.js';
@@ -19,20 +19,20 @@ export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project
   + '    --starter-inputs runs the default Phaser controls and gameplay checks for ' + starterGenres + '.\n'
   + '    Use named capture steps in --script for gameplay checks. {"capture":"bag","compare":"concept/screen-bag.png"} also puts that moment beside a picture of the project. Supported genres include ' + GAME_ASSERTION_GENRES.join(', ') + '.\n'
   + '    {"burst":"swing"} films the next 1.2 seconds close up while the script goes on: ' + GAME_BURST.pictures + ' pictures in one image, cut to where most moves. Add "seconds" (up to ' + GAME_BURST.maxSeconds + '), "around":[x,y] and "zoom" (1 is the whole window, 2 half of it) to choose the time and the place. Up to ' + GAME_BURST.perPlaytest + ' in a playtest.\n'
-  + '    Give a capture or a burst "moment":"The ritual", the plan\'s name for what it shows, and OpenPixo keeps that picture for the moment. `game moments` lists every place and story moment of the plan with its picture, or "not seen yet".\n'
+  + '    Give a capture or a burst "moment":"The parade", the plan\'s name for what it shows, and OpenPixo keeps that picture for the moment. `game moments` lists every place and story moment of the plan with its picture, or "not seen yet".\n'
   + '    {"reload":true} closes a web game and opens it again as the same player: what it saved stays, everything else is gone. The report names what the state still held afterwards and what began anew. A check compares two captures across it, for example {"step":"after","path":"coins","op":"same","from":"before"}. A --player answers reload: true, once. Up to ' + GAME_RELOAD.perPlaytest + ' in a playtest. A Godot game continues in a second playtest with --keep-saves.\n'
   + '    --assertions-file accepts a JSON array such as [{"step":"harvest","path":"harvested","op":"gt","value":0}].\n'
   + '    --fast plays a web or Godot game on its own clock as fast as this PC can draw, so a whole round takes seconds. --duration is then game time.\n'
   + '    --player names a .js or .ts file in the project whose default export plays after the script: (state, ms, seen) => ({ hold: ["D"], press: "Enter", click: [x, y], done: false }).\n'
-  + '    seen is what a player sees now: click: seen.spot("raider") clicks the painted raider, or null when it is not there or hidden. seen.find("raider") lists all of them, and seen.things everything on the screen, the topmost first: { name, box: [x, y, width, height], text, press }. A player that aims by the state alone finds a way no person would.\n'
+  + '    seen is what a player sees now: click: seen.spot("courier") clicks the painted courier, or null when it is not there or hidden. seen.find("courier") lists all of them, and seen.things everything on the screen, the topmost first: { name, box: [x, y, width, height], text, press }. A player that aims by the state alone finds a way no person would.\n'
   + '    It may also answer burst: "crowd" (with seconds, around, zoom and moment) when the state shows a moment worth seeing. The first answer with a name films it, later ones with the same name do nothing.\n'
   + '    For a Godot game it is a .gd file with func play(state: Dictionary, ms: int, seen: RefCounted) -> Dictionary, and the same fields. seen may be left out. "button": "right" beside click presses the right button.\n'
   + '    Players that see nothing come with it: ' + Object.entries(GAME_BLIND_PLAYERS).map(([name, does]) => name + ' ' + does).join(', ') + '. They get through titles and choices by themselves. A round that one of them wins, or in which it lives as long as a player who tries, asks nothing of a player.\n'
-  + '    A fast round that somebody plays is also watched from outside, and "Seen from outside" says where it looked different from what counted: things that went through one another, blows and clicks without an answer, wrong numbers, figures that stand still while they act. "Sound:" says what a player hears: how often each file played, what happened without a sound, what covers the music, repeats, crackling and silence. Nothing is played aloud. It reports and never fails the check.\n'
+  + '    A fast round that somebody plays is also watched from outside, and "Seen from outside" says where it looked different from what counted: things that went through one another, blows and clicks without an answer, wrong numbers, figures that stand still while they act, and what a player could not see the hero behind. "Sound:" says what a player hears: how often each file played, what happened without a sound, what covers the music, repeats, crackling and silence. Nothing is played aloud. It reports and never fails the check.\n'
   + '    It also names what a player sees at first sight in the pictures: a background that repeats with a hard line, a picture that ends in a straight cut, art that is loaded and never shown, and a burst in which nothing changes.\n'
-  + '    --walk sends the hero everywhere with the real keys and draws onto the game\'s own picture where its feet went, what stopped them and where it was lost. So you see what is solid, and what only looks it. It names the pictures its feet went through and those that touched it, with the health that cost.\n'
+  + '    --walk sends the hero everywhere with the real keys and draws onto the game\'s own picture where its feet went, what stopped them and where it was lost. So you see what is solid, and what only looks it. It names the pictures its feet went through and those that touched it, with the health that cost, and what a player cannot see the hero behind. A walk that saw only a small part of the place fails and says where it got no further: bring the hero past that spot with --script.\n'
   + '    For Phaser and 2D Godot games with a hero on WASD or the arrow keys. It starts after the script, on the clock of --fast, for ' + GAME_WALK_LIMITS.durationMs / 1000 + ' s of game time unless --duration says otherwise. A --player then only answers menus.\n'
-  + '    --health names the state field with the hero\'s health for --walk, such as player.candles, when its name does not say so.\n'
+  + '    --health names the state field with the hero\'s health for --walk, such as player.oxygen, when its name does not say so.\n'
   + '    --query opens a web game with these URL parameters, for example --query layout=example, instead of a switch built into the game.\n'
   + '    --keep-saves continues a Godot game with what the replay before it saved. Without it every replay starts as a new player, with no saves and no changed settings.\n'
   + '    --frozen plays a copy made with `game freeze` instead of the game\'s own folder. A --player file is then read from that copy.';
@@ -166,6 +166,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       console.log('Playtest: ' + result.status + ' (' + result.playtest.durationMs + (result.playtest.fast ? ' ms game time' : ' ms')
         + (result.playtest.viewport ? ', ' + gameViewportText(result.playtest.viewport) : '')
         + (result.playtest.query ? ', ?' + result.playtest.query : '') + ')');
+      if (result.playtest.walk) for (const line of gameWalkShortLines(result.playtest.walk)) console.log(line);
       const replay = gamePlaytestReplayHint(result.playtest);
       if (replay) console.log(replay);
       if (result.playtest.reasonCode) console.log(result.playtest.reasonCode);
@@ -184,7 +185,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       if (walk) {
         console.log(['Walk:', ...gameWalkLines(walk), ...walk.maps ?? []].join('\n- '));
         if (walk.image) console.log((walk.hero ? 'Where its feet went (yellow), were stopped (red) and it was lost (pink): ' : 'What the game showed: ') + walk.image.path);
-        if (walk.hits) console.log('What cost it health or pushed it: ' + walk.hits.path);
+        if (walk.hits) console.log('What cost it health, pushed it or hid it: ' + walk.hits.path);
       }
       if (result.playtest.overview) console.log('Overview (every frame in one image): ' + result.playtest.overview.path);
       for (const { name, atMs, durationMs, pictures, image } of result.playtest.bursts ?? []) {

@@ -20,6 +20,15 @@ import type { ShellItem, TurnBlock } from './contract';
 import { openableRecordFilePath, type RecordFileScope } from './record-file-open';
 import { isTurnMediaPath } from './turn-assets';
 
+/**
+ * 要先构建才能打开的游戏页面：和 `package.json` 放在一起的 `index.html`。直接打开只有底色 ——
+ * 第一次用的人，2026-12-30：聊天里一大块黑的，摆了半小时。游戏本身在「游戏」里看。
+ */
+export function isPageToBuild(path: string, projectFiles: ReadonlyArray<{ name: string }>): boolean {
+  const page = /^(?:\.\/)?((?:.+\/)?)index\.html?$/i.exec(path);
+  return page !== null && projectFiles.some((file) => file.name === page[1] + 'package.json');
+}
+
 export interface TurnChangeRow {
   path: string;
   status: 'added' | 'modified' | 'deleted';

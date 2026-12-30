@@ -14,7 +14,7 @@ A game ships every font it draws with. Text in a font that is only installed on 
 ```sh
 pixo font search                                         # every font on one line: id, style, language, weight, size
 pixo font search --language en --style pixel --json      # the English pixel fonts
-pixo font add brush --text "堕天" --json                  # a style and the words: a Chinese brush font
+pixo font add brush --text "山海" --json                  # a style and the words: a Chinese brush font
 pixo font add horror --text "DEAD WOODS" --json          # an English horror font
 pixo font add noto-sans-sc-regular --text-file i18n/strings.csv --json
 ```
@@ -49,7 +49,7 @@ A logo or a title with worn metal, light or brush texture is a picture, not a fo
 // preload()
 this.load.font('Title', 'assets/fonts/ma-shan-zheng.ttf', 'truetype'); // 'opentype' for .otf
 // create()
-this.add.text(640, 160, '堕天', { fontFamily: 'Title', fontSize: '96px' });
+this.add.text(640, 160, '山海', { fontFamily: 'Title', fontSize: '96px' });
 ```
 
 An older Phaser, Three.js or a plain canvas waits for the font before the first text is drawn:
@@ -88,4 +88,4 @@ The licence lets the game be sold with the font as long as the licence text goes
 
 ## Check it
 
-Look at a frame of every screen that has text: the right font, no boxes, no letter in a second style. Test the longest line and the smallest size. In a browser `document.fonts.check('24px Title', '堕天')` is `true` once the font is loaded.
+Look at a frame of every screen that has text: the right font, no boxes, no letter in a second style. Test the longest line and the smallest size. In a browser `document.fonts.check('24px Title', '山海')` is `true` once the font is loaded.

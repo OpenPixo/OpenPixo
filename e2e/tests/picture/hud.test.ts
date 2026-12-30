@@ -34,6 +34,34 @@ describe('panels of a picture in a window of another shape', () => {
   });
 });
 
+// A dessert van, 2026-12-30: its jars were docked in the small view, then pinned to the picture. In the large view they lay below the window.
+describe('a thing the game pins after the picture has docked it', () => {
+  async function jar() {
+    const { Hud } = await import(HUD) as { Hud: new (picture: unknown, stage: unknown, motion: unknown) => Hud & { pin(item: { x: number; y: number }, ax: number, ay: number): void } };
+    const part: Part = { id: 'jar', does: 'button', x: 1300, y: 700, w: 100, h: 120, z: 9 }, item: Item = { x: part.x, y: part.y, setDepth: () => item }, room = { roomX: 0, roomY: 1200, shakeX: 0, shakeY: 0 };
+    const hud = new Hud({ data: { width: 1600, height: 900, parts: [part] }, image: () => item }, { aim: () => room }, {});
+    hud.dock(part);
+    return { hud, item, room };
+  }
+
+  it('stands where it was painted, in the small window and after it was enlarged', async () => {
+    const { hud, item, room } = await jar();
+    expect(item.y).toBe(1300);
+    hud.pin(item, 0.5, 0.5);
+    expect([item.x, item.y]).toEqual([1300, 700]);
+    room.roomY = 0; room.roomX = 300; hud.layout();
+    expect([item.x, item.y]).toEqual([1300, 700]);
+  });
+
+  it('goes to a new place the game has given it', async () => {
+    const { hud, item, room } = await jar();
+    item.x = 800; item.y = 400; hud.pin(item, 0.5, 1);
+    expect([item.x, item.y]).toEqual([800, 1000]);
+    room.roomY = 0; hud.layout();
+    expect([item.x, item.y]).toEqual([800, 400]);
+  });
+});
+
 describe('buttons of a picture', () => {
   /** A picture whose clock and undo list the test holds, as the real one does once a frame. */
   async function buttons(reduced = false) {

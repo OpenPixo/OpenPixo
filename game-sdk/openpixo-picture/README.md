@@ -9,17 +9,17 @@ import Phaser from 'phaser';
 import { Picture } from './openpixo/picture';
 
 class Room extends Phaser.Scene {
-  preload() { Picture.preload(this, 'room', 'assets/picture/lantern'); }
+  preload() { Picture.preload(this, 'room', 'assets/picture/cellar'); }
   create() {
     const p = new Picture(this, 'room');
-    const hero = p.image('traveller');
+    const hero = p.image('hero');
     const keys = this.input.keyboard!.createCursorKeys();
-    const coin = p.ids('weapon')[0];
+    const coin = p.ids('key')[0];
     const font = { fontFamily: 'Georgia, serif' };
     const purse = p.write([18, 58], '35', font);
     p.write([173, 58], '1/3', font);
-    p.write([770, 721], 'Tap the slots to collect a weapon', font);
-    p.sortByFeet('traveller', 'censer', 'lamp');
+    p.write([770, 721], 'Tap the slots to take a key', font);
+    p.sortByFeet('hero', 'plant', 'lamp');
     p.button('slots', () => {
       if (p.image(coin).visible) { p.hide(coin); purse.setText('36'); }
     });

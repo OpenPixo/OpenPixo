@@ -1,5 +1,6 @@
 import { gameBlindRoundText, checkedGameBlindRound, type GameBlindRound } from './game-blind-players.js';
 import { checkedGameHeardReport, gameHeardLines, type GameHeardReport } from './game-heard.js';
+import { GAME_HIDDEN, gameHiddenLines, gameHiddenOf, isGameHidden, isGameHiddenMoment, type GameHidden, type GameHiddenMoment } from './game-hidden.js';
 import { GAME_WATCH_FLAGS, GAME_WATCH_MASK } from './game-watch-page.js';
 
 /**
@@ -55,6 +56,8 @@ export interface GameWatchReport {
   numbers: GameWatchNumber[];
   stiff: GameWatchStiff[];
   late: GameWatchLate[];
+  /** What a player could not see the hero behind, the worst first (`game-hidden.ts`). */
+  hidden?: GameHidden[];
   /** Left out when there are none. */
   clocked?: GameWatchClocked[];
   /** How one of the built-in players got on. */
@@ -94,8 +97,8 @@ interface Input { ms: number; kind: 'click' | 'press'; on: string; busy: boolean
 const N = GAME_WATCH_MASK, KEEP = 4500;
 const ANSWERS = ['bounced', 'the other bounced', 'was gone', 'the other was gone', 'changed its picture', 'the other changed its picture', 'flashed', 'the other flashed', 'something appeared there', 'health fell'];
 const [TURNED_A, TURNED_B, GONE_A, GONE_B, CHANGED_A, CHANGED_B, FLASH_A, FLASH_B, BORN, HEALTH] = ANSWERS.map((_, i) => 1 << i) as [number, number, number, number, number, number, number, number, number, number];
-/** State fields that sink when something is hurt. A game may call them candles, so what is beside a "max" counts too. */
-const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life|candles|hull|integrity)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
+/** State fields that sink when something is hurt. A game may call them something of its own, so what is beside a "max" counts too. */
+const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life|hull|integrity)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
 const BUSY = /(?:^|[._])(?:is_?)?(?:busy|animating|locked|transition(?:ing)?|paused)$/i;
 /** Whole words only: a swing is no win, a soldier does not die and a snap is no nap. Whoever strikes on the run strikes. */
 const does = (words: string): ((name: string) => boolean) => { const word = new RegExp(`(?<![a-z])(?:${words})+(?:s|d|n?ed|n?ing|t?ing)?(?![a-z])`); return name => { const plain = name.replace(/(?<=[a-z])(?=[A-Z])/g, ' ').toLowerCase(); return word.test(plain) && !STRIKES.test(plain); }; };
@@ -154,6 +157,7 @@ export class GameWatcher {
   private numbers: { field: string; over: string; shown: number; took: number; atMs: number }[] = [];
   private shown: { ms: number; value: number }[] = [];
   private minus = false;
+  private unseen: GameHiddenMoment[] = [];
   private now = 0;
   private looks = 0;
   /** Told by the built-in player, when one played. */
@@ -173,6 +177,7 @@ export class GameWatcher {
       else if (what === 'g' && real(one) && real(two)) this.groups.set(one, { inside: two, name: said(three), count: 99 });
       else if (what === 't' && real(one)) this.words(one, said(two));
       else if (what === 'p' && real(one)) this.picture(one, said(two), said(three), note[6], note[7]);
+      else if (what === 'h' && isGameHiddenMoment(note.slice(1)) && this.unseen.length < GAME_HIDDEN.moments * 5) this.unseen.push(note.slice(1) as GameHiddenMoment);
       else if (what === 'i' && real(one) && (two === 'click' || two === 'press')) this.input(one, two, three, note[4]);
     }
   }
@@ -650,8 +655,8 @@ export class GameWatcher {
 
   report(): GameWatchReport {
     for (const touch of this.touches.values()) if (!touch.told) { touch.told = true; this.tell(touch); }
-    const clocked = this.clocked();
-    return { looks: this.looks, touches: this.touched(), blows: this.blows(), clicks: this.dead('click'), presses: this.dead('press'), numbers: this.counted(), stiff: this.stiffness(), late: this.lateness(), ...(clocked.length ? { clocked } : {}), ...(this.round ? { round: this.round } : {}) };
+    const clocked = this.clocked(), hidden = gameHiddenOf(this.unseen);
+    return { looks: this.looks, touches: this.touched(), blows: this.blows(), clicks: this.dead('click'), presses: this.dead('press'), numbers: this.counted(), stiff: this.stiffness(), late: this.lateness(), ...(clocked.length ? { clocked } : {}), ...(hidden.length ? { hidden } : {}), ...(this.round ? { round: this.round } : {}) };
   }
 }
 
@@ -677,6 +682,7 @@ export function checkedGameWatchReport(value: unknown): GameWatchReport | null {
     stiff: list('stiff', ({ figure, times, pictures, ms }) => plain(figure) && count(times, 1) && count(pictures, 1) && count(ms) ? { figure, times, pictures, ms } : null),
     late: list('late', ({ figure, field, times, late, ms }) => plain(figure) && plain(field) && count(times, 1) && count(late, 1) && late <= times && count(ms) ? { figure, field, times, late, ms } : null),
   };
+  if (input.hidden !== undefined) { if (Array.isArray(input.hidden) && input.hidden.length <= GAME_HIDDEN.things && input.hidden.every(isGameHidden)) report.hidden = input.hidden.map(({ name, seconds, times, at }) => ({ name, seconds, times, at })); else wrong = true; }
   if (input.clocked !== undefined) report.clocked = list('clocked', ({ what, times, of, ms, x, y }) => plain(what) && count(times, 1) && count(of, 1) && times <= of && count(ms) && count(x) && count(y) ? { what, times, of, ms, x, y } : null);
   if (input.round !== undefined) { const round = checkedGameBlindRound(input.round); if (round) report.round = round; else wrong = true; }
   if (input.heard !== undefined) { const heard = checkedGameHeardReport(input.heard); if (heard) report.heard = heard; else wrong = true; }
@@ -687,6 +693,7 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 /** What was seen, in plain words and one line each: for the command line and for the agent that reads the report. */
 export function gameWatchLines(watch: GameWatchReport): string[] {
   const lines = watch.round ? [gameBlindRoundText(watch.round)] : [];
+  lines.push(...gameHiddenLines(watch.hidden ?? [], 'round'));
   for (const { mover, other, times, unanswered, answers, bounces, inside, size } of watch.touches) {
     const facts = [unanswered ? `went through it ${unanswered} of ${times} times without an answer (otherwise: ${answers.join(', ')})` : '', bounces ? `turned ${bounces} times, on average ${inside} px inside its picture (${size} px thick)` : ''].filter(Boolean);
     lines.push(`${mover} x ${other}: ${facts.join(', ')}. Is it drawn as big as it counts?`);
@@ -696,7 +703,7 @@ export function gameWatchLines(watch: GameWatchReport): string[] {
   for (const { on, times, dead } of watch.clicks) lines.push(`${dead} of ${times} clicks on ${on} did nothing that could be seen.`);
   for (const { on, times, dead } of watch.presses) lines.push(`${dead} of ${times} presses of ${on} did nothing that could be seen.`);
   for (const { field, times, wrong, shown, took, atMs } of watch.numbers) lines.push(`The number that popped up was not what ${field} lost, ${wrong} of ${times} times: at ${seconds(atMs)} it showed ${shown} and took ${took || 'nothing'}.`);
-  for (const { what, times, of, ms, x, y } of watch.clocked ?? []) lines.push(`${what} still bounced about when it was taken away after ${seconds(ms)}, ${times} times, last at ${x},${y}${of > times ? `; ${of - times} others ended before that` : ''}. A player sees it vanish. What keeps it from getting where it should?`);
+  for (const { what, times, of, ms, x, y } of watch.clocked ?? []) lines.push(`${what} was still moving when it was taken away after ${seconds(ms)}, ${times} times, last at ${x},${y}${of > times ? `; ${of - times} others ended before that` : ''}. A player sees it vanish. What keeps it from getting where it should?`);
   for (const { figure, field, times, late, ms } of watch.late) lines.push(`${figure} lay still on the other one for about ${Math.round(ms / 50) * 50} ms before ${field} fell, ${late} of ${times} times. A player sees it land and feels it later.`);
   for (const { figure, times, pictures, ms } of watch.stiff) lines.push(`${figure}: ${pictures === 1 ? `one unmoving picture for the whole move, ${ms} ms long` : `${pictures} pictures in one go, each unmoving for ${ms} ms`}, ${times} times.`);
   return [...lines, ...(watch.heard ? gameHeardLines(watch.heard) : [])];
