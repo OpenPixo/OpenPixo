@@ -22,7 +22,7 @@ import { copyOpenGameFaults, forgetOpenGameFaults } from './open-faults-store.js
 import { folderHoldsExistingWork } from './plan.js';
 import {
   applyPlanEdit, approvedStages, approvePlanChange, changeWork, currentStageId, marksFromReplies, markPlanStage, newPlanRecord, planEdit, planView, restorePlanRecord,
-  readyWithNote, settlePlanRun, takeBackPlanChange, toldChanges, withNotes, withoutUnreadable, type GamePlanRecord, type OpenPlanRun,
+  readyWithNote, settlePlanRun, stageToLookAt, takeBackPlanChange, toldChanges, withNotes, withoutUnreadable, type GamePlanRecord, type OpenPlanRun,
 } from './plan-record.js';
 import { GamePlanStore, planFileHash, readPlanFile, writePlanFile, type PlanFile } from './plan-store.js';
 import { screenSizedPictures } from './screen-pictures.js';
@@ -527,6 +527,17 @@ export class GamePlanKeeper {
       const { unreadable: _repaired, ...rest } = record;
       return applyPlanEdit(rest, read.document, { at: this.now(), runId: null, request: null, accepted: true });
     }, resolution);
+  }
+
+  /** The stage a fresh agent looks at now, once for each. A conversation is opened for it, whatever becomes of its turn. */
+  look(projectId: string): Promise<{ stage: number; total: number; locale: GamePlanDocument['locale'] }> {
+    return this.inOrder(projectId, async () => {
+      const loaded = await this.loadSettled(projectId), id = loaded && stageToLookAt(loaded.record);
+      if (!loaded || !id || await this.checkedByUser(loaded.project.metadata, loaded.folder)) throw new GamePlanError(409, 'BAD_REQUEST', 'No stage that was just built waits to be compared with its pictures');
+      const stages = approvedStages(loaded.record);
+      this.save(projectId, { ...loaded.record, looks: { ...loaded.record.looks, [id]: 'done' } });
+      return { stage: stages.findIndex(stage => stage.id === id) + 1, total: stages.length, locale: loaded.record.document.locale };
+    });
   }
 
   /** The stage to build next, for a fresh conversation. Null when the plan has no numbered stages. The run that builds it finishes the stage the user tried. */

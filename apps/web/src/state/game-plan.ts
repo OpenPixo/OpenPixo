@@ -32,9 +32,10 @@ export async function approveGamePlan(projectId: string, proposal: ApproveGamePl
 /**
  * The next build stage in a fresh conversation of this project; same endpoint as
  * `pixo game plan next-stage`. The response's `firstMessage` is sent there as the first turn.
+ * `look`: for a fresh look at the stage that was just built instead.
  */
-export async function startNextStageConversation(projectId: string, fromConversationId: string, locale?: string): Promise<StartNextStageConversationResponse> {
-  const request: StartNextStageConversationRequest = { fromConversationId, ...(locale ? { locale } : {}) };
+export async function startNextStageConversation(projectId: string, fromConversationId: string, locale?: string, look?: true): Promise<StartNextStageConversationResponse> {
+  const request: StartNextStageConversationRequest = { fromConversationId, ...(locale ? { locale } : {}), ...(look ? { look } : {}) };
   const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/game-plan/next-stage-conversation`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

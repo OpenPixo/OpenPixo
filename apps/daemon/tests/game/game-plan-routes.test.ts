@@ -171,6 +171,33 @@ describe('going on to the next stage', () => {
     expect(before.view?.stages.map(stage => stage.state)).toEqual(['ready', 'todo', 'todo']);
   });
 
+  it('opens a chat for a fresh look at a stage with pictures once, when it was just built', async () => {
+    const look = () => post('game-plan/next-stage-conversation', { fromConversationId: 'chat', look: true });
+    const due = async () => (await read()).view!.stages.map(stage => stage.look ?? null);
+    await open();
+    await game.turn('Use my picture', { plan: plan => plan.replace(/(<!-- s1 -->\n\n> OpenPixo:[^\n]*\n)/u, '$1\nScreen target: Pier = concept/pier.png\n'), wrote: ['concept/pier.png'], reply: 'It is in the plan.' });
+    expect(await refusal(await look())).toMatchObject({ status: 409 });
+    await game.turn('Start building', { plan: built('s1', 'as the plan says.\nStill missing: Pier = the lamps'), wrote: ['src/main.ts'], played: true, reply: 'Stage 1 of 3: Crossing\nStage complete.' });
+    expect(await due()).toEqual(['due', null, null]);
+
+    const opened = await (await look()).json() as StartNextStageConversationResponse;
+    expect(opened).toMatchObject({ stage: 1, total: 3, conversation: { projectId: 'game', title: 'Stage 1: beside its pictures' }, firstMessage: expect.stringContaining('What did the game lose') });
+    expect(await due()).toEqual([null, null, null]);
+    expect(await refusal(await look())).toMatchObject({ status: 409 });
+
+    // Its turn leaves the stage ready, and the way to the next one open.
+    await game.turn(opened.firstMessage, { wrote: ['src/main.ts'], played: true, reply: 'Stage 1 of 3: Crossing\nThe lamps burn.\nStage complete.' });
+    expect(await due()).toEqual([null, null, null]);
+    expect(await (await goOn()).json()).toMatchObject({ stage: 2 });
+  });
+
+  it('has no fresh look for a stage without pictures, or one that is only changed later', async () => {
+    await open();
+    await game.turn('Start building', { plan: built('s1'), wrote: ['src/main.ts'], played: true, reply: 'Stage 1 of 3: Crossing\nStage complete.' });
+    expect((await read()).view!.stages[0]).not.toHaveProperty('look');
+    expect(await refusal(await post('game-plan/next-stage-conversation', { fromConversationId: 'chat', look: true }))).toMatchObject({ status: 409 });
+  });
+
   it('counts only the turns of the app, not a claim in the chat', async () => {
     await open();
     upsertMessage(game.db, game.conversation('chat'), { id: 'claim', role: 'assistant', runId: 'no-such-run', runStatus: 'succeeded', content: 'Stage 2 of 3: Storm\nStage complete.', createdAt: game.tick() });

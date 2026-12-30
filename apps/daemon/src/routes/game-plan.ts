@@ -11,7 +11,9 @@ import {
   type GameStageReview,
   gamePlanIsPending,
   nextGameStage,
+  freshLookConversationTitle,
   nextStageConversationTitle,
+  renderFreshLookKickoff,
   renderNextStageKickoff,
   type NextGameStage,
   type Conversation,
@@ -354,15 +356,24 @@ export function registerGamePlanRoutes(app: Express, ctx: RegisterGamePlanRoutes
     if (project.metadata?.gamePlan?.status !== 'approved') {
       return http.sendApiError(res, 409, GAME_PLAN_NOT_APPROVED, 'The plan must be approved before building in stages');
     }
-    const { fromConversationId, locale } = (req.body ?? {}) as Partial<StartNextStageConversationRequest>;
+    const { fromConversationId, locale, look } = (req.body ?? {}) as Partial<StartNextStageConversationRequest>;
     if (typeof fromConversationId !== 'string' || !fromConversationId) return http.sendApiError(res, 400, 'BAD_REQUEST', 'fromConversationId required');
     if (!store.ownsConversation(id, fromConversationId)) return http.sendApiError(res, 404, 'NOT_FOUND', 'conversation not found in this project');
     if (ctx.isProjectBusy(id)) return http.sendApiError(res, 409, 'RUN_ACTIVE', 'A new conversation can start when the current run has ended');
     const open = (next: NextGameStage) => {
-      const conversation = store.createConversation(id, nextStageConversationTitle(next));
-      const body: StartNextStageConversationResponse = { conversation, firstMessage: renderNextStageKickoff(next), stage: next.stage, total: next.total };
+      const conversation = store.createConversation(id, look === true ? freshLookConversationTitle(next) : nextStageConversationTitle(next));
+      const body: StartNextStageConversationResponse = { conversation, firstMessage: look === true ? renderFreshLookKickoff(next) : renderNextStageKickoff(next), stage: next.stage, total: next.total };
       return res.json(body);
     };
+    if (look === true) {
+      if (!ctx.planKeeper) return http.sendApiError(res, 409, 'BAD_REQUEST', 'This plan has no numbered stages');
+      try {
+        return open(await ctx.planKeeper.look(id));
+      } catch (error) {
+        if (!(error instanceof GamePlanError)) throw error;
+        return http.sendApiError(res, error.status, error.code, error.message);
+      }
+    }
     const turn = latestTurn(id, fromConversationId);
     const plan = project.metadata.gamePlan;
     try {

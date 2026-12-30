@@ -47,8 +47,8 @@ ${PRODUCT_CLI_NAME} game plan edit --find <text> --replace <text> [--project <id
   Replace one passage of ${GAME_PLAN_FILE}. <text> to find occurs once in the file; --prompt-file <path|-> reads the replacement instead. A new or dropped stage, or more pictures, still waits for the user's yes.
 ${PRODUCT_CLI_NAME} game plan budget [--credits <n>] [--mode ask|auto] [--project <id>] [--json]
   Show or set the art budget. Zero disables spending. During planning, images use the budget without art cards. During the build, ask requires approval for each batch and auto spends within the budget. Only the user can change it while the project is idle.
-${PRODUCT_CLI_NAME} game plan next-stage --from <conversationId> [--locale <locale>] [--project <id>] [--json]
-  Open a new conversation for the next build stage and print the message to send there first. The current stage has to be ready to try or marked finished. A plan without numbered stages goes by the last stage label and completion line in <conversationId>. The plan and project notes reach the new conversation on their own. An agent cannot do this.
+${PRODUCT_CLI_NAME} game plan next-stage --from <conversationId> [--look] [--locale <locale>] [--project <id>] [--json]
+  Open a new conversation for the next build stage and print the message to send there first. The current stage has to be ready to try or marked finished. A plan without numbered stages goes by the last stage label and completion line in <conversationId>. The plan and project notes reach the new conversation on their own. With --look the conversation is for the stage that was just built instead: a fresh agent lays its screens beside their pictures and repairs what got lost, once for each stage. An agent cannot do this.
 ${PRODUCT_CLI_NAME} game plan approve-art --credits <n> [--project <id>] [--json]
   Approve the agent's art card as the user: its next turn may spend up to <n> credits, within the budget. An agent cannot approve.
 ${PRODUCT_CLI_NAME} game scaffold --template <id> [--project <id>] [--json]
@@ -162,7 +162,7 @@ export async function runGamePlanCli(args: string[]): Promise<void> {
       project: { type: 'string' }, template: { type: 'string' }, json: { type: 'boolean' },
       'art-budget': { type: 'string' }, credits: { type: 'string' }, mode: { type: 'string' },
       help: { type: 'boolean', short: 'h' }, 'daemon-url': { type: 'string' },
-      from: { type: 'string' }, locale: { type: 'string' }, revision: { type: 'string' },
+      from: { type: 'string' }, look: { type: 'boolean' }, locale: { type: 'string' }, revision: { type: 'string' },
       find: { type: 'string' }, replace: { type: 'string' }, 'prompt-file': { type: 'string' },
     } });
     json = values.json === true;
@@ -237,7 +237,7 @@ export async function runGamePlanCli(args: string[]): Promise<void> {
     } else if (positionals[0] === 'next-stage') {
       if (agentToken) throw Object.assign(new Error('Only the user can start a new conversation for the next stage.'), { code: 'FORBIDDEN' });
       if (!values.from) throw new Error(`--from required.\n${GAME_PLAN_USAGE}`);
-      const request: StartNextStageConversationRequest = { fromConversationId: values.from, ...(values.locale ? { locale: values.locale } : {}) };
+      const request: StartNextStageConversationRequest = { fromConversationId: values.from, ...(values.locale ? { locale: values.locale } : {}), ...(values.look ? { look: true } : {}) };
       const body = await call<StartNextStageConversationResponse>(base, `${project}/game-plan/next-stage-conversation`, { method: 'POST', headers, body: JSON.stringify(request) });
       result = body;
       line = `Conversation ${body.conversation.id} for stage ${body.stage}${body.total ? ` of ${body.total}` : ''}. Send this first:\n${body.firstMessage}`;

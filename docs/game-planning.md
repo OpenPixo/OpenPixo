@@ -185,6 +185,7 @@ changed. Two things are kept apart:
 | A stage gets built | It is ready to try once the reply names the stage and says it is complete, the file says how it came out, an input replay passed in that run (on the game itself, not on [a worker's copy](prompt-composition.md#workers-and-waiting)) and any required [first-screen comparison](#reviewing-the-first-screen) holds. Otherwise it stays "being built", with what is missing. A later turn that adds the missing line or passes the missing replay is enough, also when its reply does not call the stage complete again. After a turn that was stopped, it has to have worked on the game as well. A later turn that changes the game and is stopped, or has no replay, takes it back to that. Notes (`.md`, `.txt`) at the root or in folders such as `docs/`, and pictures in `concept/` or `art/references/`, are not the game | The daemon, from its own checks |
 | The engine has no `pixo game playtest` (Unity and others) | The replay is not asked for. The agent says what to try, and the user's own try is the check | The user |
 | A stage is finished | The user goes on, in chat or in a fresh conversation. A chat that has built no stage, such as one opened to add a stage, offers to build it right there. It counts when the run that builds the next stage ends. That run names the stage in its reply, or answers the message that opened the conversation for it. A reply that names the next stage without having made anything or asking for art is an answer and moves nothing. When a turn was stopped before it named a stage, the next turn is told that it may have been building the next one. Or they mark it finished, which they cannot do while the app asked for its `Built:` line and it is missing. The last stage only ends that way, so the agent tells them where. They can open it again, and then it comes before the stage they are trying | The user |
+| A stage with pictures was just built | A fresh agent [looks at it beside its pictures](#a-fresh-look) and goes back to work, once for each stage. The user can play meanwhile, stop it, or go on instead | The app starts it |
 | A stage came out differently from the plan | The agent writes a line starting `Built:` (`做出来：`) at the end of the stage. Without that line, and one on [what each of its screens still lacks](#what-a-screen-still-lacks), the stage does not count as built. An edit that leaves an earlier note out does not lose it. When the stage is built again, the turn is told to bring its line up to date | The agent writes it, the daemon looks for it |
 | The user asks for a change in chat | The agent changes the file and builds it. The list shows the change with the user's words. It can be taken back until it is built. A change to the text around the stages counts as built once every stage is. A change to the stage they are trying is built first, under that stage's label, and the app does not offer the next stage before that. When only the words of the plan were wrong, the turn sent to build it plays the stage, finds it in place, and that counts. One that is taken back after a turn worked on it, or a built stage that is dropped, is named to the next turn that builds, which takes it out of the game | The user, by asking |
 | The change adds or drops a stage, or a stage needs more pictures than before | The daemon notices by comparing the plan before and after the run. An amount that is not one plain number ("about 10") cannot be compared, so it counts too. The change waits, and turns are told to build only what was approved. When the plan is full, the app asks about the stage to drop before the one to add | The user, in the app. A yes in chat is not enough |
@@ -434,6 +435,25 @@ question. Now one of them asks at a time.
 - The status line leads to a waiting card only while the card is out of sight (`useWaitingCardInView`).
 - In a chat that has built no stage, both the card and the line build the next stage right there.
 - A plan has one approve button.
+
+### A fresh look
+
+Builders wrote down what their screens still lacked, wrote "Stage complete" and offered to polish it. That happened in ten
+builds in a row, and a rule against it changed nothing. So the app sends the stage back to work itself (2026-12-31).
+
+- When the turn that built a stage for the first time ends in the open window, and the stage has a `Screen target:` line, the
+  window opens a conversation and sends `renderFreshLookKickoff`. Its agent has not built the game. It plays up to every screen
+  that has a picture, lays the whole screen beside it, and repairs what the game lost, the biggest first. It keeps what plays
+  better than the picture, and what the plan changed on purpose ([a picture is not always playable](prompt-composition.md#new-game-plan)).
+- It uses `POST /api/projects/:id/game-plan/next-stage-conversation` with `look: true`, or `pixo game plan next-stage --look`.
+  The daemon keeps `looks` in the plan's record: `due` when the stage is ready for the first time, `done` once the
+  conversation is open. `GameStageView.look` says `due`. A game built before 2026-12-31 has none, and neither does an engine
+  the app cannot play.
+- It waits for the user where they come first: a question about the plan or its art, a queued message, words in the message
+  box, or an answer given to go on. Opening a game never starts it. Then the button for
+  [what a screen still lacks](#what-a-screen-still-lacks) opens it.
+- Tried on a finished camp game: 41 minutes, no new picture. Somebody who saw both versions without knowing which was newer took
+  the later one on seven of seven screens.
 
 ### What a screen still lacks
 

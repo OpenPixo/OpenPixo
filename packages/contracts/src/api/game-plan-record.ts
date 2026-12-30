@@ -95,6 +95,8 @@ export interface GameStageView {
   missing: GameStageMissing[];
   /** It was called complete, and then a turn that was stopped changed the game: this stage, or the next one already. */
   stopped?: true;
+  /** It was just built and has pictures: a fresh agent has not laid its screens beside them yet (`renderFreshLookKickoff`). */
+  look?: 'due';
   /** The change to this stage that waits for the user's yes. */
   waiting: { changeId: string; kind: 'add' | 'drop' | 'edit' } | null;
 }
