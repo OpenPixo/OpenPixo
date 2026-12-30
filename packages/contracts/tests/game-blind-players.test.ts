@@ -102,7 +102,7 @@ describe('what a player sees', { timeout: 60_000 }, () => {
       const world = page(PLAY, 0), hands = host(world.evaluate);
       hands.value.evaluate = async code => {
         const loads = code.includes('.load('), reply = await world.evaluate(loads ? `window.__openpixoClock.play(${player}), ''` : code);
-        if (loads && blind) await world.evaluate('window.__pixoWatch.look = () => null');
+        if (loads && blind) await world.evaluate('window.__pixoWatch.look = window.__pixoLook.see = () => null');
         return reply;
       };
       const result = await run({ fast: true, durationMs: 6000, player: 'checks/player.js' }, hands.value);

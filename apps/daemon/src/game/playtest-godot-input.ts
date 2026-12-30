@@ -9,6 +9,7 @@ import { addGodotEye, GODOT_LOOK, readGodotDrawing } from './playtest-godot-draw
 import { GODOT_FAST_CLOCK, godotFastSchedule, godotRealClockNotes, readGodotFastRound, watchesGodotRound } from './playtest-godot-fast.js';
 import { GODOT_MOVIE_FPS, GODOT_MOVIE_SETTINGS } from './playtest-godot-movie.js';
 import { addGodotWalker } from './playtest-godot-walk.js';
+import { addGodotLooker } from './playtest-godot-look.js';
 import { addGodotWatcher } from './playtest-godot-watch.js';
 import { addGodotBlindPlayer } from './playtest-godot-blind.js';
 import { godotWindowKeeper, godotWindowSettings } from './playtest-godot-window.js';
@@ -195,6 +196,7 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
   if (captures.some(({ look }) => look !== undefined)) await addGodotEye(copy, name);
   if (request.walk) await addGodotWalker(copy, name);
   if (fast && (request.player || watchesGodotRound(request))) await addGodotWatcher(copy, name);
+  if (fast && watchesGodotRound(request)) await addGodotLooker(copy, name);
   await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_HANDS + GODOT_LOOK + (fast ? GODOT_FAST_CLOCK : GODOT_RECORDED_CLOCK), { flag: 'wx' });
   await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n');
   return {

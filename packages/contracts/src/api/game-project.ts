@@ -14,6 +14,7 @@ import { parseGameUrlQuery } from './game-capture.js';
 import { parseGamePlayerPath, type GameFastState } from './game-fast-playtest.js';
 import { GAME_BURST, GAME_BURST_FIELDS, gameBurstTimes, parseGameBurst, type GamePlaytestBurst } from './game-playtest-burst.js';
 import { GAME_WALK_LIMITS } from './game-walk.js';
+import { GAME_LOOK_LIMITS } from './game-look.js';
 import { parseGameMoment, type GameMomentClaim } from './game-moments.js';
 
 export const GAME_ENGINE_IDS = [
@@ -437,7 +438,7 @@ export interface GameTemplateGitResult {
 export const GAME_PLAYTEST_LIMITS = {
   durationMs: 30_000, frames: 24, steps: 128, scriptBytes: 32_768,
   /** What a capture host may hand back: the frames of the report and the pictures its bursts are made of. */
-  pictures: 24 + GAME_BURST.pictures * GAME_BURST.perPlaytest + GAME_WALK_LIMITS.views + GAME_WALK_LIMITS.hits,
+  pictures: 24 + GAME_BURST.pictures * GAME_BURST.perPlaytest + GAME_WALK_LIMITS.views + GAME_WALK_LIMITS.hits + GAME_LOOK_LIMITS.pictures,
   /** Longest game time on the fast clock (`fast`): a whole round. */
   fastDurationMs: 3_600_000, fastStates: 40,
   consoleMessages: 200, pageErrors: 100, messageLength: 2000,
@@ -529,13 +530,15 @@ export interface GameWebPlaytestCapture {
   walk?: string;
   /** Fast clock only, when somebody played: where the round looked different from what counted in it (`game-watch.ts`). */
   watch?: import('./game-watch.js').GameWatchReport;
+  /** Fast clock only, when somebody played: where its pictures could show a line that nobody means (`game-look.ts`). */
+  look?: import('./game-look.js').GameLookNotes;
 }
 export type GamePlaytestReason = 'UNSUPPORTED_ENGINE' | 'RUN_COMMAND_UNAVAILABLE' | 'SCRIPT_UNSUPPORTED'
   | 'SCREENSHOT_HOST_UNAVAILABLE' | 'CAPTURE_UNAVAILABLE' | 'GODOT_CAPTURE_UNAVAILABLE';
 export interface GamePlaytestFrame extends GameVerifyScreenshot { atMs: number; label?: string }
 /** One filmed moment: `image` shows its pictures in order, cut to the action, each with its time. */
 export interface GamePlaytestFilm { name: string; atMs: number; durationMs: number; pictures: number; image: GameVerifyScreenshot }
-export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames' | 'played' | 'problem' | 'bursts' | 'walk'> {
+export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames' | 'played' | 'problem' | 'bursts' | 'walk' | 'look'> {
   /** At least one interaction was sent and the script ran to completion. False while a script with input did not finish. */
   inputReplayed?: boolean;
   frames: GamePlaytestFrame[]; inputSupported: boolean; reasonCode?: GamePlaytestReason;
@@ -557,6 +560,8 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   fast?: boolean;
   /** The project module that played on the fast clock, or the name of a built-in player. */
   player?: string;
+  /** What a player sees at first sight in its pictures, and art that is loaded and never shown (`game-look.ts`). */
+  look?: import('./game-look.js').GameLookReport;
   /** Where the hero could and could not walk, when the request asked for a walk. */
   walk?: import('./game-walk.js').GameWalkReport;
   /** URL parameters the web game opened with; replaying needs the same ones. */
