@@ -690,8 +690,8 @@ export function checkedGameWatchReport(value: unknown): GameWatchReport | null {
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-/** What was seen, in plain words and one line each: for the command line and for the agent that reads the report. */
-export function gameWatchLines(watch: GameWatchReport): string[] {
+/** What was seen, in plain words and one line each: for the command line and, with `wrong`, for the agent that finds the plain lists in its report. */
+export function gameWatchLines(watch: GameWatchReport, options: { wrong?: boolean } = {}): string[] {
   const lines = watch.round ? [gameBlindRoundText(watch.round)] : [];
   lines.push(...gameHiddenLines(watch.hidden ?? [], 'round'));
   for (const { mover, other, times, unanswered, answers, bounces, inside, size } of watch.touches) {
@@ -706,5 +706,5 @@ export function gameWatchLines(watch: GameWatchReport): string[] {
   for (const { what, times, of, ms, x, y } of watch.clocked ?? []) lines.push(`${what} was still moving when it was taken away after ${seconds(ms)}, ${times} times, last at ${x},${y}${of > times ? `; ${of - times} others ended before that` : ''}. A player sees it vanish. What keeps it from getting where it should?`);
   for (const { figure, field, times, late, ms } of watch.late) lines.push(`${figure} lay still on the other one for about ${Math.round(ms / 50) * 50} ms before ${field} fell, ${late} of ${times} times. A player sees it land and feels it later.`);
   for (const { figure, times, pictures, ms } of watch.stiff) lines.push(`${figure}: ${pictures === 1 ? `one unmoving picture for the whole move, ${ms} ms long` : `${pictures} pictures in one go, each unmoving for ${ms} ms`}, ${times} times.`);
-  return [...lines, ...(watch.heard ? gameHeardLines(watch.heard) : [])];
+  return [...lines, ...(watch.heard ? gameHeardLines(watch.heard, options) : [])];
 }

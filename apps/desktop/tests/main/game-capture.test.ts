@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock('electron', () => ({ BrowserWindow: mocks.create }));
-import { GAME_DRAWING_HOOK, GAME_DRAWING_PROBE } from '@openpixo/contracts';
+import { GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_OWN_SIZE } from '@openpixo/contracts';
 import { captureGamePage } from '../../src/main/game-capture.js';
 
 afterEach(() => { vi.restoreAllMocks(); mocks.create.mockReset(); });
@@ -104,6 +104,33 @@ it('waits for the game state the request names before the delay and the screensh
   for (const bad of [{ waitFor: 'phaseName' }, { waitMs: 30_001 }, { waitFor: { path: 'a' }, playtest: { script: [] } }]) {
     expect(await captureGamePage({ url: 'http://localhost:5199/', timeoutMs: 1000, waitMs: 0, ...bad })).toMatchObject({ status: 'failed' });
   }
+});
+
+it('enlarges only a game that follows its window, in hidden windows of their own, and closes every one of them', async () => {
+  let follows = false, opened = 0; const open = new Set<number>(), muted: boolean[] = [], forgotten: number[] = [], sizes: string[] = [];
+  mocks.create.mockImplementation(function ({ width, height }: { width: number; height: number }) {
+    const id = ++opened; let size = [width, height]; open.add(id);
+    const contents = { debugger: fakeDebugger(), setAudioMuted: (on: boolean) => { muted.push(on); }, setFrameRate: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(),
+      session: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionRequestHandler: vi.fn(), closeAllConnections: async () => {}, clearStorageData: async () => {}, clearCache: async () => { forgotten.push(id); } },
+      executeJavaScript: vi.fn(async (script: string) => { if (id > 1) throw new Error('The page is gone'); return script === GAME_OWN_SIZE ? size : null; }),
+      capturePage: async () => ({ getSize: () => ({ width: 1280, height: 720 }), toPNG: () => Buffer.from('png') }) };
+    return { webContents: contents, loadURL: async () => { if (id > 1) throw new Error('No renderer'); }, isDestroyed: () => !open.has(id), destroy: () => { open.delete(id); },
+      setContentSize: (wide: number, high: number) => { sizes.push(`${wide}x${high}`); if (follows) size = [wide, high]; } };
+  });
+  const request = { url: 'http://localhost:5199/', timeoutMs: 20_000, waitMs: 0 }, picture = { status: 'passed', width: 1280, height: 720, pngBase64: Buffer.from('png').toString('base64') };
+  expect(await captureGamePage(request)).toEqual(picture);
+  expect([opened, sizes]).toEqual([1, []]);
+  opened = 0;
+  expect(await captureGamePage({ ...request, enlarge: true })).toEqual(picture);
+  expect([opened, sizes]).toEqual([1, ['520x820']]);
+  opened = 0; follows = true; forgotten.length = 0;
+  // Whatever goes wrong in the other windows, the picture is there.
+  expect(await captureGamePage({ ...request, enlarge: true })).toEqual(picture);
+  expect(opened).toBeGreaterThan(1);
+  expect(muted).toEqual(Array(opened - 1).fill(true));
+  for (const [options] of mocks.create.mock.calls) expect(options).toMatchObject({ show: false, webPreferences: { offscreen: true, sandbox: true, nodeIntegration: false } });
+  expect(new Set(mocks.create.mock.calls.map(([options]) => options.webPreferences.partition)).size).toBe(mocks.create.mock.calls.length);
+  await vi.waitFor(() => expect([open.size, forgotten.length]).toEqual([0, opened]));
 });
 
 it('refuses non-local targets without creating a window', async () => {

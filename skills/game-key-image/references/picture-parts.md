@@ -43,6 +43,7 @@ The command puts the parts in `public/assets/picture/<screen>/`, the player in `
 - The game opens as the picture: same places, same counts, same numbers, the player in the pictured pose. Rules start from there.
 - Live words go where the painted ones stood, with `write`. Give it one bold font close to the picture's.
 - Later levels and waves are built from the same parts with `place`, `repeat` and `stack`.
+- Somebody at a counter, a window or a wall stays behind it in every new pose you paint for them: `behind(sprite, 'keeper')`. Otherwise players see the straight line where the figure was cut off.
 - Every action answers: who attacks leaps and comes back, who is hit flashes and is thrown back, numbers fly up, bars run down.
 
 ## 4. Picture each later moment before building it

@@ -1,10 +1,10 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { Browser, Page } from 'playwright-core';
-import { GAME_ASSERTION_LIMITS, GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_FAST_CLOCK, GAME_FREEZE_PROBE, GAME_FREEZE_READ, GAME_PLAYTEST_LIMITS as limits, GAME_POINTER_LOCK, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
-  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, GameReloads, gameBurstOf, gameCaptureConditionDeadline, gameFreezesSince, gameLoadFailure, gamePageErrorText, gamePlaytestFps, gamePlaytestFreezes, gamePlaytestHostSteps, gamePlaytestKey, isGameSnapshot,
+import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { GAME_ASSERTION_LIMITS, GAME_DRAWING_HOOK, GAME_DRAWING_PROBE, GAME_ENLARGED, GAME_FAST_CLOCK, GAME_FREEZE_PROBE, GAME_FREEZE_READ, GAME_PLAYTEST_LIMITS as limits, GAME_POINTER_LOCK, GAME_SCREENSHOT_HOST_UNAVAILABLE, GAME_STATE_PROBE,
+  GAME_PLAYTEST_FRAME_QUALITY, GAME_VISUAL_INPUT_PROBE, GAME_VISUAL_PROBE, GAME_VISUAL_TIMEOUT_MS, GameReloads, gameBurstOf, gameCaptureConditionDeadline, gameFollowsWindow, gameFreezesSince, gameLoadFailure, gamePageErrorText, gamePlaytestFps, gamePlaytestFreezes, gamePlaytestHostSteps, gamePlaytestKey, isGameSnapshot,
   parseGameCaptureCondition, parseGameCaptureWait, parseGamePlaytestRequest, waitForGameCaptureCondition,
-  parseGameViewport, runGameFastPlaytest, sameGameViewport, type GamePlaytestConsole, type GamePlaytestFreeze, type GameSnapshot, type GameWebPlaytestCapture,
-  type ParsedGamePlaytestRequest, type GameWebCaptureResult } from '@openpixo/contracts';
+  parseGameViewport, runGameEnlarged, runGameFastPlaytest, sameGameViewport, type GamePlaytestConsole, type GamePlaytestFreeze, type GameSnapshot, type GameWebPlaytestCapture,
+  type GameViewport, type GameWindowPage, type ParsedGamePlaytestRequest, type GameWebCaptureResult } from '@openpixo/contracts';
 import type { GameWebCapture } from './verify.js';
 import { gameLocalUrl } from './verify-process.js';
 
@@ -45,6 +45,9 @@ async function launch(end: number): Promise<Browser | undefined> {
   }
 }
 
+/** Kept free of the last check, so that it never costs the picture. */
+const ENLARGE_REPLY_MS = 2000;
+
 type PageWatch = Pick<GameWebPlaytestCapture, 'console' | 'pageErrors'>;
 
 /** Listens from before the game's first script, so an error while it loads counts too. */
@@ -63,6 +66,42 @@ async function watchPage(page: Page, elapsed: () => number = () => 0): Promise<P
   return { console: messages, pageErrors };
 }
 
+/** A new player's own storage, and requests only to the game's dev server. */
+async function openContext(browser: Browser, origin: string, viewport: GameViewport): Promise<BrowserContext> {
+  const context = await browser.newContext({ viewport, serviceWorkers: 'block', acceptDownloads: false, permissions: [] });
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url());
+    return url.origin === origin && !url.username && !url.password ? route.continue() : route.abort();
+  });
+  await context.routeWebSocket('**/*', socket => {
+    const url = new URL(socket.url());
+    if (url.protocol === 'ws:' && url.host === new URL(origin).host) socket.connectToServer();
+    else void socket.close();
+  });
+  return context;
+}
+
+const windowPage = (page: Page): GameWindowPage => ({
+  evaluate: code => page.evaluate(code),
+  resize: viewport => page.setViewportSize(viewport),
+  picture: async () => (await page.screenshot({ type: 'jpeg', quality: GAME_PLAYTEST_FRAME_QUALITY })).toString('base64'),
+  close: () => page.context().close(),
+});
+
+/** Whether the game loses something when its window grows. The picture is taken by now, so whatever goes wrong here costs nothing else. */
+async function enlarge(browser: Browser, page: Page, url: string, remainingMs: () => number) {
+  try {
+    if (remainingMs() < GAME_ENLARGED.leastMs || !await gameFollowsWindow(windowPage(page))) return null;
+    await page.close();
+    return await runGameEnlarged({ delay, remainingMs, open: async (viewport, scripts) => {
+      const opened = await (await openContext(browser, new URL(url).origin, viewport)).newPage();
+      for (const script of scripts) await opened.addInitScript(script);
+      await opened.goto(url, { waitUntil: 'commit' });
+      return windowPage(opened);
+    } });
+  } catch { return null; }
+}
+
 const browserCapture: GameWebCapture = async input => {
   const end = Date.now() + input.timeoutMs;
   let browser: Browser | undefined, timer: ReturnType<typeof setTimeout> | undefined, watch: PageWatch | undefined;
@@ -75,17 +114,7 @@ const browserCapture: GameWebCapture = async input => {
     }
     browser = await launch(end);
     if (!browser) return GAME_SCREENSHOT_HOST_UNAVAILABLE;
-    const context = await browser.newContext({ viewport, serviceWorkers: 'block', acceptDownloads: false, permissions: [] });
-    const origin = new URL(input.url).origin;
-    await context.route('**/*', route => {
-      const url = new URL(route.request().url());
-      return url.origin === origin && !url.username && !url.password ? route.continue() : route.abort();
-    });
-    await context.routeWebSocket('**/*', socket => {
-      const url = new URL(socket.url());
-      if (url.protocol === 'ws:' && url.host === new URL(origin).host) socket.connectToServer();
-      else void socket.close();
-    });
+    const opened = browser, context = await openContext(browser, new URL(input.url).origin, viewport);
     const page = await context.newPage();
     context.on('page', popup => { if (popup !== page) void popup.close().catch(() => {}); });
     page.setDefaultTimeout(Math.max(1, end - Date.now()));
@@ -108,8 +137,10 @@ const browserCapture: GameWebCapture = async input => {
       const drawing: unknown = await page.evaluate(GAME_DRAWING_PROBE);
       const pngBase64 = (await page.screenshot({ timeout: Math.max(1, end - Date.now()) })).toString('base64');
       const errorText = gamePageErrorText(watch);
+      // A game that throws has other worries.
+      const enlarged = input.enlarge && !errorText ? await enlarge(opened, page, input.url, () => end - Date.now() - ENLARGE_REPLY_MS) : null;
       return { status: 'passed', pngBase64, ...viewport, ...(typeof visualProbe === 'string' ? { visualProbe } : {}),
-        ...(typeof drawing === 'string' ? { drawing } : {}), ...(errorText ? { errorText } : {}) };
+        ...(typeof drawing === 'string' ? { drawing } : {}), ...(errorText ? { errorText } : {}), ...(enlarged ? { enlarged } : {}) };
     };
     return await Promise.race([capture(), new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('Game capture timed out')), Math.max(1, end - Date.now()));

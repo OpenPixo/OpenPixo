@@ -1,13 +1,15 @@
 import { Button } from '@openpixo/components';
-import type { GameShippingNote } from '@openpixo/contracts';
+import { gameEnlargedNames, type GameEnlargedReport, type GameEnlargedThing, type GameShippingNote } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { queueProjectComposerPrefill } from '../../state/composer-prefill';
 import summary from './GameSummaryRow.module.css';
 
+interface Noticed { notes?: GameShippingNote[]; enlarged?: GameEnlargedReport }
+
 /** What players of the finished game would notice, though every step of the check passed. */
-export function ShippingNotes({ projectId, notes = [] }: { projectId: string; notes?: GameShippingNote[] }) {
+export function ShippingNotes({ projectId, notes, enlarged }: Noticed & { projectId: string }) {
   const t = useT();
-  const texts = notes.flatMap(note => shippingNoteTexts(t, note));
+  const texts = noticedTexts(t, { notes, enlarged });
   return texts.length ? <div data-testid="game-verify-shipping">
     <p>{t('gameVerify.shipping')}</p>
     <ul>{texts.map(text => <li key={text}>{text}</li>)}</ul>
@@ -17,10 +19,23 @@ export function ShippingNotes({ projectId, notes = [] }: { projectId: string; no
 }
 
 /** Beside 通过 in the closed row, where nobody would look for more. */
-export function ShippingNotesPill({ notes = [] }: { notes?: GameShippingNote[] }) {
+export function ShippingNotesPill(noticed: Noticed) {
   const t = useT();
-  const count = notes.flatMap(note => shippingNoteTexts(t, note)).length;
+  const count = noticedTexts(t, noticed).length;
   return count ? <span className={summary.pill}>{t('gameVerify.shipping.count', { count })}</span> : null;
+}
+
+const noticedTexts = (t: ReturnType<typeof useT>, { notes = [], enlarged }: Noticed): string[] =>
+  [...enlarged ? enlargedTexts(t, enlarged) : [], ...notes.flatMap(note => shippingNoteTexts(t, note))];
+
+/** What the button beside the preview does to the running game: what is gone, and what is in the wrong place or size. */
+function enlargedTexts(t: ReturnType<typeof useT>, { screens }: GameEnlargedReport): string[] {
+  const all = screens.flatMap(({ things }) => things), text = (key: 'gameVerify.shipping.enlargedGone' | 'gameVerify.shipping.enlargedMoved', things: GameEnlargedThing[]) => {
+    if (!things.length) return [];
+    const { names, more } = gameEnlargedNames(things), list = names.join(t('gameVerify.listSeparator'));
+    return [t(key, { names: more ? t('gameVerify.shipping.more', { names: list, count: more }) : list })];
+  };
+  return [...text('gameVerify.shipping.enlargedGone', all.filter(({ kind }) => kind === 'gone')), ...text('gameVerify.shipping.enlargedMoved', all.filter(({ kind }) => kind !== 'gone'))];
 }
 
 /** One note in the user's language. Which setting or file it comes from is for the agent, who gets that from the CLI. */

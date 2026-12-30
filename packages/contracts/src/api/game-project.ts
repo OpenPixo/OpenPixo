@@ -210,6 +210,10 @@ export interface GameVerifyResult {
   drawing?: import('./game-drawing.js').GameDrawingFault[];
   /** What players would notice in the finished game though no picture shows it. Absent when there is nothing. It never fails a check. */
   shipping?: import('./game-shipping.js').GameShippingNote[];
+  /** What a web game loses when its window is enlarged while it runs. Absent when there is nothing, or nothing certain. It never fails a check. */
+  enlarged?: import('./game-enlarged.js').GameEnlargedReport;
+  /** Set by the daemon when it hands the result out, never stored in it: what earlier checks found wrong elsewhere and none has seen repaired. */
+  open?: import('./game-open-faults.js').GameOpenFinding[];
   status: 'passed' | 'failed' | 'unavailable';
   steps: GameVerifyStep[];
   screenshots: GameVerifyScreenshot[];
@@ -296,11 +300,13 @@ export interface GameWebCaptureRequest {
   playtest?: GamePlaytestRequest;
   /** Capture window size; absent means the playtest's viewport, else 1280x720, in Godot the project's own size. */
   viewport?: GameViewport;
+  /** After the picture, also enlarge the game while it runs (`runGameEnlarged`). Not with `playtest`. */
+  enlarge?: boolean;
 }
 
 export type GameWebCaptureResult =
   /** `errorText` is `gamePageErrorText` of the page: a picture was taken, but the game is not working. `drawing` is `GAME_DRAWING_PROBE`'s answer. */
-  | { status: 'passed'; pngBase64: string; width: number; height: number; playtest?: undefined; visualProbe?: string; drawing?: string; errorText?: string }
+  | { status: 'passed'; pngBase64: string; width: number; height: number; playtest?: undefined; visualProbe?: string; drawing?: string; errorText?: string; enlarged?: import('./game-enlarged.js').GameEnlargedCapture }
   | { status: 'passed'; playtest: GameWebPlaytestCapture; visualProbe?: string }
   | { status: 'failed' | 'unavailable'; message: string; reasonCode?: 'SCREENSHOT_HOST_UNAVAILABLE' };
 

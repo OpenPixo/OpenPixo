@@ -1,4 +1,5 @@
 import { GAME_HIDDEN, gameHiddenLines, gameHiddenOf, isGameHidden, isGameHiddenMoment, type GameHidden, type GameHiddenMoment } from './game-hidden.js';
+import { GAME_MAP_WALK_FAULTS, type GameMapWalkFaultKind } from './game-map-walk.js';
 import type { GameEngineId, GameVerifyScreenshot } from './game-project.js';
 
 /**
@@ -80,6 +81,8 @@ export interface GameWalkReport extends GameWalkFacts {
   maps?: string[];
   /** The maps the project had when the hero went through it. */
   places?: string[];
+  /** The one it was held against, found by its painting in the pictures of the walk, and in what the two disagree. Absent when none was found there. */
+  place?: { name: string; file: string; wrong: GameMapWalkFaultKind[] };
 }
 
 export const GAME_WALK_LIMITS = { durationMs: 180_000, views: 8, trail: 6000, stops: 800, lost: 40, things: 24, hits: 6, others: 12, through: 8, ways: 40, steps: 200, name: 80, maps: 24, places: 200, sentence: 400, chars: 512 * 1024 } as const;
@@ -145,9 +148,9 @@ function walkedShort({ hero, way, ended, trail, place }: GameWalkTrace): GameWal
   return { ...(part === undefined ? {} : { part: Math.round(part * 1000) / 1000 }), at: [Math.round(end[0]), Math.round(end[1])], times: hole?.times ?? tries.filter(one => one.some(at => beside(at, end))).length, fell: Boolean(hole) };
 }
 
-export function gameWalkReport(trace: GameWalkTrace, images: Pick<GameWalkReport, 'image' | 'hits'> = {}, maps: string[] = [], places: string[] = []): GameWalkReport {
+export function gameWalkReport(trace: GameWalkTrace, images: Pick<GameWalkReport, 'image' | 'hits'> = {}, maps: string[] = [], places: string[] = [], place?: GameWalkReport['place']): GameWalkReport {
   const { views: _views, trail, stops, lost, hits: _hits, others, hidden, place: _place, ...found } = trace, unseen = hidden ? gameHiddenOf(hidden.moments) : [], short = walkedShort(trace);
-  return { ...found, ...(short ? { short } : {}), ...(unseen.length ? { hidden: unseen } : {}), ...(others ? { others: others.map(({ ways: _ways, ...other }) => other) } : {}), steps: trail.filter(Boolean).length, stops: stops.length, lost: lost.length, ...images, ...mapSentences(maps), ...mapPlaces(places) };
+  return { ...found, ...(short ? { short } : {}), ...(unseen.length ? { hidden: unseen } : {}), ...(others ? { others: others.map(({ ways: _ways, ...other }) => other) } : {}), steps: trail.filter(Boolean).length, stops: stops.length, lost: lost.length, ...images, ...mapSentences(maps), ...mapPlaces(places), ...(place ? { place } : {}) };
 }
 const mapSentences = (maps: unknown): Pick<GameWalkReport, 'maps'> => {
   const said = Array.isArray(maps) ? maps.filter((line): line is string => typeof line === 'string' && line.length > 0).slice(0, GAME_WALK_LIMITS.maps).map(line => line.slice(0, GAME_WALK_LIMITS.sentence)) : [];
@@ -157,11 +160,15 @@ const mapPlaces = (places: unknown): Pick<GameWalkReport, 'places'> => {
   const names = Array.isArray(places) ? places.filter(text).slice(0, GAME_WALK_LIMITS.places) : [];
   return names.length ? { places: names } : {};
 };
+/** A map file of the project. Whoever reads it later looks whether it is still there. */
+const isMapPlace = (place: NonNullable<GameWalkReport['place']>) => Boolean(place) && text(place.name) && typeof place.file === 'string' && place.file.length <= 400
+  && /^(?![/\\])(?!.*(?:^|[/\\])\.\.(?:[/\\]|$))[^:\0]+\.json$/u.test(place.file) && list(place.wrong, GAME_MAP_WALK_FAULTS.length, (kind: GameMapWalkFaultKind) => GAME_MAP_WALK_FAULTS.includes(kind));
 /** The facts of a report that came from an agent's own process, or null. Its pictures are looked up on disk instead. */
 export function checkedGameWalkReport(value: Omit<GameWalkReport, 'image' | 'hits'>, images: Pick<GameWalkReport, 'image' | 'hits'> = {}): GameWalkReport | null {
-  const found = facts(value), { hidden, short } = value ?? {};
-  return found && (short === undefined || isShort(short)) && (hidden === undefined || list(hidden, GAME_HIDDEN.things, isGameHidden)) && whole(value.steps, GAME_WALK_LIMITS.trail * 2) && whole(value.stops, GAME_WALK_LIMITS.stops) && whole(value.lost, GAME_WALK_LIMITS.lost)
-    ? { ...found, ...(short ? { short: { ...(short.part === undefined ? {} : { part: short.part }), at: [short.at[0], short.at[1]], times: short.times, fell: short.fell } } : {}), ...(hidden?.length ? { hidden: hidden.map(({ name, seconds, times, at }) => ({ name, seconds, times, at })) } : {}), steps: value.steps, stops: value.stops, lost: value.lost, ...images, ...mapSentences(value.maps), ...mapPlaces(value.places) } : null;
+  const found = facts(value), { hidden, place, short } = value ?? {};
+  return found && (short === undefined || isShort(short)) && (place === undefined || isMapPlace(place)) && (hidden === undefined || list(hidden, GAME_HIDDEN.things, isGameHidden)) && whole(value.steps, GAME_WALK_LIMITS.trail * 2) && whole(value.stops, GAME_WALK_LIMITS.stops) && whole(value.lost, GAME_WALK_LIMITS.lost)
+    ? { ...found, ...(short ? { short: { ...(short.part === undefined ? {} : { part: short.part }), at: [short.at[0], short.at[1]], times: short.times, fell: short.fell } } : {}), ...(hidden?.length ? { hidden: hidden.map(({ name, seconds, times, at }) => ({ name, seconds, times, at })) } : {}), steps: value.steps, stops: value.stops, lost: value.lost, ...images, ...mapSentences(value.maps), ...mapPlaces(value.places),
+      ...(place ? { place: { name: place.name, file: place.file, wrong: [...new Set(place.wrong)] } } : {}) } : null;
 }
 
 const named = (things: GameWalkThing[]) => things.map(({ name, count }) => count > 1 ? `${name} (${count})` : name).join(', ');
