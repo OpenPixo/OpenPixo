@@ -17,7 +17,7 @@ export function holderOf(parts: readonly GamePictureScenePart[], box: Box, z = I
   return parts.filter(part => isInterface(part) && part.z < z && part.w * part.h > box.w * box.h && inside(part, middle(box))).sort((a, b) => a.w * a.h - b.w * b.h)[0];
 }
 
-/** Where new words may go: beside the painted ones up to the next icon, curl or frame, and how they stand in there. */
+/** Where new words may go: beside the painted ones up to the next icon, ornament or frame, and how they stand in there. */
 export interface WordRoom extends Box { align: 'left' | 'center' | 'right' }
 /** This far from the colour around the words, in this share of their height, is something painted. */
 const PAINTED = 44, SHARE = 0.12;
@@ -38,8 +38,20 @@ export function wordRoom(empty: Rgb, { x, y, w, h, size }: GamePictureWriting, h
 
 const num = (value: number): string => String(Math.round(value * 100) / 100);
 const colour = (hex: string): string => `Color(${[1, 3, 5].map(i => num(parseInt(hex.slice(i, i + 2), 16) / 255)).join(', ')}, 1)`;
-/** The side of the window a painted box belongs to, both ways: 0, 0.5 or 1. */
-const side = (value: number): number => value < 0.44 ? 0 : value > 0.56 ? 1 : 0.5;
+/** What begins this near to a side of the picture hangs on that side of the window. */
+const AT_SIDE = 0.1, side = (from: number, to: number, all: number): number => (from < all * AT_SIDE) === (all - to < all * AT_SIDE) ? 0.5 : from < all * AT_SIDE ? 0 : 1;
+/** Plates painted next to each other stay together: each with the box of all that touch it. */
+function together(boxes: readonly Box[], apart: number): Box[] {
+  const groups = boxes.map(box => ({ ...box })), of = boxes.map((_box, i) => i), near = (a: Box, b: Box) => a.x - apart < b.x + b.w && b.x - apart < a.x + a.w && a.y - apart < b.y + b.h && b.y - apart < a.y + a.h;
+  for (let again = true; again;) { again = false; for (let a = 0; a < boxes.length; a++) for (let b = a + 1; b < boxes.length; b++) {
+    const i = of[a]!, j = of[b]!, one = groups[i]!, two = groups[j]!;
+    if (i === j || !near(one, two)) continue;
+    const x = Math.min(one.x, two.x), y = Math.min(one.y, two.y);
+    groups[i] = { x, y, w: Math.max(one.x + one.w, two.x + two.w) - x, h: Math.max(one.y + one.h, two.y + two.h) - y };
+    of.forEach((id, c) => { if (id === j) of[c] = i; }); again = true;
+  } }
+  return of.map(i => groups[i]!);
+}
 /** The file of a cut, of its walking pictures (`hero#1`) and of its broken pieces (`crate.0`). */
 export const godotPartFile = (sprite: string): string => `${sprite.replace('#', '.walk').replace(/\.(\d+)$/u, '.piece$1')}.png`;
 /** Words higher than this share of the picture's short side are no words. */
@@ -62,8 +74,12 @@ export function godotScene({ scene, empty, window, root }: GodotScreen): string 
   // Somebody walks around in a place. Anything else is a page, which lies over the window as a whole.
   const place = parts.some(part => part.does === 'player'), page = place ? 'Interface/Page' : '.', title = name.replace(/(?:^|[-_])([a-z])/giu, (_all, letter: string) => letter.toUpperCase());
   const placed = (box: Box) => ({ x: left + box.x * k, y: top + box.y * k, w: box.w * k, h: box.h * k });
+  // A page is one composition, so all of it stays around the middle of the window. In a place, plates hang on the sides they were painted at.
+  const above = parts.filter(part => place && isInterface(part) && part.with && parts.some(on => on.id === part.with && !isInterface(on)));
+  const loose = [...parts.filter(part => isInterface(part) && !above.includes(part) && !holderOf(parts, part, part.z)), ...scene.writing.filter(words => !holderOf(parts, words))], groups = together(loose, Math.min(width, height) * 0.02);
+  const hangs = (box: Box): readonly [number, number] => { const group = groups[loose.indexOf(box as typeof loose[number])] ?? box; return place ? [side(group.x, group.x + group.w, width), side(group.y, group.y + group.h, height)] : [0.5, 0.5]; };
   /** A control in its painted place, held by the side of the window or by the plate it lies on. */
-  const held = (box: Box, plate?: Box, sides: readonly [number, number] = plate ? [0, 0] : [side(middle(box)[0] / width), side(middle(box)[1] / height)]): string[] => {
+  const held = (box: Box, plate?: Box, sides: readonly [number, number] = plate ? [0, 0] : hangs(box)): string[] => {
     const at = placed(box), on = plate ? placed(plate) : { x: 0, y: 0, w: window.w, h: window.h }, x = at.x - on.x - sides[0] * on.w, y = at.y - on.y - sides[1] * on.h;
     return ['layout_mode = 1', 'anchors_preset = -1', ...sides[0] ? [`anchor_left = ${sides[0]}`, `anchor_right = ${sides[0]}`] : [], ...sides[1] ? [`anchor_top = ${sides[1]}`, `anchor_bottom = ${sides[1]}`] : [],
       `offset_left = ${num(x)}`, `offset_top = ${num(y)}`, `offset_right = ${num(x + at.w)}`, `offset_bottom = ${num(y + at.h)}`];
@@ -75,10 +91,11 @@ export function godotScene({ scene, empty, window, root }: GodotScreen): string 
     : node(id, 'TextureRect', '.', [...extra, ...held(box, undefined, [0.5, 0.5]), `texture = ${texture(file)}`, ...stretched]);
 
   node(title, place ? 'Node2D' : 'Control', null, place ? [] : FULL);
+  // A window of another shape shows more around the picture.
+  if (place) node('Camera', 'Camera2D', '.', [`position = Vector2(${num(window.w / 2)}, ${num(window.h / 2)})`]);
+  else node('Around', 'TextureRect', '.', ['modulate = Color(0.55, 0.55, 0.55, 1)', 'layout_mode = 1', ...FULL.slice(1), `texture = ${texture('backdrop.png')}`, 'expand_mode = 1', 'stretch_mode = 6']);
   if (scene.beyond) flat('Beyond', 'beyond.png', scene.beyond);
-  // A page without scenery around it fills every window by itself.
-  if (place || scene.beyond) flat('Backdrop', 'backdrop.png', whole);
-  else node('Backdrop', 'TextureRect', '.', ['layout_mode = 1', ...FULL.slice(1), `texture = ${texture('backdrop.png')}`, 'expand_mode = 1', 'stretch_mode = 6']);
+  flat('Backdrop', 'backdrop.png', whole);
   const lights = (behind: boolean) => { for (const light of scene.lights) if (light.behind === behind) flat(`light-${light.id}`, `light-${light.id}.png`, light, light.blend === 'add' ? [added] : []); };
 
   const ordered = [...parts].sort((a, b) => a.z - b.z), things = ordered.filter(part => !isInterface(part) && !holderOf(parts, part, part.z));
@@ -97,6 +114,9 @@ export function godotScene({ scene, empty, window, root }: GodotScreen): string 
     node('Things', 'Node2D', '.', sorted ? ['y_sort_enabled = true'] : []);
     for (const part of things) { const at = placed(part); node(part.id, 'Sprite2D', 'Things', [unique, `position = Vector2(${num(at.x + at.w / 2)}, ${num(at.y + at.h)})`, `scale = Vector2(${num4(k)}, ${num4(k)})`, `texture = ${texture(godotPartFile(part.id))}`, `offset = Vector2(0, ${num(-part.h / 2)})`]); }
     lights(false);
+    // A bar over a head moves with whoever it belongs to.
+    if (above.length) node('Above', 'Node2D', '.', []);
+    for (const part of above) { const at = placed(part); paths.set(part.id, `Above/${part.id}`); node(part.id, 'TextureRect', 'Above', [unique, `offset_left = ${num(at.x)}`, `offset_top = ${num(at.y)}`, `offset_right = ${num(at.x + at.w)}`, `offset_bottom = ${num(at.y + at.h)}`, `texture = ${texture(godotPartFile(part.id))}`, ...stretched]); }
     node('Interface', 'CanvasLayer', '.', []);
     node('Page', 'Control', 'Interface', FULL);
   } else {
@@ -105,7 +125,7 @@ export function godotScene({ scene, empty, window, root }: GodotScreen): string 
     lights(false);
     for (const part of things) if (inFront(part)) thing(part);
   }
-  for (const part of ordered) if (!things.includes(part)) control(part);
+  for (const part of ordered) if (!things.includes(part) && !above.includes(part)) control(part);
 
   const count = new Map<string, number>();
   // As one reads them: from top to bottom, and what stands side by side from left to right.
@@ -114,7 +134,7 @@ export function godotScene({ scene, empty, window, root }: GodotScreen): string 
     if (words.size > Math.min(width, height) * HUGE) continue;
     const plate = holderOf(parts, words), on = plate?.id ?? 'page', n = (count.get(on) ?? 0) + 1, room = wordRoom(empty, words, plate);
     count.set(on, n);
-    node(`${on}-words${n}`, 'Label', plate ? paths.get(plate.id)! : page, [unique, ...held(room, plate), `theme_override_colors/font_color = ${colour(words.color)}`,
+    node(`${on}-words${n}`, 'Label', plate ? paths.get(plate.id)! : page, [unique, ...held(room, plate, plate ? undefined : hangs(words)), `theme_override_colors/font_color = ${colour(words.color)}`,
       ...words.edge ? [`theme_override_colors/font_outline_color = ${colour(words.edge)}`, `theme_override_constants/outline_size = ${Math.max(1, Math.round(words.size * k * 0.24))}`] : [],
       `theme_override_font_sizes/font_size = ${Math.max(1, Math.round(words.size * k / 0.8))}`, ...room.align === 'left' ? [] : [`horizontal_alignment = ${room.align === 'center' ? 1 : 2}`], 'vertical_alignment = 1', 'clip_text = true',
       `script = ${add('Script', `${root}/words.gd`)}`, `letters = ${num(words.size * k)}`]);

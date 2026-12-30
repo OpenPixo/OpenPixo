@@ -81,6 +81,23 @@ describe('a cut picture in a Godot game', () => {
     expect(node(text, 'Win')).toContain('type="Control"');
     expect(text).not.toContain('CanvasLayer');
     expect(node(text, 'fire')).toContain('type="TextureButton" parent="."');
+    // In a window of another shape it stays the one composition it is, with the picture going on around it.
+    for (const name of ['Backdrop', 'fire', 'coin1']) expect([lineOf(text, name, 'anchor_left'), lineOf(text, name, 'anchor_top')], name).toEqual(['0.5', '0.5']);
+    expect(lineOf(text, 'Around', 'stretch_mode')).toBe('6');
+  });
+
+  it('hangs plates that touch on one side of the window, and a bar on whoever it belongs to', () => {
+    const part = (id: string, does: 'panel' | 'player', x: number, y: number, w: number, h: number, on?: string) => ({ id, kind: id, layer: 'a', z: 100, does, x, y, w, h, ...on ? { with: on } : {} });
+    const text = godotScene({ empty: cut.again, window: { w: W, h: H }, root: 'res://art/cut', scene: { ...cut.scene, beyond: undefined as never, writing: [], parts: [part('purse', 'panel', 6, 6, 60, 24), part('hearts', 'panel', 68, 6, 60, 24),
+      part('hint', 'panel', 200, 290, 80, 24), part('hero', 'player', 300, 150, 60, 100), part('health', 'panel', 300, 130, 60, 10, 'hero')] } });
+    const sides = (name: string) => [lineOf(text, name, 'anchor_left') ?? '0', lineOf(text, name, 'anchor_top') ?? '0'];
+    expect(sides('purse')).toEqual(['0', '0']);
+    // Alone it would hang in the middle of the window and leave its neighbour.
+    expect(sides('hearts')).toEqual(['0', '0']);
+    expect(sides('hint')).toEqual(['0.5', '1']);
+    expect(node(text, 'health')).toContain('parent="Above"');
+    expect(lineOf(text, 'health', 'offset_left')).toBe('300');
+    expect(node(text, 'Camera')).toContain(`Vector2(${W / 2}, ${H / 2})`);
   });
 
   it('nests what is painted on a plate, and sorts by feet only where that keeps the picture', () => {

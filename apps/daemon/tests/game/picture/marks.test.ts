@@ -17,7 +17,7 @@ it('cuts a small mark on a plate whole, where the map drew it larger and beside 
   const coin = disc(200, 150, 11, [240, 200, 60]), gem = disc(200, 178, 9, [90, 220, 120]), star = disc(219, 143, 2.6, [240, 200, 60]);
   const got = await cut(list([{ id: 'coin', what: 'the coin with its spark', does: 'panel' }, { id: 'gem', what: 'the gem under it', does: 'panel' }]), {
     plate0: draw([PLATE, coin, gem, star]), plate1: draw([PLATE]), plate2: draw([]),
-    map1: map({ shapes: [disc(207, 157, 16, [0, 0, 0])], colour: RED }, { shapes: [disc(207, 188, 13, [0, 0, 0])], colour: GREEN }), map2: map({ shapes: [PLATE], colour: RED }),
+    map1: map({ shapes: [disc(207, 162, 17, [0, 0, 0])], colour: RED }, { shapes: [disc(204, 190, 12, [0, 0, 0])], colour: GREEN }), map2: map({ shapes: [PLATE], colour: RED }),
   });
   // The spark over the coin has no place on the map and comes along.
   expect(area(got.sprites.get('coin'))).toBeGreaterThan(Math.PI * 121 * 0.95);

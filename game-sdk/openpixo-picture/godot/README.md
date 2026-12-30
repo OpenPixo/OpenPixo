@@ -16,9 +16,10 @@ func _ready() -> void:
 	screen.get_node("%open").pressed.connect(func(): keeper.hide())
 ```
 
-- **A place with a player** is a `Node2D`: `Backdrop`, then `Things` with everything that stands in it (the origin of each is at its feet), then `Interface/Page` with the plates, buttons and words over the window. **Any other picture**, such as a result or a shop, is a `Control` as large as the window. Put it into a `CanvasLayer` to open it over the game.
+- **A place with a player** is a `Node2D`: `Backdrop`, then `Things` with everything that stands in it (the origin of each is at its feet), then `Interface/Page` with the plates, buttons and words over the window: those painted near a side hang on that side when the window has another shape. `Camera` shows the painted view until a camera of yours follows somebody (`make_current()`). **Any other picture**, such as a result or a shop, is a `Control` as large as the window, and stays together around its middle. Put it into a `CanvasLayer` to open it over the game.
 - **Names**: every part has its id from the list, three coins are `coin1` to `coin3`. The words on a plate are `<plate>-words1`, `-words2` and so on, as one reads them, and those on nothing `page-words1`. Reach them with `get_node("%id")`.
 - **Words** are labels where the picture has some, in its size, colours and place. Set `text`: they shrink before they run into the next icon or the frame. Give them the game's font through the theme. Where they stand is in `scene.json` under `writing`.
+- **A bar or sign over somebody** is in `Above` when the list says who it belongs to (`"with"`). Move it along with them.
 - **What moves**: give a figure its script or put its sprite under a `CharacterBody2D` at the same place. `<id>.walk1.png` to `<id>.walk4.png` are its walking pictures and `<id>.piece0.png` and so on the pieces it breaks into, when the list asked for them.
 - **More of the same**, such as a sixth card or a fourth coin: `duplicate()` the part and move the copy.
 - **A plate that has to grow** with what is on it: `PaintedFrame.around(preload("res://art/cut/shop/list.png"), rows)` keeps its corners.

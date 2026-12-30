@@ -26,7 +26,7 @@ Open the picture and look closely, region by region. Write `art/picture/<screen>
 - `what` tells an image model where the thing is and what belongs to it, with its rim and attachments. `solid: true` for anything filled to its rim, never for an arch.
 - `remove`, in a layer without parts, holds the words and numbers that change in play, and whatever your game puts there from art of its own, such as the pieces on a board. Fixed lettering stays on its panel or sign.
 - `does`: player, actor, solid, scenery, pickup, button, panel, plant, cloth, light, glitter (sparkles only), effect (a mark of this moment, gone once the player acts). It decides how the part comes alive.
-- `walks`: "two legs" or "four legs" for who walks about, one edit each. `light`: where its glow falls. `breaks`: wood or stone, for whatever is smashed in play: the command cuts its broken pieces along the painted joints or the grain. `with`: the part it moves with.
+- `walks`: "two legs" or "four legs" for who walks about, one edit each. `light`: where its glow falls. `breaks`: wood or stone, for whatever is smashed in play: the command cuts its broken pieces along the painted joints or the grain. `with`: the part it moves with, such as the one a health bar hangs over.
 
 `pixo game picture <screen> --list` prints the edits it needs, usually 6 to 15. Count them in the art list like any other image. The last one, `beyond`, paints the scenery past the picture's edges, because the game fills phones, tablets and PCs alike.
 
