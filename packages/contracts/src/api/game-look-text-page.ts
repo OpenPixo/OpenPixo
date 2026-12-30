@@ -38,8 +38,8 @@ export const GAME_LOOK_TEXTS = `
     // Shapes a game draws itself are not in the list, and a box behind these words is often one of them. It comes right before them.
     const own = order[i].it, beside = (own.parentContainer || own.displayList || {}).list || [], last = beside.indexOf(own);
     for (let k = last - 1; k >= (own.parentContainer ? 0 : Math.max(0, last - 3)) && beside[k] !== it; k--) if (beside[k].type === 'Graphics' && beside[k].visible && (beside[k].commandBuffer || []).length) return null;
-    // A painting that fills the window is no plate, and a copy of it takes time.
-    const box = boxOf(thing); if (box[2] - box[0] >= innerWidth * 0.85 && box[3] - box[1] >= innerHeight * 0.85) return null;
+    // A painting that fills the window is no plate, nor is a wide piece of one from its top to its bottom, and a copy of it takes time.
+    const box = boxOf(thing), [across, down] = [(box[2] - box[0]) / innerWidth, (box[3] - box[1]) / innerHeight]; if (Math.min(across, down) >= 0.85 || Math.max(across, down) >= 0.98 && Math.min(across, down) >= 0.35) return null;
     const copy = copyOf(thing); if (!copy) return null;
     const [a, , , d, e, f] = thing.at, [kx, ox, ky, oy] = thing.layer.at, { frame } = it, sides = nine ? [it.leftWidth, it.rightWidth, it.topHeight, it.bottomHeight] : [0, 0, 0, 0];
     const along = (from, by, k, o, own, first, last) => { const start = from * k + o, end = (from + by) * k + o, unit = by * k / own; return [start, start + first * unit, end - last * unit, end].map(whole); };

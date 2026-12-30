@@ -191,8 +191,9 @@ func _drawn(thing: Dictionary, texture: Texture2D, part: Rect2, area: Rect2, cor
     var by: Transform2D = thing.canvas * node.get_global_transform()
     if absf(by.x.y) + absf(by.y.x) > 0.01 or by.x.x <= 0 or by.y.y <= 0 or texture is ViewportTexture or texture is GradientTexture1D or texture is GradientTexture2D:
         return {}
-    # A painting that fills the window is no plate, and a copy of it takes time.
-    if area.size.x * by.x.x >= watcher.window.x * 0.85 and area.size.y * by.y.y >= watcher.window.y * 0.85:
+    # A painting that fills the window is no plate, nor is a wide piece of one from its top to its bottom, and a copy of it takes time.
+    var share: Vector2 = Vector2(area.size.x * by.x.x, area.size.y * by.y.y) / watcher.window
+    if minf(share.x, share.y) >= 0.85 or maxf(share.x, share.y) >= 0.98 and minf(share.x, share.y) >= 0.35:
         return {}
     if not part.has_area():
         part = Rect2(Vector2.ZERO, texture.get_size())
