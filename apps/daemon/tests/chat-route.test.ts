@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { delimiter, join, resolve } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   composeLiveInstructionPrompt,
   describeStablePromptCache,
@@ -2198,6 +2198,48 @@ const timer = setInterval(() => {
       else process.env.PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS = previous;
     }
   });
+
+  // A real build, 2026-12-30: PowerShell asked "Are you sure?" in a window nobody sees, and ten minutes later the run was over.
+  it.runIf(process.platform === 'win32')('ends a command that asks something, and the silent agent goes on', async () => {
+    const previous = process.env.PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS;
+    process.env.PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS = '3000';
+    try {
+      await withFakeAgent(
+        'opencode',
+        `
+const { spawn } = require('node:child_process'), fs = require('node:fs'), path = require('node:path');
+const folder = path.join(__dirname, 'tools');
+fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'left.uid'), 'x');
+console.log(JSON.stringify({ type: 'step_start' }));
+const shell = spawn('powershell.exe', ['-NoProfile', '-Command', "Remove-Item -Path '" + folder + "' -Force -ErrorAction SilentlyContinue"], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+shell.on('exit', () => {
+  console.log(JSON.stringify({ type: 'text', part: { text: 'The folder is still there: ' + fs.existsSync(folder) } }));
+  console.log(JSON.stringify({ type: 'step_finish', part: { reason: 'stop' } }));
+  process.exit(0);
+});
+`,
+        async () => {
+          const createResponse = await fetch(`${baseUrl}/api/runs`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ agentId: 'opencode', message: 'hello' }),
+          });
+          const { runId } = await createResponse.json() as { runId: string };
+          await vi.waitFor(async () => {
+            const { status } = await (await fetch(`${baseUrl}/api/runs/${runId}`)).json() as { status: string };
+            expect(status).not.toMatch(/queued|running/u);
+          }, { timeout: 80_000, interval: 250 });
+          const events = await (await fetch(`${baseUrl}/api/runs/${runId}/events`)).text();
+          expect(events).toContain('The folder is still there: true');
+          expect(events).not.toContain('Agent stalled');
+          expect((await waitForRunStatus(baseUrl, runId)).status).toBe('succeeded');
+        },
+      );
+    } finally {
+      if (previous == null) delete process.env.PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS;
+      else process.env.PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS = previous;
+    }
+  }, 100_000);
 
   it('fails stalled json-stream runs after the inactivity timeout elapses', async () => {
     const previous = process.env.PIXO_CHAT_RUN_INACTIVITY_TIMEOUT_MS;
