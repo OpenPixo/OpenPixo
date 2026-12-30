@@ -239,10 +239,6 @@ async function runTurn(options: {
   await waitFor(() => expect(chatPaneHarness.onSend).toBeTruthy());
   await waitFor(() => expect(fetchProjectFiles).toHaveBeenCalled());
 
-  // Every read after the turn starts sees the finished set of files. The
-  // pre-turn snapshot is already captured by the send above.
-  fetchProjectFiles.mockResolvedValue(options.afterFiles);
-
   // Send inside act so the turn is committed and ProjectView's effects have seen
   // its assistant message before the run ends. Finalization only auto-opens for
   // that message, and with this fixture's microtask file read it can decide before
@@ -251,7 +247,15 @@ async function runTurn(options: {
     void chatPaneHarness.onSend!('Generate four images', [],);
   });
   await waitFor(() => expect(handlers).toBeTruthy());
+  // The send reads the folder as it was before the turn, so the turn's files appear only now.
+  fetchProjectFiles.mockResolvedValue(options.afterFiles);
   handlers!.onDone(options.doneText ?? 'Done.');
+}
+
+/** Until its messages are there, a conversation takes no send. */
+async function conversationReady(): Promise<void> {
+  await waitFor(() => expect(listMessages).toHaveBeenCalled());
+  await act(async () => {});
 }
 
 const IMAGE_TURN_FILES = [
@@ -360,6 +364,7 @@ describe('ProjectView auto-open of a finished turn (OPEND-2588)', () => {
       });
       renderProjectView();
       await waitFor(() => expect(workspaceHarness.tabsState.active).toBe(notes.name));
+      await conversationReady();
       void chatPaneHarness.onSend!('Create the reference image and then focus the final page.', [],);
       await waitFor(() => expect(handlers).toBeTruthy());
 
@@ -415,6 +420,7 @@ describe('ProjectView auto-open of a finished turn (OPEND-2588)', () => {
       });
       renderProjectView();
       await waitFor(() => expect(workspaceHarness.tabsState.active).toBe(notes.name));
+      await conversationReady();
       void chatPaneHarness.onSend!('Build a Pokemon app', [],);
       await waitFor(() => expect(handlers).toBeTruthy());
       let releaseImageRead!: (files: unknown[]) => void;
@@ -464,6 +470,7 @@ describe('ProjectView auto-open of a finished turn (OPEND-2588)', () => {
       });
       renderProjectView({ resolvedDir: '/tmp/projects/project-1' });
       await waitFor(() => expect(workspaceHarness.tabsState.active).toBe(notes.name));
+      await conversationReady();
       void chatPaneHarness.onSend!('Create the preview image and then the final lesson page.', [],);
       await waitFor(() => expect(handlers).toBeTruthy());
       // The native files DTO stamps the actual write during this run. A stale
