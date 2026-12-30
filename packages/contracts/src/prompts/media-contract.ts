@@ -277,8 +277,10 @@ const GAME_ANIMATION_SHEET_STEPS = `1. Design: one full-body image of the charac
 2. One sheet per state, one call each with \`--sheet <C>x<R> --frames\`: 4 frames
    as 2x2, 6 as 3x2, 8 as 4x2. A blow takes about eight pictures to be seen coming,
    landing and recovering, a walk six to eight, an idle four. A sheet costs one
-   image up to 4x4, which holds two whole blows. The host lays out the
-   grid, renders it once and writes the frames next to the sheet
+   image, and its frames share the pixels: 4x4 holds two whole blows of a figure
+   up to 300 pixels tall on the screen, 4x2 one blow up to 500, 2x2 more. Shown
+   larger than it was drawn, a figure is blurred. The host lays out the grid,
+   renders it once and writes the frames next to the sheet
    (\`hero-run-sheet.png\` gives \`hero-run-1.png\`, \`hero-run-2.png\`, …) on one
    canvas, at one scale, feet on one line. \`--size\` is each frame's size in the
    game. Describe the motion frame by frame in the prompt. Pass the design with

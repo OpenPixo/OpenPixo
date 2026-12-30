@@ -92,7 +92,7 @@ Every call also takes `--size` from the style sheet. When the host attaches the 
 | Kind | What its prompt adds | Usual flags |
 | --- | --- | --- |
 | Character design | single character, full body, facing the way the game draws it, neutral pose, plain background, no ground or shadow | `--image <anchor> --transparent` |
-| Character state | "the same character as image 1", then each frame's pose; same proportions, colours and outline throughout | `--sheet 4x2 --frames --image <design> --image <anchor> --transparent`, or `4x4` for two movements of eight frames |
+| Character state | "the same character as image 1", then each frame's pose; same proportions, colours and outline throughout | `--sheet 4x2 --frames --image <design> --image <anchor> --transparent`, or `4x4` for two movements of eight frames when it stands no taller than 300 pixels on the screen |
 | Small set: pickups, icons, small props | each piece with its features, whole and centred, a silhouette that reads small | `--sheet <grid> --names <a,b,…> --image <anchor> --transparent` |
 | Single prop | the whole object, plain background | `--image <anchor> --transparent` |
 | Variant of an approved asset | "the same slime as image 1", then only the change | `--image <original> --image <anchor> --transparent` |
