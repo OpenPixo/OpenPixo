@@ -1,4 +1,5 @@
 import { Button } from '@openpixo/components';
+import { GAME_MARK_DIR } from '@openpixo/contracts';
 import { isOpenPixoHostAvailable } from '@openpixo/host';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type PointerEvent } from 'react';
 
@@ -129,7 +130,7 @@ export function GameMarkSheet({ mark: { picture, projectId, onShowAi, close } }:
     setSending(true);
     setFailed(false);
     try {
-      const { uploaded } = await uploadProjectFiles(projectId, [await markedPictureFile(picture, strokes)]);
+      const { uploaded } = await uploadProjectFiles(projectId, [await markedPictureFile(picture, strokes)], GAME_MARK_DIR);
       if (uploaded.length) {
         close();
         void onShowAi(wish, uploaded);

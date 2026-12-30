@@ -10,6 +10,7 @@ Build a screen that has a picture from the picture itself: list what is in it in
 
 - Entry: `src/main.ts` (`1280x720`, `Phaser.Scale.FIT`, Arcade Physics enabled, `roundPixels: true`). Split multi-screen games into `src/scenes/` (`Boot`, `Title`, `Game`, zoom-1 `Hud`, `Pause`) keeping each file under ~300 lines.
 - Tunables (OpenPixo Tune tab): `src/tuning.json` + `src/tuning.ts` (`src/TUNING.md`). Add every key gameplay constant to both files.
+- `src/painted-plate.ts` is the plate under words, icons and keys: `plate(this, x, y, picture, text or things, { width, height })` with the size in the design. The plate keeps that size and its painted shape, and what lies on it gets smaller until it is clear of the frame. Never make a plate larger because a text is too long.
 - Static assets: put images, atlases, `.pxmo` characters and audio under `public/assets/` and load them as `'assets/...'`.
 - Screen and text: never set `pixelArt: true` on `Phaser.Game`; zoom the world camera and set `FilterMode.NEAREST` per pixel texture while keeping HUD/menus on a zoom-1 scene or camera (`>= 18px` CJK, `>= 20px` body text, `24px` outer margin).
 

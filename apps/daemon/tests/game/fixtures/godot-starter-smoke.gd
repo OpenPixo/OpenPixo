@@ -217,26 +217,51 @@ func _first_pass() -> void:
 	_check(not FileAccess.file_exists(game_folder.path_join("save.json")), "no save beside the game files")
 
 
-## A painted frame keeps its corners and takes its size from what is in it.
+## A painted plate keeps its size and shape, and what lies on it gets smaller until it is clear of the frame.
 func _painted_frame() -> void:
-	var image := Image.create_empty(96, 32, false, Image.FORMAT_RGBA8)
-	image.fill(Color.RED)
-	image.fill_rect(Rect2i(8, 8, 80, 16), Color.BLUE)
+	var image := Image.create_empty(104, 48, false, Image.FORMAT_RGBA8)
+	image.fill_rect(Rect2i(4, 4, 96, 40), Color.RED) # an empty rim, the border, the free middle
+	image.fill_rect(Rect2i(12, 12, 80, 24), Color.BLUE)
 	var picture := ImageTexture.create_from_image(image)
 	var frame := preload("res://ui/painted_frame.gd")
-	var box := PanelContainer.new()
+	var scene := get_tree().current_scene
+	# Of one size. The border is 8 thick on each side.
+	var sign: Container = frame.around(picture, "Go", Vector2(140, 50), 24)
+	scene.add_child(sign)
+	await _frames(3)
+	var letters := func() -> int: return sign.content.get_theme_font_size("font_size")
+	var short: int = letters.call()
+	_check(sign.size == Vector2(140, 50) and short > 16 and short <= 24, "a plate has the size it was given, with letters as large as its middle has room for")
+	sign.content.text = "Go to the old well"
+	await _frames(3)
+	var long: float = sign.content.get_theme_font("font").get_string_size(sign.content.text, HORIZONTAL_ALIGNMENT_LEFT, -1, letters.call()).x
+	_check(sign.size == Vector2(140, 50) and letters.call() < short and long <= 118, "too long a text gets smaller letters, the plate stays, and nothing lies on its frame")
+	sign.content.text = "Go"
+	await _frames(3)
+	_check(letters.call() == short, "and a short one its own size again")
+	# Of one height: a row of things too large for it shrinks as a whole, and the plate is as wide as the row then needs.
+	var row := HBoxContainer.new()
+	for i in 3:
+		var thing := ColorRect.new()
+		thing.custom_minimum_size = Vector2(60, 60)
+		row.add_child(thing)
+	var strip: Container = frame.around(picture, row, Vector2(0, 50))
+	scene.add_child(strip)
+	await _frames(3)
+	var lies := Rect2(row.position, row.size * row.scale)
+	_check(strip.size.y == 50 and row.scale.x < 0.6 and is_equal_approx(row.scale.x, row.scale.y), "what lies on a plate of one height gets smaller without losing its shape")
+	_check(lies.position.x >= 10 and lies.position.y >= 8 and lies.end.x <= strip.size.x - 10 and lies.end.y <= 42 and strip.size.x < lies.size.x + 45, "and the plate is as wide as that needs")
+	# As large as what is in it, with a border no thicker than it was painted.
 	var line := Control.new()
 	line.custom_minimum_size = Vector2(300, 200)
-	box.add_child(line)
-	box.add_theme_stylebox_override("panel", frame.look(picture, 8, 20))
-	get_tree().current_scene.add_child(box)
-	await _frames(2)
-	_check(box.size == Vector2(340, 240), "a painted panel is as big as what is in it")
-	_check(box.get_theme_stylebox("panel").get_texture_margin(SIDE_TOP) == 8, "its border stays as thick as it was painted")
-	var half: StyleBoxTexture = frame.look(picture, 8, 0, 0.5)
-	_check(half.texture.get_size() == Vector2(48, 16) and half.get_texture_margin(SIDE_LEFT) == 4, "a frame painted twice as big shows at half its size")
-	_check(frame.look(picture, 40).get_texture_margin(SIDE_TOP) == 15, "corners never meet in the middle")
-	box.queue_free()
+	var box: Container = frame.around(picture, line)
+	scene.add_child(box)
+	await _frames(3)
+	_check(box.size.x >= 316 and box.size.x <= 345 and box.size.y >= 216 and box.size.y <= 226 and line.scale == Vector2.ONE, "a painted panel is as big as what is in it, and its border around that")
+	var look: StyleBoxTexture = frame.look(picture, 20)
+	_check(look.texture.get_size() == Vector2(48, 20) and look.get_texture_margin(SIDE_TOP) <= 6, "a button half as high has a border half as thick")
+	for one in [sign, strip, box]:
+		one.queue_free()
 	await _frames(1)
 
 
