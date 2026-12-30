@@ -1,7 +1,8 @@
-import { GAME_BURST, GAME_FREEZE_MS, GAME_FREEZE_START_MS, GAME_LOOK_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, GameWatcher, gameBurstTimes, gameFastStateFields, gamePlaytestFreezes, isGameBlindPlayer, parseGameBurst, type GameFastState, type GameLookNotes,
-  type GamePlaytestBurst, type GamePlaytestFreeze, type GamePlaytestPoint, type GameWatchReport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
+import { GAME_BURST, GAME_FREEZE_MS, GAME_FREEZE_START_MS, GAME_LOOK_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, GameListener, GameWatcher, gameBurstTimes, gameFastStateFields, gamePlaytestFreezes, isGameBlindPlayer, parseGameBurst, type GameFastState, type GameLookNotes,
+  type GameHeardReport, type GamePlaytestBurst, type GamePlaytestFreeze, type GamePlaytestPoint, type GameWatchReport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { readGodotBlindRound } from './playtest-godot-blind.js';
 import { godotFrameSamples, readPlaybackBytes, scriptsWith } from './playtest-godot-input.js';
+import { readGodotHeard } from './playtest-godot-heard.js';
 import { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
 import { readGodotLook } from './playtest-godot-look.js';
 import { readGodotWalk } from './playtest-godot-walk.js';
@@ -39,6 +40,8 @@ export interface GodotFastRound {
   walk?: string;
   /** What the round looked like beside what counted in it. */
   watch?: GameWatchReport;
+  /** Measures what the round sounded like. It takes a second or two, so the pictures are saved meanwhile. Never fails. */
+  hear?: () => Promise<GameHeardReport | undefined>;
   /** Where its pictures could show a line that nobody means. */
   look?: GameLookNotes;
 }
@@ -99,11 +102,17 @@ export async function readGodotFastRound(copy: string, name: string, request: Pa
   const walked = request.walk ? await readGodotWalk(copy, name, PICTURE_BYTES) : null;
   frames.push(...(walked?.pictures ?? []).map(({ label, picture }) => ({ atMs: 0, label, picture })));
   const watcher = watchesGodotRound(request) ? new GameWatcher(request.viewport ?? GAME_VIEWPORT_DEFAULT) : null;
-  watcher?.add(await readGodotWatch(copy, name));
+  const notes = watcher ? await readGodotWatch(copy, name) : [];
+  watcher?.add(notes);
   if (watcher && isGameBlindPlayer(request.player)) watcher.round = await readGodotBlindRound(copy, name) ?? undefined;
   const look = watcher && await readGodotLook(copy, name, atMs);
+  const hear = () => {
+    const listener = new GameListener(request.viewport ?? GAME_VIEWPORT_DEFAULT); listener.add(notes);
+    for (const { burst, moment, seconds = GAME_BURST.seconds } of bursts) { const first = frames.find(({ label }) => label === `${burst}#1`); if (first) listener.film(moment, first.atMs, seconds); }
+    return readGodotHeard(copy, name, listener, atMs(value.frame));
+  };
   return {
-    ...(walked ? { walk: walked.walk } : {}), ...(watcher ? { watch: watcher.report() } : {}), ...(look ? { look } : {}),
+    ...(walked ? { walk: walked.walk } : {}), ...(watcher ? { watch: watcher.report(), hear } : {}), ...(look ? { look } : {}),
     durationMs: atMs(value.frame), completed: value.done === true, played: value.played === true, frames, bursts,
     freezes: gamePlaytestFreezes(stalls.map(([frame, ms]) => ({ atMs: atMs(frame), ms })), GAME_FREEZE_START_MS.fast),
     ...(typeof value.problem === 'string' && value.problem ? { problem: value.problem.slice(0, GAME_PLAYTEST_LIMITS.messageLength) } : {}),
@@ -125,6 +134,7 @@ var player: Object
 var walker: Object
 var watcher: Object
 var looker: Object
+var listener: Object
 # The frame a picture was just taken of.
 var pictured := -1
 # How many arguments its play() takes: the third is what a player sees.
@@ -158,6 +168,7 @@ func _drive() -> void:
         return _finish(true)
     if Time.get_ticks_msec() > schedule.realMs:
         return _finish(false)
+    _listen()
     if schedule.watch or schedule.player != "":
         _watch()
     if schedule.watch:
@@ -176,6 +187,14 @@ func _drive() -> void:
 
 func _ms() -> int:
     return int(tick * 1000.0 / ${GODOT_MOVIE_FPS})
+
+func _listen() -> void:
+    if listener == null:
+        listener = load(stem + "_heard.gd").new()
+        if schedule.watch:
+            listener.output = FileAccess.open(stem + ".heard.jsonl", FileAccess.WRITE)
+        listener.begin(get_tree())
+    listener.hear(int(maxi(0, tick - 1) * 1000.0 / ${GODOT_MOVIE_FPS}))
 
 func _watch() -> void:
     if watcher == null:
@@ -308,6 +327,8 @@ func _finish(done: bool) -> void:
         watcher.output = null
     if looker:
         looker.write(stem + ".look.json")
+    if listener:
+        listener.write(stem)
     if player is Node:
         player.free()
     get_tree().quit()
@@ -317,6 +338,8 @@ func _exit_tree() -> void:
         problem = "The game closed itself at " + _clock(tick) + "."
         _write(false)
         _write_walk()
+        if listener:
+            listener.write(stem)
 
 func _write_walk() -> void:
     if player and not schedule.aims:
