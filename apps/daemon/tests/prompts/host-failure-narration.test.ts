@@ -317,7 +317,7 @@ const REGISTRY: readonly Entry[] = [
   {
     file: 'packages/contracts/src/prompts/openpixo-game.ts',
     match: 'The reply that ends a stage is for someone who wants to play',
-    chars: [649],
+    chars: [672],
     verdict: 'self-report',
     why: 'The agent says what it saw in its own game, and what of that is missing, smaller or untried. No host state is involved.',
   },
