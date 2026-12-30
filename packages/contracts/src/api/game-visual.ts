@@ -11,6 +11,8 @@ export interface GameVisualReport {
    * Absent when that could not be seen, and in older results.
    */
   measured?: boolean;
+  /** Set when the screen is built from its cut picture and the game wrote the rest itself: only the cut parts were looked for. */
+  partsOnly?: boolean;
   /** Fingerprint of the reference, component definitions and source images. */
   revision: string;
   /** The revision's parts, so a stale comparison can say what changed. Absent in older results. */
@@ -27,6 +29,14 @@ export interface GameVisualRevisionParts {
 /** For the agent, when {@link GameVisualReport.measured} is false. */
 export const GAME_VISUAL_NOT_MEASURED = 'Layout not measured: the game writes this screen\'s report itself, so an empty "issues" says nothing. '
   + 'Do not report the layout as checked. Look for parts out of place, stretched art and cut-off text in the picture, or draw the screen with src/visual-kit.ts, which measures them.';
+
+/** For the agent, when {@link GameVisualReport.partsOnly} is set. */
+export const GAME_VISUAL_PARTS_ONLY = 'Only the parts cut from the picture were looked for on this screen. Nobody looked for what lies over something else, '
+  + 'for scraps of the picture that should be gone, or for cut-off text, so an empty "issues" says nothing about those. Look at the screenshot for them before you call the screen clean.';
+
+/** What the agent is told about how far this screen was checked, or nothing when all of it was. */
+export const gameVisualCheckedNote = (visual?: Pick<GameVisualReport, 'measured' | 'partsOnly'>): string[] =>
+  visual?.measured === false ? [GAME_VISUAL_NOT_MEASURED] : visual?.partsOnly ? [GAME_VISUAL_PARTS_ONLY] : [];
 
 /** Both capture hosts run this fixed expression in the game's isolated renderer. */
 export const GAME_VISUAL_PROBE = `(() => {

@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_VISUAL_NOT_MEASURED, gameFreezeText, gameShippingNoteText, gameWatchLines, type GamePlaytestFreeze, type GameShippingNote, type GameVisualReport, type GameWalkReport, type GameWatchReport } from '@openpixo/contracts';
+import { gameFreezeText, gameShippingNoteText, gameVisualCheckedNote, gameWatchLines, type GamePlaytestFreeze, type GameShippingNote, type GameVisualReport, type GameWalkReport, type GameWatchReport } from '@openpixo/contracts';
 
 /**
  * `--report <file>` on `pixo game verify` and `pixo game playtest`: the command saves the
@@ -34,7 +34,7 @@ async function writeReport(file: string, value: unknown): Promise<string> {
 export function withPlayerNotes<Result extends { shipping?: GameShippingNote[]; playtest?: { freezes?: GamePlaytestFreeze[]; watch?: GameWatchReport; walk?: Pick<GameWalkReport, 'maps'> }; visual?: GameVisualReport }>(result: Result): Result | { notes: string[] } & Result {
   const { shipping = [], playtest } = result, freezes = playtest?.freezes ?? [];
   const notes = [...shipping.map(gameShippingNoteText), ...(freezes.length ? [gameFreezeText(freezes)] : []), ...(playtest?.watch ? gameWatchLines(playtest.watch) : []), ...(playtest?.walk?.maps ?? []),
-    ...(result.visual?.measured === false ? [GAME_VISUAL_NOT_MEASURED] : [])];
+    ...gameVisualCheckedNote(result.visual)];
   return notes.length ? { notes, ...result } : result;
 }
 
