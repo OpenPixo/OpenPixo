@@ -216,7 +216,7 @@ describe('a report of sound from outside', () => {
     const all = gameHeardLines(heard()), wrong = gameHeardLines(heard(), { wrong: true });
     expect(wrong).toEqual(all.slice(1).filter(line => !line.includes('loaded but not heard'))); expect(wrong.length).toBeGreaterThan(1);
     expect(gameWatchLines({ looks: 3, touches: [], blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [], heard: heard() }, { wrong: true })).toEqual(wrong);
-    expect(gameHeardLines({ ...heard(), music: [], sounds: [], more: 0, made: undefined }, { wrong: true })).toContain('Sound: nothing was heard in the whole round.');
+    expect(gameHeardLines({ ...heard(), music: [], sounds: [], more: 0 }, { wrong: true })).toContain('Sound: nothing was heard in the whole round.');
     expect(gameHeardLines({ ...heard(), music: [] }, { wrong: true })[0]).toBe('Sound: no music and no sound of the place.');
   });
   it('is refused when anything in it is wrong', () => {
