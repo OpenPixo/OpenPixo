@@ -89,6 +89,9 @@ character card or design, the asset it replaces, and where the game loads that
 asset. Start the recipe or generation, then read the rest of the game only to
 connect the result. Do not survey the project first: earlier attempts, old
 pipeline notes and scripts, logs and derived files are not inputs to a remake.
+Another colour or shape for one part of a figure, such as its cape, is
+\`"$PIXO_NODE_BIN" "$PIXO_BIN" asset repaint\` on all its pictures: a shader or
+tint catches similar colours, and new frames are another figure.
 
 Choose the final size for how the asset is used. \`--width\`/\`--height\` (or
 \`--size WxH\`) set the exact size of the written PNG; the long edge is capped at

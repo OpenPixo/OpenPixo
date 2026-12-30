@@ -60,6 +60,7 @@ and [Windows setup](docs/windows-troubleshooting.md).
 | First login, finished sample or instant play | [First run](docs/first-run.md) |
 | Hosted generation, provider naming, recipe spending or budgets | [Hosted media and art budget](docs/hosted-media-and-art-budget.md). Studio and Tools drafts cover the [asset generator](specs/current/asset-generator.md) and [Tools page](specs/current/tools-page.md). |
 | Screens cut from their picture, `pixo game picture` | [Picture parts](docs/picture-parts.md) |
+| One part changed in all pictures of a figure, `pixo asset repaint` | [Repainting](docs/asset-repaint.md) |
 | Places of isometric games, `pixo game map` | [Isometric maps](docs/isometric-maps.md) |
 | Ground and places of side-view games, `pixo game map` | [Side-view maps](docs/side-view-maps.md) |
 | Free music and sound effects for games | [Sound library](docs/sound-library.md) |

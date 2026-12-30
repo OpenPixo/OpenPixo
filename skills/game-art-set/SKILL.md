@@ -2,9 +2,9 @@
 name: game-art-set
 en_name: Matching game art set
 zh_name: 风格统一的游戏美术
-description: Generate new sprites, animation frames, props, icons, tiles, backgrounds or 3D-model concept images that match the game's style reference, from one shared style line and approved originals. Use when a stage needs new art; not for key images or planning's style samples (game-key-image), processing existing files or fixing pixel grids.
-en_description: Generate new sprites, animation frames, props, icons, tiles, backgrounds or 3D-model concept images that match the game's style reference, from one shared style line and approved originals. Use when a stage needs new art; not for key images or planning's style samples (game-key-image), processing existing files or fixing pixel grids.
-zh_description: 按游戏的风格参考图生成新的角色、动画帧、道具、图标、瓦片、背景或 3D 模型概念图：共用一句风格说明，并以确认过的原图为准。适用于某个阶段需要新美术时；不用于效果图和规划时的画风样图（game-key-image）、处理已有文件或修像素网格。
+description: Generate new sprites, animation frames, props, icons, tiles, backgrounds or 3D-model concept images that match the game's style reference, from one shared style line and approved originals, and change one part of a figure in all its pictures (a red cape, another hat). Use when a stage needs new art or the user wants existing art to look different; not for key images or planning's style samples (game-key-image), processing existing files or fixing pixel grids.
+en_description: Generate new sprites, animation frames, props, icons, tiles, backgrounds or 3D-model concept images that match the game's style reference, from one shared style line and approved originals, and change one part of a figure in all its pictures (a red cape, another hat). Use when a stage needs new art or the user wants existing art to look different; not for key images or planning's style samples (game-key-image), processing existing files or fixing pixel grids.
+zh_description: 按游戏的风格参考图生成新的角色、动画帧、道具、图标、瓦片、背景或 3D 模型概念图：共用一句风格说明，并以确认过的原图为准；也能把角色的某个部位在所有图片里一起改掉（披风换成红色、换一顶帽子）。适用于某个阶段需要新美术，或用户想改已有美术的样子时；不用于效果图和规划时的画风样图（game-key-image）、处理已有文件或修像素网格。
 triggers:
   - game art
   - matching sprites
@@ -16,6 +16,11 @@ triggers:
   - 生成角色图
   - 生成道具
   - 风格参考图
+  - change a colour
+  - recolour a character
+  - another hat
+  - 换颜色
+  - 换装
   - isometric art
   - 等角美术
 license: Apache-2.0
@@ -103,6 +108,22 @@ pixo media generate --surface image --model <id-from-system-prompt-Models> --pro
 ```
 
 Media and recipe commands use `PIXO_PROJECT_ID`; add `--project <id>` when it is absent. Pick a model that accepts references. Once the game has a style reference, leave `--style` out unless the user asks for one. `--no-reference` skips the automatic image once, for an asset meant to look different; it is no way around an error. A slow model returns a `taskId`: wait with `pixo media wait <taskId> --since <nextSince>`.
+
+## Changing one part of a figure
+
+"Make the cape red", "give her another hat", "blond hair": one command changes it in every picture and leaves all other pixels as they were. A shader or tint catches whatever has a similar colour (with one knight's cape his sword and the wax on his helmet turned red), and frames made again come out as slightly different figures.
+
+```text
+pixo asset repaint "art/knight/*.png" --part "the cape, also the strips of it seen behind the legs and the arm" --as "deep red wool, same folds and patches"
+```
+
+- Find every picture the game loads of this figure (frames, packed sheets, portrait, menu and victory pictures) and name them all in one call. Leave out raw sheets nothing loads. About 25 drawings take one paid picture, and a frame that is also in a packed sheet counts once: `--list` says how many. It belongs on the art list like any other image.
+- `--part` says what it is and where, the way somebody points at it, with the bits that are easily missed. `--as` says what it becomes.
+- Without `--redraw` only the colours change and the drawing stays. With it the part gets a new shape or pattern. A shape larger than the empty margin of its picture is cut off there, and the command says so.
+- A ghost, an afterimage or anything else that can be seen through goes in a call of its own with its own `--name`.
+- For a second figure beside the first, such as a red slime next to the green one, copy the pictures and repaint the copies.
+- Then look at every drawing in the before and after sheet it names, and at what it is not sure about. When a bit was left out or too much changed, say it more exactly and run it again: it starts from the pictures as they were, which stay in `art/repaint/<name>/before/`.
+- What code draws in the old colour, such as a trail, particles or an icon, changes in code.
 
 ## Art that already exists
 
