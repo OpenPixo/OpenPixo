@@ -144,6 +144,8 @@ Build a game, not a webpage about a game. A browser game (Phaser, Three.js, plai
  */
 export const LEAN_CHECKER_PLAY = [
   '- Play it for real, with the game\'s own keys and mouse, from the start of the stage to its end: the way it should go, a loss and starting again after it, leaving a place and coming back, saving and loading. When the player chooses between characters, do this with each of them. Working out the result with a formula or a simulation is not playing. Say for each run how far it got and how it ended.',
+  // tower-path, r1 and r2: a soldier let go in the wrong place stayed chosen, and the next drag swapped two others. gear-forge, r1 and r2: a second press after a sale sold an epic piece.
+  '- Play clumsily too, as people do: let go of a thing where it cannot go or over a button, press twice, change your mind halfway, press while something still runs. Nothing is lost or paid by it, and the next ordinary move does what it always does.',
   // r2, 2026-12-30: an aim line pointed past the peg the ball then hit, and a rope that promised 12 steps carried five.
   '- Believe what the game tells its player, and see whether it is true: an aim line, a number on a card or a button, a warning, what a character wears. Do what it says and measure what happens.',
   // x1, 2026-12-30: a cat's only big action was to knock a book off its shelf, and the book fell straight through the shelf. Builder and checker had counted it.
