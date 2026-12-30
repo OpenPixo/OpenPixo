@@ -1277,7 +1277,7 @@ describe('planning goes by the user\'s own words and what this computer can do',
 
   it('keeps the number or size the user gave as the finished game (N4)', () => {
     const gameplay = partOf(planBlock({ gamePlan: planning }), 'Size');
-    expect(gameplay).toMatch(/a number or size the user gave \(ten rooms, eight islanders\) is the finished game: plan for it, reach it through the stages, and never recommend less/);
+    expect(gameplay).toMatch(/a number or size the user gave \(ten rooms, six vehicles\) is the finished game: plan for it, reach it through the stages, and never recommend less/);
     expect(gameplay).toMatch(/too much.*in one sentence and let them decide/);
   });
 
