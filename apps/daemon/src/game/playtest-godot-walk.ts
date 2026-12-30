@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_WALK_HEALTH, GAME_WALK_LIMITS } from '@openpixo/contracts';
+import { GAME_WALK_FLIES, GAME_WALK_HEALTH, GAME_WALK_LIMITS } from '@openpixo/contracts';
 import { readPlaybackBytes } from './playtest-godot-input.js';
 
 /**
@@ -59,6 +59,8 @@ var number_end := RegEx.create_from_string("[-_ ]*[0-9]+$")
 func play(fields: Dictionary, ms: int) -> Dictionary:
     now = ms
     state = fields
+    if not over:
+        _watch()
     if helper and not over:
         var help: Variant = helper.callv("play", [fields, ms] + ([seen_by_helper] if seen_by_helper else []))
         if help is Dictionary and (help.get("press") != null or help.get("click") != null):
@@ -82,6 +84,9 @@ func written() -> Dictionary:
     var all := trace.duplicate()
     all.merge({"lostApart": snappedf(lost_apart, 0.1), "unseen": snappedf(float(away) / seen, 0.001) if seen else 0.0, "crossed": _count("through"), "stoppedBy": _count("stopped"),
         "touched": touched.slice(0, ${GAME_WALK_LIMITS.things}).map(func(touch): return {"name": touch.name, "seconds": snappedf(touch.seconds, 0.1), "lost": snappedf(touch.lost, 0.1), "pushed": snappedf(touch.pushed, 0.1)})})
+    var folk_seen := _everybody()
+    if not folk_seen.is_empty():
+        all.others = folk_seen
     return all
 
 func _count(what: String) -> Array:
@@ -151,7 +156,7 @@ func _note(node: CanvasItem, outer: Transform2D, alpha: float) -> void:
         part = Rect2(Vector2.ZERO, texture.get_size())
         area = Rect2(Vector2.ZERO, node.size)
     var to_world: Transform2D = node.get_global_transform()
-    var thing := {"node": node, "at": to_world.origin, "canvas": node.get_canvas(), "lens": outer * node.get_canvas_transform(), "picture": false, "name": _title(node, texture)}
+    var thing := {"node": node, "at": to_world.origin, "canvas": node.get_canvas(), "lens": outer * node.get_canvas_transform(), "lean": absf(atan2(to_world.x.y, absf(to_world.x.x))), "picture": false, "name": _title(node, texture), "look": str(texture.get_instance_id(), part) if texture else ""}
     thing.kind = number_end.sub(thing.name, "") if number_end.sub(thing.name, "") != "" else thing.name
     if texture and part.has_area() and area.has_area():
         var look := _painted(texture, part)
@@ -283,7 +288,7 @@ func _step(hold: Array) -> Variant:
                 if went.dot(shove) > most:
                     most = went.dot(shove)
                     pusher = other.kind
-        elif _solid(other, k) and at.x > b.position.x + b.size.x * 0.2 and at.x < b.end.x - b.size.x * 0.2 and at.y > b.end.y - minf(b.size.y * 0.35, b.size.x * 0.4) and at.y < b.end.y - b.size.y * 0.04:
+        elif _solid(other, k) and _in_foot(at, b):
             one.through += 1
     for id in names.keys().slice(0, 8):
         if not touches.has(id):
@@ -371,12 +376,16 @@ func _learn_way(hold: Array, at: Vector2) -> void:
     way[axis] = is_now
 
 # What a player would take for a thing that stands there: neither the scenery behind everything nor a pebble.
-func _solid(thing: Dictionary, k: Array) -> bool:
+func _solid(thing: Dictionary, k: Array, than := tall) -> bool:
     var size: Vector2 = thing.box.size
-    return size.x * k[0] < 0.6 and size.y * k[2] < 0.9 and size.x > tall * 0.4 and size.y > tall * 0.3
+    return size.x * k[0] < 0.6 and size.y * k[2] < 0.9 and size.x > than * 0.4 and size.y > than * 0.3
 
-func _view() -> void:
-    var here: Variant = _feet()
+# Whether feet are in the foot of a thing and not beside or behind it.
+func _in_foot(at: Vector2, b: Rect2) -> bool:
+    return at.x > b.position.x + b.size.x * 0.2 and at.x < b.end.x - b.size.x * 0.2 and at.y > b.end.y - minf(b.size.y * 0.35, b.size.x * 0.4) and at.y < b.end.y - b.size.y * 0.04
+
+func _view(place: Variant = null) -> void:
+    var here: Variant = place if place else _feet()
     if here == null or trace.views.size() >= ${GAME_WALK_LIMITS.views}:
         return
     var at := _lens(here.thing)
@@ -388,6 +397,181 @@ func _view() -> void:
     trace.views.append({"picture": picture, "at": at})
     wish = {"view": picture}
     await asked
+
+# ---- Everybody else who walks there. The game does not say who they are, and a leaf is better left out than taken for a guest: a figure is about as large as the
+# hero, stays upright, goes somewhere for a while, and meanwhile changes its picture or is drawn by where it stands. A bat does all that, so its name has to tell.
+var flies := RegEx.create_from_string("(?i)${GAME_WALK_FLIES}")
+var humps := RegEx.create_from_string("([a-z])([A-Z])")
+var others := {}
+var folk := {}
+var alone := false
+var busy := 0
+var hero_at: Variant = null
+var watched := 0
+
+func _is_figure(t: Variant) -> bool:
+    return t != null and t.ms >= 1500 and t.reach >= t.tall / t.ticks * 0.8 and (t.pictures.size() > 2 or t.depths.size() > 3) and t.leans < t.ticks * 0.2 and t.glued < t.moves * 0.5 and t.part < t.moves * 0.5 \\
+        and (t.ms >= 4000 or t.reach < t.way * 0.97) # A ball flies straight as well, but not for long.
+
+# Reckons with one that is gone, or whose object the game now uses for the next one.
+func _leave(one: Dictionary) -> void:
+    var t: Variant = one.track
+    one.track = null
+    if t == null:
+        return
+    busy -= 1
+    if not _is_figure(t):
+        return
+    if not folk.has(one.kind):
+        folk[one.kind] = {"name": one.kind, "count": 0, "way": 0.0, "through": {}, "ways": []}
+    var kind: Dictionary = folk[one.kind]
+    kind.count += 1
+    kind.way += t.way
+    for id in t.through:
+        kind.through[id] = kind.through.get(id, 0.0) + t.through[id]
+    kind.ways.append(t)
+    kind.ways.sort_custom(func(a, b): return a.way > b.way)
+    kind.ways.resize(mini(kind.ways.size(), 12))
+
+func _watch() -> void:
+    var led := trace.has("hero")
+    var place: Variant = _feet() if led else null
+    var went: Vector2 = place.at - hero_at if place and hero_at != null else Vector2.ZERO
+    var took := mini(500, now - watched)
+    hero_at = place.at if place else null
+    watched = now
+    if place == null if led else not alone:
+        return
+    for id in others.keys():
+        if now - others[id].seen > 350:
+            _leave(others[id])
+            others.erase(id)
+    var near: Variant = _lens(place.thing) if place else null
+    var window := root.get_visible_rect().size
+    var stands := []
+    var goes := []
+    var steps := []
+    for thing in _places().values():
+        if not thing.picture or group.has(thing.node) or (place and thing.canvas != place.thing.canvas):
+            continue
+        var b: Rect2 = thing.box
+        var h := b.size.y
+        var at := Vector2(b.get_center().x, b.end.y)
+        var id: int = thing.node.get_instance_id()
+        if others.has(id) and at.distance_to(others[id].at) > h * 1.5 + 20:
+            _leave(others[id])
+            others.erase(id)
+        if not others.has(id):
+            others[id] = {"from": at, "at": at, "origin": thing.at, "track": null}
+        var one: Dictionary = others[id]
+        var by: Vector2 = thing.at - one.origin
+        var before: Vector2 = one.at
+        var k: Array = near if near else _lens(thing)
+        one.merge({"thing": thing, "at": at, "origin": thing.at, "seen": now}, true)
+        if one.track == null:
+            if at.distance_to(one.from) <= maxf(4, h * 0.1):
+                stands.append(thing)
+                continue
+            var part: float = h / tall if place else h * k[2] * window.y / minf(window.x, window.y) * 9
+            if busy >= 60 or part < 0.35 or part > 3.5 or b.size.x > h * 2.2 or flies.search(humps.sub(thing.kind, "$1 $2", true)):
+                continue
+            busy += 1
+            # Named by the picture it walks in, not the one it sat in. There may have been no room for it until now.
+            one.kind = thing.kind
+            one.from = before
+            one.track = {"points": [[snappedf(one.from.x, 0.1), snappedf(one.from.y, 0.1)]], "kept": one.from, "last": one.from, "gap": maxf(3, h * 0.1), "keep": h * 0.12, "way": 0.0, "reach": 0.0, "ms": 0, "ticks": 0, "moves": 0, "tall": 0.0, "leans": 0, "glued": 0, "part": 0, "pictures": {}, "depths": {}, "through": {}}
+        var t: Dictionary = one.track
+        t.ticks += 1
+        t.tall += h
+        t.reach = maxf(t.reach, at.distance_to(one.from))
+        if thing.lean > 0.35:
+            t.leans += 1
+        if t.pictures.size() < 9:
+            t.pictures[thing.look] = true
+        if t.depths.size() < 9:
+            t.depths[_depth(thing.node)] = true
+        if by.length() > 0.5:
+            t.ms += took
+            t.moves += 1
+            goes.append({"thing": thing, "t": t, "by": by, "h": h})
+            if went.length() > 1 and by.distance_to(went) < 1.5:
+                t.glued += 1
+        if at.distance_to(t.last) > t.gap:
+            steps.append({"t": t, "at": at, "h": h, "k": k})
+    # A hat goes where its head goes. Only the largest picture of a body counts.
+    for i in goes.size():
+        for j in goes.size():
+            if i != j and (goes[j].h > goes[i].h or (goes[j].h == goes[i].h and j < i)) and goes[i].by.distance_to(goes[j].by) < 1 and goes[i].thing.box.intersects(goes[j].thing.box):
+                goes[i].t.part += 1
+                break
+    for step in steps:
+        var t: Dictionary = step.t
+        var far: float = step.at.distance_to(t.last)
+        t.way += far
+        t.last = step.at
+        # Too long to keep every step of it: first every other one goes, and in the end it has been everywhere.
+        if step.at.distance_to(t.kept) > t.keep and t.points.size() < ${GAME_WALK_LIMITS.steps}:
+            t.points.append([snappedf(step.at.x, 0.1), snappedf(step.at.y, 0.1)])
+            t.kept = step.at
+        if t.points.size() == ${GAME_WALK_LIMITS.steps} and t.keep < step.h * 0.4:
+            t.points = range(0, t.points.size(), 2).map(func(index): return t.points[index])
+            t.keep *= 2
+        var through := {}
+        for thing in stands:
+            if _in_foot(step.at, thing.box) and _solid(thing, step.k, step.h):
+                through[thing.name] = true
+        for id in through:
+            t.through[id] = t.through.get(id, 0.0) + far
+
+# What Godot sorts by its place is as good as a depth of its own at each step.
+func _depth(node: Node) -> int:
+    var depth := 0
+    while node is CanvasItem:
+        depth += node.z_index
+        if node.y_sort_enabled:
+            return now
+        node = node.get_parent()
+    return depth
+
+func _everybody() -> Array:
+    for one in others.values():
+        _leave(one)
+    others = {}
+    var all := folk.values()
+    all.sort_custom(func(a, b): return a.way > b.way)
+    all = all.slice(0, ${GAME_WALK_LIMITS.others})
+    var ways := all.map(func(_kind): return [])
+    # The longest way of each kind first, then the next ones, as many as a picture can show.
+    var left := ${GAME_WALK_LIMITS.ways}
+    for turn in 12:
+        for index in all.size():
+            if left > 0 and all[index].ways.size() > turn:
+                left -= 1
+                ways[index].append(all[index].ways[turn].points)
+    var found := []
+    for index in all.size():
+        var kind: Dictionary = all[index]
+        var through := []
+        for id in (kind.through if trace.get("way") != "sides" else {}):
+            if kind.through[id] / kind.way >= 0.01:
+                through.append({"name": id, "part": snappedf(kind.through[id] / kind.way, 0.001)})
+        through.sort_custom(func(a, b): return a.part > b.part)
+        found.append({"name": kind.name, "count": kind.count, "through": through.slice(0, ${GAME_WALK_LIMITS.through}), "ways": ways[index]})
+    return found
+
+# Nobody answers to the keys, as in a tower defence. Whoever walks there all the same is watched for a while.
+func _look_on() -> void:
+    alone = true
+    var from := now
+    var found := false
+    while now - from < (60000 if found else 20000):
+        for one in others.values():
+            if _is_figure(one.track):
+                found = true
+                await _view(one)
+                break
+        wish = {}
+        await asked
 
 # No key moves it for a while: a menu, or the end of a round. What seemed to stop it since then was no wall.
 func _frozen() -> bool:
@@ -446,11 +630,17 @@ func _learn() -> bool:
         # A blow or a wall can spoil a try, so the best of several counts and one bad try in four is forgiven.
         for node in moves:
             if not seen_by.has(node):
-                seen_by[node] = {"bad": 0, "tries": 0, "move": {}}
+                seen_by[node] = {"bad": 0, "tries": 0, "own": 0, "move": {}}
             var one: Dictionary = seen_by[node]
             one.tries += 5
             if idle[node].length() >= 3:
                 one.bad += 1
+            # An orc on its road is as fast without a key, and a bend may look like an answer.
+            var own: float = idle[node].length() / 300 * took
+            var paces: Array = moves[node].values().map(func(trial): return trial.by.length())
+            paces.sort()
+            if own > 8 and own > paces[paces.size() / 2] * 0.5:
+                one.own += 5
             for side in moves[node]:
                 if moves[node][side].right <= -6:
                     one.bad += 1
@@ -460,7 +650,7 @@ func _learn() -> bool:
         # The cursor of a menu jumps once. A hero goes on for as long as the key is held.
         var answers := seen_by.keys().filter(func(node):
             var one: Dictionary = seen_by[node]
-            return is_instance_valid(node) and all.has(node) and one.bad <= one.tries / 4.0 and one.move.values().any(func(trial): return trial.steady) and one.move.values().filter(func(trial): return trial.right > 6).size() >= 2)
+            return is_instance_valid(node) and all.has(node) and one.bad <= one.tries / 4.0 and one.own <= one.tries / 2.0 and one.move.values().any(func(trial): return trial.steady) and one.move.values().filter(func(trial): return trial.right > 6).size() >= 2)
         for node in answers:
             for side in SIGNS:
                 if not seen_by[node].move.has(side):
@@ -812,8 +1002,10 @@ func _rounds() -> void:
         if not ready and not await _learn():
             if not trace.has("hero"):
                 trace.ended = "no-hero"
-                wish = {"view": "pixo-walk#0"}
-                await asked
+                await _look_on()
+                if trace.views.is_empty():
+                    wish = {"view": "pixo-walk#0"}
+                    await asked
             return
         trace.ended = "everywhere" if all else "time"
         var ended := ""

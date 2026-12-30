@@ -9,6 +9,9 @@ import type { GameEngineId, GameVerifyScreenshot } from './game-project.js';
  * Ten of the twelve 2D games decide in their own code what is solid and what hits, so there are no shapes of the
  * engine to draw. The keys and the picture are what every such game has, so this looks from outside and asks the
  * game for nothing but its health, if it tells.
+ *
+ * It also notes where everybody else went. In the round of 2026-12-30 the guests of a shop stood in its furniture,
+ * followers walked through the camp's kitchen and orcs beside their painted road, and a walk that knew only the hero saw none of it.
  */
 
 /** Where the world lies in one picture: a place (x, y) is at (x * at[0] + at[1], y * at[2] + at[3]), as parts of the picture. */
@@ -19,6 +22,8 @@ export interface GameWalkThing { name: string; count: number }
 export interface GameWalkTouch { name: string; seconds: number; lost: number; pushed: number }
 /** The moment health went down, or with none lost, the hero was pushed: its picture, the hero's place in it as parts of the picture, and what touched it. */
 export interface GameWalkHit { picture: string; box: [number, number, number, number]; lost: number; by: string[] }
+/** Others who walked there, by the name of their pictures: how many, and what they went through for which part of their way. */
+export interface GameWalkOther { name: string; count: number; through: { name: string; part: number }[] }
 export type GameWalkEnd = 'everywhere' | 'time' | 'no-hero' | 'keys-stopped' | 'hero-gone';
 
 /** What a walk found out, without the places. Both a trace and a report have it. */
@@ -37,6 +42,8 @@ export interface GameWalkFacts {
   lostApart: number;
   /** Part of the time in which the hero was outside of the picture. */
   unseen: number;
+  /** Absent when nobody else was seen, and in what was written before 2026-12-30. */
+  others?: GameWalkOther[];
 }
 export interface GameWalkTrace extends GameWalkFacts {
   views: GameWalkView[];
@@ -47,6 +54,8 @@ export interface GameWalkTrace extends GameWalkFacts {
   /** Where the hero was last seen before it was gone or started over. */
   lost: [number, number][];
   hits: GameWalkHit[];
+  /** With the longest ways of each, their feet in the world. */
+  others?: (GameWalkOther & { ways: [number, number][][] })[];
 }
 export interface GameWalkReport extends GameWalkFacts {
   /** How many places of each kind are marked in the picture. */
@@ -61,7 +70,7 @@ export interface GameWalkReport extends GameWalkFacts {
   places?: string[];
 }
 
-export const GAME_WALK_LIMITS = { durationMs: 180_000, views: 8, trail: 6000, stops: 800, lost: 40, things: 24, hits: 6, name: 80, maps: 24, places: 200, sentence: 400, chars: 512 * 1024 } as const;
+export const GAME_WALK_LIMITS = { durationMs: 180_000, views: 8, trail: 6000, stops: 800, lost: 40, things: 24, hits: 6, others: 12, through: 8, ways: 40, steps: 200, name: 80, maps: 24, places: 200, sentence: 400, chars: 512 * 1024 } as const;
 /** The engines whose pictures on the screen can be told apart, and so a hero among them. */
 export const canWalkGame = (engine: GameEngineId): boolean => engine === 'phaser' || engine === 'godot';
 /** Named as the pictures of a film are, so a capture host keeps them apart from the frames of the report. */
@@ -74,17 +83,20 @@ const whole = (value: unknown, max: number): boolean => Number.isInteger(value) 
 const list = (value: unknown, max: number, valid: (item: never) => boolean): boolean => Array.isArray(value) && value.length <= max && value.every(item => valid(item as never));
 const ENDS: readonly GameWalkEnd[] = ['everywhere', 'time', 'no-hero', 'keys-stopped', 'hero-gone'];
 const isThing = (item: GameWalkThing) => Boolean(item) && text(item.name) && whole(item.count, 1e5);
+const isOther = (item: GameWalkOther) => isThing(item) && list(item.through, GAME_WALK_LIMITS.through, (one: GameWalkOther['through'][number]) => Boolean(one) && text(one.name) && real(one.part, 1) && one.part >= 0);
 
 function facts(value: GameWalkFacts): GameWalkFacts | null {
   if (!value || typeof value !== 'object' || !ENDS.includes(value.ended) || !real(value.unseen, 1) || value.unseen < 0 || !real(value.lostApart) || value.lostApart < 0
     || !list(value.crossed, GAME_WALK_LIMITS.things, isThing) || !list(value.stoppedBy, GAME_WALK_LIMITS.things, isThing)
     || !list(value.touched, GAME_WALK_LIMITS.things, (item: GameWalkTouch) => Boolean(item) && text(item.name) && real(item.seconds) && real(item.lost) && real(item.pushed))
+    || (value.others !== undefined && !list(value.others, GAME_WALK_LIMITS.others, isOther))
     || (value.health !== undefined && !text(value.health)) || (value.way !== undefined && value.way !== 'all' && value.way !== 'sides')
     || (value.hero !== undefined && (!value.hero || !text(value.hero.name) || !reals(value.hero.size, 2)))) return null;
   const things = (from: GameWalkThing[]) => from.map(({ name, count }) => ({ name, count }));
   return { ended: value.ended, unseen: value.unseen, crossed: things(value.crossed), stoppedBy: things(value.stoppedBy), lostApart: value.lostApart,
     touched: value.touched.map(({ name, seconds, lost, pushed }) => ({ name, seconds, lost, pushed })), ...(value.health ? { health: value.health } : {}), ...(value.way ? { way: value.way } : {}),
-    ...(value.hero ? { hero: { name: value.hero.name, size: [value.hero.size[0], value.hero.size[1]] } } : {}) };
+    ...(value.hero ? { hero: { name: value.hero.name, size: [value.hero.size[0], value.hero.size[1]] } } : {}),
+    ...(value.others?.length ? { others: value.others.map(({ name, count, through }) => ({ name, count, through: through.map(({ name, part }) => ({ name, part })) })) } : {}) };
 }
 
 /** What a walk wrote down, checked: it comes from the game's own page or process. Null when it is not this. */
@@ -97,10 +109,12 @@ export function parseGameWalkTrace(json: unknown): GameWalkTrace | null {
     || !list(trail, GAME_WALK_LIMITS.trail * 2, (at: unknown) => at === null || reals(at, 2)) || !list(stops, GAME_WALK_LIMITS.stops, (stop: unknown) => reals(stop, 4))
     || !list(lost, GAME_WALK_LIMITS.lost, (at: unknown) => reals(at, 2))
     || !list(hits, GAME_WALK_LIMITS.hits, (hit: GameWalkHit) => Boolean(hit) && isGameWalkPicture(hit.picture) && reals(hit.box, 4) && real(hit.lost) && list(hit.by, 8, (name: unknown) => text(name)))) return null;
-  return { ...found, views, trail, stops, lost, hits };
+  const { others, ...rest } = found, ways = others?.map((_, index) => value.others![index]!.ways) ?? [];
+  if (!ways.every(some => list(some, GAME_WALK_LIMITS.ways, (way: unknown) => list(way, GAME_WALK_LIMITS.steps, (at: unknown) => reals(at, 2)))) || ways.flat().length > GAME_WALK_LIMITS.ways) return null;
+  return { ...rest, views, trail, stops, lost, hits, ...(others ? { others: others.map((other, index) => ({ ...other, ways: ways[index]! })) } : {}) };
 }
-export function gameWalkReport({ views: _views, trail, stops, lost, hits: _hits, ...found }: GameWalkTrace, images: Pick<GameWalkReport, 'image' | 'hits'> = {}, maps: string[] = [], places: string[] = []): GameWalkReport {
-  return { ...found, steps: trail.filter(Boolean).length, stops: stops.length, lost: lost.length, ...images, ...mapSentences(maps), ...mapPlaces(places) };
+export function gameWalkReport({ views: _views, trail, stops, lost, hits: _hits, others, ...found }: GameWalkTrace, images: Pick<GameWalkReport, 'image' | 'hits'> = {}, maps: string[] = [], places: string[] = []): GameWalkReport {
+  return { ...found, ...(others ? { others: others.map(({ ways: _ways, ...other }) => other) } : {}), steps: trail.filter(Boolean).length, stops: stops.length, lost: lost.length, ...images, ...mapSentences(maps), ...mapPlaces(places) };
 }
 const mapSentences = (maps: unknown): Pick<GameWalkReport, 'maps'> => {
   const said = Array.isArray(maps) ? maps.filter((line): line is string => typeof line === 'string' && line.length > 0).slice(0, GAME_WALK_LIMITS.maps).map(line => line.slice(0, GAME_WALK_LIMITS.sentence)) : [];
@@ -118,12 +132,21 @@ export function checkedGameWalkReport(value: Omit<GameWalkReport, 'image' | 'hit
 }
 
 const named = (things: GameWalkThing[]) => things.map(({ name, count }) => count > 1 ? `${name} (${count})` : name).join(', ');
+const percent = (part: number) => `${Math.max(1, Math.round(part * 100))}%`;
+/** Less than this of a way is a step on its edge. */
+const BRUSH = 0.03;
+const othersLines = ({ others = [] }: GameWalkReport): string[] => {
+  const went = others.map(({ name, through }) => ({ name, through: through.filter(({ part }) => part >= BRUSH).slice(0, 4) })).filter(({ through }) => through.length);
+  return [...(others.length ? [`Others walked there too, blue in the picture: ${named(others)}.`] : []),
+    ...(went.length ? [`${went.map(({ name, through }) => `${name} went through ${through.map((one, index) => `${one.name} for ${percent(one.part)}${index ? '' : ' of their way'}`).join(' and ')}`).join('; ')}. Wrong for anything a player takes for solid.`] : [])];
+};
 /** What a walk says in words, one line each: for the command line, and for an agent that has not opened the picture yet. */
 export function gameWalkLines(walk: GameWalkReport): string[] {
-  if (!walk.hero) return ['No hero found: nothing on the screen answered to WASD or the arrow keys. Bring the game to where the hero walks with --script, or let a --player answer its menus. It looks among flat pictures, so a 3D hero is not found.'];
+  if (!walk.hero) return ['No hero found: nothing on the screen answered to WASD or the arrow keys. Bring the game to where the hero walks with --script, or let a --player answer its menus. It looks among flat pictures, so a 3D hero is not found.', ...othersLines(walk)];
   const lines = [`Hero: ${walk.hero.name}, ${Math.round(walk.hero.size[0])} x ${Math.round(walk.hero.size[1])}${walk.way === 'sides' ? ', walks sideways and jumps' : ''}.`];
   if (walk.crossed.length) lines.push(`Its feet went through: ${named(walk.crossed)}. Right for a rug or a shadow, wrong for anything a player takes for solid.`);
   if (walk.stoppedBy.length) lines.push(`Stopped it: ${named(walk.stoppedBy)}.`);
+  lines.push(...othersLines(walk));
   if (walk.lost) lines.push(`It was lost ${walk.lost} ${walk.lost === 1 ? 'time' : 'times'}, marked in the picture.`);
   if (walk.health && walk.touched.length) lines.push(`Touched it: ${walk.touched.map(({ name, seconds, lost, pushed }) => `${name} ${seconds} s, ${lost ? `${lost} health lost` : 'no health lost'}${pushed > walk.hero!.size[1] ? `, once pushed it ${Math.round(pushed)} without costing health` : ''}`).join('; ')}.`);
   if (walk.lostApart) lines.push(`Lost ${walk.lostApart} health while no moving picture touched it.`);
@@ -137,6 +160,9 @@ export function gameWalkLines(walk: GameWalkReport): string[] {
 
 /** The state fields that tell a hero's health by themselves. A boss's own is not it. Others are named with --health. */
 export const GAME_WALK_HEALTH = '^(?:player|hero|my)?_?(?:hp|health|hearts?|lives|life)$';
+
+/** Names of pictures that go about without feet on the ground. */
+export const GAME_WALK_FLIES = '(?:^|[^a-z])(?:bats?|birds?|crows?|ravens?|owls?|eagles?|gulls?|pigeons?|bees?|wasps?|flys?|flies|flying|floats?|floating|hover|moths?|butterfl(?:y|ies)|firefl(?:y|ies)|dragonfl(?:y|ies)|ghosts?|spirits?|wisps?|fair(?:y|ies)|balloons?|drones?|clouds?|lea(?:f|ves)|petals?|feathers?|snow|snowflakes?|rain|smoke|fog|mist|dust|sparks?|sparkles?|bubbles?|fish(?:es)?|bullets?|arrows?|bolts?|orbs?|balls?|fireballs?|rockets?|missiles?|projectiles?|bombs?|coins?|gems?|pickups?|fx|vfx|effects?|icons?|ui|cursors?|cards?)(?![a-z])';
 
 /** The player of a web game's walk. The daemon's `playtest-godot-walk.ts` is the same for Godot: change both together. Evaluated in the page after `GAME_DRAWING_HOOK`; `play` answers as a project's own player does. */
 export const GAME_WALKER = `(() => {
@@ -173,7 +199,7 @@ export const GAME_WALKER = `(() => {
       const picture = PICTURES.includes(it.type) && it.frame && it.texture && !['__DEFAULT', '__WHITE', '__NORMAL', '__MISSING'].includes(it.texture.key);
       const by = factor || [it.scrollFactorX ?? 1, it.scrollFactorY ?? 1];
       if (picture || SHAPES.includes(it.type)) {
-        const m = it.getWorldTransformMatrix(), thing = { it, camera, game, by, at: [m.e, m.f], picture: false, kind: '', name: (picture ? it.texture.key + (it.frame.name === '__BASE' ? '' : ' ' + it.frame.name) : it.type.toLowerCase()).slice(0, ${GAME_WALK_LIMITS.name}) };
+        const m = it.getWorldTransformMatrix(), thing = { it, camera, game, by, at: [m.e, m.f], lean: Math.abs(Math.atan2(m.b, Math.abs(m.a))), picture: false, kind: '', name: (picture ? it.texture.key + (it.frame.name === '__BASE' ? '' : ' ' + it.frame.name) : it.type.toLowerCase()).slice(0, ${GAME_WALK_LIMITS.name}) };
         // The pictures of one movement count as one thing.
         thing.kind = (picture ? String(it.texture.key).replace(/[-_ ]*[0-9]+$/, '') || String(it.texture.key) : thing.name).slice(0, ${GAME_WALK_LIMITS.name});
         const area = picture ? painted(it.frame, it.texture.key + '/' + it.frame.name) : null, w = Math.abs(it.width || 0), h = Math.abs(it.height || 0);
@@ -233,8 +259,7 @@ export const GAME_WALKER = `(() => {
       const b = other.box;
       if (one.moved) { if (b[0] < body[2] && b[2] > body[0] && b[1] < body[3] && b[3] > body[1] && (b[2] - b[0]) * k[0] < 0.6) { by.push(other.kind); if (dot(went, shove) > most) { most = dot(went, shove); pusher = other.kind; } } continue; }
       if (!solid(other, k)) continue;
-      const w = b[2] - b[0], h = b[3] - b[1];
-      if (at[0] > b[0] + w * 0.2 && at[0] < b[2] - w * 0.2 && at[1] > b[3] - Math.min(h * 0.35, w * 0.4) && at[1] < b[3] - h * 0.04) one.through++;
+      if (inFoot(at, b)) one.through++;
     }
     const names = [...new Set(by)].slice(0, 8), left = health();
     for (const name of names) { const touch = touches.get(name) || { name, seconds: 0, lost: 0, last: -1e9, pushed: 0, shove: 0, hurt: false }; touches.set(name, touch); if (now - touch.last > 300) { touch.shove = 0; touch.hurt = false; } touch.seconds += took / 1000; touch.last = now; if (name === pusher) touch.shove += size(shove); }
@@ -281,15 +306,80 @@ export const GAME_WALKER = `(() => {
     way[axis] = is;
   };
   // What a player would take for a thing that stands there: neither the scenery behind everything nor a pebble.
-  const solid = (thing, k) => { const w = thing.box[2] - thing.box[0], h = thing.box[3] - thing.box[1]; return w * k[0] < 0.6 && h * k[2] < 0.9 && w > tall * 0.4 && h > tall * 0.3; };
+  const solid = (thing, k, than = tall) => { const w = thing.box[2] - thing.box[0], h = thing.box[3] - thing.box[1]; return w * k[0] < 0.6 && h * k[2] < 0.9 && w > than * 0.4 && h > than * 0.3; };
+  // Whether feet are in the foot of a thing and not beside or behind it.
+  const inFoot = (at, b) => { const w = b[2] - b[0], h = b[3] - b[1]; return at[0] > b[0] + w * 0.2 && at[0] < b[2] - w * 0.2 && at[1] > b[3] - Math.min(h * 0.35, w * 0.4) && at[1] < b[3] - h * 0.04; };
   const inView = ({ at: k }, at, edge) => { const x = at[0] * k[0] + k[1], y = at[1] * k[2] + k[3]; return x > edge && x < 1 - edge && y > edge && y < 1 - edge; };
-  function* view() {
-    const place = feet(); if (!place || trace.views.length >= ${GAME_WALK_LIMITS.views}) return;
+  function* view(place = feet()) {
+    if (!place || trace.views.length >= ${GAME_WALK_LIMITS.views}) return;
     const at = lens(place.thing); if (trace.views.some(other => Math.max(Math.abs(other.at[1] - at[1]), Math.abs(other.at[3] - at[3])) < 0.3 || inView(other, place.at, 0.03))) return;
     const picture = 'pixo-walk#' + trace.views.length;
     trace.views.push({ picture, at: at.map(value => Math.round(value * 1e7) / 1e7) });
     yield { hold: [], view: picture };
   }
+
+  // ---- Everybody else who walks there. The game does not say who they are, and a leaf is better left out than taken for a guest: a figure is about as large as the
+  // hero, stays upright, goes somewhere for a while, and meanwhile changes its picture or is drawn by where it stands. A bat does all that, so its name has to tell.
+  const FLIES = new RegExp(${JSON.stringify(GAME_WALK_FLIES)}, 'i');
+  const others = new Map(), folk = new Map(); let alone = false, busy = 0, heroAt = null, watched = 0;
+  /** Reckons with one that is gone, or whose object the game now uses for the next one. */
+  const leave = one => {
+    const t = one.track; one.track = null; if (!t) return;
+    busy--; if (!isFigure(t)) return;
+    const kind = folk.get(one.kind) || { name: one.kind, count: 0, way: 0, through: new Map(), ways: [] }; folk.set(one.kind, kind);
+    kind.count++; kind.way += t.way; for (const [name, far] of t.through) kind.through.set(name, (kind.through.get(name) || 0) + far);
+    kind.ways.push(t); kind.ways.sort((a, b) => b.way - a.way); kind.ways.length = Math.min(kind.ways.length, 12);
+  };
+  const isFigure = t => t && t.ms >= 1500 && t.reach >= t.tall / t.ticks * 0.8 && (t.pictures.size > 2 || t.depths.size > 3) && t.leans < t.ticks * 0.2 && t.glued < t.moves * 0.5 && t.part < t.moves * 0.5
+    // A ball flies straight as well, but not for long.
+    && (t.ms >= 4000 || t.reach < t.way * 0.97);
+  const watch = () => {
+    const place = hero ? feet() : null, went = place && heroAt ? less(place.at, heroAt) : [0, 0], took = Math.min(500, now - watched), stands = [], goes = [], steps = [];
+    heroAt = place && place.at; watched = now; if (hero ? !place : !alone) return;
+    for (const [it, one] of others) if (now - one.seen > 350) { leave(one); others.delete(it); }
+    const near = place && lens(place.thing);
+    for (const thing of places().values()) {
+      if (!thing.picture || group.has(thing.it) || place && (thing.by[0] !== place.thing.by[0] || thing.camera !== place.thing.camera)) continue;
+      const b = thing.box, h = b[3] - b[1], at = [(b[0] + b[2]) / 2, b[3]]; let one = others.get(thing.it);
+      if (one && size(less(at, one.at)) > h * 1.5 + 20) { leave(one); one = null; }
+      if (!one) others.set(thing.it, one = { from: at, at, origin: thing.at, track: null });
+      const by = less(thing.at, one.origin), before = one.at, k = near || lens(thing); Object.assign(one, { thing, at, origin: thing.at, seen: now });
+      if (!one.track) {
+        if (size(less(at, one.from)) <= Math.max(4, h * 0.1)) { stands.push(thing); continue; }
+        const part = place ? h / tall : h * k[2] * innerHeight / Math.min(innerWidth, innerHeight) * 9;
+        if (busy >= 60 || part < 0.35 || part > 3.5 || (b[2] - b[0]) > h * 2.2 || FLIES.test(thing.kind.replace(/([a-z])([A-Z])/g, '$1 $2'))) continue;
+        // Named by the picture it walks in, not the one it sat in. There may have been no room for it until now.
+        busy++; one.kind = thing.kind; one.from = before; one.track = { points: [one.from.map(int)], last: one.from, gap: Math.max(3, h * 0.1), keep: h * 0.12, way: 0, reach: 0, ms: 0, ticks: 0, moves: 0, tall: 0, leans: 0, glued: 0, part: 0, pictures: new Set(), depths: new Set(), through: new Map() };
+      }
+      const t = one.track; let depth = 0; for (let up = thing.it; up; up = up.parentContainer) depth += up.depth || 0;
+      t.ticks++; t.tall += h; t.reach = Math.max(t.reach, size(less(at, one.from))); if (thing.lean > 0.35) t.leans++; if (t.pictures.size < 9) t.pictures.add(thing.name); if (t.depths.size < 9) t.depths.add(depth);
+      if (size(by) > 0.5) { t.ms += took; t.moves++; goes.push({ thing, t, by, h }); if (size(went) > 1 && size(less(by, went)) < 1.5) t.glued++; }
+      if (size(less(at, t.last)) > t.gap) steps.push({ t, at, h, k });
+    }
+    // A hat goes where its head goes. Only the largest picture of a body counts.
+    for (const a of goes) if (goes.some(b => b !== a && (b.h > a.h || b.h === a.h && goes.indexOf(b) < goes.indexOf(a)) && size(less(a.by, b.by)) < 1 && a.thing.box[0] < b.thing.box[2] && a.thing.box[2] > b.thing.box[0] && a.thing.box[1] < b.thing.box[3] && a.thing.box[3] > b.thing.box[1])) a.t.part++;
+    for (const { t, at, h, k } of steps) {
+      const far = size(less(at, t.last)); t.way += far; t.last = at;
+      // Too long to keep every step of it: first every other one goes, and in the end it has been everywhere.
+      if (size(less(at, t.points.at(-1))) > t.keep && t.points.length < ${GAME_WALK_LIMITS.steps}) t.points.push(at.map(int));
+      if (t.points.length === ${GAME_WALK_LIMITS.steps} && t.keep < h * 0.4) { t.points = t.points.filter((_, index) => index % 2 === 0); t.keep *= 2; }
+      for (const name of new Set(stands.filter(thing => inFoot(at, thing.box) && solid(thing, k, h)).map(({ name }) => name))) t.through.set(name, (t.through.get(name) || 0) + far);
+    }
+  };
+  const everybody = () => {
+    for (const one of others.values()) leave(one); others.clear();
+    const kinds = [...folk.values()].sort((a, b) => b.way - a.way).slice(0, ${GAME_WALK_LIMITS.others}), ways = kinds.map(() => []);
+    // The longest way of each kind first, then the next ones, as many as a picture can show.
+    for (let turn = 0, left = ${GAME_WALK_LIMITS.ways}; turn < 12; turn++) kinds.forEach((kind, index) => { if (left && kind.ways[turn]) { left--; ways[index].push(kind.ways[turn].points); } });
+    return kinds.map(({ name, count, way, through }, index) => ({ name, count, ways: ways[index],
+      through: trace.way === 'sides' ? [] : [...through].map(([name, far]) => ({ name, part: Math.round(far / way * 1000) / 1000 })).filter(({ part }) => part >= 0.01).sort((a, b) => b.part - a.part).slice(0, ${GAME_WALK_LIMITS.through}) }));
+  };
+  /** Nobody answers to the keys, as in a tower defence. Whoever walks there all the same is watched for a while. */
+  function* lookOn() {
+    alone = true; const began = now;
+    for (let found = false; now - began < (found ? 60000 : 20000);) { const one = [...others.values()].find(({ track }) => isFigure(track)); found ||= Boolean(one); if (one) yield* view(one); yield { hold: [] }; }
+  }
+
   /** No key moves it for a while: a menu, or the end of a round. What seemed to stop it since then was no wall. */
   const frozen = () => { if (now - movedAt < 6000) return false; trace.stops.length = Math.min(trace.stops.length, stopsThen); return true; };
   const stop = (at, to) => {
@@ -319,11 +409,13 @@ export const GAME_WALKER = `(() => {
       if (helped !== helps) continue;
       // A blow or a wall can spoil a try, so the best of several counts and one bad try in four is forgiven.
       for (const [it, move] of moves) {
-        const one = seenBy.get(it) || { bad: 0, tries: 0, move: {} }; seenBy.set(it, one); one.tries += 5; if (size(idle.get(it)) >= 3) one.bad++;
+        const one = seenBy.get(it) || { bad: 0, tries: 0, own: 0, move: {} }; seenBy.set(it, one); one.tries += 5; if (size(idle.get(it)) >= 3) one.bad++;
+        // An orc on its road is as fast without a key, and a bend may look like an answer.
+        const own = size(idle.get(it)) / 300 * took, paces = Object.values(move).map(({ by }) => size(by)).sort((a, b) => a - b); if (own > 8 && own > paces[paces.length >> 1] * 0.5) one.own += 5;
         for (const name in move) if (move[name].right <= -6) one.bad++; else if (!one.move[name] || move[name].right > one.move[name].right) one.move[name] = move[name];
       }
       // The cursor of a menu jumps once. A hero goes on for as long as the key is held.
-      const answers = [...seenBy].filter(([, one]) => one.bad <= one.tries / 4 && Object.values(one.move).some(({ steady }) => steady) && Object.values(one.move).filter(({ right }) => right > 6).length >= 2).map(([it, one]) => [it, { right: still, left: still, down: still, up: still, ...one.move }]);
+      const answers = [...seenBy].filter(([, one]) => one.bad <= one.tries / 4 && one.own <= one.tries / 2 && Object.values(one.move).some(({ steady }) => steady) && Object.values(one.move).filter(({ right }) => right > 6).length >= 2).map(([it, one]) => [it, { right: still, left: still, down: still, up: still, ...one.move }]);
       const all = places(), part = thing => { const k = lens(thing); return room(thing.box) * k[0] * k[2]; };
       const pace = ([, move]) => Object.values(move).reduce((sum, { right }) => sum + Math.max(0, right), 0);
       let drawn = answers.filter(([it]) => all.has(it) && all.get(it).box && part(all.get(it)) < 0.2);
@@ -478,7 +570,7 @@ export const GAME_WALKER = `(() => {
   function* walk() {
     // Where something can hurt the hero it goes on after it has been everywhere, so that more of it gets a chance.
     for (let round = 0, ready = false, all = false; round < 12; round++) {
-      if (!ready && !(yield* learn())) { if (!trace.hero) { trace.ended = 'no-hero'; yield { hold: [], view: 'pixo-walk#0' }; } return; }
+      if (!ready && !(yield* learn())) { if (!trace.hero) { trace.ended = 'no-hero'; yield* lookOn(); if (!trace.views.length) yield { hold: [], view: 'pixo-walk#0' }; } return; }
       trace.ended = all ? 'everywhere' : 'time';
       const ended = trace.way === 'all' ? (yield* meet()) || (yield* everywhere()) : yield* sideways();
       ready = ended === 'everywhere'; all ||= ready || been; trace.ended = all ? 'everywhere' : ended;
@@ -495,7 +587,7 @@ export const GAME_WALKER = `(() => {
     /** The project's own player answers its menus. Where to go is decided here. */
     with(player) { helper = player; return this.play; },
     play(fields, ms, sight) {
-      now = ms; state = fields; const help = helper && !over ? helper(fields, ms, sight) : null;
+      now = ms; state = fields; if (!over) watch(); const help = helper && !over ? helper(fields, ms, sight) : null;
       if (help && typeof help === 'object' && (help.press != null || help.click != null)) { helped++; return { hold: [], press: help.press, click: help.click, button: help.button }; }
       if (over) return { hold: [], done: true };
       const next = run.next(); over = next.done; return next.done ? { hold: [], done: true } : next.value;
@@ -503,7 +595,8 @@ export const GAME_WALKER = `(() => {
     trace() {
       const count = wanted => { const names = new Map(); if (trace.way === 'all') for (const one of known.values()) if (!one.moved && wanted(one)) names.set(one.name, (names.get(one.name) || 0) + 1);
         return [...names].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, ${GAME_WALK_LIMITS.things}); };
-      return JSON.stringify({ ...trace, lostApart: int(trace.lostApart), unseen: seen ? Math.round(away / seen * 1000) / 1000 : 0, crossed: count(one => one.through > 1), stoppedBy: count(one => one.stopped),
+      const all = everybody();
+      return JSON.stringify({ ...trace, ...(all.length ? { others: all } : {}), lostApart: int(trace.lostApart), unseen: seen ? Math.round(away / seen * 1000) / 1000 : 0, crossed: count(one => one.through > 1), stoppedBy: count(one => one.stopped),
         touched: [...touches.values()].filter(({ seconds }) => seconds >= 0.3).sort((a, b) => b.lost - a.lost || b.seconds - a.seconds).slice(0, ${GAME_WALK_LIMITS.things}).map(({ name, seconds, lost, pushed }) => ({ name, seconds: int(seconds), lost: int(lost), pushed: int(pushed) })) });
     },
   } });

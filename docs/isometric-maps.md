@@ -115,6 +115,10 @@ A map without a mistake says nothing about a game that counts something else.
   map's painting in the picture of the walk, whatever its size, and compares: feet inside of what the map calls solid,
   and stops where it is open. With the boxes of the shop above it named all four tables. It says nothing when the
   painting is not found, when the hero was never on the map, or about a brush along an edge.
+- **The others go elsewhere.** The walk also notes the ways of guests, enemies and followers, and the same comparison
+  names who went through something solid and for what part of their way, except near an exit, where they come in through
+  the wall. Along a road (`ways`) it names who follows the road and leaves it by more than its edge. Somebody who only
+  crosses it has not left it. This needs no hero, so it also works for a tower defence.
 
 ## Decisions
 
