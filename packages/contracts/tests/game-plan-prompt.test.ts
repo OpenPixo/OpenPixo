@@ -767,7 +767,7 @@ describe('after approval, and for games that already exist', () => {
     expect(block).toMatch(/A conversation the user opened for the next stage starts with their message naming it: build that stage/);
     expect(block).toMatch(/Otherwise the first build turn is stage 1/);
     expect(block).toMatch(/Build only the current stage\. Then run it and playtest its loop with real input as Verification defines it\./);
-    expect(block).toMatch(/they know how to start the game \(the Run button in this app, no other program\) and which keys or clicks do what/);
+    expect(block).toMatch(/they know how to start the game \(beside this chat, with Run unless it runs already, no other program\) and which keys or clicks do what/);
     expect(block).toMatch(/End the turn with a <question-form>: go on to the next stage \(name it\), or what to change first/);
     expect(block).toMatch(/Never start the next stage until the user says so/);
   });
