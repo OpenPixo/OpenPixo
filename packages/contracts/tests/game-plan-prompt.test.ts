@@ -493,7 +493,7 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
   ])('has the agent work out what the idea asks of the player and why to play again, without asking (%s)', (_name, extra) => {
     const size = partOf(planBlock({ gamePlan: planning, ...extra }), 'Size');
     expect(size).toMatch(/Work these out yourself and put them in the plan/);
-    expect(size).toMatch(/what goes wrong for a player who ignores it/);
+    expect(size).toMatch(/for each of these what somebody loses who leaves it out/);
     expect(size).toMatch(/why play again/i);
     expect(size).toMatch(/from a pool clearly larger than what is shown at once/);
     expect(size).toMatch(/A story told once needs no reason to play again/);
@@ -570,10 +570,12 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     const build = planBlock({ gamePlan: { status: 'approved', approvedPlan: 'Stage 1: place a tenant' } });
     expect(build).toMatch(/from the title to an ending and into a second game/);
     // Playtests used to end after 30 seconds, so nobody saw that standing still reached minute eight.
-    expect(build).toMatch(/play one whole round at its planned length as three different players: one who never looks \(`--player masher`\), one who makes sensible moves but ignores the rule the game is about .*, and one who uses it/);
+    expect(build).toMatch(/one player who never looks \(`--player masher`\) and has to lose, and one who plays well and has to be able to win/);
+    // tower-path and moon-rope, 2026-12-31: "one who ignores the rule" bought nothing at all, lost, and hid that joining and blocking changed nothing.
+    expect(build).toMatch(/that good player again for each thing the game teaches, sells or lets the player choose, leaving out only that one/);
+    expect(build).toMatch(/also where the user's design gives the number, because what it promises comes first\. Your reply says what you moved and why/);
     expect(build).toMatch(/`game playtest --fast --player`/);
-    expect(build).toMatch(/The first two have to lose or do clearly worse/);
-    expect(build).toMatch(/something new has to arrive until close to the end/);
+    expect(build).toMatch(/Something new has to arrive until close to the end/);
     expect(build).toMatch(/rules-only simulation/);
     // The plan said "you touch a blue painting, turn blue". The gecko stayed turquoise and the screen said HIDDEN.
     expect(build).toMatch(/Read the plan's one minute of play beside your frames: .* has to show on screen/);
@@ -590,7 +592,7 @@ describe('a finished game has its finishing parts and needs its own idea', () =>
     expect(textOnly).not.toMatch(/two weakest answers|mouse alone|beside your frames/);
     expect(textOnly).toMatch(/In the last stage, build the finishing parts the plan lists/);
     expect(textOnly).not.toMatch(/--fast/);
-    expect(textOnly).toMatch(/a player who ignores the rule the game is about would lose/);
+    expect(textOnly).toMatch(/a good player who leaves out one thing the game teaches, sells or lets them choose would do clearly worse/);
   });
 });
 

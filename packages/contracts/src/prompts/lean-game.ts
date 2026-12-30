@@ -75,7 +75,7 @@ export interface LeanBuildRulesInput {
   cuts: boolean;
   planFile: boolean;
   /** Rules both versions share, word for word. */
-  shared: { label: string; samples: string; todo: string; art: string; evidence: string; form: string; finishing: string; reply: string; moments: string; readme: string; length: string; seed: string; untested: string; change: string; after: string };
+  shared: { label: string; samples: string; todo: string; art: string; evidence: string; form: string; finishing: string; reply: string; moments: string; readme: string; length: string; seed: string; choices: string; untested: string; change: string; after: string };
 }
 
 /** After approval: one stage per turn. The order inside a stage and how far to take it are the model's. */
@@ -114,7 +114,8 @@ export function renderLeanBuildRules({ cli, canRunTools, cuts, planFile, shared 
     ...(canRunTools ? [
       shared.readme,
       '- Before you call the last stage complete, every place and moment of the plan has been reached in play. Then play the whole game the way a new player would: from the title to an ending and into a second game, with a pause and a volume change on the way, once with the mouse alone and once with the keys alone when it takes both.',
-      '- Then play one whole round at its planned length as three players, in the game itself and never in a simulation you wrote (`game playtest --fast --player` for a web or Godot game; elsewhere a rules-only simulation where the rules allow it, otherwise one replay each): one who never looks (`--player masher`, `still`, `circles` or `onward`), one who makes sensible moves but ignores the rule the game is about, and one who uses it, on three runs when runs differ. The first two have to lose or do clearly worse, the third has to be able to win by what is on the screen, and something new has to arrive until close to the end. In a story or a game nobody can lose, check that different choices lead somewhere different.',
+      // r3f, 2026-12-31: "one who ignores the rule the game is about" became a player who bought nothing at all. He lost, and nobody saw that joining two soldiers and blocking a ball changed nothing.
+      `- Then play whole rounds at their planned length, in the game itself and never in a simulation you wrote (\`game playtest --fast --player\` for a web or Godot game; elsewhere a rules-only simulation or a replay each). One player never looks (\`--player masher\`, \`still\`, \`circles\` or \`onward\`) and has to lose. One plays well by what is on the screen, three times when runs differ, and can win. ${shared.choices} Something new has to arrive until close to the end. Where nobody can lose, different choices lead somewhere different.`,
       shared.length,
       shared.seed,
       '- Then look at the finished game as a stranger would: what moves while the player does nothing; how long a round makes them only watch; what a late minute or level asks that the first did not; which big moment is small or silent. Improve the weak ones before you finish.',
@@ -183,7 +184,7 @@ ${plainCommandRule}
 - For easier, harder, faster or longer, the same player plays both versions and the user hears both results: \`game freeze --before-turn\` is the game as it was, for \`playtest --frozen <id>\`.
 - \`--walk\` (Phaser, 2D Godot) sends the hero everywhere and draws its steps onto the picture (\`playtest.walk.image\`). Use it for every new place and fight: what looks solid is solid, nothing hides the hero, nothing unseen stops or hurts them, and a blow that lands costs something.
 - \`--assertions-file\` checks live state at named captures: \`[{"step":"harvest","path":"harvested","op":"gt","value":0}]\`, read from \`window.openpixoState()\` on the web or \`current_scene.openpixo_state() -> Dictionary\` in Godot. Never supply canned results.
-- Balance and win rates over many runs come from a rules-only simulation of the game's own formulas (the \`game-balance-data\` skill), and one real run shows that it matches. A win with most moves, health or time left was too easy.
+- Balance and win rates over many runs come from a rules-only simulation of the game's own formulas (the \`game-balance-data\` skill), and one real run shows that it matches.
 
 ### What "playable" means
 

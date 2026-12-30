@@ -46,7 +46,7 @@ Add `--project <id>` when `PIXO_PROJECT_ID` is absent. Tuning discovers supporte
 | Economy has random rewards | Paired seeded trials with several player strategies |
 | Difficulty or pacing over a whole run, several seeds or strategies | Simulate many runs with the game's own formulas, seeds and no rendering. Check a representative case in the game |
 | Designers need spreadsheet editing | Add deterministic conversion into the existing runtime format |
-| Does the game's own rule matter? The last check before a game is finished | Give the same seeds to three players: one who makes sensible moves but ignores that rule, one who takes the best move this turn, one who plans ahead |
+| Does every choice matter? The last check before a game is finished | Give the same seeds to one good player, and to that player again for each thing the game teaches, sells or offers, leaving out only that one |
 | Runtime and simulation disagree | Reconcile formulas, timing and rounding before tuning the numbers |
 | "Check the balance" of a whole system | Audit every owned value against its target, then the broken shapes below |
 
@@ -63,7 +63,7 @@ Compare each owned value with its stated target first: a design range, a cap or 
 | Progression | Power and requirement curves on one plot | Dead zones with no meaningful gain; one level that jumps capability |
 | Progression | Grinding an early area or skipping one | Either strategy breaks the intended pacing |
 | Progression | Each upgrade at its highest level, as a count the player can feel: hits to beat each enemy, hits survived, seconds saved | The count never changes (+96% attack against 2 health is still two hits), so the player pays for nothing |
-| The game's own rule | A player who ignores it (never uses the hook, plants the same crop every time) against one who uses it | The first one wins or scores about the same, so the rule decorates the game instead of driving it. Raise what the rule is worth, or what ignoring it costs, until that player loses |
+| Each thing the game teaches, sells or offers | The good player without it, one thing at a time (never uses the hook, never upgrades, always takes the first card). Leaving out several at once proves nothing: that player loses anyway | The result is about the same, so the thing decorates the game instead of driving it. Raise what it is worth, or what leaving it out costs, until a player would miss it |
 | Difficulty | What the winner still had: moves, health, time, potions, over several seeds and an ordinary player | It wins a "hard" level with more than half of it unused, so nothing was ever at stake. Count the narrow wins and the narrow losses, not only the wins |
 | Random rewards | Expected attempts per rarity, including any pity counter | Pity triggers later than designed or resets on the wrong event |
 
@@ -119,7 +119,7 @@ function seededRandom(seed: number): () => number {
 | Edit CSV and generated JSON independently | Regenerate from one source to prevent drift |
 | Use a different seed set after tuning | Reuse seeds and strategies so random variation is not mistaken for improvement |
 | Average successful upgrades only | Report non-reach rate and conditional timing explicitly |
-| Compare random players only | Random play loses for other reasons. Add the sensible player who ignores the game's own rule |
+| Compare random players only | Random play loses for other reasons, and so does somebody who hardly plays. Add the good player who leaves out one thing |
 | Treat simulation as playtest evidence | Check the simulation against one real run per stage (same seed and strategy; compare kills, turns and damage taken), then tune with the simulation. A web or Godot game plays that run in seconds with `pixo game playtest --fast --player <file>` |
 | Confirm every tuning change with a real-time replay | Rerun the simulation; a real run of the whole game takes minutes and belongs at the end of the stage |
 | Call a value with no target balanced | List it as not judged; balance is measured against a stated target |
