@@ -212,6 +212,8 @@ export const GAME_WATCHER = `(() => {
     notes() { const said = notes; notes = []; return said; },
     under: (x, y) => under(x, y).map(thing => thing.id),
     every: () => every,
+    /** What is drawn at this moment, for the page part of game-look: the topmost last, with the means to say where. */
+    drawn(ms) { if (seenAt !== ms) see(ms); return { order, boxOf, covers, plain }; },
     /** What a player sees now, the topmost first. */
     seen(ms) {
       let all = null; const own = new Map();

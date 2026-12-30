@@ -8,6 +8,8 @@ import { GAME_DRAWING_HOOK } from './game-drawing.js';
 import { GAME_BLIND_PLAYERS, checkedGameBlindRound, gameBlindPlayer, isGameBlindPlayer } from './game-blind-players.js';
 import { GAME_WATCHER } from './game-watch-page.js';
 import { GameWatcher, type GameWatchReport } from './game-watch.js';
+import { GAME_LOOKER } from './game-look-page.js';
+import { GAME_LOOK_LIMITS, GameLooker, type GameLookNotes } from './game-look.js';
 
 /**
  * A web playtest on the game's own clock, run as fast as the PC can draw.
@@ -65,6 +67,8 @@ export interface GameFastRun {
   walk?: string;
   /** What the round looked like beside what counted in it. */
   watch?: GameWatchReport;
+  /** Where the pictures could show a line that nobody means. */
+  look?: GameLookNotes;
 }
 
 /** What a capture host has to do for a fast run. */
@@ -350,6 +354,9 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   let scripted = true; // A picture may follow each step of the script. The player's round has only the regular ones.
   /** A round nobody plays has nothing to compare, and a walk makes its own notes. */
   const watcher = !request.walk && (request.player || request.script.length) ? new GameWatcher(options.viewport) : null;
+  /** Without the watcher's list of what is drawn there is nothing to look for. */
+  const looker = watcher && new GameLooker();
+  let nextLook = 0;
   /** A player that sees nothing presses in vain by design. */
   const inputs = () => scripted || !isGameBlindPlayer(request.player) ? watcher : null;
   const playerError = (text: string) => new Error(`The player ${request.player} stopped at ${seconds(now)}: ${text}.`);
@@ -377,6 +384,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
       await host.delay(100);
     }
     if (watcher || request.player) await evaluate(GAME_WATCHER);
+    if (looker) await evaluate(GAME_LOOKER);
     if (request.walk) await evaluate(`${GAME_WALKER}; window.__pixoWalk.health = ${JSON.stringify(request.health ?? '')}; window.__openpixoClock.play(window.__pixoWalk.play)`);
     if (isGameBlindPlayer(request.player)) {
       await evaluate(`window.__pixoBlind = ${gameBlindPlayer(request.player)}; window.__openpixoClock.play(window.__pixoWalk ? window.__pixoWalk.with(window.__pixoBlind) : window.__pixoBlind)`);
@@ -406,7 +414,17 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   };
   const picture = async (label?: string) => {
     await evaluate('window.__openpixoClock?.painted()').catch(error => { if (silent) throw error; });
+    looker?.add(await lines(), Math.round(now), true);
     await host.frame(Math.round(now), label);
+  };
+  /** Where a line could stand in the window now. A page that cannot say it costs the round nothing. */
+  const lines = async (): Promise<unknown> => {
+    try { return JSON.parse(String(await evaluate(`window.__pixoLook ? window.__pixoLook.see(${now}) : null`))); } catch (error) { if (silent) throw error; return null; }
+  };
+  const glance = async () => {
+    if (!looker || now < nextLook) return;
+    nextLook = now + GAME_LOOK_LIMITS.everyMs;
+    const wanted = looker.wants(looker.add(await lines(), Math.round(now), false)); if (wanted) await picture(wanted);
   };
   const takeFilm = async () => { while (film.length && now >= film[0]!.at - 0.5) await picture(film.shift()!.label); };
   const press = async (name: string, ms: number) => {
@@ -474,6 +492,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
       if (!ending && now >= nextState - 0.5) { nextState += sampleMs; await readState(); }
       if (!ending && now >= nextFrame - 0.5) { nextFrame += request.captureIntervalMs; await picture(); }
       await takeFilm();
+      if (!ending) await glance();
       if (reply.wish) {
         let wish: Wish;
         try { wish = checkedWish(reply.wish, options.viewport, options.keyName); } catch (error) { throw playerError((error as Error).message); }
@@ -523,5 +542,5 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
     try { watcher.round = checkedGameBlindRound(JSON.parse(String(told))) ?? undefined; } catch { /* The page closed. The states still say how far it got. */ }
   }
   return { durationMs: Math.round(now), completed: problem === undefined && (done || now >= request.durationMs - 1),
-    ...(problem === undefined ? {} : { problem }), played, states, snapshots, bursts, ...(typeof walk === 'string' && walk.length <= GAME_WALK_LIMITS.chars ? { walk } : {}), ...(watcher ? { watch: watcher.report() } : {}), freezes: gamePlaytestFreezes(stalls, GAME_FREEZE_START_MS.fast) };
+    ...(problem === undefined ? {} : { problem }), played, states, snapshots, bursts, ...(typeof walk === 'string' && walk.length <= GAME_WALK_LIMITS.chars ? { walk } : {}), ...(watcher ? { watch: watcher.report() } : {}), ...(looker?.seen() ? { look: looker.seen()! } : {}), freezes: gamePlaytestFreezes(stalls, GAME_FREEZE_START_MS.fast) };
 }

@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BLIND_PLAYERS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gameDrawingFaultText, gameFreezeText, gamePlaytestPreset,
-  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, gameWalkLines, gameWatchLines, GAME_WALK_LIMITS, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
+  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, gameLookLines, gameWalkLines, gameWatchLines, GAME_WALK_LIMITS, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
   randomGamePlaytestSeed, type GamePlaytestReport, type GameViewport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { decodeAgentTextBytes } from '../text-file-decoding.js';
@@ -27,6 +27,7 @@ export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project
   + '    For a Godot game it is a .gd file with func play(state: Dictionary, ms: int, seen: RefCounted) -> Dictionary, and the same fields. seen may be left out. "button": "right" beside click presses the right button.\n'
   + '    Players that see nothing come with it: ' + Object.entries(GAME_BLIND_PLAYERS).map(([name, does]) => name + ' ' + does).join(', ') + '. They get through titles and choices by themselves. A round that one of them wins, or in which it lives as long as a player who tries, asks nothing of a player.\n'
   + '    A fast round that somebody plays is also watched from outside, and "Seen from outside" says where it looked different from what counted: things that went through one another, blows and clicks without an answer, wrong numbers, figures that stand still while they act. It reports and never fails the check.\n'
+  + '    It also names what a player sees at first sight in the pictures: a background that repeats with a hard line, a picture that ends in a straight cut, art that is loaded and never shown, and a burst in which nothing changes.\n'
   + '    --walk sends the hero everywhere with the real keys and draws onto the game\'s own picture where its feet went, what stopped them and where it was lost. So you see what is solid, and what only looks it. It names the pictures its feet went through and those that touched it, with the health that cost.\n'
   + '    For Phaser and 2D Godot games with a hero on WASD or the arrow keys. It starts after the script, on the clock of --fast, for ' + GAME_WALK_LIMITS.durationMs / 1000 + ' s of game time unless --duration says otherwise. A --player then only answers menus.\n'
   + '    --health names the state field with the hero\'s health for --walk, such as player.candles, when its name does not say so.\n'
@@ -175,7 +176,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       for (const { atMs, state } of result.playtest.states ?? []) console.log((atMs / 1000).toFixed(0) + ' s: ' + JSON.stringify(state));
       if (result.playtest.fps) console.log('FPS avg/min: ' + result.playtest.fps.avg.toFixed(1) + '/' + result.playtest.fps.min.toFixed(1));
       if (result.playtest.freezes?.length) console.log(gameFreezeText(result.playtest.freezes));
-      const { walk, watch } = result.playtest, seen = watch ? gameWatchLines(watch) : [];
+      const { look, walk, watch } = result.playtest, seen = [...look ? gameLookLines(look) : [], ...watch ? gameWatchLines(watch) : []];
       if (seen.length) console.log(['Seen from outside:', ...seen].join('\n- '));
       if (walk) {
         console.log(['Walk:', ...gameWalkLines(walk), ...walk.maps ?? []].join('\n- '));

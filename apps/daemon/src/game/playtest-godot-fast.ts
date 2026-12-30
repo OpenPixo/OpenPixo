@@ -1,8 +1,9 @@
-import { GAME_BURST, GAME_FREEZE_MS, GAME_FREEZE_START_MS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, GameWatcher, gameBurstTimes, gameFastStateFields, gamePlaytestFreezes, isGameBlindPlayer, parseGameBurst, type GameFastState,
+import { GAME_BURST, GAME_FREEZE_MS, GAME_FREEZE_START_MS, GAME_LOOK_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, GameWatcher, gameBurstTimes, gameFastStateFields, gamePlaytestFreezes, isGameBlindPlayer, parseGameBurst, type GameFastState, type GameLookNotes,
   type GamePlaytestBurst, type GamePlaytestFreeze, type GamePlaytestPoint, type GameWatchReport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { readGodotBlindRound } from './playtest-godot-blind.js';
 import { godotFrameSamples, readPlaybackBytes, scriptsWith } from './playtest-godot-input.js';
 import { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
+import { readGodotLook } from './playtest-godot-look.js';
 import { readGodotWalk } from './playtest-godot-walk.js';
 import { readGodotWatch } from './playtest-godot-watch.js';
 
@@ -38,6 +39,8 @@ export interface GodotFastRound {
   walk?: string;
   /** What the round looked like beside what counted in it. */
   watch?: GameWatchReport;
+  /** Where its pictures could show a line that nobody means. */
+  look?: GameLookNotes;
 }
 
 /** A round nobody plays has nothing to compare, and a walk makes its own notes. */
@@ -98,8 +101,9 @@ export async function readGodotFastRound(copy: string, name: string, request: Pa
   const watcher = watchesGodotRound(request) ? new GameWatcher(request.viewport ?? GAME_VIEWPORT_DEFAULT) : null;
   watcher?.add(await readGodotWatch(copy, name));
   if (watcher && isGameBlindPlayer(request.player)) watcher.round = await readGodotBlindRound(copy, name) ?? undefined;
+  const look = watcher && await readGodotLook(copy, name, atMs);
   return {
-    ...(walked ? { walk: walked.walk } : {}), ...(watcher ? { watch: watcher.report() } : {}),
+    ...(walked ? { walk: walked.walk } : {}), ...(watcher ? { watch: watcher.report() } : {}), ...(look ? { look } : {}),
     durationMs: atMs(value.frame), completed: value.done === true, played: value.played === true, frames, bursts,
     freezes: gamePlaytestFreezes(stalls.map(([frame, ms]) => ({ atMs: atMs(frame), ms })), GAME_FREEZE_START_MS.fast),
     ...(typeof value.problem === 'string' && value.problem ? { problem: value.problem.slice(0, GAME_PLAYTEST_LIMITS.messageLength) } : {}),
@@ -120,6 +124,9 @@ var wanted := {}
 var player: Object
 var walker: Object
 var watcher: Object
+var looker: Object
+# The frame a picture was just taken of.
+var pictured := -1
 # How many arguments its play() takes: the third is what a player sees.
 var takes := 2
 var played := false
@@ -153,6 +160,8 @@ func _drive() -> void:
         return _finish(false)
     if schedule.watch or schedule.player != "":
         _watch()
+    if schedule.watch:
+        _look_for_lines()
     if tick > 0 and tick % int(schedule.sample) == 0:
         _note_state(tick)
     played = played or (cursor < schedule.events.size() and schedule.events[cursor].frame <= tick and not schedule.events[cursor].has("snapshot"))
@@ -178,6 +187,25 @@ func _watch() -> void:
     watcher.now = _ms()
     if schedule.watch:
         watcher.look(tick, _ms(), _state)
+
+# Nothing has moved since the last frame was drawn, so what stands where now is what its picture shows.
+func _look_for_lines() -> void:
+    var asks := tick > 0 and tick % ${GAME_LOOK_LIMITS.everyMs * GODOT_MOVIE_FPS / 1000} == 0
+    if pictured < 0 and not asks:
+        return
+    if looker == null:
+        looker = load(stem + "_look.gd").new()
+        looker.watcher = watcher
+    if watcher.seen_at != _ms():
+        watcher.see(_ms())
+    if pictured >= 0:
+        looker.see(pictured, true)
+    elif looker.wants(tick - 1) != "":
+        RenderingServer.force_draw(false, 1.0 / ${GODOT_MOVIE_FPS})
+        schedule.shots.insert(shots.size(), {"frame": tick - 1})
+        _picture(tick - 1, "pixo-look#" + str(looker.asked))
+        looker.see(tick - 1, true)
+    pictured = -1
 
 # What the script is about to do. A key held for longer is a way to walk, not a wish of its own.
 func _note_script() -> void:
@@ -219,6 +247,7 @@ func _picture(frame: int, label := "") -> void:
     if image == null or image.save_jpg(stem + ".shot-" + str(shots.size()) + ".jpg", 0.9) != OK:
         push_error("The picture at " + _clock(frame) + " could not be taken")
     shots.append({"frame": frame, "label": label} if label != "" else {"frame": frame})
+    pictured = frame
     _write(false)
 
 # The player asks again and again while the moment lasts, so a name counts once.
@@ -277,6 +306,8 @@ func _finish(done: bool) -> void:
     _write_walk()
     if watcher:
         watcher.output = null
+    if looker:
+        looker.write(stem + ".look.json")
     if player is Node:
         player.free()
     get_tree().quit()

@@ -1,4 +1,4 @@
-import { GAME_ASSERTION_LIMITS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, checkedGameFreezes, checkedGameMomentClaims, checkedGameWatchReport, gameFastStateFields, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot,
+import { GAME_ASSERTION_LIMITS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, checkedGameFreezes, checkedGameLookReport, checkedGameMomentClaims, checkedGameWatchReport, gameFastStateFields, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot,
   parseGamePlayerPath, parseGameUrlQuery, parseGameViewport, type GameAssertionReport, type GameFastState, type GameSnapshot,
   type GamePlaytestComparison, type GamePlaytestReport, type GameVerifyScreenshot, type GameWalkReport } from '@openpixo/contracts';
 
@@ -86,6 +86,8 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
   // Reports from before the watcher have none.
   const watch = value.watch === undefined ? undefined : checkedGameWatchReport(value.watch);
   if (watch === null) return invalid();
+  const look = value.look === undefined ? undefined : checkedGameLookReport(value.look);
+  if (look === null) return invalid();
   let fast = {};
   if (value.fast === true) {
     try { fast = { fast: true, ...(value.player !== undefined ? { player: parseGamePlayerPath(value.player) } : {}), states: checkedFastStates(value.states ?? []) }; }
@@ -101,7 +103,7 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
     ...(typeof value.inputReplayed === 'boolean' ? { inputReplayed: value.inputReplayed && value.completed && value.inputSupported } : {}),
     ...(value.assertions !== undefined ? { snapshots, assertions: checkedAssertions(value.assertions, snapshots) } : {}),
     frames, console: messages, pageErrors: value.pageErrors, fps: fps ? { min: fps.min, avg: fps.avg, samples: fps.samples } : null, ...(freezes ? { freezes } : {}),
-    ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}), ...(bursts.length ? { bursts } : {}), ...(comparisons?.length ? { comparisons } : {}), ...(moments.length ? { moments } : {}), ...(walk ? { walk } : {}), ...(watch ? { watch } : {}),
+    ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}), ...(bursts.length ? { bursts } : {}), ...(comparisons?.length ? { comparisons } : {}), ...(moments.length ? { moments } : {}), ...(walk ? { walk } : {}), ...(watch ? { watch } : {}), ...(look ? { look } : {}),
     ...(value.preset !== undefined ? { preset: value.preset } : {}), ...(seeded ? { seed: value.seed! } : {}),
     ...(viewport ? { viewport } : {}), ...(query ? { query } : {}), ...fast };
 }
