@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron';
 import { GAME_ASSERTION_LIMITS, GAME_POINTER_LOCK, gameLoadFailure, isGameSnapshot, type GameSnapshot } from '@openpixo/contracts';
-import { GAME_DRAWING_HOOK, GAME_FAST_CLOCK, GAME_FREEZE_PROBE, GAME_FREEZE_READ, gameFreezesSince, GAME_PLAYTEST_FRAME_QUALITY, GAME_PLAYTEST_LIMITS, gameBurstOf, gamePlaytestFps, gamePlaytestHostSteps, gamePlaytestKey, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
+import { GAME_DRAWING_HOOK, GAME_FAST_CLOCK, GAME_FREEZE_PROBE, GAME_FREEZE_READ, GameReloads, gameFreezesSince, GAME_PLAYTEST_FRAME_QUALITY, GAME_PLAYTEST_LIMITS, gameBurstOf, gamePlaytestFps, gamePlaytestFreezes, gamePlaytestHostSteps, gamePlaytestKey, parseGameViewport, runGameFastPlaytest, type GamePlaytestConsole, type GamePlaytestFreeze, type GamePlaytestPoint, type ParsedGamePlaytestRequest,
   type GameWebCaptureResult, type GameWebPlaytestFrame } from '@openpixo/contracts';
 
 export const PLAYTEST_FRAME_PROBE = 'window.__openpixoPlaytest = {active:false,times:[]}; requestAnimationFrame(function tick(t) { const s=window.__openpixoPlaytest; if(s.active && s.times.length<10000)s.times.push(t); requestAnimationFrame(tick); });';
@@ -91,7 +91,8 @@ export async function watchGamePage(contents: WebContents, atMs: () => number = 
       const detail = params.exceptionDetails as { text?: string; exception?: { description?: string } } | undefined;
       pageErrors.push(String(detail?.exception?.description ?? detail?.text ?? 'Page exception').slice(0, GAME_PLAYTEST_LIMITS.messageLength));
     }
-    if (method === 'Page.javascriptDialogOpening') void debuggerApi.sendCommand('Page.handleJavaScriptDialog', { accept: false }).catch(() => {});
+    // Only the question whether to leave the game is answered with yes: a player who closes it means it.
+    if (method === 'Page.javascriptDialogOpening') void debuggerApi.sendCommand('Page.handleJavaScriptDialog', { accept: params.type === 'beforeunload' }).catch(() => {});
   };
   const stop = () => {
     debuggerApi.removeListener('message', message);
@@ -113,8 +114,10 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
   load: () => Promise<void>, remainingMs: () => number = () => request.durationMs): Promise<GameWebCaptureResult> {
   const frames: GameWebPlaytestFrame[] = [];
   const snapshots: GameSnapshot[] | undefined = request.assertGenre || request.assertions ? [] : undefined;
-  let started = Date.now(), encodedBytes = 0, gameTime = 0;
-  const atMs = () => request.fast ? gameTime : Math.min(request.durationMs, Math.max(0, Date.now() - started));
+  /** In real time the clock stands still while the game is closed. */
+  let started = Date.now(), closedAt: number | null = null, encodedBytes = 0, gameTime = 0;
+  const elapsed = () => (closedAt ?? Date.now()) - started;
+  const atMs = () => request.fast ? gameTime : Math.min(request.durationMs, Math.max(0, elapsed()));
   const debuggerApi = contents.debugger;
   const held = new Set<string>();
   const key = async (name: string, down: boolean) => {
@@ -167,6 +170,17 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
     });
     return queue;
   };
+  // Through the debugger, so a page that is loaded again answers with an error instead of never.
+  const evaluate = async (expression: string): Promise<unknown> => {
+    const reply = await debuggerApi.sendCommand('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }) as {
+      result?: { value?: unknown }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+    if (reply.exceptionDetails) throw new Error(String(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text).slice(0, GAME_PLAYTEST_LIMITS.messageLength));
+    return reply.result?.value;
+  };
+  const reload = async (first: string) => {
+    if (first) await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: first });
+    await debuggerApi.sendCommand('Page.reload');
+  };
   const periodicAbort = new AbortController();
   let periodic: Promise<void> | undefined;
   const page = await watchGamePage(contents, atMs, request.walk ? [GAME_DRAWING_HOOK] : []);
@@ -181,35 +195,45 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
       // second that wait was a third of a whole round; the highest rate Electron allows ends it.
       contents.setFrameRate(240);
       const run = await runGameFastPlaytest(request, {
-        // Through the debugger, so a page that reloads itself answers with an error instead of never.
-        evaluate: async expression => {
-          const reply = await debuggerApi.sendCommand('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }) as {
-            result?: { value?: unknown }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
-          if (reply.exceptionDetails) throw new Error(String(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text).slice(0, GAME_PLAYTEST_LIMITS.messageLength));
-          return reply.result?.value;
-        },
-        key, delay, remainingMs, at: ms => { gameTime = ms; },
+        evaluate, reload, key, delay, remainingMs, at: ms => { gameTime = ms; },
         mouse: (type, point, button) => mouse(type === 'move' ? 'mouseMoved' : type === 'down' ? 'mousePressed' : 'mouseReleased', point, button),
         frame: (at, label) => { gameTime = at; return capture(label, label !== undefined); },
       }, { viewport: parseGameViewport(request.viewport), keyName: gamePlaytestKey });
       if (!frames.length) throw new Error('No playtest frames captured');
       return { status: 'passed',
         playtest: { completed: run.completed, durationMs: run.durationMs, frames, console: page.console, pageErrors: page.pageErrors, fps: null, states: run.states, freezes: run.freezes,
-          ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.walk ? { walk: run.walk } : {}), ...(run.watch ? { watch: run.watch } : {}), ...(run.look ? { look: run.look } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(snapshots ? { snapshots: run.snapshots } : {}) } };
+          ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.reloads ? { reloads: run.reloads } : {}), ...(run.walk ? { walk: run.walk } : {}), ...(run.watch ? { watch: run.watch } : {}), ...(run.look ? { look: run.look } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(snapshots ? { snapshots: run.snapshots } : {}) } };
     }
     await load();
     await contents.executeJavaScript('window.__openpixoPlaytest.times = []; window.__openpixoPlaytest.active = true;');
     await debuggerApi.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: PLAYTEST_FRAME_PROBE_RESUME });
+    const reloader = new GameReloads({ evaluate, reload, delay, remainingMs });
+    if (request.script.some(step => 'reload' in step)) await reloader.begin();
     started = Date.now();
     await capture();
     periodic = (async () => {
       while (!periodicAbort.signal.aborted) {
         await delay(request.captureIntervalMs, periodicAbort.signal);
-        if (!periodicAbort.signal.aborted) await capture();
+        if (!periodicAbort.signal.aborted && closedAt === null) await capture();
       }
     })();
     // Attach a handler immediately so an asynchronous screenshot failure is never an unhandled rejection.
     const periodicFailure = periodic.then(() => new Promise<never>(() => {}));
+    // Frame times and long tasks belong to one page, so they are read before it closes. A gap keeps the two apart.
+    const times: number[] = [], stood: GamePlaytestFreeze[] = []; let openedAt = started, measured = false;
+    const measure = async () => {
+      const timestamps: unknown = await contents.executeJavaScript('window.__openpixoPlaytest.active = false; window.__openpixoPlaytest.times;');
+      if (Array.isArray(timestamps)) times.push(...times.length ? [NaN] : [], ...timestamps.slice(0, 10_000));
+      const seen = gameFreezesSince(await contents.executeJavaScript(GAME_FREEZE_READ), started, openedAt);
+      if (seen) { measured = true; stood.push(...seen); }
+    };
+    const reopen = async () => {
+      for (const name of [...held]) await key(name, false);
+      closedAt = Date.now();
+      await queue; await measure(); await reloader.again(atMs());
+      openedAt = Date.now(); started += openedAt - closedAt; closedAt = null;
+      await contents.executeJavaScript('window.__openpixoPlaytest.times = []; window.__openpixoPlaytest.active = true;');
+    };
     // A parsed script fits its duration: its waits, holds and drags add up to no more. Taking frames
     // and sending input take host time on top, so a script can reach its end a moment late. Waits are
     // cut to the time left and every step still runs; the outer capture timeout bounds the whole run.
@@ -220,7 +244,7 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
           // Taking the pictures of a burst uses up the wait between them, or they would lie further apart than asked.
           const rest = Math.max(0, step.wait - filming);
           filming = Math.max(0, filming - step.wait);
-          await delay(Math.min(rest, Math.max(0, request.durationMs - (Date.now() - started))));
+          await delay(Math.min(rest, Math.max(0, request.durationMs - elapsed())));
         } else if ('picture' in step) {
           const began = Date.now();
           await capture(step.picture, true);
@@ -235,6 +259,7 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
         else if ('mouseDown' in step) { await mouse('mouseMoved', step.mouseDown); await mouse('mousePressed', step.mouseDown, step.button); }
         else if ('mouseUp' in step) { await mouse('mouseMoved', step.mouseUp); await mouse('mouseReleased', step.mouseUp, step.button); }
         else if ('drag' in step) await drag(step.drag);
+        else if ('reload' in step) await reopen();
         else {
           if (snapshots) {
             const json: unknown = await contents.executeJavaScript(STATE_PROBE);
@@ -248,16 +273,23 @@ export async function captureGamePlaytest(contents: WebContents, request: Parsed
           await capture(step.capture, true);
         }
       }
-      await delay(Math.max(0, request.durationMs - (Date.now() - started)));
+      await delay(Math.max(0, request.durationMs - elapsed()));
     };
-    await Promise.race([replay(), periodicFailure]);
-    periodicAbort.abort(); await periodic; await capture('final', true);
-    const timestamps: unknown = await contents.executeJavaScript('window.__openpixoPlaytest.active = false; window.__openpixoPlaytest.times;');
-    const fps = gamePlaytestFps(Array.isArray(timestamps) ? timestamps.slice(0, 10_000) : []);
-    const freezes = gameFreezesSince(await contents.executeJavaScript(GAME_FREEZE_READ), started);
+    let problem: string | undefined;
+    await Promise.race([replay().catch((error: Error) => { if (!reloader.lost) throw error; problem = error.message; }), periodicFailure]);
+    periodicAbort.abort(); await periodic;
+    const reloads = reloader.all.length ? { reloads: reloader.all } : {};
+    if (problem !== undefined) {
+      // The page may never answer again. What was seen before is still worth something.
+      await Promise.race([capture('final', true).catch(() => {}), delay(3000)]);
+      return { status: 'passed', playtest: { completed: false, durationMs: Math.max(0, elapsed()), frames, console: page.console, pageErrors: page.pageErrors, fps: null, ...reloads, problem, ...(snapshots ? { snapshots } : {}) } };
+    }
+    await capture('final', true);
+    await measure();
+    const fps = gamePlaytestFps(times.slice(0, 10_000)), freezes = measured ? gamePlaytestFreezes(stood, 0) : undefined;
     if (!frames.length) throw new Error('No playtest frames captured');
     return { status: 'passed',
-      playtest: { completed: true, durationMs: Math.max(0, Date.now() - started), frames, console: page.console, pageErrors: page.pageErrors, fps, ...(freezes ? { freezes } : {}),
+      playtest: { completed: true, durationMs: Math.max(0, elapsed()), frames, console: page.console, pageErrors: page.pageErrors, fps, ...(freezes ? { freezes } : {}), ...reloads,
         ...(snapshots ? { snapshots } : {}) } };
   } finally {
     periodicAbort.abort(); await periodic?.catch(() => {});

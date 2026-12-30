@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { RUN_APPROVAL_TIMEOUT_MS } from '@openpixo/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { attachCodexAppServerSession, codexCloseEvidence } from '../src/agent-protocol/codex-app-server/session.js';
 
@@ -99,6 +100,56 @@ describe('OpenPixo Codex permissions', () => {
     expect(h.child.frames().find((frame) => frame.id === 'approval-1')?.result).toEqual({ decision });
     expect(h.session.listApprovals()).toEqual([]);
     expect(h.session.respondApproval(request.requestId, decision)).toBe(false);
+  });
+
+  // codex-cli 0.177.4, 2026-12-30: its list has no "decline", yet it takes one, runs nothing and goes on with the turn.
+  // Until then a no ended a build of half an hour.
+  it('offers a plain no although Codex lists only what its own terminal shows', () => {
+    const h = harness();
+    completeHandshake(h.child);
+    h.child.say({ id: 'approval-1', method: 'item/commandExecution/requestApproval', params: {
+      threadId: 'th-1', turnId: 'tu-1', itemId: 'cmd-1', command: 'curl.exe -sSI https://example.com',
+      availableDecisions: ['accept', { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['curl.exe'] } }, 'cancel'],
+    } });
+    const request = h.session.listApprovals()[0]!;
+    expect(request.availableDecisions).toEqual(['accept', 'cancel', 'decline']);
+    expect(h.session.respondApproval(request.requestId, 'decline')).toBe(true);
+    expect(h.child.frames().find((frame) => frame.id === 'approval-1')?.result).toEqual({ decision: 'decline' });
+    expect(h.child.sent('turn/interrupt')).toBeUndefined();
+  });
+
+  it('takes a request nobody answers as refused, tells the agent why and goes on', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness();
+      completeHandshake(h.child);
+      approval(h.child);
+      await vi.advanceTimersByTimeAsync(RUN_APPROVAL_TIMEOUT_MS - 1);
+      expect(h.session.listApprovals()[0]!.status).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(h.child.frames().find((frame) => frame.id === 'approval-1')?.result).toEqual({ decision: 'decline' });
+      expect(h.child.sent('turn/interrupt')).toBeUndefined();
+      expect(JSON.stringify(h.child.sent('turn/steer')?.params)).toContain('No one answered');
+      // The card stays, to say what became of the request, and nobody can answer it any more.
+      const request = h.session.listApprovals()[0]!;
+      expect(request.status).toBe('timed-out');
+      expect(h.session.respondApproval(request.requestId, 'accept')).toBe(false);
+      expect(h.agentEvents.filter((event) => event.type === 'approval_resolved')).toMatchObject([{ decision: 'decline', status: 'timed-out' }]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('forgets the time limit once the user has answered', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness();
+      completeHandshake(h.child);
+      approval(h.child);
+      h.session.respondApproval(h.session.listApprovals()[0]!.requestId, 'accept');
+      await vi.advanceTimersByTimeAsync(RUN_APPROVAL_TIMEOUT_MS * 2);
+      expect(h.child.frames().filter((frame) => frame.id === 'approval-1')).toHaveLength(1);
+      expect(h.session.listApprovals()).toEqual([]);
+      expect(h.child.sent('turn/steer')).toBeUndefined();
+    } finally { vi.useRealTimers(); }
   });
 
   it('keeps identical RPC ids isolated between concurrent roots', () => {

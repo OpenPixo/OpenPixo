@@ -1,4 +1,5 @@
 import { PRODUCT_CLI_NAME } from '../product.js';
+import { GAME_LOOK_TEXT_LIMITS, checkedGameLookText, gameLookTextLine, parseGameLookInks, parseGameLookWords, type GameLookInk, type GameLookText, type GameLookWords } from './game-look-text.js';
 
 /**
  * Looks at the pictures of a fast playtest for lines that a player sees at once and that no builder means.
@@ -28,9 +29,9 @@ export interface GameLookLine {
   copy?: number; side?: 'left' | 'right'; place?: [number, number, number, number];
 }
 /** What the page said while one picture was taken. */
-export interface GameLookNote { atMs: number; lines: GameLookLine[] }
-/** `copies` are small PNG files of the pictures that may have been cut off, by number. */
-export interface GameLookNotes { notes: GameLookNote[]; copies: [number, string][] }
+export interface GameLookNote { atMs: number; lines: GameLookLine[]; texts?: GameLookWords[] }
+/** `copies` are small PNG files of the pictures that may have been cut off, by number. `inks` are the words, as painted. */
+export interface GameLookNotes { notes: GameLookNote[]; copies: [number, string][]; inks?: GameLookInk[] }
 
 /** Plain pixels, three or four bytes each. */
 export interface GameLookPixels { width: number; height: number; channels: 3 | 4; data: Uint8Array | Uint8ClampedArray }
@@ -47,7 +48,7 @@ export interface GameLookCut { name: string; side: 'left' | 'right'; at: number;
 export interface GameLookUnplaced { name: string; picture: string; file: string; line: number }
 /** A burst that films nothing: every one of its pictures shows the same. */
 export interface GameLookStill { burst: string; pictures: number; atMs: number }
-export interface GameLookReport { seams: GameLookSeam[]; cuts: GameLookCut[]; unplaced: GameLookUnplaced[]; still: GameLookStill[] }
+export interface GameLookReport { seams: GameLookSeam[]; cuts: GameLookCut[]; unplaced: GameLookUnplaced[]; still: GameLookStill[]; texts?: GameLookText[] }
 
 /** What the page goes by. The mask is that of the watcher. */
 export const GAME_LOOK_PAGE = { mask: 32, step: 8, copy: 256, lines: 24, border: 24, tile: 0.2 } as const;
@@ -67,8 +68,8 @@ const real = (value: unknown, max = 1e6): value is number => typeof value === 'n
 const named = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= GAME_LOOK_LIMITS.name && !/[\u0000-\u001f\u007f]/.test(value);
 
 /** One answer of the page, read field by field. What is not a line is left out. */
-export function parseGameLookNote(value: unknown, atMs: number): { note: GameLookNote; copies: [number, string][] } {
-  const input = (value && typeof value === 'object' ? value : {}) as { lines?: unknown; copies?: unknown };
+export function parseGameLookNote(value: unknown, atMs: number): { note: GameLookNote; copies: [number, string][]; inks: GameLookInk[] } {
+  const input = (value && typeof value === 'object' ? value : {}) as { lines?: unknown; copies?: unknown; texts?: unknown; inks?: unknown };
   const lines = (Array.isArray(input.lines) ? input.lines.slice(0, GAME_LOOK_PAGE.lines) : []).flatMap((item: Partial<GameLookLine> | null): GameLookLine[] => {
     if (!item || !named(item.name) || (item.axis !== 'x' && item.axis !== 'y') || !real(item.at) || !real(item.tile) || item.tile <= 0 || !Array.isArray(item.open)) return [];
     const open = item.open.slice(0, 200).filter((span): span is [number, number] => Array.isArray(span) && span.length === 2 && span.every(end => real(end)) && span[1] > span[0]);
@@ -78,34 +79,43 @@ export function parseGameLookNote(value: unknown, atMs: number): { note: GameLoo
     return item.kind === 'cut' && real(copy) && (side === 'left' || side === 'right') && Array.isArray(place) && place.length === 4 && place.every(end => real(end)) ? [{ kind: 'cut', ...line, copy, side, place: [...place] }] : [];
   });
   const copies = (Array.isArray(input.copies) ? input.copies : []).filter((item: unknown): item is [number, string] => Array.isArray(item) && item.length === 2 && real(item[0]) && typeof item[1] === 'string' && item[1].length < 400_000 && /^[A-Za-z0-9+/=]+$/.test(item[1]));
-  return { note: { atMs, lines }, copies: copies.map(([id, png]) => [id, png]) };
+  const texts = parseGameLookWords(input.texts);
+  return { note: { atMs, lines, ...(texts.length ? { texts } : {}) }, copies: copies.map(([id, png]) => [id, png]), inks: parseGameLookInks(input.inks) };
 }
 
 /** Keeps what the page says beside each picture, and asks for one when a line is due that was hardly looked at. */
 export class GameLooker {
   readonly notes: GameLookNote[] = [];
   readonly copies: [number, string][] = [];
+  readonly inks: GameLookInk[] = [];
   private asked = 0;
   private looked = new Map<string, number>();
   private last = new Map<string, number>();
+  /** Every page counts its copies from one. */
+  private shift = 0;
 
   /** `pictured`: a picture was taken of this moment. */
   add(value: unknown, atMs: number, pictured: boolean): GameLookNote {
-    const { note, copies } = parseGameLookNote(value, atMs);
-    for (const copy of copies) if (this.copies.length < GAME_LOOK_LIMITS.copies) this.copies.push(copy);
-    if (pictured && note.lines.length && this.notes.length < GAME_LOOK_LIMITS.notes) {
+    const { note, copies, inks } = parseGameLookNote(value, atMs);
+    for (const words of note.texts ?? []) if ('ink' in words) words.ink += this.shift;
+    for (const ink of inks) this.inks.push({ ...ink, id: ink.id + this.shift });
+    for (const line of note.lines) if (line.copy !== undefined) line.copy += this.shift;
+    for (const [id, png] of copies) if (this.copies.length < GAME_LOOK_LIMITS.copies) this.copies.push([id + this.shift, png]);
+    if (pictured && (note.lines.length || note.texts) && this.notes.length < GAME_LOOK_LIMITS.notes) {
       this.notes.push(note);
       for (const key of new Set(note.lines.map(keyOf))) { this.looked.set(key, (this.looked.get(key) ?? 0) + 1); this.last.set(key, atMs); }
     }
     return note;
   }
+  /** The game was loaded again. */
+  again(): void { this.shift += 1000; }
   /** The name of the picture to take now, or null. */
   wants(note: GameLookNote): string | null {
     if (this.asked >= GAME_LOOK_LIMITS.pictures) return null;
     const due = note.lines.some(line => length(line.open) >= 100 && (this.looked.get(keyOf(line)) ?? 0) < 3 && note.atMs - (this.last.get(keyOf(line)) ?? -1e9) >= 2 * GAME_LOOK_LIMITS.everyMs);
     return due ? gameLookLabel(++this.asked) : null;
   }
-  seen(): GameLookNotes | null { return this.notes.length ? { notes: this.notes, copies: this.copies } : null; }
+  seen(): GameLookNotes | null { return this.notes.length ? { notes: this.notes, copies: this.copies, ...(this.inks.length ? { inks: this.inks } : {}) } : null; }
 }
 
 const whole = (value: unknown, max = 1e7): value is number => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max;
@@ -113,8 +123,8 @@ const inProject = (value: unknown): value is string => typeof value === 'string'
 /** What a report on disk says about the looks, read field by field. Null when it is not one. */
 export function checkedGameLookReport(value: unknown): GameLookReport | null {
   const input = value as Partial<GameLookReport> | null; if (!input || typeof input !== 'object') return null;
-  const list = <T>(items: unknown, read: (item: T) => T | null): T[] | null => {
-    if (!Array.isArray(items) || items.length > GAME_LOOK_LIMITS.each) return null;
+  const list = <T>(items: unknown, read: (item: T) => T | null, most: number = GAME_LOOK_LIMITS.each): T[] | null => {
+    if (!Array.isArray(items) || items.length > most) return null;
     const read1 = items.map(item => item && typeof item === 'object' ? read(item as T) : null); return read1.includes(null) ? null : read1 as T[];
   };
   const looks = (one: { name: string; at: number; atMs: number; seen: number; of: number }) => named(one.name) && real(one.at, 20_000) && whole(one.atMs) && whole(one.seen, 1000) && whole(one.of, 1000) && one.seen <= one.of;
@@ -122,13 +132,16 @@ export function checkedGameLookReport(value: unknown): GameLookReport | null {
   const cuts = list<GameLookCut>(input.cuts, one => looks(one) && (one.side === 'left' || one.side === 'right') ? { name: one.name, side: one.side, at: one.at, atMs: one.atMs, seen: one.seen, of: one.of } : null);
   const unplaced = list<GameLookUnplaced>(input.unplaced, one => named(one.name) && inProject(one.picture) && inProject(one.file) && whole(one.line) ? { name: one.name, picture: one.picture, file: one.file, line: one.line } : null);
   const still = list<GameLookStill>(input.still, one => typeof one.burst === 'string' && /^[\w-]{1,64}$/.test(one.burst) && whole(one.pictures, 100) && whole(one.atMs) ? { burst: one.burst, pictures: one.pictures, atMs: one.atMs } : null);
-  return seams && cuts && unplaced && still ? { seams, cuts, unplaced, still } : null;
+  // Reports from before 2026-12-30 say nothing about words.
+  const texts = input.texts === undefined ? [] : list<GameLookText>(input.texts, checkedGameLookText, GAME_LOOK_TEXT_LIMITS.texts);
+  return seams && cuts && unplaced && still && texts ? { seams, cuts, unplaced, still, ...(texts.length ? { texts } : {}) } : null;
 }
 
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 /** One plain sentence for each finding: which picture, where on the screen, and what a player sees there. */
 export function gameLookLines(look: GameLookReport): string[] {
   return [
+    ...(look.texts ?? []).map(gameLookTextLine),
     ...look.seams.map(({ name, axis, at, atMs, seen, of }) => `${name} repeats and its ends do not meet: a hard line ${axis === 'x' ? 'from top to bottom' : 'from side to side'} at ${axis} ${at} (${seconds(atMs)}), in ${seen} of ${of} looks.${axis === 'x' ? ` In a side-view place \`${PRODUCT_CLI_NAME} game map\` joins paintings into a loop without a cut ("back").` : ''}`),
     ...look.cuts.map(({ name, side, at, atMs, seen, of }) => `${name} ends in a straight cut inside the screen: its ${side} side, at x ${at} (${seconds(atMs)}), in ${seen} of ${of} looks. A player sees where the painting stops.`),
     ...(look.unplaced.length ? [`Loaded and never shown, because nothing else in the game names ${look.unplaced.length > 1 ? 'them' : 'it'}: ${look.unplaced.map(({ picture, file, line }) => `${picture} (${file}:${line})`).join(', ')}. What does a player see in ${look.unplaced.length > 1 ? 'their' : 'its'} place?`] : []),
@@ -216,7 +229,7 @@ export class GameLookJudge {
   private readonly at: Map<number, GameLookLine[]>;
   private readonly found = new Map<string, { line: GameLookLine; seen: number; of: number; at: number; atMs: number }>();
   private readonly ends = new Map<string, number | null>();
-  constructor(notes: GameLookNotes, private readonly copies: ReadonlyMap<number, GameLookPixels>) { this.at = new Map(notes.notes.map(note => [note.atMs, note.lines])); }
+  constructor(notes: GameLookNotes, private readonly copies: ReadonlyMap<number, GameLookPixels>) { this.at = new Map(notes.notes.filter(note => note.lines.length).map(note => [note.atMs, note.lines])); }
   /** Whether a picture of that moment is worth opening. */
   asks(atMs: number): boolean { return this.at.has(atMs); }
   add(atMs: number, pixels: GameLookPixels, viewportWidth: number): void {

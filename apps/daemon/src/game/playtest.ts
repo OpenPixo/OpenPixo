@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, canWalkGame, checkedGameWatchReport, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameMomentClaims, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, gameWalkReport, isGameBlindPlayer, isGameLookPicture, isGameWalkPicture, parseGamePlaytestRequest, parseGameWalkTrace, type EngineProfile, type GameDrawing, type GamePlaytestReason,
+import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, canWalkGame, checkedGameHeardReport, checkedGameReloads, checkedGameWatchReport, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameMomentClaims, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, gameWalkReport, isGameBlindPlayer, isGameLookPicture, isGameWalkPicture, parseGamePlaytestRequest, parseGameWalkTrace, type EngineProfile, type GameDrawing, type GamePlaytestReason,
   type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
 import { resolveGameCompareTarget, type GameWebCapture } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
@@ -53,9 +53,13 @@ const farApart = (frames: readonly { atMs: number }[]): string => {
   return apart < 0.5 ? '' : `About ${apart < 10 ? apart.toFixed(1) : Math.round(apart)} s apart: this shows places, not how it plays. {"burst":"name"} in the script, or burst: "name" from the player, films a moment close up.`;
 };
 const reached = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
-/** Why a round on the fast clock ended early. What was seen up to then stays in the report. */
+/** What ended a replay early. What was seen up to then stays in the report. */
+function assertNoProblem({ problem }: { problem?: string }): void {
+  if (problem) throw new Error(`${problem.slice(0, GAME_PLAYTEST_LIMITS.messageLength)} The pictures and states up to there are in this report.`);
+}
+/** Why a round on the fast clock ended early. */
 function assertFastRound(round: { completed: boolean; durationMs: number; problem?: string }, durationMs: number): void {
-  if (round.problem) throw new Error(`${round.problem.slice(0, GAME_PLAYTEST_LIMITS.messageLength)} The pictures and states up to there are in this report.`);
+  assertNoProblem(round);
   if (!round.completed) throw new Error(`The fast clock reached ${reached(round.durationMs)} of ${reached(durationMs)} game time before the time for one playtest ran out. The frames and states up to there are valid. Use a shorter --duration.`);
 }
 
@@ -79,7 +83,8 @@ export async function playtestGame(options: {
   if (!web && profile.engine !== 'godot') return unavailable('UNSUPPORTED_ENGINE');
   if (request.query && !web) throw new Error(`--query passes URL parameters to a web game; this project runs in ${profile.engine}`);
   if (request.walk && !canWalkGame(profile.engine)) throw new Error(`--walk finds the hero among the pictures of a Phaser game or a 2D Godot game; this project runs in ${profile.engine}. Walk it with a --player instead.`);
-  if (request.keepSaves && web) throw new Error('--keep-saves continues a Godot game; a web game always starts in a fresh browser');
+  if (request.keepSaves && web) throw new Error('--keep-saves continues a Godot game; a web game always starts in a fresh browser, and the step {"reload":true} opens it again as the same player');
+  if (!web && request.script.some(input => 'reload' in input)) throw new Error('A Godot game is not opened again within one replay: end this script where {"reload":true} stands, and play the rest as a second playtest with --keep-saves, which continues with what the first one saved.');
   const command = profile.commands.run;
   if (!command?.argv[0]) return unavailable('RUN_COMMAND_UNAVAILABLE');
   if (web && !options.captureWeb) return unavailable('SCREENSHOT_HOST_UNAVAILABLE');
@@ -106,6 +111,9 @@ export async function playtestGame(options: {
     result.playtest = { completed: capture.completed, durationMs: capture.durationMs, console: capture.console,
       pageErrors: capture.pageErrors, fps: capture.fps, ...(capture.freezes ? { freezes: capture.freezes } : {}), frames: [], inputSupported, ...provenance,
       ...(request.fast ? { states: checkedFastStates(capture.states ?? []) } : {}) };
+    // They come through the game's own page, and only tell.
+    const reloads = capture.reloads?.length ? checkedGameReloads(capture.reloads) : null;
+    if (reloads) result.playtest.reloads = reloads;
     const moments = gameMomentClaims(request.script, capture.bursts);
     if (moments.length) result.playtest.moments = moments;
     if (request.assertGenre || request.assertions) {
@@ -202,6 +210,7 @@ export async function playtestGame(options: {
           if (visual.issues.length) throw new Error(visual.issues.join('\n'));
         }
       }
+      assertNoProblem(capture.playtest);
       if (request.fast) assertFastRound(capture.playtest, request.durationMs);
       else if (!capture.playtest.completed || !capture.playtest.fps?.samples) throw new Error('Playtest did not complete or no animation frame timing was measured');
       // Zero describes a completed capture operation; the dev server is deliberately stopped afterward.
@@ -211,10 +220,15 @@ export async function playtestGame(options: {
       const round = await playback!.round(), errors = godotErrors.finish();
       result.playtest.pageErrors = errors;
       if (!round?.frames.length) throw new Error(errors.length ? 'Godot stopped with errors before the first picture.' : 'The Godot round never started. Check the log and the project autoloads.');
-      await saveFrames({ completed: round.completed && outcome.exitCode === 0, durationMs: round.durationMs, pageErrors: errors, fps: null,
-        console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states, bursts: round.bursts, freezes: round.freezes, ...(round.walk ? { walk: round.walk } : {}), ...(round.watch ? { watch: round.watch } : {}), ...(round.look ? { look: round.look } : {}),
-        ...(request.assertGenre || request.assertions ? { snapshots: await playback!.snapshots() } : {}),
-        frames: round.frames.map(({ picture, atMs, label }) => ({ imageBase64: picture.toString('base64'), width: 0, height: 0, atMs, ...(label ? { label } : {}) })) }, await playback!.drawings());
+      const hearing = round.hear?.();
+      try {
+        await saveFrames({ completed: round.completed && outcome.exitCode === 0, durationMs: round.durationMs, pageErrors: errors, fps: null,
+          console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states, bursts: round.bursts, freezes: round.freezes, ...(round.walk ? { walk: round.walk } : {}), ...(round.watch ? { watch: round.watch } : {}), ...(round.look ? { look: round.look } : {}),
+          ...(request.assertGenre || request.assertions ? { snapshots: await playback!.snapshots() } : {}),
+          frames: round.frames.map(({ picture, atMs, label }) => ({ imageBase64: picture.toString('base64'), width: 0, height: 0, atMs, ...(label ? { label } : {}) })) }, await playback!.drawings());
+      } finally { await hearing; }
+      const heard = checkedGameHeardReport(await hearing);
+      if (heard && result.playtest.watch) result.playtest.watch.heard = heard;
       fastInput = round.played;
       if (!scriptInput && !fastInput) delete result.playtest.inputReplayed;
       assertFastRound(round, request.durationMs);

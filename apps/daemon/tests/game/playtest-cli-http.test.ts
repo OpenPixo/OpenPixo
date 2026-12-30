@@ -289,6 +289,23 @@ it('plays a whole round with --fast and --player, and prints the state over game
   expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toMatchObject({ notes: [expect.stringContaining('0.8 s at 3:12')], playtest: { freezes: [{ atMs: 192_000, ms: 780 }] } });
 });
 
+it('sends a reload step and prints what the player found again', async () => {
+  vi.stubEnv('PIXO_TOOL_TOKEN', '');
+  const root = await mkdtemp(path.join(tmpdir(), 'pixo-reload-')); roots.push(root);
+  const script = path.join(root, 'script.json'); await writeFile(script, '[{"capture":"before"},{"reload":true},{"capture":"after"}]');
+  const request = vi.fn<typeof fetch>(async () => Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
+    playtest: { ...report, reloads: [{ atMs: 3000, tookMs: 1400, still: 2, fields: [{ name: 'coins', opened: 0, before: 12, after: 12 }, { name: 'phase', opened: 'title', before: 'play', after: 'title' }] }] } }));
+  vi.stubGlobal('fetch', request);
+  const line = 'Closed at 3.0 s and opened again as the same player, there after 1.4 s. Still as the player left it: coins 12 (0 when the game opened). Back to how the game opened: phase "play" -> "title".';
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runGameCli(['playtest', '--project', 'game', '--script', script, '--daemon-url', 'http://127.0.0.1:7456']);
+  expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body)).script).toEqual([{ capture: 'before' }, { reload: true }, { capture: 'after' }]);
+  expect(log).toHaveBeenCalledWith(line);
+  const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  await runGameCli(['playtest', '--project', 'game', '--script', script, '--json', '--daemon-url', 'http://127.0.0.1:7456']);
+  expect(JSON.parse(String(stdout.mock.calls[0]?.[0])).notes).toEqual([line]);
+});
+
 it('explains a long playtest without --fast and a player without it before contacting the daemon', async () => {
   const request = vi.fn(); vi.stubGlobal('fetch', request);
   const error = vi.spyOn(process.stderr, 'write').mockReturnValue(true);

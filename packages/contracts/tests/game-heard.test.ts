@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkedGameHeardReport, checkedGameWatchReport, GAME_HEARD_FLAGS, gameHeardLines, GameListener, gameWatchLines, type GameHeardReport } from '../src/index.js';
+import { checkedGameHeardReport, checkedGameWatchReport, GAME_HEARD_FLAGS, gameHeardLines, GameListener, gameWatchLines, measureGameSound, mixGameSounds, type GameHeardReport } from '../src/index.js';
 
 /** Levels and peaks as the page tells them: one sign for each tenth of a second. */
 const level = (db: number, seconds: number) => String.fromCharCode(123 + db).repeat(Math.round(seconds * 10)), top = (peak: number, seconds: number) => String.fromCharCode(35 + Math.ceil(peak * 64)).repeat(Math.round(seconds * 10));
@@ -128,13 +128,79 @@ describe('what a player hears in a round', () => {
     expect(heard).toMatchObject({ sounds: [{ name: 'beep()', times: 20 }], made: true, over: [], repeats: [] }); expect(gameHeardLines(heard)[0]).toBe('Sound: beep() x20. What is made in code is not measured.');
   });
   it('counts a page that was loaded again on its own', () => {
-    const round = new Round({}).play('blow.mp3', 1000); round.listener.add(round.notes); round.listener.again(); round.notes = [['k', 1, 'gem.mp3', 0], ['a', 1, 1, 5000, 5500, 0, 1, 0], ['v', 1, 5000, 1]];
+    const round = new Round({}).play('blow.mp3', 1000); round.listener.add(round.notes); round.listener.again(4000); round.notes = [['k', 1, 'gem.mp3', 0], ['a', 1, 1, 5000, 5500, 0, 1, 0], ['v', 1, 5000, 1]];
     expect(round.report().sounds).toEqual([{ name: 'blow.mp3', times: 1 }, { name: 'gem.mp3', times: 1 }]);
   });
   it('ignores notes that are none', () => {
     const listener = new GameListener({ width: 1280, height: 720 });
     for (const notes of [null, 'x', [null, 1, []], [['a', 1, 2, 3], ['a', 1, 9, 0, 1, 0, 1, 0], ['v', 1, 'x', 2], ['z'], ['k', 'x', 3], ['f', null], ['s', 1, [1, [2]], 3], ['d', 1, 'wave', 2, 3]]]) listener.add(notes);
     listener.files({ files: [1, [2]], unheard: [3, ''] }); expect(listener.report(1000)).toMatchObject({ sounds: [], unheard: [] });
+  });
+});
+
+describe('what a Godot game adds', () => {
+  it('leaves a sound on a silent bus to the setting that made it silent', () => {
+    const round = music(); round.notes.push(['b', 1, 'Music'], ['v', 1, 0, 0]); round.notes.splice(2, 1);
+    for (const [i, ms] of times(8, 4000).entries()) round.state(ms - 1000, { hp: 100 - i }).state(ms, { hp: 99 - i }).play('blow.mp3', ms, { gain: 0 }).notes.push(['b', i + 2, 'SFX']);
+    const heard = round.report();
+    // The game answered every time. What nobody hears is told once, and not as a game without music.
+    expect(heard).toMatchObject({ sounds: [], music: [], silent: [], muted: 0, off: [{ name: 'Music', times: 1 }, { name: 'SFX', times: 8 }] }); expect(heard).not.toHaveProperty('hush');
+    expect(gameHeardLines(heard)).toEqual(['Sound: nothing was heard in the whole round.', 'Sound: the bus Music is muted or turned down to nothing, and 1 sound was played there.', 'Sound: the bus SFX is muted or turned down to nothing, and 8 sounds were played there.']);
+  });
+  it('takes a sound whose own volume a setting turned off for one that was played', () => {
+    const round = music(); for (const [i, ms] of times(8, 4000).entries()) round.state(ms - 1000, { hp: 100 - i }).state(ms, { hp: 99 - i }).play('blow.mp3', ms, { gain: 0 }).notes.push(['b', i + 2, '']);
+    const heard = round.report(); expect(heard).toMatchObject({ silent: [], muted: 0, off: [{ name: '', times: 8 }] }); expect(checkedGameHeardReport(heard)).toEqual(heard);
+    expect(gameHeardLines(heard).at(-1)).toBe('Sound: 8 sounds were played with their own volume turned down to nothing.');
+  });
+  it('says no more than what was heard when the music is on a silent bus', () => {
+    const round = music(); round.notes.push(['b', 1, 'Music']); round.notes[2] = ['v', 1, 0, 0]; const heard = round.play('blow.mp3', 9000).report();
+    expect(gameHeardLines(heard)).toEqual(['Sound: blow.mp3 x1. The round as a whole: -17 LUFS.', 'Sound: the bus Music is muted or turned down to nothing, and 1 sound was played there.']);
+  });
+  it('claims no silence beside something nobody can name', () => {
+    const round = music(); round.notes.push(['x']); for (const [i, ms] of times(12, 4000).entries()) round.state(ms, { hp: 99 - i }); for (const ms of [1000, 9000]) round.play('blow.mp3', ms, { gain: 0.5 });
+    const heard = round.report(60_000, ['horn.mp3']); expect(heard).toMatchObject({ hidden: true, silent: [], unheard: [], loud: null, sounds: [{ name: 'blow.mp3', times: 2 }] });
+    expect(gameHeardLines(heard).at(-1)).toBe('Sound: something else plays that cannot be told from outside, such as an AudioStreamPolyphonic. It is not counted here.');
+  });
+  it('compares nothing with a file it could not measure', () => {
+    const round = new Round({ 'blow.mp3': BLOW }).play('theme.ogg', 0, { gain: 0.2, until: -1, flags: GAME_HEARD_FLAGS.loop }); for (const ms of times(10, 3000)) round.play('blow.mp3', ms, { gain: 0.02 });
+    round.listener.film('The end', 9000, 1); const heard = round.report();
+    expect(heard).toMatchObject({ sounds: [{ name: 'blow.mp3', times: 10 }], music: [{ name: 'theme.ogg', loud: null }], loud: null, over: [], flat: [] });
+  });
+  it('does not name music that faded out before anybody could hear it', () => {
+    const round = music({ 'title.ogg': MUSIC }); round.play('title.ogg', 0, { gain: 0.0005, until: 30, flags: GAME_HEARD_FLAGS.loop }).notes.push(['v', 2, 20, 0.0012]);
+    expect(round.report().music.map(({ name }) => name)).toEqual(['theme.ogg']);
+  });
+  it('does not call one of several takes the same sound again', () => {
+    const row = (flags: number) => { const round = music(); for (const ms of times(16, 250)) round.play('step-1.ogg or 3 more', ms, { flags }); return round.report().repeats.length; };
+    expect([row(0), row(GAME_HEARD_FLAGS.varied)]).toEqual([1, 0]);
+  });
+  it('copies the new fields of a report, and takes one without them', () => {
+    const heard = { ...music().report(), off: [{ name: 'SFX', times: 3 }], hidden: true as const };
+    expect(checkedGameHeardReport(JSON.parse(JSON.stringify(heard)))).toEqual(heard); expect(checkedGameHeardReport(music().report())).toEqual(music().report());
+    for (const off of ['x', [{ name: 'SFX', times: 0 }], [{ times: 1 }]]) expect(checkedGameHeardReport({ ...heard, off })).toBeNull();
+  });
+});
+
+describe('measuring a file outside a browser', () => {
+  const tone = (db: number, seconds: number, { hz = 997, rate = 44_100, channels = 2 } = {}) => ({ rate, channels: Array.from({ length: channels }, () => Float32Array.from({ length: Math.round(rate * seconds) }, (_, i) => 10 ** (db / 20) * Math.sin(2 * Math.PI * hz * i / rate))) });
+  const round = (sounds: Parameters<typeof measureGameSound>[0]) => {
+    const listener = new GameListener({ width: 1280, height: 720 }), { tops, levels } = measureGameSound(sounds);
+    listener.add([['k', 1, 'tone.wav', 0], ['a', 1, 1, 0, -1, 0, 1, GAME_HEARD_FLAGS.loop], ['v', 1, 0, 1]]); listener.files({ files: [[1, 5, tops, levels]] }); return listener;
+  };
+  it('weighs it as the page of a web game does', () => {
+    // ITU-R BS.1770: a tone of 997 Hz with -20 dB at its top is as loud as -20 LUFS on two channels, and so is a mono file that goes to both speakers.
+    for (const sound of [tone(-20, 5), tone(-20, 5, { channels: 1 }), tone(-20, 5, { rate: 22_050 })]) expect(Math.abs(round([sound]).report(5000).loud! + 20)).toBeLessThanOrEqual(1);
+    // An ear hears little of a rumble.
+    expect(round([tone(-20, 5, { hz: 25 })]).report(5000).loud!).toBeLessThan(-26);
+    // One of several takes: as loud as they are on average.
+    expect(round([tone(-20, 5), tone(-60, 5)]).report(5000).loud).toBe(-23);
+    expect(measureGameSound([]).levels).toBe('');
+  });
+  it('puts together what played at once', () => {
+    const files = new Map([[1, tone(0, 2)]]), at = (gain: number) => mixGameSounds([[500, [[1, gain, 0.5, 1, false], [1, gain, 0.5, 1, false], [9, 1, 0, 1, false]]]], files)[0]!;
+    expect(at(0.4)).toEqual([500, 0.8, 0]); expect(at(1)[1]).toBeCloseTo(2, 1); expect(at(1)[2]).toBeGreaterThan(1000);
+    // A file that has ended is silent, and one that loops goes on.
+    expect(mixGameSounds([[0, [[1, 1, 5, 1, false]]]], files)[0]![1]).toBe(0); expect(mixGameSounds([[0, [[1, 1, 5, 1, true]]]], files)[0]![1]).toBeCloseTo(1, 1);
   });
 });
 

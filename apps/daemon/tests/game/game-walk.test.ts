@@ -24,7 +24,8 @@ const grey = () => sharp({ create: { width: 1280, height: 720, channels: 3, back
 // A room of 1280 x 720 seen whole: the hero crossed a table at (300, 300), a wall stopped it at (900, 300), and a wasp stung it.
 const trace: GameWalkTrace = { ended: 'everywhere', hero: { name: 'tina', size: [40, 80] }, way: 'all', views: [{ picture: 'pixo-walk#0', at: [1 / 1280, 0, 1 / 720, 0] }],
   trail: [[200, 300], [300, 300], null, [500, 300]], stops: [[900, 300, 1, 0]], lost: [[1100, 760]], hits: [{ picture: 'pixo-hit#0', box: [0.2, 0.2, 0.3, 0.4], lost: 5, by: ['wasp'] }],
-  crossed: [{ name: 'table1', count: 1 }], stoppedBy: [], health: 'player.hp', touched: [{ name: 'wasp', seconds: 1.5, lost: 5, pushed: 0 }], lostApart: 0, unseen: 0 };
+  crossed: [{ name: 'table1', count: 1 }], stoppedBy: [], health: 'player.hp', touched: [{ name: 'wasp', seconds: 1.5, lost: 5, pushed: 0 }], lostApart: 0, unseen: 0,
+  others: [{ name: 'guest', count: 2, through: [{ name: 'table1', part: 0.24 }], ways: [[[150, 500], [350, 500], [350, 620]], [[700, 100], [800, 100]]] }] };
 
 const walk = async (playtest: object, engine: EngineProfile['engine'] = 'phaser') => {
   const picture = (await grey()).toString('base64'), still = (label?: string) => ({ imageBase64: picture, width: 1280, height: 720, atMs: 5, ...(label ? { label } : {}) });
@@ -83,8 +84,19 @@ it('marks the feet, the stop and the loss where they were in the picture', async
   // It fell out below the picture, so its mark is at the edge.
   expect([pink[0] > 200, pink[1] < 150, pink[2] > 180]).toEqual([true, true, true]);
   expect(Math.max(...plain) - Math.min(...plain)).toBeLessThan(20);
+  // A guest went this way, and nobody from one guest's way to the next.
+  const blue = color(250, 500);
+  expect([blue[2] > 170, blue[2] - blue[0] > 60]).toEqual([true, true]);
+  expect(Math.max(...color(525, 360)) - Math.min(...color(525, 360))).toBeLessThan(20);
   // Something else moved it from (300, 300) to (500, 300), so no line joins them.
   expect(Math.max(...color(400, 300)) - Math.min(...color(400, 300))).toBeLessThan(20);
+});
+
+it('draws who walked where no hero is, and what the game showed where nobody walked', async () => {
+  const { hero: _hero, others, ...alone } = { ...trace, ended: 'no-hero' as const, trail: [], stops: [], lost: [], crossed: [], hits: [] }, pictures = new Map([['pixo-walk#0', await grey()]]);
+  const blue = async (picture: Buffer) => { const { data, info } = await sharp(picture).raw().toBuffer({ resolveWithObject: true }), at = ((500 + info.height - 720) * info.width + 250) * 3; return data[at + 2]! - data[at]! > 60; };
+  expect(await blue((await gameWalkPicture({ ...alone, others: others! }, pictures))!)).toBe(true);
+  expect(await blue((await gameWalkPicture({ ...alone, views: [] }, pictures))!)).toBe(false);
 });
 
 it('says so when a walk left nothing behind, and refuses an engine it cannot look into', async () => {
@@ -105,6 +117,8 @@ it('sends --walk and prints what it found in words', async () => {
   const said = log.mock.calls.flat().join('\n');
   expect(said).toContain('Its feet went through: table1.');
   expect(said).toContain('Touched it: wasp 1.5 s, 5 health lost.');
+  expect(said).toContain('Others walked there too, blue in the picture: guest (2).');
+  expect(said).toContain('guest went through table1 for 24% of their way');
   expect(said).toContain(result.playtest.walk!.image!.path);
   expect(said).toContain(result.playtest.walk!.hits!.path);
   const error = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
@@ -112,16 +126,24 @@ it('sends --walk and prints what it found in words', async () => {
   expect(error).toHaveBeenLastCalledWith(expect.stringMatching(/--script, not a preset/));
 });
 
-// camp-day, 2026-12-29: tents, a well and a signpost that everyone walked through.
-it.runIf(process.env.PIXO_TEST_GODOT)('walks the hero of a Godot game over everything', { timeout: 180_000 }, async () => {
+const godotGame = async (script: string) => {
   await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n[application]\nconfig/name="Room"\nrun/main_scene="res://main.tscn"\n[display]\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n');
   await writeFile(path.join(projectDir, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n');
-  await writeFile(path.join(projectDir, 'main.gd'), `extends Node2D
+  await writeFile(path.join(projectDir, 'main.gd'), script);
+  const result = await playtestGame({ profile: profile(['godot', '--path', '.'], 'godot', 60_000), projectDir, artifactDir, request: { walk: true }, resolveTool: () => process.env.PIXO_TEST_GODOT! });
+  expect(result.steps[0]!.message ?? '').toBe('');
+  return result;
+};
+// camp-day, 2026-12-29: tents, a well and a signpost that everyone walked through.
+it.runIf(process.env.PIXO_TEST_GODOT)('walks the hero of a Godot game over everything', { timeout: 180_000 }, async () => {
+  const result = await godotGame(`extends Node2D
 var hp := 90
 var wait := 0.0
 var time := 0.0
 var hero: Sprite2D
 var wasp: Sprite2D
+var guest: Sprite2D
+var steps := []
 var rock := Rect2(820, 370, 160, 50)
 func piece(id: String, foot: Vector2, size: Vector2i, color: Color) -> Sprite2D:
     var picture := Image.create(size.x, size.y, false, Image.FORMAT_RGBA8)
@@ -138,6 +160,11 @@ func _ready() -> void:
     piece("Rock", Vector2(900, 420), Vector2i(160, 110), Color.DIM_GRAY)
     hero = piece("Hero", Vector2(640, 600), Vector2i(40, 80), Color.CORAL)
     wasp = piece("Wasp", Vector2(300, 600), Vector2i(60, 60), Color.GOLD)
+    guest = piece("Guest", Vector2(150, 400), Vector2i(36, 76), Color.SEA_GREEN)
+    for shade in 4:
+        var picture := Image.create(36, 76, false, Image.FORMAT_RGBA8)
+        picture.fill(Color.SEA_GREEN.lightened(shade * 0.1))
+        steps.append(ImageTexture.create_from_image(picture))
 func free_at(at: Vector2) -> bool:
     return at.x > 100 and at.x < 1180 and at.y > 150 and at.y < 700 and not rock.has_point(at)
 func _process(delta: float) -> void:
@@ -149,19 +176,60 @@ func _process(delta: float) -> void:
     time += delta
     wait -= delta
     wasp.position = Vector2(640 + sin(time / 2) * 500, 450 + cos(time / 3) * 230)
+    guest.position.x = 150 + pingpong(time * 100, 550)
+    guest.texture = steps[int(time * 8) % 4]
     if wait < 0 and wasp.position.distance_to(hero.position) < 60:
         hp -= 5
         wait = 1.0
 func openpixo_state() -> Dictionary:
     return {"player": {"hp": hp}}
 `);
-  const result = await playtestGame({ profile: profile(['godot', '--path', '.'], 'godot', 60_000), projectDir, artifactDir, request: { walk: true }, resolveTool: () => process.env.PIXO_TEST_GODOT! });
-  expect(result.steps[0]!.message ?? '').toBe('');
   const found = result.playtest.walk!;
   expect(found).toMatchObject({ ended: 'everywhere', way: 'all', hero: { size: [40, 80] }, crossed: [{ name: 'Table' }], stoppedBy: [{ name: 'Rock' }], health: 'player.hp', lost: 0 });
+  // The guest walks to and fro through the table, 96 of 550 pixels of its way.
+  expect(found.others).toMatchObject([{ name: 'Guest', count: 1, through: [{ name: 'Table' }] }]);
+  expect(found.others![0]!.through[0]!.part).toBeCloseTo(96 / 550, 1);
   expect(found.touched[0]).toMatchObject({ name: 'Wasp' });
   expect(found.touched[0]!.lost).toBeGreaterThan(0);
   expect(await sharp(await readFile(found.image!.path!)).metadata()).toMatchObject({ width: 1280 });
   expect(found.hits).toBeTruthy();
   expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
+});
+
+// tower-path, 2026-12-30: nobody answers to the keys there, and the first orc that came round a bend was taken for the hero.
+it.runIf(process.env.PIXO_TEST_GODOT)('watches who walks through a Godot game without a hero', { timeout: 180_000 }, async () => {
+  const { playtest } = await godotGame(`extends Node2D
+var time := 0.0
+var orcs := []
+var steps := []
+var road := [Vector2(80, 200), Vector2(600, 200), Vector2(600, 420), Vector2(1200, 420), Vector2(1200, 660)]
+func _ready() -> void:
+    for shade in 4:
+        var picture := Image.create(40, 76, false, Image.FORMAT_RGBA8)
+        picture.fill(Color.SEA_GREEN.lightened(shade * 0.1))
+        steps.append(ImageTexture.create_from_image(picture))
+    for index in 8:
+        var orc := Sprite2D.new()
+        orc.name = "Orc%d" % index
+        orc.offset = Vector2(0, -38)
+        orcs.append(orc)
+        add_child(orc)
+func _process(delta: float) -> void:
+    time += delta
+    for index in orcs.size():
+        var left := fmod(time * 80 + index * 190, 1580)
+        orcs[index].texture = steps[int(time * 8 + index) % 4]
+        for i in road.size() - 1:
+            var long: float = road[i].distance_to(road[i + 1])
+            if left <= long:
+                orcs[index].position = road[i].lerp(road[i + 1], left / long)
+                break
+            left -= long
+`);
+  const walk = playtest.walk!;
+  expect(walk).toMatchObject({ ended: 'no-hero', others: [{ name: 'Orc', through: [] }] });
+  expect(walk.hero).toBeUndefined();
+  // The blue way is on the picture, in the middle of the long straight of the road.
+  const { data, info } = await sharp(await readFile(walk.image!.path!)).raw().toBuffer({ resolveWithObject: true }), column = (x: number) => Array.from({ length: 9 }, (_, i) => ((416 + i + info.height - 720) * info.width + x) * 3);
+  expect(column(900).some(at => data[at + 2]! - data[at]! > 60)).toBe(true);
 });

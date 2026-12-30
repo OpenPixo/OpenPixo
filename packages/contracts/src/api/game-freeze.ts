@@ -49,9 +49,9 @@ export const GAME_FREEZE_PROBE = `(() => { const seen = []; Object.definePropert
     if (duration >= ${GAME_FREEZE_MS} && seen.length < 200) seen.push([performance.timeOrigin + startTime, duration]); }).observe({ type: 'longtask', buffered: true }); } catch { /* This browser cannot tell. */ } })();`;
 export const GAME_FREEZE_READ = 'window.__openpixoFreezes ?? null';
 
-/** The answer to `GAME_FREEZE_READ`, on the clock of a replay that began at `startedAt`; undefined when the page could not tell. */
-export function gameFreezesSince(answer: unknown, startedAt: number): GamePlaytestFreeze[] | undefined {
+/** The answer to `GAME_FREEZE_READ`, on the clock of a replay that began at `startedAt`; undefined when the page could not tell. `openedAt`: when this page was open, if the game was closed and opened again. */
+export function gameFreezesSince(answer: unknown, startedAt: number, openedAt = startedAt): GamePlaytestFreeze[] | undefined {
   if (!Array.isArray(answer)) return undefined;
   const seen = answer.flatMap(item => Array.isArray(item) && item.length === 2 && item.every(Number.isFinite) ? [{ atMs: Number(item[0]) - startedAt, ms: Number(item[1]) }] : []);
-  return gamePlaytestFreezes(seen, GAME_FREEZE_START_MS.real);
+  return gamePlaytestFreezes(seen, openedAt - startedAt + GAME_FREEZE_START_MS.real);
 }

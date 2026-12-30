@@ -6,6 +6,7 @@ import { VisuallyHidden } from '@openpixo/components';
 import { useT } from '../../i18n';
 import { relativeTimeLong } from '../../utils/chatTime';
 import { Icon } from '../Icon';
+import { giveKeysAfterClick } from './game-keys';
 import styles from './GameSummaryRow.module.css';
 
 export type GameResultStatus = 'passed' | 'failed' | 'unavailable' | 'skipped';
@@ -54,7 +55,8 @@ export function GameSummaryRow({ label, status, meta, completedAt, now, expanded
   if (expanded && !mounted) setMounted(true);
   void now; // Re-rendered by the view's clock so the relative time stays current.
   return <section className={styles.row} data-testid={testId} data-status={status}>
-    <button type="button" className={styles.toggle} aria-expanded={expanded} aria-controls={bodyId} onClick={onToggle}>
+    <button type="button" className={styles.toggle} aria-expanded={expanded} aria-controls={bodyId}
+      onClick={(event) => { onToggle(); giveKeysAfterClick(event); }}>
       <Icon name="chevron-right" size={14} className={styles.chevron} />
       <span className={styles.label}>{label}</span>
       <span className={styles.status} data-status={status}>

@@ -168,7 +168,8 @@ export function useGameRunController({ projectId, enabled = true, startRequest =
   const previousFactStatus = useRef<{ projectId: string; status: GameRunStatus['status'] } | null>(null);
   const installing = installation?.status === 'installing';
   const active = run.status === 'starting' || run.status === 'running';
-  const url = run.status === 'running' ? previewUrl(run.url) : null;
+  // A game that starts and has an address was running: only its server is started again, and the page on screen plays on.
+  const url = active ? previewUrl(run.url) : null;
 
   const start = () => {
     if (installController.current || busy || !enabled) return;
@@ -259,7 +260,7 @@ export function useGameRunController({ projectId, enabled = true, startRequest =
 }
 
 /** The toolbar's one Run / Stop control. */
-export function GameRunButton({ controller, disabled }: { controller: GameRunController; disabled?: boolean }) {
+export function GameRunButton({ controller, disabled, onStart }: { controller: GameRunController; disabled?: boolean; onStart?: () => void }) {
   const t = useT();
   const { active, busy, installing } = controller;
   if (active) {
@@ -269,7 +270,7 @@ export function GameRunButton({ controller, disabled }: { controller: GameRunCon
     </Button>;
   }
   return <Button size="sm" variant="secondary" className={styles.button} disabled={disabled || installing || !!busy} data-testid="game-run-start"
-    onClick={controller.start}>
+    onClick={onStart ?? controller.start}>
     <Play size={13} aria-hidden="true" />{t('gameRun.run')}
   </Button>;
 }

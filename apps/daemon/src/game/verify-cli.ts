@@ -11,6 +11,7 @@ import { GAME_FREEZE_USAGE, runGameFreezeCli } from './freeze-cli.js';
 import { GAME_MOMENTS_USAGE, gameMomentNotes, runGameMomentsCli } from './moments-cli.js';
 import { GAME_WORKER_USAGE, runGameWorkerCli } from './worker-cli.js';
 import { frozenGameDir } from './frozen-copy.js';
+import { gameReportJson } from './agent-report.js';
 import { gameReportPathFromArgs, withPlayerNotes, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
 const USAGE = `${PRODUCT_CLI_NAME} game verify [--project <id>] [--steps check,build,run] [--screenshot [--viewport <WIDTHxHEIGHT>] [--compare <image>] [--wait-for <state field[=value]>] [--delay <seconds>] [--query <name=value&…>]] [--frozen <id>] [--json] [--report <file>]
@@ -95,7 +96,7 @@ export async function runGameCli(args: string[]): Promise<void> {
     const moments = registered.status !== 'unavailable' && values.frozen === undefined && (!steps || steps.includes('run')) ? await gameMomentNotes({ base, projectId, headers }) : null;
     const told = { ...withPlayerNotes(registered), ...moments?.json };
     const saved = await writeGameReport(values.report, told);
-    if (json) process.stdout.write(`${JSON.stringify(told, null, 2)}\n`);
+    if (json) process.stdout.write(gameReportJson(told));
     else {
       console.log(`Verification: ${registered.status}`);
       if (registered.visualReview) console.log(firstScreenLine(registered.firstScreen, registered.visualReview));

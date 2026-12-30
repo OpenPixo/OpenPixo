@@ -3,12 +3,12 @@ import type { GameWalkTrace } from '@openpixo/contracts';
 
 /** One picture alone, and the side of a tile when there are several. */
 const ALONE = 1280, TILE = 800, GAP = 10, LEGEND = 34;
-const LINE = '#ffd400', STOP = '#ff2d2d';
+const LINE = '#ffd400', STOP = '#ff2d2d', OTHERS = '#2fc6ff';
 
-/** The game's pictures with every place the hero's feet went to and every place where a held key moved it no further. */
+/** The game's pictures with every place the hero's feet went to, every place where a held key moved it no further, and the ways of the others below them. */
 export async function gameWalkPicture(trace: GameWalkTrace, pictures: ReadonlyMap<string, Buffer>): Promise<Buffer | null> {
-  // Without a hero there is nothing to draw, but what the game showed then says why.
-  if (!trace.hero && pictures.has('pixo-walk#0')) return sharp(pictures.get('pixo-walk#0')!).jpeg({ quality: 84 }).toBuffer();
+  // Without anybody there is nothing to draw, but what the game showed then says why.
+  if (!trace.hero && !trace.others && pictures.has('pixo-walk#0')) return sharp(pictures.get('pixo-walk#0')!).jpeg({ quality: 84 }).toBuffer();
   const views = trace.views.flatMap(({ picture, at }) => pictures.has(picture) ? [{ image: pictures.get(picture)!, at }] : []);
   if (!views.length) return null;
   const wide = views.length === 1 ? ALONE : TILE, columns = views.length === 1 ? 1 : 2;
@@ -30,17 +30,34 @@ export async function gameWalkPicture(trace: GameWalkTrace, pictures: ReadonlyMa
     });
     // Who falls out of the picture is lost below it, so the mark goes to the edge.
     const lost = trace.lost.flatMap(([x, y]) => { const [px, below] = place(x, y), py = Math.min(Math.max(below, 12), height - 12); return px > -9 && px < width + 9 && Math.abs(py - below) < height ? [`<path d="M${(px - 9).toFixed(1)} ${(py - 9).toFixed(1)}l18 18m0 -18l-18 18"/>`] : []; });
-    const marks = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><path d="${line || 'M0 0'}" fill="none" stroke="${LINE}" stroke-opacity="0.45" stroke-width="3"/>`
+    const others = (trace.others ?? []).flatMap(({ ways }) => ways).map(way => {
+      let path = '', on = false;
+      for (const [x, y] of way.map(step => place(...step))) { if (near(x, y)) path += `${on ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`; on = near(x, y); }
+      return path;
+    }).join('');
+    // Thin, with a dark edge, so that it shows on grass and water and leaves the hero's way in front.
+    const theirs = others ? `<g fill="none" stroke-linejoin="round"><path d="${others}" stroke="#062a40" stroke-opacity="0.55" stroke-width="4"/><path d="${others}" stroke="${OTHERS}" stroke-opacity="0.9" stroke-width="2"/></g>` : '';
+    const marks = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${theirs}<path d="${line || 'M0 0'}" fill="none" stroke="${LINE}" stroke-opacity="0.45" stroke-width="3"/>`
       + `<g fill="${LINE}" stroke="#000" stroke-opacity="0.5" stroke-width="0.8">${dots.join('')}</g><g stroke="${STOP}" stroke-width="3.4" stroke-linecap="round">${stops.join('')}</g><g fill="none" stroke="#ff5cf4" stroke-width="4" stroke-linecap="round">${lost.join('')}</g></svg>`;
     return { width, height, input: await sharp(small.data).composite([{ input: Buffer.from(marks) }]).png().toBuffer() };
   }));
   const across = Math.max(...tiles.map(tile => tile.width)), rows = Math.ceil(tiles.length / columns), down = Math.max(...tiles.map(tile => tile.height));
-  const width = across * columns + GAP * (columns - 1), height = LEGEND + rows * down + GAP * (rows - 1);
-  const legend = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${LEGEND}"><g font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#fff">`
-    + `<circle cx="16" cy="17" r="5" fill="${LINE}"/><text x="28" y="22">the hero's feet were here</text><path d="M236 10V24" stroke="${STOP}" stroke-width="4"/><text x="246" y="22">a held key moved it no further</text><path d="M494 11l12 12m0 -12l-12 12" stroke="#ff5cf4" stroke-width="3"/><text x="514" y="22">the hero was lost here</text></g></svg>`;
+  const width = across * columns + GAP * (columns - 1), { svg: legend, height: top } = legendOf(trace, width), height = top + rows * down + GAP * (rows - 1);
   return sharp({ create: { width, height, channels: 3, background: '#14181d' } })
-    .composite([{ input: Buffer.from(legend), left: 0, top: 0 }, ...tiles.map(({ input }, index) => ({ input, left: (index % columns) * (across + GAP), top: LEGEND + Math.floor(index / columns) * (down + GAP) }))])
+    .composite([{ input: Buffer.from(legend), left: 0, top: 0 }, ...tiles.map(({ input }, index) => ({ input, left: (index % columns) * (across + GAP), top: top + Math.floor(index / columns) * (down + GAP) }))])
     .jpeg({ quality: 84 }).toBuffer();
+}
+
+/** What the marks mean, in as many rows as a narrow picture needs. */
+function legendOf({ hero, others }: GameWalkTrace, width: number): { svg: string; height: number } {
+  const items: { sign: string; words: string; long: number }[] = [...(hero ? [
+    { sign: `<circle cx="6" cy="17" r="5" fill="${LINE}"/>`, words: "the hero's feet were here", long: 218 },
+    { sign: `<path d="M6 10V24" stroke="${STOP}" stroke-width="4"/>`, words: 'a held key moved it no further', long: 254 },
+    { sign: '<path d="M0 11l12 12m0 -12l-12 12" stroke="#ff5cf4" stroke-width="3"/>', words: 'the hero was lost here', long: 196 }] : []),
+    ...(others ? [{ sign: `<path d="M0 17H14" stroke="${OTHERS}" stroke-width="4"/>`, words: 'others walked here', long: 170 }] : [])];
+  let x = 10, y = 0;
+  const drawn = items.map(({ sign, words, long }) => { if (x > 10 && x + long > width) { x = 10; y += LEGEND - 8; } const item = `<g transform="translate(${x} ${y})">${sign}<text x="20" y="22">${words}</text></g>`; x += long; return item; });
+  return { height: y + LEGEND, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${y + LEGEND}"><g font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#fff">${drawn.join('')}</g></svg>` };
 }
 
 /** The moments in which health went down or something pushed the hero, side by side: each shows the hero's box and names what touched it. */

@@ -28,6 +28,7 @@ import {
   isPublicationGuardedArtifactKind,
 } from './artifacts/publication-guard.js';
 import { normalizeArtifactRuntimeImports } from './artifacts/runtime-compat.js';
+import { isBuildOutputDirName } from './game/project-boundary.js';
 import { isEngineCacheDirAt, isEngineCacheDirName, isIgnoredProjectDirName, isSkippedProjectDir, PACKAGE_STORE_DIR_NAMES } from './project-ignored-dirs.js';
 import { isReservedProjectFilePath, isReservedProjectFileSegment } from './project-reserved-paths.js';
 import {
@@ -1006,7 +1007,8 @@ function artifactManifestNameFor(name) {
 export async function reconcileHtmlArtifactManifest(projectsRoot, projectId, name, metadata?) {
   const dir = resolveProjectDir(projectsRoot, projectId, metadata);
   const safeName = validateProjectPath(name);
-  if (containsIgnoredProjectDirSegment(safeName)) return null;
+  // A finished build is sent to others as it is. A note of ours beside its files would go along.
+  if (containsIgnoredProjectDirSegment(safeName) || safeName.split('/').slice(0, -1).some(isBuildOutputDirName)) return null;
   const ext = path.extname(safeName).toLowerCase();
   if (ext !== '.html' && ext !== '.htm') return null;
 

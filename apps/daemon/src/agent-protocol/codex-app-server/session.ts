@@ -46,7 +46,7 @@
 import { createCodexAppServerNormalizer } from './normalize.js';
 import { randomUUID } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
-import type { AgentApprovalMode, CodexApprovalDecision, CodexApprovalRequest } from '@openpixo/contracts';
+import { RUN_APPROVAL_TIMEOUT_MS, type AgentApprovalMode, type CodexApprovalDecision, type CodexApprovalRequest } from '@openpixo/contracts';
 
 type JsonObject = Record<string, unknown>;
 
@@ -235,6 +235,10 @@ function supportsPatchStreaming(userAgent: unknown): boolean {
   return Number(match[1]) > 0 || Number(match[2]) >= 123;
 }
 
+/** Codex only learns that a step was refused. It would tell the user that they refused it. */
+const UNANSWERED_APPROVAL = 'No one answered your request for approval in OpenPixo in time, so it was denied. The user may be away. '
+  + 'Do not ask for it again on your own. Finish what you can without it, then tell the user which step still needs their approval.';
+
 export function attachCodexAppServerSession(
   opts: CodexAppServerSessionOptions,
 ): CodexAppServerSession {
@@ -258,7 +262,9 @@ export function attachCodexAppServerSession(
   }, Date.now, cwd, () => threadId);
   const pending = new Map<number, (frame: JsonObject) => void>();
   const steerWaiters = new Set<(outcome: CodexSteerOutcome) => void>();
-  const approvals = new Map<string, { rpcId: string | number; request: CodexApprovalRequest; permissions?: JsonObject }>();
+  const approvals = new Map<string, { rpcId: string | number; request: CodexApprovalRequest; permissions?: JsonObject; timer: ReturnType<typeof setTimeout> }>();
+  /** Kept for their cards, which say what became of them. */
+  const unanswered: CodexApprovalRequest[] = [];
   const decoder = new StringDecoder('utf8');
   const filePathsByItem = new Map<string, string[]>();
   let nextId = 1;
@@ -302,7 +308,7 @@ export function attachCodexAppServerSession(
     }
   }
 
-  function respondApproval(requestId: string, decision: CodexApprovalDecision): boolean {
+  function respondApproval(requestId: string, decision: CodexApprovalDecision, status?: 'timed-out'): boolean {
     const approval = approvals.get(requestId);
     if (!approval || turnEnded || childClosed || !['accept', 'decline', 'cancel'].includes(decision)) return false;
     if (approval.request.availableDecisions && !approval.request.availableDecisions.includes(decision)) return false;
@@ -311,15 +317,24 @@ export function attachCodexAppServerSession(
       ? { permissions: decision === 'accept' ? approval.permissions : {}, scope: 'turn' }
       : { decision: legacy ? { accept: 'approved', decline: 'denied', cancel: 'abort' }[decision] : decision };
     if (!write({ jsonrpc: '2.0', id: approval.rpcId, result })) return false;
+    clearTimeout(approval.timer);
     approvals.delete(requestId);
-    onAgentEvent({ type: 'approval_resolved', requestId, decision });
+    onAgentEvent({ type: 'approval_resolved', requestId, decision, ...(status ? { status } : {}) });
     if (approval.permissions && decision === 'cancel' && !aborted) interruptTurn();
     return true;
   }
 
+  /** Nobody is there. The build goes on without the step instead of standing still until they are back. */
+  function expireApproval(request: CodexApprovalRequest): void {
+    if (!respondApproval(request.requestId, 'decline', 'timed-out')) return;
+    unanswered.push({ ...request, status: 'timed-out' });
+    void steer(UNANSWERED_APPROVAL);
+  }
+
   function clearApprovals(cancel: boolean): void {
-    for (const requestId of approvals.keys()) {
+    for (const [requestId, { timer }] of approvals) {
       if (!cancel || !respondApproval(requestId, 'cancel')) {
+        clearTimeout(timer);
         approvals.delete(requestId);
         onAgentEvent({ type: 'approval_resolved', requestId, decision: 'cancel' });
       }
@@ -372,14 +387,18 @@ export function attachCodexAppServerSession(
         }, null, 2),
       } : {}),
       ...(Array.isArray(params.availableDecisions) ? {
-        availableDecisions: params.availableDecisions.filter((value): value is CodexApprovalDecision =>
-          value === 'accept' || value === 'decline' || value === 'cancel'),
+        // Codex lists what its own terminal shows, which has no plain no. It takes one all the same, runs nothing
+        // and goes on with the turn, while `cancel` ends it (codex-cli 0.177.4, 2026-12-30).
+        availableDecisions: [...params.availableDecisions.filter((value): value is CodexApprovalDecision =>
+          value === 'accept' || value === 'cancel'), 'decline'],
       } : {}),
     };
     if (!worker) turnId ??= request.turnId;
     const permissions = profile ? Object.fromEntries(Object.entries(profile).filter(([key, value]) =>
       (key === 'network' || key === 'fileSystem') && value !== null)) : null;
-    approvals.set(request.requestId, { rpcId, request, ...(permissions ? { permissions } : {}) });
+    const timer = setTimeout(() => expireApproval(request), RUN_APPROVAL_TIMEOUT_MS);
+    timer.unref?.();
+    approvals.set(request.requestId, { rpcId, request, timer, ...(permissions ? { permissions } : {}) });
     onAgentEvent({ type: 'approval_request', ...request });
   }
 
@@ -812,9 +831,9 @@ export function attachCodexAppServerSession(
       }
     },
     listApprovals(): CodexApprovalRequest[] {
-      return [...approvals.values()].map(({ request }) => ({ ...request, paths: [...request.paths] }));
+      return [...unanswered, ...[...approvals.values()].map(({ request }) => request)].map((request) => ({ ...request, paths: [...request.paths] }));
     },
-    respondApproval,
+    respondApproval: (requestId, decision) => respondApproval(requestId, decision),
     acceptsSteering,
     steer,
     completedSuccessfully(): boolean {

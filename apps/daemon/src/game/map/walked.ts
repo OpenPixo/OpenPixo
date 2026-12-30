@@ -12,10 +12,10 @@ interface Shown { name: string; map: GameMap | GameFlatMap; painting: Buffer; /*
 
 /**
  * What a walk through the running game says about the maps of its project: where the hero went through what a map calls solid, or was
- * stopped where it is open. The painting of the place is looked for in the pictures of the walk, so the game has to tell nothing.
+ * stopped where it is open, and who else went through it or beside their road. The painting of the place is looked for in the pictures of the walk, so the game has to tell nothing.
  * `picture` gives the picture of a view, as the walk named it.
  */
-export async function mapWalkLines(projectDir: string, profile: EngineProfile, trace: Pick<GameWalkTrace, 'views' | 'trail' | 'stops'>, picture: (name: string) => Buffer | null | undefined | Promise<Buffer | null | undefined>): Promise<string[]> {
+export async function mapWalkLines(projectDir: string, profile: EngineProfile, trace: Pick<GameWalkTrace, 'views' | 'trail' | 'stops' | 'others'>, picture: (name: string) => Buffer | null | undefined | Promise<Buffer | null | undefined>): Promise<string[]> {
   const unused = await unusedMaps(projectDir, profile), lines = unused.length ? [unusedMapsText(unused)] : [], folder = await mapFolder(projectDir, profile), shown: Shown[] = [];
   for (const name of await mapNames(projectDir, folder)) { const one = await paintingOf(projectDir, folder, name).catch(() => null); if (one && shown.length < MOST_MAPS) shown.push(one); }
   if (!shown.length) return lines;

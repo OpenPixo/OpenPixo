@@ -133,6 +133,7 @@ export {
   runtimeEmissionCountsAsAgentProgress,
 } from './runtimes/chat-run-lifecycle.js';
 import { silentRunMayWaitMs } from './runtimes/run-signs-of-work.js';
+import { ASKING_COMMAND_LOOK_MS, createWaitingCommandEnder } from './runtimes/waiting-command.js';
 export {
   renderRunContextPrompt,
 } from './runtimes/chat-run-context.js';
@@ -6012,6 +6013,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     })();
     const pendingApprovals = new Set<string>();
     let childStdoutSeen = false;
+    let firstWordAt = null;
     let lastAgentEventPhase = 'spawn pending';
     let lastToolResultChars = 0;
     // Becomes true once any live-artifact create has been registered for
@@ -6104,6 +6106,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         }, inactivityKillGraceMs * 2),
       ];
     };
+    // A command that asks "Are you sure?" where nobody can answer keeps an agent silent for ever. See `waiting-command.ts`.
+    const endWaitingCommands = createWaitingCommandEnder({ rootPid: () => child?.pid, firstWordAt: () => firstWordAt, lastWordAt: () => run.lastAgentActivityAt ?? 0 });
+    let lookedForWaiting = -1;
     const failForInactivity = () => {
       if (run.cancelRequested || design.runs.isTerminal(run.status)) return;
       if (pendingApprovals.size > 0) {
@@ -6123,6 +6128,18 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       if (mayWaitMs > 0) {
         attempt.keepToolToken();
         attempt.armWatchdog(failForInactivity, mayWaitMs);
+        return;
+      }
+      const silentSince = run.lastAgentActivityAt ?? 0;
+      if (!artifactRegistered && lookedForWaiting !== silentSince) {
+        lookedForWaiting = silentSince;
+        attempt.armWatchdog(failForInactivity, 30_000);
+        void endWaitingCommands(false).then((ended) => {
+          if (run.child !== child || (run.lastAgentActivityAt ?? 0) !== silentSince) return;
+          // Woken by the end of its command, the agent has the whole time again.
+          if (ended) { lookedForWaiting = -1; attempt.armWatchdog(failForInactivity, activeInactivityTimeoutMs()); }
+          else failForInactivity();
+        });
         return;
       }
       if (artifactRegistered) {
@@ -6220,7 +6237,14 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       attempt.keepToolToken();
       const delay = activeInactivityTimeoutMs();
       if (delay <= 0) return;
-      attempt.armWatchdog(failForInactivity, delay);
+      if (artifactRegistered || delay <= ASKING_COMMAND_LOOK_MS || pendingApprovals.size > 0) {
+        attempt.armWatchdog(failForInactivity, delay);
+        return;
+      }
+      attempt.armWatchdog(() => {
+        attempt.armWatchdog(failForInactivity, delay - ASKING_COMMAND_LOOK_MS);
+        if (pendingApprovals.size === 0) void endWaitingCommands(true);
+      }, ASKING_COMMAND_LOOK_MS);
     };
     const noteArtifactRegistered = () => {
       if (artifactRegistered) return;
@@ -6511,6 +6535,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
 
     child.stdout.on('data', (chunk) => {
       childStdoutSeen = true;
+      firstWordAt ??= Date.now();
       noteAgentActivity();
       agentStdoutTail = `${agentStdoutTail}${stdoutRedactor.write(String(chunk))}`.slice(-2000);
     });

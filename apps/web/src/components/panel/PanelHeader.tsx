@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SegmentedTabs, type SegmentedTab } from '@openpixo/components';
 import { useT } from '../../i18n';
 import { Icon } from '../Icon';
+import { giveKeysAfterClick } from '../game/game-keys';
 import { PanelMenu, type PanelMenuItem } from './PanelMenu';
 import { PANEL_VIEWS, type PanelView } from './panel-nav';
 import styles from './PanelHeader.module.css';
@@ -120,7 +121,7 @@ export function PanelHeader({
             data-tooltip={focusLabel}
             data-tooltip-placement="bottom"
             aria-label={focusLabel}
-            onClick={() => onFocusModeChange(!focusMode)}
+            onClick={(event) => { onFocusModeChange(!focusMode); giveKeysAfterClick(event); }}
           >
             <Icon name={focusMode ? 'minimize' : 'maximize'} size={15} />
           </button>

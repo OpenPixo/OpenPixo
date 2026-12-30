@@ -158,7 +158,7 @@ it('tells once that a run waits for an approval, says for which game, and opens 
   expect(attention.request).toHaveBeenCalledTimes(1);
   expect(showCompletionNotification).toHaveBeenCalledTimes(1);
   const notice = vi.mocked(showCompletionNotification).mock.calls[0]![0];
-  expect(notice).toMatchObject({ title: 'OpenPixo is waiting for your OK', body: 'Neon Garden · It has paused until you allow or refuse a step.' });
+  expect(notice).toMatchObject({ title: 'OpenPixo is waiting for your OK', body: 'Neon Garden · It has paused until you allow or refuse a step. After 10 minutes it goes on without that step.' });
   expect(notice.url).toMatch(/\/projects\/game\/conversations\/chat$/);
   notice.onClick!();
   expect(navigate).toHaveBeenCalledWith({ kind: 'project', projectId: 'game', conversationId: 'chat', fileName: null });

@@ -155,6 +155,66 @@ describe('what touches the hero and what it costs', { timeout: 60_000 }, () => {
   });
 });
 
+// The second round, 2026-12-30: guests stood in the furniture for up to a third of their time (night-shop), followers walked through the
+// kitchen (camp-day) and orcs beside their painted road (tower-path). The walk looked only at the hero, so no check noticed.
+describe('everybody else who walks there', { timeout: 60_000 }, () => {
+  /** Goes round its corners at \`speed\`, with the pictures of a walk. */
+  const FOLK = `const folk = []; let clock = 0; const goes = (key, corners, speed, w = 40, h = 76, more) => { const one = thing(key + '_walk_1', ...corners[0], w, h, more); folk.push({ one, key, corners, next: 1, speed }); return one; };
+    const others = dt => { clock += dt; for (const f of folk) { f.one.texture = { key: f.key + '_walk_' + (1 + Math.floor(clock * 8) % 6) }; const [x, y] = f.corners[f.next], dx = x - f.one.x, dy = y - f.one.y, far = Math.hypot(dx, dy), by = f.speed * dt;
+      if (far <= by) { f.one.x = x; f.one.y = y; f.next = (f.next + 1) % f.corners.length; } else { f.one.x += dx / far * by; f.one.y += dy / far * by; } } };`;
+  it('sees a guest go through a table, and takes nothing that falls, flies, shines or lies there for a guest', async () => {
+    const { trace } = await walk(`${ROOM} ${FOLK} const list = scenes[0].children.list;
+      list.push(goes('guest', [[180, 410], [620, 410], [620, 640], [180, 640]], 130), goes('guest', [[190, 408], [610, 408], [610, 630], [190, 630]], 110), goes('maid', [[1050, 250], [1050, 650], [1000, 650], [1000, 250]], 120));
+      // The wings of a bat beat, a coin turns, a leaf and a ball only move, and a lamp only stands there.
+      list.push(goes('bat', [[200, 200], [900, 640], [300, 640]], 200), goes('coin', [[300, 200], [500, 600]], 90, 20, 20));
+      const leaf = thing('leaf', 300, 0, 34, 40), ball = thing('cannonball', 0, 420, 44, 44), lamp = goes('lamp', [[700, 200], [703, 200]], 20); list.push(leaf, ball, lamp);
+      every(dt => { move(dt); others(dt); leaf.y = (leaf.y + 60 * dt) % 720; leaf.x = 300 + Math.sin(clock) * 40; ball.x = (ball.x + 700 * dt) % 1280; });`);
+    expect(names(trace.others!)).toEqual(['guest_walk', 'maid_walk']);
+    const [guest, maid] = ['guest_walk', 'maid_walk'].map(name => trace.others!.find(other => other.name === name)!);
+    expect(guest).toMatchObject({ count: 2, through: [{ name: 'table' }] });
+    // 96 of the 1340 units of their round lie inside of the table's foot.
+    expect(guest!.through[0]!.part).toBeCloseTo(0.07, 1);
+    expect(maid).toMatchObject({ count: 1, through: [] });
+    expect(guest!.ways).toHaveLength(2);
+    expect(guest!.ways[0]!.some(([x, y]) => x > 380 && x < 420 && y > 400 && y < 420)).toBe(true);
+    expect(gameWalkLines(gameWalkReport(trace)).join('\n')).toMatch(/Others walked there too.*guest_walk \(2\).*maid_walk.*\n.*guest_walk went through table for \d+% of their way/);
+  });
+
+  it('does not take what is part of the hero for somebody else', async () => {
+    const { trace } = await walk(`${ROOM} ${FOLK} const cape = goes('cape', [[0, 0], [0, 0]], 0, 50, 70), sword = goes('sword', [[0, 0], [0, 0]], 0, 60, 60); scenes[0].children.list.push(cape, sword);
+      every(dt => { move(dt); others(dt); cape.x = hero.x; cape.y = hero.y - 4; sword.x = hero.x + 22; sword.y = hero.y - 9 + Math.sin(clock * 9) * 3; });`, { durationMs: 60_000 });
+    expect(trace.others).toBeUndefined();
+  });
+
+  it('watches the others where no hero answers to the keys, and takes none of them for the hero', async () => {
+    const { trace, frames } = await walk(`${WORLD} ${FOLK} const list = [thing('field', 640, 720, 1280, 720)]; scenes.push(scene(list));
+      const road = [[80, 120], ...Array.from({ length: 14 }, (_, i) => [80 + 75 * Math.ceil((i + 1) / 2), 120 + 75 * Math.floor((i + 1) / 2)]), [1200, 645]]; let wait = 0, left = 60;
+      every(dt => { wait -= dt; if (wait <= 0 && left-- > 0) { wait = 0.7; list.push(goes('orc', road, 80)); } others(dt); });`, { durationMs: 90_000 });
+    expect(trace).toMatchObject({ ended: 'no-hero', trail: [], views: [{ picture: 'pixo-walk#0', at: [1 / 1280, 0, 1 / 720, 0].map(value => expect.closeTo(value, 6)) }], others: [{ name: 'orc_walk', through: [] }] });
+    expect(trace.hero).toBeUndefined();
+    expect(frames).toEqual(['pixo-walk#0']);
+    const ways = trace.others![0]!.ways.flat();
+    expect(ways.some(([x, y]) => x > 900 && y > 640)).toBe(true);
+    expect(gameWalkLines(gameWalkReport(trace)).join('\n')).toMatch(/^No hero found.*\nOthers walked there too.*orc_walk/);
+  });
+
+  it('keeps a crowd small', async () => {
+    const { trace } = await walk(`${ROOM} ${FOLK} const list = scenes[0].children.list; for (let i = 0; i < 300; i++) { const x = 120 + i * 37 % 1000, y = 170 + i * 53 % 500; list.push(goes('bones' + i % 20 + 'x', [[x, y], [x + 190, y], [x + 40, y + 60]], 60 + i % 40)); }
+      every(dt => { move(dt); others(dt); });`, { durationMs: 40_000 });
+    expect(trace.others!.length).toBeLessThanOrEqual(GAME_WALK_LIMITS.others);
+    expect(trace.others!.flatMap(({ ways }) => ways).length).toBeLessThanOrEqual(GAME_WALK_LIMITS.ways);
+    expect(JSON.stringify(trace.others).length).toBeLessThan(120_000);
+  });
+
+  // The walk follows sixty at once. A zombie that got its turn late had a line across the whole field to where it was first seen.
+  it('starts the way of somebody it had no room for where it began to follow them', async () => {
+    const { trace } = await walk(`${ROOM} ${FOLK} const list = scenes[0].children.list, crowd = Array.from({ length: 60 }, (_, i) => goes('bones', [[120 + i * 17, 200], [120 + i * 17, 330]], 70)); list.push(...crowd, goes('guest', [[150, 650], [1150, 650]], 60));
+      every(dt => { move(dt); others(dt); if (clock > 16 && crowd.length) { list.splice(list.indexOf(crowd[0]), 60); crowd.length = 0; } });`, { durationMs: 40_000 });
+    const guest = trace.others!.find(({ name }) => name === 'guest_walk')!;
+    expect(guest.ways.flatMap(way => way.slice(1).map(([x, y], i) => Math.hypot(x - way[i]![0], y - way[i]![1]))).filter(step => step > 60)).toEqual([]);
+  });
+});
+
 describe('the request and the report of a walk', () => {
   it('brings the fast clock and three minutes with it', () => {
     expect(parseGamePlaytestRequest({ walk: true })).toMatchObject({ walk: true, fast: true, durationMs: GAME_WALK_LIMITS.durationMs });
@@ -178,6 +238,18 @@ describe('the request and the report of a walk', () => {
     const mapped = gameWalkReport(trace, {}, ['hall: The hero walked through what the map calls solid.']);
     expect(checkedGameWalkReport(mapped)).toEqual(mapped);
     expect(checkedGameWalkReport({ ...mapped, maps: [7, '', 'x'.repeat(900), ...Array(40).fill('y')] } as never)!.maps).toHaveLength(GAME_WALK_LIMITS.maps);
+  });
+
+  it('reads who else walked there, and a trace or a report from before without them', () => {
+    const others = [{ name: 'guest', count: 2, through: [{ name: 'table', part: 0.22 }], ways: [[[1, 2], [3, 4]]] }], seen = { ...trace, others }, report = gameWalkReport(seen as GameWalkTrace);
+    expect(parseGameWalkTrace(JSON.stringify({ ...trace, others: [{ ...others[0], extra: 1 }] }))).toEqual(seen);
+    // The places stay behind with the trace.
+    expect(report.others).toEqual([{ name: 'guest', count: 2, through: [{ name: 'table', part: 0.22 }] }]);
+    expect(checkedGameWalkReport(report)).toEqual(report);
+    expect(gameWalkReport(trace)).not.toHaveProperty('others');
+    for (const wrong of ['all', [{ ...others[0], name: 7 }], [{ ...others[0], through: [{ name: 'table', part: 3 }] }], [{ ...others[0], ways: [[[1, 'x']]] }], [{ ...others[0], ways: [Array(GAME_WALK_LIMITS.steps + 1).fill([0, 0])] }], Array(GAME_WALK_LIMITS.others + 1).fill(others[0]), Array(2).fill({ ...others[0], ways: Array(GAME_WALK_LIMITS.ways).fill([[1, 2]]) })])
+      expect(parseGameWalkTrace(JSON.stringify({ ...trace, others: wrong })), JSON.stringify(wrong).slice(0, 80)).toBeNull();
+    expect(checkedGameWalkReport({ ...report, others: [{ name: 'guest' }] } as never)).toBeNull();
   });
 
   it('follows a script, not a preset', () => {

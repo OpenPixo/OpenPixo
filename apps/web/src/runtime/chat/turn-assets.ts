@@ -57,6 +57,17 @@ export function isGalleryImagePath(path: string): boolean {
   return IMAGE_EXT.test(path.split(/[?#]/)[0] ?? '');
 }
 
+/**
+ * `pixo game picture` 拆画面时的底稿：红黑遮罩、去字前后的对照、试错的几张。它们只给工具看，摆出来没人看得懂
+ * （第一次用的人，2026-12-30：小镇和天空旁边各有一张黑底红块）。画出来的一层层底图照样摆；轮末的快照里只是它们的副本。
+ */
+const CUTTING_ROOM = /(?:^|\/)art\/picture\/[^/]+\//;
+const PAINTED_LAYER = /\/plate\d+(?:-\w+)?\.\w+$/;
+
+function isCuttingRoom(path: string): boolean {
+  return CUTTING_ROOM.test(path);
+}
+
 export type TurnAssetKind = 'image' | 'audio' | 'video' | 'model3d';
 
 function assetKindOf(path: string): TurnAssetKind | null {
@@ -95,7 +106,7 @@ export function collectTurnAssets(
   const push = (raw: string | undefined, source: TurnAsset['source']) => {
     const path = raw ? projectRelative(raw, scope) : null;
     const kind = path ? assetKindOf(path) : null;
-    if (!path || !kind || seen.has(path)) return;
+    if (!path || !kind || seen.has(path) || (isCuttingRoom(path) && !PAINTED_LAYER.test(path))) return;
     seen.add(path);
     out.push({ path, source, kind });
   };
@@ -126,7 +137,7 @@ export function withCheckpointAssets(
   const extra: TurnAsset[] = [];
   for (const change of changes) {
     const kind = assetKindOf(change.path);
-    if (!kind || change.status === 'deleted' || seen.has(change.path) || /(^|\/)\./.test(change.path)) continue;
+    if (!kind || change.status === 'deleted' || seen.has(change.path) || /(^|\/)\./.test(change.path) || isCuttingRoom(change.path)) continue;
     extra.push({ path: change.path, source: 'checkpoint', kind });
   }
   return extra.length ? [...assets, ...extra] : assets;
@@ -173,8 +184,7 @@ export function withoutGalleryImages<T extends { path: string }>(
   entries: T[],
   assets: readonly TurnAsset[],
 ): T[] {
-  if (assets.length === 0) return entries;
   const shown = new Set(assets.map((asset) => asset.path));
-  const kept = entries.filter((entry) => !(isTurnMediaPath(entry.path) && shown.has(entry.path.replace(/^\.\//, ''))));
+  const kept = entries.filter((entry) => !(isTurnMediaPath(entry.path) && (shown.has(entry.path.replace(/^\.\//, '')) || isCuttingRoom(entry.path))));
   return kept.length === entries.length ? entries : kept;
 }

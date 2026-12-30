@@ -373,6 +373,8 @@ describe('the next stage from the plan', () => {
     const { update, onRequestOpenFile } = show({ messages: reply(card) });
     const note = await screen.findByTestId('stage-card-note');
     expect(note).toHaveTextContent('the lightning');
+    // Another stage takes as long as the first: said where the user decides, not found out while waiting.
+    expect(note).toHaveTextContent(en['chat.nextStage.takes']);
     expect(screen.getByTestId('assistant-message')).toContainElement(note);
     expect(open('next-stage-line')).toBe(false);
     fireEvent.click(within(note).getByRole('button', { name: en['chat.nextStage.seeLacks'] }));

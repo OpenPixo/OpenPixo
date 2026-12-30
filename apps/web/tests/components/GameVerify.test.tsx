@@ -41,6 +41,8 @@ it('refreshes a playable preview during a build, showing its issues without star
     await flush();
     await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(screen.getByTestId('panel-game-shot').getAttribute('src')).toContain('/battle');
+    // The AI's own check says so in its line, and tells the rest when it is opened.
+    fireEvent.click(within(screen.getByTestId('game-verify-summary')).getAllByRole('button', { expanded: false })[0]!);
     expect(screen.getByText('card: text overflow')).toBeTruthy();
     expect(callsTo(api, '/game/run', 'POST')).toHaveLength(0);
     fireEvent.click(within(screen.getByTestId('panel-game-stage')).getByRole('button', { name: 'Run' }));
@@ -406,8 +408,8 @@ it.each([
   });
   vi.stubGlobal('fetch', fetchMock);
   renderGameView({}, locale);
-  // A first-screen review opens the summary on its own.
   const summary = await screen.findByTestId('game-verify-summary');
+  fireEvent.click(within(summary).getAllByRole('button', { expanded: false })[0]!);
   expect((await within(summary).findByTestId('game-verify-first-screen-stale')).textContent).toBe(stale);
   expect(within(summary).getByTestId('game-verify-capture').textContent).toBe(settings);
   fireEvent.click(within(summary).getByRole('button', { name: capture }));
@@ -456,6 +458,11 @@ it.each([
   vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest') ? Response.json({ ...passed, visualReview }) : undefined));
   renderGameView({}, locale);
   const summary = await screen.findByTestId('game-verify-summary');
+  // The AI's own check never opens by itself: it pushed the game into a strip and asked a beginner to replay an input (2026-12-30).
+  const row = within(summary).getAllByRole('button', { expanded: false })[0]!;
+  expect(row.textContent).toContain(locale === 'en' ? 'Passed' : '通过');
+  expect(/画面还没对照完|Picture not compared yet/.test(row.textContent!)).toBe(visualReview !== 'reviewed');
+  fireEvent.click(row);
   expect(within(summary).getByText(new RegExp(text))).toBeTruthy();
 });
 

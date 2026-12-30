@@ -117,6 +117,11 @@ output end the run in every case. The chat tells the user what still moves (`der
 in the web app). While the user is asked to allow something, `attempt.waitForUser()` rests the
 watchdog and keeps the tool token alive.
 
+On Windows an agent can also be silent because its command asks "Are you sure?" where nobody can
+answer. `runtimes/waiting-command.ts` ends only that command, and the agent reads that it failed
+and goes on. After two minutes that is a shell command known to ask, and before the watchdog
+stops the run any command that used no processor time between two looks.
+
 How a run ends decides what the user reads and whether it starts again:
 
 - OpenPixo's own stop (`abortForToolLoop`, `abortForRoleMarker`) sets `stoppedByGuard`. Its

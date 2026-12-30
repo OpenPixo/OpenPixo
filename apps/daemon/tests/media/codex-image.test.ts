@@ -165,7 +165,7 @@ describe('Codex image CLI adapter (fake executable only)', () => {
   it('reports a safety-system block as a content refusal, so the agent rewords instead of switching models', async () => {
     mode = 'safety';
     const failure = await generateCodexImages(options()).catch((error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'CODEX_IMAGE_CONTENT_BLOCKED', retryable: false });
+    expect(failure).toMatchObject({ code: 'CODEX_IMAGE_CONTENT_BLOCKED', retryable: false, message: expect.stringMatching(/^OpenAI's safety filter .* not OpenPixo/) });
     expect(mediaTaskErrorFromFailure(failure, { model: 'codex-image' }).nextStep).toBe('revise-request');
   });
   it.each([

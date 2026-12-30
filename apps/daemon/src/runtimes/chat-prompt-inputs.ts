@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { gameMarkNote } from '@openpixo/contracts';
 import { renderResearchCommandContract } from '../research/prompt-contract.js';
 import { gameFrozenDir } from '../game/frozen-copy.js';
 import { gameVerifyArtifactDir } from '../game/verify-store.js';
@@ -337,7 +338,7 @@ export function formatProjectAttachmentHint(
     '',
     'Attached project files in user-visible order:',
     ...attachments.flatMap((p, index) => [
-      `${index + 1}. \`${p}\`${pictures.get(p)?.length ? ', with these pictures in it, saved as files:' : ''}`,
+      `${index + 1}. \`${p}\`${pictures.get(p)?.length ? ', with these pictures in it, saved as files:' : gameMarkNote(p) ? `: ${gameMarkNote(p)}` : ''}`,
       ...(pictures.get(p) ?? []).map((picture) => `   - \`${picture.path}\`${picture.shows ? `: ${picture.shows}` : ''}`),
     ]),
     '',

@@ -25,6 +25,13 @@
   border: 0;
 }
 
+/* Under a cover nothing hears the mouse or the keys. Beside the stage a frame of another origin draws no pictures, so the game
+   stands still, and as it keeps its size it notices nothing else. */
+.stage[data-covered] > * { visibility: hidden; }
+.stage[data-covered] > :last-child { visibility: visible; }
+.stage[data-covered] > .frame { transform: translateX(-200%); }
+.stage[data-bare] > :not(.frame) { visibility: hidden; }
+
 .shot {
   display: block;
   flex: 1 1 auto;
@@ -82,6 +89,9 @@
   text-align: center;
   pointer-events: none;
 }
+/* Over a game that is played: only its button takes a click. */
+.newVersion { display: flex; align-items: center; gap: 10px; text-align: start; }
+.newVersion button { flex: none; pointer-events: auto; }
 
 .native {
   position: absolute;

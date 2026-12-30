@@ -67,7 +67,11 @@ thread and send `turn/start`. Codex lets one program at a time write to a thread
 When the Codex app holds it, the turn goes on in a `thread/fork` copy, which is
 stored for later turns. If Codex cannot copy it, the turn starts a new thread
 with the full transcript. Codex approvals and project MCP configuration use
-the existing native RPC integration. `POST /api/runs/:id/steer` (「引导对话」)
+the existing native RPC integration. Codex lists no plain no among the answers
+to a request, but takes `decline` and goes on without the step, so it is always
+offered; `cancel` ends the turn. A request of Codex or Claude Code that nobody
+answers for ten minutes (`RUN_APPROVAL_TIMEOUT_MS`) counts as declined, and the
+agent is told that nobody was there. `POST /api/runs/:id/steer` (「引导对话」)
 sends `turn/steer` with the running turn's id, so a queued message joins that
 turn without stopping it; a server without `turn/steer` is refused as
 unsupported. `exec --json` cannot steer.

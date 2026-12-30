@@ -248,7 +248,8 @@ describe('中断的一轮 · 状态词', () => {
   it('文案落在 `assistant.canceledLabel` 上,逐字与稿子相同', () => {
     // 产品《报错文案｜精简版》S24c「用户主动停止」:标题「任务已停止」(正文另见 `assistant.canceledDetail`)。
     expect(zhCN['assistant.canceledLabel']).toBe('任务已停止');
-    expect(zhCN['assistant.canceledDetail']).toBe('本次运行已按你的操作停止。');
+    // 标题已经说了停止；第一次用的人停下之后不知道游戏还在不在、能不能玩(2026-12-30)。
+    expect(zhCN['assistant.canceledDetail']).toBe('已经做好的都留着。游戏能运行的话，可以先玩玩看。');
   });
 
   it('旧会话同时带 no_result 时仍按手动停止处理,不回退成红色运行失败', () => {

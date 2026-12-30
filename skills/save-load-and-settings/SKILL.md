@@ -46,7 +46,7 @@ A small schema fix needs the affected fixtures, not a new persistence framework.
 4. Validate before touching live state; preserve old bytes before replacing a migrated save.
 5. Run focused pure-codec checks (for example `node --test` on TypeScript codec fixtures), then `pixo game verify --steps check,build,run --screenshot --json` (or `--steps check` on Godot/Unity).
 6. Follow the game's actual save and resume path using isolated test data. For an in-session check (e.g. save → Title → Continue), use `pixo game playtest` on web or Godot 4, or the Editor or a player build on Unity. Compare the restored progress and settings with the saved values.
-7. When progress should survive closing the game, reload the browser tab or relaunch the game with the same test storage and verify restoration separately. Web `playtest` does not reload the tab. For web cloud saves across devices, pair this local codec with `pixo online` (`multiplayer-networking`).
+7. When progress should survive closing the game, close it and come back. On web, put `{"reload":true}` between two named captures of the playtest: it opens the game again as the same player, and the report says what of the state came back. On Godot 4, run a second playtest with `--keep-saves`. On Unity, relaunch the game with the same test storage. For web cloud saves across devices, pair this local codec with `pixo online` (`multiplayer-networking`).
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 These are game save paths; follow the project's storage convention rather than OpenPixo daemon data paths.

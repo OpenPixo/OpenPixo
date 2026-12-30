@@ -95,6 +95,9 @@ describe('a painting in a picture of the game', () => {
     expect(lines[1]).toMatch(/^hall: The hero walked through what the map calls solid: .* at 5,4 6,4 7,4\./u);
     await put('main.gd', 'var map = PixoMap.new("res://maps/hall.json")\n');
     expect(await mapWalkLines(game, profile('godot'), { views, trail: line([1.5, 5.5], [4.5, 5.5]), stops: [] }, () => picture)).toEqual([]);
+    // Nobody has to be a hero for this: in a tower defence there is none.
+    const guest = { name: 'guest', count: 3, through: [], ways: [line([4.5, 4.2], [7.8, 4.2]) as Array<[number, number]>] };
+    expect(await mapWalkLines(game, profile('godot'), { views, trail: [], stops: [], others: [guest] }, () => picture)).toEqual([expect.stringMatching(/^hall: Others walked through what the map calls solid: guest \(3\) for \d\d% of their way \(.+\)\./u)]);
     // No picture, nothing to say.
     expect(await mapWalkLines(game, profile('godot'), { views, trail: line([4.5, 4.2], [7.8, 4.2]), stops: [] }, () => null)).toEqual([]);
     expect(JSON.parse(await readFile(path.join(game, 'maps/hall.json'), 'utf8'))).toEqual(map);

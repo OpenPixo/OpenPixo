@@ -54,6 +54,8 @@ export type ProcessSnapshot = {
   ppid: number;
   /** OS-reported process creation time when the enumeration backend can provide it. */
   startedAtMs?: number;
+  /** Processor time used so far, in every core together. Only Windows tells it here. */
+  cpuMs?: number;
 };
 
 export type StampedProcessInvocationSnapshot = {
@@ -124,6 +126,7 @@ export function processCommandExactlyRunsExecutable(
 
 type WindowsProcessRecord = {
   CommandLine?: string | null;
+  CpuMs?: number | string | null;
   ParentProcessId?: number | string | null;
   ProcessId?: number | string | null;
   StartedAtMs?: number | string | null;
@@ -381,7 +384,7 @@ async function listPosixProcessSnapshots(options: ProcessSnapshotOptions = {}): 
 async function listWindowsProcessSnapshots(options: ProcessSnapshotOptions = {}): Promise<ProcessSnapshot[]> {
   const command = [
     "$ErrorActionPreference = 'Stop'",
-    "Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine, @{Name='StartedAtMs';Expression={([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}} | ConvertTo-Json -Compress",
+    "Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine, @{Name='StartedAtMs';Expression={([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}}, @{Name='CpuMs';Expression={($_.KernelModeTime + $_.UserModeTime) / 10000}} | ConvertTo-Json -Compress",
   ].join("; ");
   const stdout = await new Promise<string>((resolveList, rejectList) => {
     execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024, windowsHide: true, ...snapshotBudget(options) }, (error, out) => {
@@ -424,6 +427,7 @@ export function parseWindowsProcessSnapshots(stdout: string): ProcessSnapshot[] 
       const pid = Number(record.ProcessId);
       const ppid = Number(record.ParentProcessId);
       const startedAtMs = Number(record.StartedAtMs);
+      const cpuMs = record.CpuMs == null ? Number.NaN : Number(record.CpuMs);
       const commandLine = record.CommandLine?.trim();
       if (!commandLine || Number.isNaN(pid) || Number.isNaN(ppid)) return null;
       return {
@@ -431,6 +435,7 @@ export function parseWindowsProcessSnapshots(stdout: string): ProcessSnapshot[] 
         pid,
         ppid,
         ...(Number.isSafeInteger(startedAtMs) && startedAtMs > 0 ? { startedAtMs } : {}),
+        ...(Number.isFinite(cpuMs) ? { cpuMs } : {}),
       };
     })
     .filter((snapshot): snapshot is ProcessSnapshot => snapshot != null);

@@ -245,20 +245,31 @@ describe('Game while a new game is not there yet', () => {
   const first = (state: 'doing' | 'ready') => planView({ stages: [planStage('s1', { state }), planStage('s2')], currentStageId: 's1' });
 
   it('says that the plan comes first', async () => {
-    render(<Harness gamePlanApproved={false} newGame={{ planning: true, notifies: true }} />);
+    render(<Harness gamePlanApproved={false} newGame={{ planning: true, notifies: true, asks: false, asked: false }} />);
     await settle();
     expect(stage()).toContain('once you approve the plan');
   });
 
   it('says that the first stage is being built, and stops once there is one to try', async () => {
     plan = first('doing');
-    const view = render(<Harness runInFlight newGame={{ planning: false, notifies: true }} />);
+    const view = render(<Harness runInFlight newGame={{ planning: false, notifies: true, asks: false, asked: false }} />);
     await waitFor(() => expect(stage()).toContain('The AI is building it now'));
     expect(stage()).toContain('You will be told');
     plan = first('ready');
     await act(async () => { await refreshGamePlan('game'); });
     await waitFor(() => expect(stage()).toContain('Nothing running yet'));
     view.unmount();
+  });
+
+  it('knows that a stage with pictures starts with a question, and that nothing goes on while it is open', async () => {
+    plan = planView({ stages: [planStage('s1', { state: 'doing', pictures: 10 }), planStage('s2')], currentStageId: 's1' });
+    const game = { planning: false, notifies: true, asks: false, asked: false };
+    const view = render(<Harness runInFlight newGame={game} />);
+    await waitFor(() => expect(stage()).toContain('First it asks you which pictures to make'));
+    view.rerender(<Harness newGame={{ ...game, asks: true, asked: true }} />);
+    await waitFor(() => expect(stage()).toContain('has a question for you in the chat'));
+    view.rerender(<Harness runInFlight newGame={{ ...game, asked: true }} />);
+    await waitFor(() => expect(stage()).toContain('You will be told'));
   });
 
   it('leaves other games alone', async () => {

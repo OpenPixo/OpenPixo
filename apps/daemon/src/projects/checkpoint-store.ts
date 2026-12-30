@@ -37,7 +37,7 @@ const EXCLUDED_ANYWHERE = [
 /** Skipped only at the project root: engine and build output whose names are common elsewhere. */
 const EXCLUDED_AT_ROOT = [
   'Library', 'Temp', 'Obj', 'Logs', 'UserSettings', 'Build', 'Builds',
-  'Binaries', 'Intermediate', 'Saved', 'DerivedDataCache', 'dist', 'target', 'coverage',
+  'Binaries', 'Intermediate', 'Saved', 'DerivedDataCache', 'dist', 'dist-desktop', 'target', 'coverage',
 ];
 
 export function checkpointStoreDir(dataRoot: string, projectId: string): string {

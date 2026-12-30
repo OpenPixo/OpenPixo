@@ -6,6 +6,7 @@
  * The daemon's `playtest-godot-look.ts` says the same for Godot: change both together. Everything is in window pixels.
  */
 import { GAME_LOOK_PAGE as P } from './game-look.js';
+import { GAME_LOOK_TEXTS } from './game-look-text-page.js';
 
 /** Evaluated in the page after `GAME_WATCHER`, whose list of what is drawn it reads. */
 export const GAME_LOOKER = `(() => {
@@ -37,7 +38,8 @@ export const GAME_LOOKER = `(() => {
     } catch { /* A picture that cannot be read has no known sides. */ }
     small.set(frame, id); return id;
   };
-  Object.defineProperty(window, '__pixoLook', { configurable: true, value: { see(ms) {
+${GAME_LOOK_TEXTS}
+  Object.defineProperty(window, '__pixoLook', { configurable: true, value: { see(ms, pictured) {
     const { order, boxOf, covers, plain } = window.__pixoWatch.drawn(ms), lines = [], W = innerWidth, H = innerHeight;
     const above = (i, x, y) => { for (let j = i + 1; j < order.length; j++) if (order[j].alpha >= 0.9 && there(order[j], x, y, covers, boxOf)) return true; return false; };
     const seam = (i, name, axis, at, from, to, tile) => {
@@ -84,6 +86,6 @@ export const GAME_LOOKER = `(() => {
       if (row.length < 2 || row[0].low > across * 0.03 || row.at(-1).high < across * 0.97) continue;
       row.slice(1).forEach((one, k) => { const before = row[k], gap = one.low - before.high; if (gap > -4 && gap < 3) seam(Math.max(one.i, before.i), one.name, one.axis, (one.low + before.high) / 2, Math.max(one.side1, before.side1), Math.min(one.side2, before.side2), one.high - one.low); });
     }
-    return JSON.stringify({ lines: lines.filter(line => line.open.length), copies: news.splice(0) });
+    return JSON.stringify({ lines: lines.filter(line => line.open.length), copies: news.splice(0), ...(pictured ? texts(order, boxOf, above, ms) : {}) });
   } } });
 })()`;

@@ -1,5 +1,7 @@
 export type RunApprovalDecision = 'accept' | 'decline' | 'cancel';
 export type RunApprovalStatus = 'pending' | 'timed-out' | 'stopped';
+/** How long a request waits for the user. Then it counts as refused, and the agent goes on without that step. */
+export const RUN_APPROVAL_TIMEOUT_MS = 10 * 60 * 1_000;
 
 export interface RunApprovalRequest {
   id: string;

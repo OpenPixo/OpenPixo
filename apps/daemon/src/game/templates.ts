@@ -216,7 +216,7 @@ export async function copyGameTemplate(
 }
 
 /** Git for Windows, which an undo writes files with, has its own idea of line endings. */
-const sameButForLineEndings = (a: Buffer, b: Buffer) => a.equals(b)
+export const sameButForLineEndings = (a: Buffer, b: Buffer) => a.equals(b)
   || a.toString('latin1').replaceAll('\r\n', '\n') === b.toString('latin1').replaceAll('\r\n', '\n');
 
 /** What someone may have in a new game's folder before its starter comes. Theirs stays. */

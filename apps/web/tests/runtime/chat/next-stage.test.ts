@@ -54,6 +54,12 @@ describe('nextStageOffer with the plan the app keeps', () => {
     expect(nextStageOffer(approved, reply, plan(['done', 'todo', 'todo']))).toEqual({ stage: 2, total: 3, locale: 'en' });
   });
 
+  it('does not offer a stage in the conversation that builds it', () => {
+    const view = plan(['done', 'todo'], { locale: 'zh-CN' });
+    expect(nextStageOffer(approved, '好的。\n\n阶段 2 / 共 2：点亮魔法小镇\n\n按这份清单开始制作吗？', view)).toBeNull();
+    expect(nextStageOffer(approved, '阶段 1 / 共 2：骑上扫帚\n\n阶段完成。', view)).toMatchObject({ stage: 2 });
+  });
+
   it('offers nothing while something agreed for the stage being tried is not built yet', () => {
     const change = (stageId: string) => plan(['done', 'ready', 'todo'], { changes: [planChange('c1', { stageId, work: 'build' })] });
     expect(nextStageOffer(approved, reply, change('s2'))).toBeNull();

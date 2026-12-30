@@ -1,5 +1,22 @@
 import type { GamePictureWriting } from '@openpixo/contracts';
-import { boxOf, boxesOf, components, count, crop, delta, expand, farFrom, maskOf, middleColour, pixels, resample, retained, spread, type Mask, type Rgb } from './raster.js';
+import { boxOf, boxesOf, components, count, crop, delta, expand, farFrom, maskOf, middleColour, pixels, resample, retained, spread, type Gray, type Mask, type Rgb } from './raster.js';
+
+/** A mark this large is a thing and no writing: 60 by 60 at a short side of 1000. */
+const THING = 3600;
+
+/**
+ * Behind a figure or a crowd the edit paints the place anew, with the road they stood on. Patches in the shape of the figures would lie on the old
+ * road in pieces (tower-path, 2026-12-30), so what the edit changed around them comes along. Each change comes whole or not at all: a title
+ * at the end of the reach would lose half its letters.
+ */
+function behind(mark: Mask, close: Mask, change: Gray, u: number): Mask | null {
+  const things = retained(mark, mark, THING * u * u);
+  if (!things.n) return null;
+  const reach = spread(things, expand(maskOf(mark, i => close.data[i] || change.data[i]! > 13), Math.round(6 * u)), Math.round(150 * u));
+  const strong = components(expand(maskOf(mark, i => change.data[i]! > 40), Math.round(11 * u), Math.round(3 * u))), held = new Float64Array(strong.sizes.length);
+  for (let i = 0; i < strong.data.length; i++) if (reach.data[i]) held[strong.data[i]!]!++;
+  return maskOf(mark, i => strong.data[i] ? held[strong.data[i]!]! > strong.sizes[strong.data[i]!]! / 2 : reach.data[i]);
+}
 
 const hex = (colour: readonly number[]) => '#' + colour.map(value => Math.round(value).toString(16).padStart(2, '0')).join('');
 
@@ -27,7 +44,8 @@ export function takeWriting(source: Rgb, edits: { erased: Rgb; map: Rgb }, u: nu
       ...(count(rim) > 0.12 * count(fill) ? { edge: hex(middleColour(art, rim)) } : {}) });
   }
   // An outline, a shadow or the frame of a small bar goes with what was marked: the edit took them away as well.
-  const along = spread(marks, maskOf(source, i => close.data[i] || change.data[i]! > 26), Math.round(60 * u)), beside = expand(maskOf(source, i => along.data[i]), pixels(4 * u));
+  const near = spread(marks, maskOf(source, i => close.data[i] || change.data[i]! > 26), Math.round(60 * u)), place = behind(maskOf(source, i => marks.data[i]), close, change, u);
+  const along = maskOf(source, i => near.data[i] || place?.data[i]), beside = expand(along, pixels(4 * u));
   const data = source.data.slice();
   for (let i = 0; i < region.data.length; i++) if (region.data[i] || along.data[i] || (beside.data[i] && change.data[i]! > 5)) data.set(erased.data.subarray(i * 3, i * 3 + 3), i * 3);
   return { clean: { w, h, data }, writing };

@@ -145,6 +145,12 @@ describe("parseWindowsProcessSnapshots", () => {
     }]);
   });
 
+  it("tells how much of the processor a process used, where Windows says so", () => {
+    const record = { CommandLine: "node fixture.js", ParentProcessId: 10, ProcessId: 20 };
+    expect(parseWindowsProcessSnapshots(JSON.stringify([{ ...record, CpuMs: 359.375 }, { ...record, CpuMs: null }])))
+      .toEqual([{ command: "node fixture.js", pid: 20, ppid: 10, cpuMs: 359.375 }, { command: "node fixture.js", pid: 20, ppid: 10 }]);
+  });
+
   it("leaves invalid creation metadata explicit for boundary quick-fail", () => {
     expect(parseWindowsProcessSnapshots(JSON.stringify({
       CommandLine: "node fixture.js",

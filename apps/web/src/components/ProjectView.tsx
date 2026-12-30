@@ -8657,6 +8657,16 @@ export function ProjectView({
     if (await handleComposerSend(text, []) === 'restore-draft') setComposerDraftSignal({ text, nonce: Date.now(), onlyWhenEmpty: true });
   };
 
+  /**
+   * A picture of the game the user drew on, sent from the 游戏 page. What they were writing in the message box stays there. If it
+   * cannot go out now, it joins that and waits for them.
+   */
+  const showAi = async (text: string, attachments: ChatAttachment[]): Promise<void> => {
+    setWorkspaceFocused(false);
+    if (await handleComposerSend(text, attachments) !== 'restore-draft') return;
+    window.dispatchEvent(new CustomEvent<StageAttachmentEventDetail>(STAGE_ATTACHMENT_EVENT, { cancelable: true, detail: { attachments, prompt: text, revealChat: true } }));
+  };
+
   // PluginLoopHome auto-send: when the user submits on Home, app.tsx
   // sets `sessionStorage['pixo:auto-send-first:<projectId>']` and routes
   // through createProject. Once the conversation id resolves and the
@@ -8671,6 +8681,11 @@ export function ProjectView({
   // empty folder) gets it now. Its first message waits so planning starts from the answers.
   const [setupGateClosedFor, setSetupGateClosedFor] = useState<string | null>(null);
   const setupGatePending = setupGateClosedFor !== project.id && !setupGateClosed(project.id) && newGameNeedsSetup(project.metadata);
+  // Once a turn has ended with a question, the next message is its answer: read again only when a message is added.
+  const planApprovedAt = project.metadata?.gamePlan?.approvedAt;
+  const askedSinceApproval = useMemo(() => planApprovedAt !== undefined && messages.some(({ role, content, createdAt }) =>
+    role === 'assistant' && (createdAt ?? 0) >= planApprovedAt && turnAskedUserFor(content) !== null),
+  [messages.length, planApprovedAt]);
   const finishSetupGate = useCallback(() => {
     closeSetupGate(project.id);
     setSetupGateClosedFor(project.id);
@@ -9230,6 +9245,8 @@ export function ProjectView({
             planning: gamePlanIsPending(currentProject.metadata),
             look: currentProject.metadata.gamePlan.visualTarget,
             notifies: (config.notifications ?? DEFAULT_NOTIFICATIONS).soundEnabled || (config.notifications ?? DEFAULT_NOTIFICATIONS).desktopEnabled,
+            asks: conversationWaitsFor(messages) !== null,
+            asked: askedSinceApproval,
           } : undefined}
           onOpenEngineSettings={() => onOpenSettings('gameEngines', { modal: true })}
           onOpenAccount={() => onOpenSettings('account', { modal: true })}
@@ -9241,6 +9258,7 @@ export function ProjectView({
             },
             onPlanAsk: sendFromPlan,
           })}
+          onShowAi={showAi}
           projectId={project.id}
           projectName={currentProject.name}
           viewerOnly={projectReadsHeld}

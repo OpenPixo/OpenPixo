@@ -2,6 +2,7 @@ import { GAME_ASSERTION_LIMITS, isGameSnapshot, type GameSnapshot } from './game
 import type { GamePlaytestButton, GamePlaytestPoint, ParsedGamePlaytestRequest } from './game-project.js';
 import { GAME_BURST, gameBurstLabel, gameBurstTimes, gamePlaytestHostSteps, parseGameBurst, type GamePlaytestBurst } from './game-playtest-burst.js';
 import { GAME_FREEZE_MS, GAME_FREEZE_START_MS, gamePlaytestFreezes, type GamePlaytestFreeze } from './game-freeze.js';
+import { GAME_RELOAD, GameReloads, type GamePlaytestReload, type GameReloadHost } from './game-reload.js';
 import type { GameViewport } from './game-viewport.js';
 import { GAME_WALKER, GAME_WALK_LIMITS, isGameWalkPicture } from './game-walk.js';
 import { GAME_DRAWING_HOOK } from './game-drawing.js';
@@ -31,7 +32,7 @@ const THINK_MS = 100;
 /** Real time one slice may run before the host can look at its deadline. */
 const SLICE_MS = 250;
 /** Real time kept for the last picture and the reply. */
-const RESERVE_MS = 6000;
+const RESERVE_MS = GAME_RELOAD.reserveMs;
 /** Longest real wait for the first screen. Assets load in real time. */
 const READY_MS = 25_000;
 /** A file still on its way after this long no longer holds the clock: a request may be left open for good. */
@@ -65,6 +66,8 @@ export interface GameFastRun {
   bursts: GamePlaytestBurst[];
   /** When one frame took so much real time that a player sees the game hang. */
   freezes: GamePlaytestFreeze[];
+  /** Every time the script or the player closed the game and opened it again. */
+  reloads?: GamePlaytestReload[];
   /** What `GAME_WALKER` wrote down, as the page gave it. */
   walk?: string;
   /** What the round looked like beside what counted in it. */
@@ -74,16 +77,12 @@ export interface GameFastRun {
 }
 
 /** What a capture host has to do for a fast run. */
-export interface GameFastHost {
-  evaluate(code: string): Promise<unknown>;
+export interface GameFastHost extends GameReloadHost {
   key(name: string, down: boolean): Promise<void>;
   mouse(type: 'move' | 'down' | 'up', point: GamePlaytestPoint, button?: GamePlaytestButton): Promise<void>;
   frame(atMs: number, label?: string): Promise<void>;
-  delay(ms: number): Promise<void>;
   /** Game time moved on; the host stamps console messages with it. */
   at(ms: number): void;
-  /** Real time left before the whole capture is cut off. */
-  remainingMs(): number;
 }
 
 /**
@@ -140,7 +139,9 @@ ${GAME_HEARD_HOOK}
   } });
   const call = (fn, value) => { try { fn(value); } catch (error) { if (w.reportError) w.reportError(error); else native.set(() => { throw error; }, 0); } };
   P.now = clock;
-  D.now = () => Math.round(clock() + gap);
+  // Days go on over a reload: a round of minutes takes seconds, and what the last page saved would lie in the future.
+  const date = () => clock() + gap + (w.__pixoAhead || 0);
+  D.now = () => Math.round(date());
   const Clocked = new Proxy(D, {
     construct: (target, args, as) => Reflect.construct(target, args.length ? args : [D.now()], as === Clocked ? target : as),
     apply: () => new D(D.now()).toString() });
@@ -225,8 +226,9 @@ ${GAME_HEARD_HOOK}
     const hold = Array.isArray(wish.hold) ? [...new Set(wish.hold)].sort() : [];
     const move = wish.move == null || String(wish.move) === String(hands.at) ? undefined : wish.move;
     const film = wish.burst == null || !hands.filmed || hands.filmed.includes(wish.burst) ? undefined : wish.burst;
-    if (String(hold) === String(hands.hold) && wish.press == null && wish.click == null && move === undefined && film === undefined && wish.view == null && wish.done !== true) return null;
-    return { hold, press: wish.press, click: wish.click, button: wish.button, move, done: wish.done === true, ...(wish.view == null ? {} : { view: wish.view }),
+    const reload = wish.reload === true && !hands.reloaded;
+    if (String(hold) === String(hands.hold) && wish.press == null && wish.click == null && move === undefined && film === undefined && wish.view == null && wish.done !== true && !reload) return null;
+    return { hold, ...(reload ? { reload } : {}), press: wish.press, click: wish.click, button: wish.button, move, done: wish.done === true, ...(wish.view == null ? {} : { view: wish.view }),
       ...(film === undefined ? {} : { burst: film, seconds: wish.seconds, around: wish.around, zoom: wish.zoom, moment: wish.moment }) };
   };
   const channel = new MessageChannel(); let job = null;
@@ -234,6 +236,8 @@ ${GAME_HEARD_HOOK}
   Object.defineProperty(w, '__openpixoClock', { value: Object.freeze({
     /** The computer's own clock, for whoever measures what something costs. */
     real: native.now,
+    /** How far the date of the round is ahead of the real one. */
+    ahead: () => date() - native.date(),
     ready() {
       const age = native.now() - born, quiet = native.now() - quietSince;
       return document.readyState === 'complete' && quiet > 600 && !loading()
@@ -307,7 +311,7 @@ export function parseGamePlayerPath(value: unknown): string {
   return path;
 }
 
-interface Wish { hold: string[]; press?: string; click?: GamePlaytestPoint; button?: GamePlaytestButton; move?: GamePlaytestPoint; burst?: GamePlaytestBurst; view?: string; done: boolean }
+interface Wish { hold: string[]; press?: string; click?: GamePlaytestPoint; button?: GamePlaytestButton; move?: GamePlaytestPoint; burst?: GamePlaytestBurst; view?: string; reload?: true; done: boolean }
 
 /** The page answers for the project, so its wishes are checked like a script's steps. */
 function checkedWish(value: unknown, viewport: GameViewport, keyName: (key: unknown) => string | null): Wish {
@@ -325,7 +329,7 @@ function checkedWish(value: unknown, viewport: GameViewport, keyName: (key: unkn
   const hold = Array.isArray(input.hold) ? input.hold.map(key) : [];
   if (hold.length > MAX_HELD_KEYS) throw new Error(`it holds more than ${MAX_HELD_KEYS} keys`);
   const wrong = (why: string): never => { throw new Error(why.replace(/\.$/, '')); };
-  return { hold, done: input.done === true, ...(typeof input.view === 'string' && isGameWalkPicture(input.view) ? { view: input.view } : {}), ...(input.burst != null ? { burst: parseGameBurst(input, point, wrong) } : {}), ...(input.button === 'right' ? { button: 'right' } : {}), ...(input.press != null ? { press: key(input.press) } : {}),
+  return { hold, done: input.done === true, ...(input.reload === true ? { reload: true } : {}), ...(typeof input.view === 'string' && isGameWalkPicture(input.view) ? { view: input.view } : {}), ...(input.burst != null ? { burst: parseGameBurst(input, point, wrong) } : {}), ...(input.button === 'right' ? { button: 'right' } : {}), ...(input.press != null ? { press: key(input.press) } : {}),
     ...(input.click != null ? { click: point(input.click) } : {}), ...(input.move != null ? { move: point(input.move) } : {}) };
 }
 
@@ -355,6 +359,9 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   /** What the player films: the pictures still to take, and every burst it asked for. */
   const film: { at: number; label: string }[] = [], bursts: GamePlaytestBurst[] = [];
   const filmed = request.script.flatMap(step => 'burst' in step ? [step.burst] : []);
+  const reloader = new GameReloads({ ...host, evaluate: code => evaluate(code) });
+  /** A player asks for it again and again while its reason lasts, and forgets that it did. A walk would lose its trace. */
+  let reopened = Boolean(request.walk);
   let scripted = true; // A picture may follow each step of the script. The player's round has only the regular ones.
   /** A round nobody plays has nothing to compare, and a walk makes its own notes. */
   const watcher = !request.walk && (request.player || request.script.length) ? new GameWatcher(options.viewport) : null, listener = watcher && new GameListener(options.viewport);
@@ -398,6 +405,20 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
     }
     await evaluate('window.__openpixoClock.start()');
   };
+  /** The page is a new one, and its clock begins anew. */
+  const reboot = async () => { await boot(); base = now; pointer = null; watcher?.again(); listener?.again(now); looker?.again(); };
+  /** How loud the files of this page are, and whether they were too much at once. Without it the rest is still told. */
+  const listen = async () => {
+    if (listener?.listening && !silent && host.remainingMs() > RESERVE_MS + GAME_HEARD_NOTES.measureMs) try {
+      listener.files(JSON.parse(String(await evaluate('window.__pixoHeard.files()'))));
+      listener.mixed(JSON.parse(String(await evaluate(`window.__pixoHeard.mix(${JSON.stringify(listener.crowded(now))})`))));
+    } catch { /* The page closed. */ }
+  };
+  const reload = async () => {
+    for (const name of [...held]) await key(name, false);
+    await listen();
+    await reloader.again(now, { open: reboot, ready: () => evaluate('window.__pixoLeft ? false : window.__openpixoClock?.ready()').catch(error => { if (silent) throw error; return false; }) });
+  };
   const readState = async (label?: string) => {
     // Only a labelled check needs the whole state; a sample takes its plain fields.
     const whole = Boolean(label && wantsSnapshots);
@@ -418,12 +439,12 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   };
   const picture = async (label?: string) => {
     await evaluate('window.__openpixoClock?.painted()').catch(error => { if (silent) throw error; });
-    looker?.add(await lines(), Math.round(now), true);
+    looker?.add(await lines(true), Math.round(now), true);
     await host.frame(Math.round(now), label);
   };
   /** Where a line could stand in the window now. A page that cannot say it costs the round nothing. */
-  const lines = async (): Promise<unknown> => {
-    try { return JSON.parse(String(await evaluate(`window.__pixoLook ? window.__pixoLook.see(${now}) : null`))); } catch (error) { if (silent) throw error; return null; }
+  const lines = async (pictured = false): Promise<unknown> => {
+    try { return JSON.parse(String(await evaluate(`window.__pixoLook ? window.__pixoLook.see(${now}, ${pictured}) : null`))); } catch (error) { if (silent) throw error; return null; }
   };
   const glance = async () => {
     if (!looker || now < nextLook) return;
@@ -464,6 +485,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
     if (wish.move) await mouse('move', wish.move);
     if (wish.press) await press(wish.press, 80);
     if (wish.click) await click(wish.click, wish.button);
+    if (wish.reload) { reopened = true; await reload(); }
     if (wish.done) done = true;
   };
   /** Advance game time; sample states and pictures on the way. Stops early when the real time is up. */
@@ -476,19 +498,19 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
         // At most a second at once: console messages get the time of the slice they arrive in.
         const shot = Math.min(nextFrame, film[0]?.at ?? Infinity), goal = Math.min(until, shot, nextState, now + 1000) - base;
         // Null once it filmed all it may: a wish for another is no news then.
-        const hands = JSON.stringify({ hold: [...held].sort(), at: pointer, filmed: filmed.length < GAME_BURST.perPlaytest ? filmed : null });
+        const hands = JSON.stringify({ hold: [...held].sort(), at: pointer, filmed: filmed.length < GAME_BURST.perPlaytest ? filmed : null, reloaded: reopened });
         reply = JSON.parse(String(await evaluate(`window.__openpixoClock.run(${goal}, ${SLICE_MS}, ${playing}, ${hands}, ${base}, ${(scripted ? Math.min(until, shot) : shot) - SEEN_MS - base}, ${watcher !== null})`)));
       } catch (error) {
         // A game may load its page again, for example to start over. Its clock starts over with it.
         if (silent || host.remainingMs() < RESERVE_MS) throw error;
         if (++reloads > RELOADS) throw new Error(`The page was loaded again more than ${RELOADS} times by ${seconds(now)}.`);
         for (const name of [...held]) await key(name, false);
-        await boot(); base = now; pointer = null; watcher?.again(); listener?.again();
+        await reboot();
         continue;
       }
       now = base + reply.now;
-      // The answer comes from the game's own page.
-      for (const [at, ms] of Array.isArray(reply.stalls) ? reply.stalls : []) if (Number.isFinite(at) && Number.isFinite(ms)) stalls.push({ atMs: base + at, ms });
+      // The answer comes from the game's own page. What a page does while it opens is not the round.
+      for (const [at, ms] of Array.isArray(reply.stalls) ? reply.stalls : []) if (at >= GAME_FREEZE_START_MS.fast && Number.isFinite(at) && Number.isFinite(ms)) stalls.push({ atMs: base + at, ms });
       host.at(Math.round(now));
       watcher?.add(reply.notes); listener?.add(reply.notes);
       if (reply.error) throw playerError(reply.error);
@@ -515,6 +537,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
       } else if ('capture' in step) { await readState(step.capture); await picture(step.capture); }
       else if ('click' in step) await click(step.click, step.button);
       else if ('move' in step) await mouse('move', step.move);
+      else if ('reload' in step) await reload();
       else if ('mouseDown' in step) { await mouse('move', step.mouseDown); await mouse('down', step.mouseDown, step.button); }
       else if ('mouseUp' in step) { await mouse('move', step.mouseUp); await mouse('up', step.mouseUp, step.button); }
       else {
@@ -530,26 +553,28 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   };
 
   await boot();
+  await reloader.begin();
   await picture();
   // From here on an error ends the round, and what was seen of it is still handed back.
   const until = async (work: () => Promise<void>) => {
     try { await work(); } catch (error) { if (!outOfTime) problem ??= (error as Error).message; }
   };
   await until(async () => { await playScript(); scripted = false; await advance(request.durationMs, Boolean(request.player || request.walk)); });
-  if (!silent) await until(async () => {
+  // A page that did not come back may never answer. Its picture is worth a moment and no more.
+  if (reloader.lost) await Promise.race([host.frame(Math.round(now), 'final').catch(() => {}), host.delay(RESERVE_MS / 2)]);
+  else if (!silent) await until(async () => {
     for (const name of [...held]) await key(name, false);
     await readState(); await picture('final');
   });
+  silent ||= reloader.lost;
+  if (!silent) await reloader.end();
   const walk = request.walk && !silent ? await evaluate('window.__pixoWalk ? window.__pixoWalk.trace() : null').catch(() => null) : null;
   if (watcher && isGameBlindPlayer(request.player) && !silent) {
     const told = await evaluate('JSON.stringify(window.__pixoBlind ? window.__pixoBlind.report() : null)').catch(() => null);
     try { watcher.round = checkedGameBlindRound(JSON.parse(String(told))) ?? undefined; } catch { /* The page closed. The states still say how far it got. */ }
   }
-  // How loud the files are is measured when the round is over. Without it the rest is still told.
-  if (listener?.listening && !silent && host.remainingMs() > RESERVE_MS + GAME_HEARD_NOTES.measureMs) try {
-    listener.files(JSON.parse(String(await evaluate('window.__pixoHeard.files()'))));
-    listener.mixed(JSON.parse(String(await evaluate(`window.__pixoHeard.mix(${JSON.stringify(listener.crowded(now))})`))));
-  } catch { /* The page closed. */ }
+  // How loud the files are is measured when the round is over.
+  await listen();
   return { durationMs: Math.round(now), completed: problem === undefined && (done || now >= request.durationMs - 1),
-    ...(problem === undefined ? {} : { problem }), played, states, snapshots, bursts, ...(typeof walk === 'string' && walk.length <= GAME_WALK_LIMITS.chars ? { walk } : {}), ...(watcher ? { watch: { ...watcher.report(), ...(listener?.listening ? { heard: listener.report(now) } : {}) } } : {}), ...(looker?.seen() ? { look: looker.seen()! } : {}), freezes: gamePlaytestFreezes(stalls, GAME_FREEZE_START_MS.fast) };
+    ...(problem === undefined ? {} : { problem }), played, states, snapshots, bursts, ...(reloader.all.length ? { reloads: reloader.all } : {}), ...(typeof walk === 'string' && walk.length <= GAME_WALK_LIMITS.chars ? { walk } : {}), ...(watcher ? { watch: { ...watcher.report(), ...(listener?.listening ? { heard: listener.report(now) } : {}) } } : {}), ...(looker?.seen() ? { look: looker.seen()! } : {}), freezes: gamePlaytestFreezes(stalls, GAME_FREEZE_START_MS.fast) };
 }

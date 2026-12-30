@@ -8,8 +8,8 @@ import { GAME_HEARD_FLAGS, GAME_HEARD_STEP_MS } from './game-heard-page.js';
  * sound". This compares what sounded with what the player did and saw, and how loud the files are at the volume they are played
  * with. It only reports: a quiet moment may be meant.
  *
- * The notes come from `game-heard-page.ts`, those of the pictures, the state and the input from `game-watch-page.ts`. Godot has no
- * such notes yet: its sound runs in real time while a fast round does not.
+ * The notes come from `game-heard-page.ts`, those of the pictures, the state and the input from `game-watch-page.ts`. For a Godot game
+ * `playtest-godot-heard.ts` and `playtest-godot-watch.ts` in the daemon make the same ones.
  */
 
 /** A sound and how often it started. */
@@ -44,6 +44,10 @@ export interface GameHeardReport {
   clips?: { atMs: number; times: number; by: number; sounds: string[] };
   /** The longest time without any sound, and the part of the round without one, in percent. */
   hush?: { atMs: number; ms: number; share: number };
+  /** Buses of a Godot game that let nothing through, and how many sounds were played there. Without a name it is the volume of the sounds themselves. */
+  off?: GameHeardSound[];
+  /** Something plays that cannot be told from outside. So nothing can be said about silence or the loudness of the whole. */
+  hidden?: true;
 }
 
 export const GAME_HEARD_LIMITS = { sounds: 12, each: 6, unheard: 24, name: 100, voices: 40_000 } as const;
@@ -79,6 +83,7 @@ const mean = (values: number[]): number => values.length ? values.reduce((sum, v
 const middle = (values: number[]): number => { const sorted = [...values].sort((a, b) => a - b); return sorted[sorted.length >> 1] ?? 0; };
 /** Whether one of these times, which only rise, lies between two others. */
 const within = (times: readonly number[], from: number, until: number): boolean => { let low = 0, high = times.length; while (low < high) { const mid = (low + high) >> 1; if (times[mid]! < from) low = mid + 1; else high = mid; } return low < times.length && times[low]! <= until; };
+const audible = (voice: Voice): boolean => voice.gains.some(([, gain]) => gain > 0.001);
 const first = (name: string): string => /^[^-_ .\d]+/u.exec(name)?.[0] ?? name;
 const grouped = <T, K>(list: Iterable<T>, by: (one: T) => K): Map<K, T[]> => { const groups = new Map<K, T[]>(); for (const one of list) { const key = by(one), group = groups.get(key); if (group) group.push(one); else groups.set(key, [one]); } return groups; };
 
@@ -95,6 +100,8 @@ export class GameListener {
   private turns: Turn[] = [];
   private filmed: { name: string; ms: number; until: number }[] = [];
   private epoch = 0;
+  /** When a page was opened after the first one. */
+  private opened: number[] = [];
   /** The browser of this page has sound at all. */
   listening = false;
   private now = 0;
@@ -109,6 +116,8 @@ export class GameListener {
       if (what === 's' && real(one) && Array.isArray(two)) this.moment(one, two, three);
       else if (what === 'f' && one && typeof one === 'object') this.state(one as Record<string, unknown>, real(two) ? two : this.now);
       else if (what === 'h') this.listening = true;
+      else if (what === 'x') this.hidden = true;
+      else if (what === 'b' && real(one) && typeof two === 'string') this.off.set(this.epoch + one, two.slice(0, GAME_HEARD_LIMITS.name));
       else if (what === 'k' && real(one) && typeof two === 'string') this.kind(one, two.slice(0, GAME_HEARD_LIMITS.name), three === 1);
       else if (what === 'a' && real(one) && real(two) && note.length === 8 && note.slice(3).every(real)) this.begin(one, two, note.slice(3) as number[]);
       else if (what === 'v' && real(one) && real(two) && real(three)) this.voices.get(this.epoch + one)?.gains.push([two, three]);
@@ -119,8 +128,11 @@ export class GameListener {
       else if (what === 't' && real(one) && typeof two === 'string') { const thing = this.things.get(one); if (thing) thing.words = two; }
     }
   }
-  /** The game loaded its page again, and counts its sounds and pictures anew. */
-  again(): void { this.epoch += 1e7; this.byId.clear(); this.pictures.clear(); this.layers.clear(); this.things.clear(); this.fields.clear(); }
+  /** The game loaded its page again, and counts its sounds and pictures anew. What still played ended with the old page. */
+  again(ms: number): void {
+    for (const voice of this.voices.values()) voice.until = Math.min(voice.until, ms);
+    this.opened.push(ms); this.epoch += 1e7; this.byId.clear(); this.pictures.clear(); this.layers.clear(); this.things.clear(); this.fields.clear();
+  }
 
   private kind(id: number, name: string, made: boolean): void {
     let kind = this.kinds.get(name); if (!kind) this.kinds.set(name, kind = { name, made, seconds: 0, power: [], tops: [] });
@@ -128,7 +140,9 @@ export class GameListener {
   }
   private begin(id: number, kindId: number, [from, until, offset, rate, flags]: number[]): void {
     const kind = this.byId.get(kindId); if (!kind || this.voices.size >= GAME_HEARD_LIMITS.voices) return;
-    this.voices.set(this.epoch + id, { id: this.epoch + id, kindId, kind, from: from!, until: until === -1 ? Infinity : until!, offset: offset!, rate: rate!, flags: flags!, gains: [], loop: Boolean(flags! & GAME_HEARD_FLAGS.loop) });
+    // What began while a page was opening is heard from there on.
+    const late = Math.max(0, (this.opened.at(-1) ?? -Infinity) - from!);
+    this.voices.set(this.epoch + id, { id: this.epoch + id, kindId, kind, from: from! + late, until: until === -1 ? Infinity : until!, offset: offset! + late / 1000 * rate!, rate: rate!, flags: flags!, gains: [], loop: Boolean(flags! & GAME_HEARD_FLAGS.loop) });
   }
   /** How loud the files are and which ones were never played, as the page tells it when the round is over. */
   files(told: unknown): void {
@@ -210,10 +224,21 @@ export class GameListener {
     for (const moment of Array.isArray(told) ? told as unknown[] : []) { const [ms, peak, over] = Array.isArray(moment) ? moment as unknown[] : []; if (real(ms) && real(peak) && real(over) && over >= CROWDED.samples && peak >= CROWDED.peak) this.clipped.push({ ms, peak }); }
   }
   private clipped: { ms: number; peak: number }[] = [];
+  /** The silent bus on the way of a voice, as it was when it started. */
+  private off = new Map<number, string>();
+  private hidden = false;
+  /** Played on a bus that lets nothing through: the game did its part, and a setting made it silent. */
+  private silenced(): Voice[] { return [...this.voices.values()].filter(voice => this.off.has(voice.id) && !audible(voice)); }
 
   report(durationMs: number): GameHeardReport {
-    const all = [...this.voices.values()].map(voice => ({ ...voice, from: Math.max(0, voice.from), offset: voice.offset + Math.max(0, -voice.from) / 1000 * voice.rate, until: Math.min(voice.until, durationMs) })).filter(voice => voice.until > voice.from).sort((a, b) => a.from - b.from);
-    const audible = (voice: Voice) => voice.gains.some(([, gain]) => gain > 0.001), heard = all.filter(audible), beds = new Set<Kind>(), starts: Voice[] = [];
+    const { hush, ...told } = this.whole(durationMs), off = [...grouped(this.silenced(), voice => this.off.get(voice.id)!)].map(([name, voices]) => ({ name, times: voices.length })).filter(({ name, times }) => name || times > 2).slice(0, GAME_HEARD_LIMITS.each);
+    // Without the loudness of one of them nobody can say what covers what. A tone made in a web page is as loud as its volume.
+    const blind = [...this.voices.values()].some(voice => !voice.kind.power.length && !voice.kind.made && audible(voice));
+    return { ...told, ...(blind ? { loud: null, over: [], flat: [] } : {}), ...(hush && !off.length && !this.hidden ? { hush } : {}), ...(off.length ? { off } : {}), ...(this.hidden ? { silent: [], unheard: [], loud: null, flat: [], hidden: true as const } : {}) };
+  }
+  private whole(durationMs: number): GameHeardReport {
+    const silenced = new Set(this.silenced().map(voice => voice.id)), all = [...this.voices.values()].filter(voice => !silenced.has(voice.id)).map(voice => ({ ...voice, from: Math.max(0, voice.from), offset: voice.offset + Math.max(0, -voice.from) / 1000 * voice.rate, until: Math.min(voice.until, durationMs) })).filter(voice => voice.until > voice.from).sort((a, b) => a.from - b.from);
+    const heard = all.filter(audible), beds = new Set<Kind>(), starts: Voice[] = [];
     for (const [kind, voices] of grouped(heard, voice => voice.kind)) {
       // Phaser plays a loop piece by piece, and some games start a long file anew when it has ended.
       let from = 0, last: Voice | undefined;
@@ -232,8 +257,8 @@ export class GameListener {
       if (beds.has(kind)) { bed[i]! += power; if (power > SILENT) { const loud = music.get(kind); if (loud) loud.push(power); else music.set(kind, [power]); } }
     }
     const sounds = [...effects].map(([{ name }, voices]) => ({ name, times: voices.length })).sort((a, b) => b.times - a.times), most = GAME_HEARD_LIMITS.sounds;
-    return { sounds: sounds.slice(0, most), more: Math.max(0, sounds.length - most), music: [...beds].map(kind => ({ name: kind.name, loud: kind.power.length ? Math.round(db(mean(music.get(kind) ?? []))) : null })).slice(0, most), loud: integrated(sum),
-      over: this.over(effects, bed, count), silent: this.silences(starts, durationMs), repeats: this.repeats(effects), flat: this.flat(sum), unheard: this.unheard.slice(0, GAME_HEARD_LIMITS.unheard), muted: all.filter(voice => !voice.loop && !beds.has(voice.kind) && !audible(voice)).length, ...([...this.kinds.values()].some(kind => kind.made) ? { made: true as const } : {}), ...this.tooLoud(heard), ...this.hush(sum, durationMs) };
+    return { sounds: sounds.slice(0, most), more: Math.max(0, sounds.length - most), music: [...beds].filter(kind => !kind.power.length || music.has(kind)).map(kind => ({ name: kind.name, loud: kind.power.length ? Math.round(db(mean(music.get(kind) ?? []))) : null })).slice(0, most), loud: integrated(sum),
+      over: this.over(effects, bed, count), silent: this.silences(starts, durationMs), repeats: this.repeats(effects), flat: this.flat(sum), unheard: this.unheard.filter(name => !this.kinds.has(name)).slice(0, GAME_HEARD_LIMITS.unheard), muted: all.filter(voice => !voice.loop && !beds.has(voice.kind) && !audible(voice)).length, ...([...this.kinds.values()].some(kind => kind.made) ? { made: true as const } : {}), ...this.tooLoud(heard), ...this.hush(sum, durationMs) };
   }
 
   /** The effects a player hears far over the music. One big moment may: only when it happens all the time does the music drown. */
@@ -251,8 +276,8 @@ export class GameListener {
     return found.filter(({ by, times }) => times > 1 && (by >= LOUD ? often || by >= LOUD + 8 : by <= FAINT)).sort((a, b) => Math.abs(b.by) - Math.abs(a.by)).slice(0, GAME_HEARD_LIMITS.each);
   }
 
-  private silences(starts: Voice[], durationMs: number): GameHeardSilence[] {
-    const times = starts.map(voice => voice.from), kinds = [...grouped(starts, voice => voice.kind).values()].map(voices => voices.map(voice => voice.from)), found: (GameHeardSilence & { weight: number })[] = [];
+  private silences(heard: Voice[], durationMs: number): GameHeardSilence[] {
+    const starts = [...heard, ...this.silenced()].sort((a, b) => a.from - b.from), times = starts.map(voice => voice.from), kinds = [...grouped(starts, voice => voice.kind).values()].map(voices => voices.map(voice => voice.from)), found: (GameHeardSilence & { weight: number })[] = [];
     const tell = (what: string, all: number[], [before, after]: readonly [number, number], least: number, share: number, weight: number) => {
       const silent = all.filter(ms => !within(times, ms - before, ms + after)); if (silent.length >= least && silent.length >= all.length * share) found.push({ what, times: all.length, silent: silent.length, atMs: Math.round(silent[0]!), weight });
     };
@@ -286,7 +311,7 @@ export class GameListener {
   private repeats(effects: Map<Kind, Voice[]>): GameHeardReport['repeats'] {
     const pressed = this.inputs.map(one => one.ms), found: GameHeardReport['repeats'] = [];
     for (const [{ name, made }, voices] of effects) {
-      if (made) continue;
+      if (made || voices.some(voice => voice.flags & GAME_HEARD_FLAGS.varied)) continue;
       let best = { times: 0, ms: 0 }, run: Voice[] = [], low = 0, high = 0;
       const ends = () => {
         const answers = run.length > best.times ? run.filter(({ from }) => within(pressed, from - 100, from + 20)).length : 0;
@@ -317,8 +342,9 @@ export class GameListener {
 
   private hush(sum: Float64Array, durationMs: number): Pick<GameHeardReport, 'hush'> {
     const first = sum.findIndex(power => power > SILENT); if (first < 0) return {};
-    let silent = 0, from = first, longest = 0, at = 0;
-    for (let i = first; i < sum.length; i++) { if (sum[i]! > SILENT) { from = i + 1; continue; } silent++; if (i + 1 - from > longest) { longest = i + 1 - from; at = from; } }
+    let silent = 0, from = first, longest = 0, at = 0, waiting = false; const opened = new Set(this.opened.map(ms => Math.floor(ms / STEP)));
+    // Silence before the first sound is the start of a game, and so it is when the game is opened again.
+    for (let i = first; i < sum.length; i++) { waiting ||= opened.has(i); if (sum[i]! > SILENT) waiting = false; if (sum[i]! > SILENT || waiting) { from = i + 1; continue; } silent++; if (i + 1 - from > longest) { longest = i + 1 - from; at = from; } }
     const share = Math.round(silent * STEP / durationMs * 100);
     return longest * STEP >= 8000 || share >= 30 && longest * STEP >= 2000 ? { hush: { atMs: at * STEP, ms: longest * STEP, share } } : {};
   }
@@ -353,6 +379,8 @@ export function checkedGameHeardReport(value: unknown): GameHeardReport | null {
     unheard: names(input.unheard, unheard), muted: count(input.muted) ? input.muted : 0, ...(input.made === true ? { made: true } : {}),
   };
   if (!count(input.more) || !count(input.muted) || !loudness(input.loud)) wrong = true;
+  if (input.off !== undefined) report.off = list(input.off, each, ({ name, times }) => (name === '' || plain(name)) && count(times, 1) ? { name, times } : null);
+  if (input.hidden === true) report.hidden = true;
   const { clips, hush } = input as { clips?: Record<string, never>; hush?: Record<string, never> };
   if (clips !== undefined) { if (clips && count(clips.atMs) && count(clips.times, 1) && real(clips.by)) report.clips = { atMs: clips.atMs, times: clips.times, by: clips.by, sounds: names(clips.sounds, 4) }; else wrong = true; }
   if (hush !== undefined) { if (hush && count(hush.atMs) && count(hush.ms) && count(hush.share)) report.hush = { atMs: hush.atMs, ms: hush.ms, share: hush.share }; else wrong = true; }
@@ -362,9 +390,14 @@ export function checkedGameHeardReport(value: unknown): GameHeardReport | null {
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 /** What a player hears, in plain words and one line each. */
 export function gameHeardLines(heard: GameHeardReport): string[] {
-  const { sounds, more, music, loud, over, silent, repeats, flat, unheard, muted, made, clips, hush } = heard;
-  if (!sounds.length && !music.length) return [`Sound: nothing was heard in the whole round${muted ? `. ${muted} sounds started with their volume at zero` : ''}.`];
-  const lines = [`Sound: ${sounds.length ? `${sounds.map(({ name, times }) => `${name} x${times}`).join(', ')}${more ? ` and ${more} more` : ''}` : 'no effects'}. ${music.length ? `Goes on and on: ${music.map(({ name, loud: level }) => `${name}${level === null ? '' : ` (${level} LUFS)`}`).join(', ')}.` : made ? 'What is made in code is not measured.' : 'No music and no sound of the place.'}${loud === null || made ? '' : ` The round as a whole: ${loud} LUFS.`}`];
+  const { sounds, more, music, loud, over, silent, repeats, flat, unheard, muted, made, clips, hush, off = [], hidden } = heard;
+  const played = (times: number) => times === 1 ? '1 sound was played' : `${times} sounds were played`;
+  const aside = [...off.map(({ name, times }) => name ? `Sound: the bus ${name} is muted or turned down to nothing, and ${played(times)} there.` : `Sound: ${played(times)} with ${times === 1 ? 'its' : 'their'} own volume turned down to nothing.`),
+    ...(hidden ? ['Sound: something else plays that cannot be told from outside, such as an AudioStreamPolyphonic. It is not counted here.'] : [])];
+  if (!sounds.length && !music.length) return [...(hidden ? [] : [`Sound: nothing was heard in the whole round${muted ? `. ${muted} sounds started with their volume at zero` : ''}.`]), ...aside];
+  const lines = [[`Sound: ${sounds.length ? `${sounds.map(({ name, times }) => `${name} x${times}`).join(', ')}${more ? ` and ${more} more` : ''}` : 'no effects'}.`,
+    music.length ? `Goes on and on: ${music.map(({ name, loud: level }) => `${name}${level === null ? '' : ` (${level} LUFS)`}`).join(', ')}.` : made ? 'What is made in code is not measured.' : aside.length ? '' : 'No music and no sound of the place.',
+    loud === null || made ? '' : `The round as a whole: ${loud} LUFS.`].filter(Boolean).join(' ')];
   for (const { what, times, silent: without, atMs, others } of silent) lines.push(others ? `Sound: ${what} ${times} times, and no sound of its own goes with it: what is heard then plays all the time.` : `Sound: ${what} ${times} times, ${without === times ? times === 1 ? 'without' : 'always without' : `${without} times without`} a sound (first at ${seconds(atMs)}).`);
   const loudest = over.filter(({ by }) => by > 0), faint = over.filter(({ by }) => by < 0), told = (list: typeof over) => list.map(({ name, times, by }) => `${name} ${Math.abs(by)} dB (x${times})`).join(', ');
   if (loudest.length) lines.push(`Sound: louder than the music by so much that they cover it: ${told(loudest)}.`);
@@ -375,5 +408,5 @@ export function gameHeardLines(heard: GameHeardReport): string[] {
   if (hush) lines.push(`Sound: nothing at all for ${seconds(hush.ms)} from ${seconds(hush.atMs)} on, and in ${hush.share}% of the round.`);
   if (muted) lines.push(`Sound: ${muted} sounds started with their volume at zero.`);
   if (unheard.length) lines.push(`Sound: loaded but not heard in this round: ${unheard.join(', ')}.`);
-  return lines;
+  return [...lines, ...aside];
 }

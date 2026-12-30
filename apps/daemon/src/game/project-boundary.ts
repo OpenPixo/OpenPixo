@@ -33,6 +33,8 @@ const SKIPPED_DIRECTORIES = new Set([
 ]);
 /** Output folders such as `dist-desktop`, `dist-electron` or `release-win`. */
 const BUILD_OUTPUT_PREFIX = /^(?:dist|build|release|out)[-_.]/;
+/** A folder that builds are written to, by its name. */
+export const isBuildOutputDirName = (name: string): boolean => SKIPPED_DIRECTORIES.has(name.toLowerCase()) || BUILD_OUTPUT_PREFIX.test(name.toLowerCase());
 const SCANNED_EXTENSIONS = new Set([
   '.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.jsx', '.tsx', '.json',
   '.py', '.sh', '.bash', '.ps1', '.psm1', '.bat', '.cmd',
@@ -135,8 +137,7 @@ async function scannedFiles(projectRoot: string): Promise<string[]> {
       if (entry.name.startsWith('.')) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        const name = entry.name.toLowerCase();
-        if (!SKIPPED_DIRECTORIES.has(name) && !BUILD_OUTPUT_PREFIX.test(name)) pending.push(full);
+        if (!isBuildOutputDirName(entry.name)) pending.push(full);
       } else if (entry.isFile() && SCANNED_EXTENSIONS.has(path.extname(entry.name).toLowerCase())
         && !LOCKFILE.test(entry.name) && !entry.name.endsWith('.min.js')) {
         files.push(full);
