@@ -31,7 +31,7 @@ export async function lookAtPlaytest(options: {
   capture: Pick<GameWebPlaytestCapture, 'frames' | 'look'>; bursts: ReadonlyMap<string, readonly { atMs: number; image: Buffer }[]>;
   viewport?: GameViewport; projectDir: string; profile: EngineProfile;
 }): Promise<GameLookReport | null> {
-  const still: GameLookStill[] = [], notes = options.capture.look; let lines: Pick<GameLookReport, 'seams' | 'cuts' | 'texts'> = { seams: [], cuts: [] };
+  const still: GameLookStill[] = [], notes = options.capture.look; let lines: Pick<GameLookReport, 'seams' | 'cuts' | 'wraps' | 'texts'> = { seams: [], cuts: [] };
   for (const [burst, pictures] of options.bursts) if (await burstStandsStill(pictures.map(({ image }) => image)).catch(() => false)) still.push({ burst, pictures: pictures.length, atMs: pictures[0]!.atMs });
   if (notes?.notes.length) {
     const copies = new Map<number, GameLookPixels>();
@@ -47,5 +47,5 @@ export async function lookAtPlaytest(options: {
     const texts = words.report(); lines = { ...judge.report(), ...(texts.length ? { texts } : {}) };
   }
   const unplaced = (await unplacedArt(options.projectDir, options.profile).catch(() => [])).slice(0, GAME_LOOK_LIMITS.each);
-  return lines.seams.length || lines.cuts.length || lines.texts || unplaced.length || still.length ? { ...lines, unplaced, still: still.slice(0, GAME_LOOK_LIMITS.each) } : null;
+  return lines.seams.length || lines.cuts.length || lines.wraps || lines.texts || unplaced.length || still.length ? { ...lines, unplaced, still: still.slice(0, GAME_LOOK_LIMITS.each) } : null;
 }

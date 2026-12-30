@@ -150,6 +150,28 @@ func wave() -> ImageTexture:
         for x in int(120 + 80 * sin(y / 18.0) + y * 0.2 + 15 * sin(y * 1.7)):
             picture.set_pixel(x, y, Color(0.2 + 0.2 * absf(sin(y / 14.0 + x / 60.0)), 0.3 + 0.4 * absf(sin(y / 14.0 + x / 60.0)), 0.6))
     return ImageTexture.create_from_image(picture)
+func bust(feet := false) -> ImageTexture:
+    var picture := Image.create(200, 200, false, Image.FORMAT_RGBA8)
+    for y in range(10, 200):
+        var half: float = sqrt(maxf(0, 1600 - (y - 50) ** 2)) if y < 90 else 40 + 45 * minf(1, (y - 90) / 60.0) + 4 * sin(y)
+        for x in 200:
+            if absf(x - 100) < half and not (feet and y > 150 + 45 * absf(sin(x / 13.0))):
+                picture.set_pixel(x, y, Color(0.47 + 0.27 * sin(x / 7.0), 0.27 + 0.16 * sin(x / 11.0 + y / 40.0), 0.24 + 0.12 * sin(x / 5.0)))
+    return ImageTexture.create_from_image(picture)
+func portrait(id: String, texture: Texture2D, at: Vector2) -> void:
+    var one := TextureRect.new()
+    one.name = id
+    one.texture = texture
+    one.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+    one.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+    one.position = at
+    one.size = Vector2(96, 72)
+    add_child(one)
+func wall(from: float, to: float, colour: Color) -> void:
+    var one := Polygon2D.new()
+    one.polygon = PackedVector2Array([Vector2(0, from), Vector2(1280, from), Vector2(1280, to), Vector2(0, to)])
+    one.color = colour
+    add_child(one)
 func sprite(id: String, texture: Texture2D, at: Vector2, parent: Node = self) -> Sprite2D:
     var one := Sprite2D.new()
     one.name = id
@@ -181,6 +203,9 @@ const godot = async (setup: string[], move: string, files: Record<string, string
 };
 const parallax = (around: boolean) => ['layer = Parallax2D.new()', 'layer.repeat_size = Vector2(1000, 0)', 'layer.repeat_times = 3', 'add_child(layer)', `sprite("Wood", wood(1000, ${around}), Vector2.ZERO, layer)`];
 const region = (around: boolean) => [`layer = sprite("Wood", wood(1000, ${around}), Vector2.ZERO)`, 'layer.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED', 'layer.region_enabled = true', 'layer.region_rect = Rect2(0, 0, 1280, 720)'];
+// Paintings of one place, each 16 px over the one before it. Those that go round show the same there.
+const parts = (around: boolean) => ['layer = Node2D.new()', 'add_child(layer)', `var once := wood(1264, ${around}).get_image()`, 'var wide := Image.create(1280, 720, false, Image.FORMAT_RGBA8)', 'wide.blit_rect(once, Rect2i(0, 0, 1264, 720), Vector2i.ZERO)', 'wide.blit_rect(once, Rect2i(0, 0, 16, 720), Vector2i(1264, 0))', 'if not ' + around + ':', '    wide.blit_rect(once, Rect2i(1248, 0, 16, 720), Vector2i(1264, 0))',
+  'for i in 4:', '    sprite("Wood" + str(i + 1), ImageTexture.create_from_image(wide), Vector2(i * 1264, 0), layer)'];
 const row = (around: boolean) => ['layer = Node2D.new()', 'add_child(layer)', `var art := wood(1000, ${around})`, 'for i in 4:', '    sprite("Wood" + str(i + 1), art, Vector2(i * 1000, 0), layer)'];
 describe.runIf(process.env.PIXO_TEST_GODOT)('a Godot game whose background repeats', () => {
   it.each([['a Parallax2D', parallax, 'layer.scroll_offset.x = -way'], ['a region with texture_repeat', region, 'layer.region_rect.position.x = way'], ['sprites in a row', row, 'layer.position.x = -way']] as const)('as %s: the line is told, and nothing when the ends meet', { timeout: 120_000 }, async (_name, setup, move) => {
@@ -219,6 +244,17 @@ describe.runIf(process.env.PIXO_TEST_GODOT)('a Godot game whose background repea
     await rm(path.join(projectDir, '.godot'), { recursive: true, force: true });
     const look = await godot(scene, 'layer.content.position.x = 50', files);
     expect(look?.texts).toMatchObject([{ kind: 'plate', words: 'Dark in 1:10', plate: { off: [{ side: 'right' }] } }]); expect(look!.texts![0]!.plate).not.toHaveProperty('grows');
+  });
+  it('tells paintings of one place that lie over each other a little and do not meet, by both their names', { timeout: 120_000 }, async () => {
+    const look = await godot(parts(false), 'layer.position.x = -way');
+    expect(look?.seams).toMatchObject([{ name: 'Wood2', beside: 'Wood1', axis: 'x' }]);
+    await rm(path.join(projectDir, '.godot'), { recursive: true, force: true });
+    expect(await godot(parts(true), 'layer.position.x = -way')).toBeUndefined();
+  });
+  it('tells figures that end at the waist in the open, and none that end where the floor begins or stand on their feet', { timeout: 120_000 }, async () => {
+    const room = ['wall(0, 720, Color(0.25, 0.25, 0.55))', 'wall(420, 720, Color(0.9, 0.7, 0.45))'];
+    const look = await godot([...room, 'sprite("Fox", bust(), Vector2(300, 260))', 'sprite("Owl", bust(), Vector2(700, 220))', 'sprite("Crab", bust(true), Vector2(1000, 300))', 'for i in 3:', '    portrait("Follower" + str(i + 1), bust(), Vector2(40 + i * 110, 600))'], 'pass');
+    expect(look?.cuts.map(({ name, side, x, at, others }) => [name, side, x, Math.round(at / 10), others])).toEqual(expect.arrayContaining([['Fox', 'bottom', 400, 46, undefined], ['Follower1', 'bottom', 88, 67, ['Follower2', 'Follower3']]])); expect(look?.cuts).toHaveLength(2);
   });
   it('tells a wave whose back was cut off, and no panel, letterbox or whole background', { timeout: 120_000 }, async () => {
     const calm = ['sprite("Sky", wood(1280, true), Vector2.ZERO)', 'var panel := Panel.new()', 'panel.position = Vector2(500, 200)', 'panel.size = Vector2(300, 300)', 'add_child(panel)', 'var bar := ColorRect.new()', 'bar.color = Color.BLACK', 'bar.size = Vector2(120, 720)', 'add_child(bar)'];
