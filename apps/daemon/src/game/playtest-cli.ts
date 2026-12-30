@@ -9,6 +9,7 @@ import { gameToolResolver } from './verify.js';
 import { playtestGame } from './playtest.js';
 import { frozenGameDir } from './frozen-copy.js';
 import { gameMomentNotes } from './moments-cli.js';
+import { gameReportJson } from './agent-report.js';
 import { gameReportPathFromArgs, withPlayerNotes, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
 const starterGenres = GAME_ASSERTION_GENRES.filter(genre => gameStarterPlaytest(genre)).join(', ');
@@ -159,7 +160,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
     const moments = result.status !== 'unavailable' && values.frozen === undefined ? await gameMomentNotes({ base, projectId, headers }) : null;
     const told = { ...withPlayerNotes(result), ...moments?.json };
     const saved = await writeGameReport(values.report, told);
-    if (json) process.stdout.write(JSON.stringify(told, null, 2) + '\n');
+    if (json) process.stdout.write(gameReportJson(told));
     else {
       console.log('Playtest: ' + result.status + ' (' + result.playtest.durationMs + (result.playtest.fast ? ' ms game time' : ' ms')
         + (result.playtest.viewport ? ', ' + gameViewportText(result.playtest.viewport) : '')
