@@ -41,6 +41,23 @@
   gap: 6px;
 }
 
+.starterNote {
+  position: absolute;
+  inset: 12px 12px auto;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin: 0 auto;
+  padding: 6px 12px;
+  border-radius: var(--radius-xlarge);
+  background: var(--bg-panel);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-md);
+  color: var(--text-strong);
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+  pointer-events: none;
+}
+
 .native {
   position: absolute;
   inset: auto 12px 12px;

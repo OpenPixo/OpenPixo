@@ -9,6 +9,7 @@
  * Units are floor cells, as in the isometric kit: x runs down-right on screen, z down-left, heights up.
  */
 import { gameSideFindingText, isGameSideFinding, type GameSideFinding, type GameSidePictures } from './game-side-map.js';
+import { gameMapOverFaults, gameMapWayFaults, isGameMapPainted, type GameMapOver, type GameMapOverReport, type GameMapWay } from './game-map-over.js';
 import type { IsoPart } from './iso-kit.js';
 
 export type GameMapCell = [x: number, z: number];
@@ -26,6 +27,8 @@ export interface GameMapGround {
   wall?: GameMapWall;
   /** Meant to lie open: an abyss, the night sky, a plain. The floor may end here with nothing to stop the eye. */
   open?: boolean;
+  /** How high it lies, in cells: a platform, or with a minus a sunken pool. Read over a painting. */
+  up?: number;
 }
 
 /**
@@ -126,6 +129,10 @@ export interface GameMap {
   like?: string;
   /** In a trip through a wild area: the pieces it was joined from, in order. `enter` is where the way comes in, `start` the piece's own start. */
   joined?: Array<{ map: string; at: GameMapCell; enter?: GameMapCell; start: GameMapCell }>;
+  /** The finished painting this place is read from. Cells then lie where `over` says, and nothing is painted for it. */
+  over?: GameMapOver;
+  /** Roads and rounds that somebody follows, in cells. */
+  ways?: GameMapWay[];
   [own: string]: unknown;
 }
 
@@ -314,7 +321,12 @@ export function gameMapFaults(value: unknown): string[] {
   const map = value as Partial<GameMap>;
   if (map.map !== 1) say('"map" must be 1');
   if (typeof map.name !== 'string' || !map.name.trim()) say('"name" must be what the player calls this place');
-  if (!isNumber(map.tile) || map.tile < 16 || map.tile > 1024) say('"tile" must be the width of a cell on screen, 16 to 1024 pixels');
+  const painted = isGameMapPainted(map);
+  if (painted) for (const text of gameMapOverFaults(map.over)) say(text);
+  // Over a painting the width of a cell is measured, not chosen.
+  if (painted && map.tile === undefined) say('This place was not laid over its painting yet. Run pixo game map with its name');
+  else if (!isNumber(map.tile) || map.tile < 16 || map.tile > 1024) say('"tile" must be the width of a cell on screen, 16 to 1024 pixels');
+  if (painted && map.ways !== undefined) for (const text of gameMapWayFaults(map.ways)) say(text);
   if (map.body !== undefined && !(isNumber(map.body) && map.body > 0 && map.body <= 2)) say('"body" must be half the width of the widest body, in cells');
 
   const grounds = isObject(map.ground) && isObject(map.ground.kinds) ? map.ground.kinds : {};
@@ -324,6 +336,7 @@ export function gameMapFaults(value: unknown): string[] {
     if ([...key].length !== 1 || key.length !== 1) say(`ground.kinds "${key}": the key is one plain character`);
     if (!isObject(kind) || typeof kind.walk !== 'boolean' || typeof kind.name !== 'string') say(`ground.kinds "${key}" needs a "name" and "walk"`);
     else {
+      if (painted && kind.up !== undefined && !(isNumber(kind.up) && Math.abs(kind.up) <= 40)) say(`ground.kinds "${key}": "up" must be how many cells it lies above the floor, or below it with a minus`);
       if (kind.color !== undefined && !COLOR.test(kind.color)) say(`ground.kinds "${key}": "color" must look like #3b4658`);
       if (kind.wall !== undefined) for (const text of wallFaults(kind, isObject(map.kinds) ? map.kinds : {})) say(`ground.kinds "${key}": ${text}`);
     }
@@ -409,6 +422,8 @@ const FIELDS = {
   kinds: KIND_FIELDS,
   objects: ['id', 'kind', 'at', 'shuts', ...KIND_FIELDS],
 };
+/** What is read besides where a map lies over a painting. Anywhere else these names belong to the game. */
+const PAINTED_FIELDS: Partial<Record<keyof typeof FIELDS, string[]>> = { map: ['over', 'ways'], ground: ['up'] };
 /** Words of somebody who wants walls and does not know that the ground builds them. */
 const WALL_WORDS = new Set(['wall', 'walls', 'indoor', 'indoors']);
 /** After so many the rest is a file of another kind. */
@@ -416,12 +431,13 @@ const MOST_FIELDS = 40;
 
 /** Fields nobody here reads: the ones that look like a slip, each told once, and the names of the others, which belong to the game. */
 export function gameMapOwnFields(map: GameMap): { strays: Array<Extract<GameMapFinding, { kind: 'stray-field' }>>; own: string[] } {
-  const strays = new Map<string, Extract<GameMapFinding, { kind: 'stray-field' }>>(), own = new Set<string>(), walled = Object.values(map.ground.kinds).some(kind => kind.wall);
+  const strays = new Map<string, Extract<GameMapFinding, { kind: 'stray-field' }>>(), own = new Set<string>(), walled = Object.values(map.ground.kinds).some(kind => kind.wall), painted = isGameMapPainted(map);
   const look = (part: keyof typeof FIELDS, where: string, at: GameMapCell, value: object) => {
+    const read = painted ? [...FIELDS[part], ...PAINTED_FIELDS[part] ?? []] : FIELDS[part];
     for (const field of Object.keys(value)) {
-      if (FIELDS[part].includes(field) || strays.has(`${part} ${field}`) || own.has(field)) continue;
+      if (read.includes(field) || strays.has(`${part} ${field}`) || own.has(field)) continue;
       const words = field.replace(/([a-z])([A-Z])/gu, '$1 $2').toLowerCase().split(/[^a-z]+/u);
-      const like = FIELDS[part].find(known => (value as Record<string, unknown>)[known] === undefined && isSlip(field.toLowerCase(), known)) ?? (!walled && words.some(word => WALL_WORDS.has(word)) ? 'wall' : undefined);
+      const like = read.find(known => (value as Record<string, unknown>)[known] === undefined && isSlip(field.toLowerCase(), known)) ?? (!walled && words.some(word => WALL_WORDS.has(word)) ? 'wall' : undefined);
       if (!like) own.add(field);
       else strays.set(`${part} ${field}`, { level: 'note', kind: 'stray-field', field, where, like, at });
     }
@@ -542,6 +558,10 @@ export interface GameMapReport {
   size?: GameMapCell;
   /** A place seen from the side. */
   side?: true;
+  /** A painted place that is no isometric room, measured in pixels of its painting. */
+  flat?: true;
+  /** A place that is laid over its painting: how surely it lies there, and what does not fit. */
+  over?: GameMapOverReport;
   /** Cells somebody can walk on, and the longest way there is from the start. */
   walkable?: number;
   longest?: number;
@@ -569,6 +589,8 @@ export interface GameMapResult extends Omit<GameMapReport, 'findings'> {
   reader?: { file: string; state: 'installed' | 'current' | 'changed' };
   /** `--ground`: what to paint next, or the finished ground. */
   ground?: GameMapGroundWork;
+  /** No code of the game names this map, so nothing it says counts in the game. */
+  unused?: string;
 }
 
 export interface GameMapGroundWork {

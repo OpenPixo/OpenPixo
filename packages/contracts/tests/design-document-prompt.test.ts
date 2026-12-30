@@ -9,7 +9,8 @@ describe('a design document the user brings', () => {
     const planning = rule(composeOpenPixoGamePrompt({ gamePlan: { status: 'planning' } }));
     expect(planning).toMatch(/read all of it before your first planning reply/u);
     expect(planning).toMatch(/`read` returns a long file in parts.*ask for every part/u);
-    expect(planning).toMatch(/ask only about what it leaves open/u);
+    // r1 bench, 2026-12-30: two complete pages and "build it in one stage" took three rounds of "confirm" before the plan.
+    expect(planning).toMatch(/Ask only about a gap or contradiction that changes the game, all of them in one form\. When there is none, your first reply is the plan/u);
     expect(planning).toMatch(/name the document by its path/u);
     const ownTools = rule(composeOpenPixoGamePrompt({ gamePlan: { status: 'planning' }, planTool: false }));
     expect(ownTools).toMatch(/to its last line/u);

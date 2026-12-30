@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { lstat, mkdir, readdir, realpath, stat } from 'node:fs/promises';
+import { lstat, mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GAME_ENGINE_NAMES, type EngineProfile } from '@openpixo/contracts';
 import { copyGameFiles, removeGameCopy } from './project-copy.js';
@@ -14,10 +14,21 @@ import { skipInGodotCopy } from './playtest-godot-input.js';
 export const FROZEN_GAME_ID = /^[0-9a-f]{8}-[0-9a-f]{6}$/u;
 /** The copy a worker is still playing, and the new one. */
 const KEPT_PER_RUN = 2;
+/** Marks the game as it was before the turn. What a check sees there says nothing about the game there is now. */
+const BEFORE_TURN = 'bef';
+export const isBeforeTurnCopy = (id: string | undefined): boolean => id?.split('-')[1]?.startsWith(BEFORE_TURN) ?? false;
 /** What a run that never ended properly left behind. */
 const ABANDONED_MS = 24 * 3600_000;
 
 export interface FrozenGame { id: string; dir: string; files: number; bytes: number }
+
+/** What a turn did to the game so far, from the checkpoint it began with. */
+export interface TurnChanges {
+  /** Project paths with forward slashes. */
+  paths: readonly string[];
+  /** The file as the turn found it, or null when it was not there. */
+  before: (file: string) => Promise<Uint8Array | null>;
+}
 
 /**
  * Where the copies of a project's game lie. No deeper than a game's own folder: Windows starts no
@@ -44,7 +55,28 @@ async function copiesOf(root: string, prefix: string): Promise<Array<{ name: str
   return copies.sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
-export async function freezeGame(input: { profile: EngineProfile; projectDir: string; frozenDir: string; runId?: string | undefined }): Promise<FrozenGame> {
+/**
+ * Puts back what the turn changed, in the copy only. The checks stay as they are now: the point is to
+ * play both versions with the same player, and that one is often written in this very turn.
+ */
+async function undoTurnInCopy(projectDir: string, dir: string, turn: TurnChanges, skip: typeof skipInWebCopy): Promise<void> {
+  const there = (file: string) => lstat(file).then(() => true, () => false);
+  for (const file of turn.paths) {
+    const parts = file.split('/'), copy = path.join(dir, ...parts);
+    if (parts[0] === 'checks' || parts.includes('..') || path.relative(dir, copy).startsWith('..') || path.isAbsolute(file)) continue;
+    if (parts.some((part, at) => part === 'node_modules' || skip(part.toLowerCase(), parts.slice(0, at).join(path.sep).toLowerCase(), at < parts.length - 1))) continue;
+    // What the copy left out of the game as it is, such as a log, it does not get from before either.
+    if (!await there(copy) && await there(path.join(projectDir, ...parts))) continue;
+    const bytes = await turn.before(file);
+    if (bytes === null) { await rm(copy, { force: true }); continue; }
+    await mkdir(path.dirname(copy), { recursive: true });
+    await writeFile(copy, bytes);
+  }
+}
+
+export async function freezeGame(input: { profile: EngineProfile; projectDir: string; frozenDir: string; runId?: string | undefined;
+  /** Makes the copy the game as this turn found it. */
+  turn?: TurnChanges }): Promise<FrozenGame> {
   const web = ['phaser', 'threejs', 'web-generic'].includes(input.profile.engine);
   if (!web && input.profile.engine !== 'godot') {
     throw new Error(`A frozen copy works for web games and Godot. Check a ${GAME_ENGINE_NAMES[input.profile.engine]} game in its own folder.`);
@@ -52,11 +84,15 @@ export async function freezeGame(input: { profile: EngineProfile; projectDir: st
   const root = input.frozenDir;
   await mkdir(root, { recursive: true });
   const prefix = `${runKey(input.runId)}-`;
-  const id = prefix + randomBytes(3).toString('hex');
-  const dir = path.join(await realpath(root), id);
+  let id: string;
+  // An ordinary copy never gets the mark by chance.
+  do id = prefix + (input.turn ? BEFORE_TURN : '') + randomBytes(3).toString('hex').slice(input.turn ? BEFORE_TURN.length : 0);
+  while (isBeforeTurnCopy(id) !== Boolean(input.turn));
+  const dir = path.join(await realpath(root), id), skip = web ? skipInWebCopy : skipInGodotCopy;
   try {
-    const copied = await copyGameFiles(await realpath(input.projectDir), dir, { label: 'Frozen copies',
-      skip: web ? skipInWebCopy : skipInGodotCopy, packages: web ? 'link' : 'skip' });
+    const projectDir = await realpath(input.projectDir);
+    const copied = await copyGameFiles(projectDir, dir, { label: 'Frozen copies', skip, packages: web ? 'link' : 'skip' });
+    if (input.turn) await undoTurnInCopy(projectDir, dir, input.turn, skip);
     await pruneFrozenGames(root, prefix);
     return { id, dir, ...copied };
   } catch (error) {
@@ -66,7 +102,9 @@ export async function freezeGame(input: { profile: EngineProfile; projectDir: st
 }
 
 async function pruneFrozenGames(root: string, prefix: string): Promise<void> {
-  const own = (await copiesOf(root, prefix)).slice(KEPT_PER_RUN);
+  const copies = await copiesOf(root, prefix), before = copies.filter(({ name }) => isBeforeTurnCopy(name));
+  // The game before the turn stays beside the last two: it is what they are compared with.
+  const own = [...copies.filter(copy => !before.includes(copy)).slice(KEPT_PER_RUN), ...before.slice(1)];
   const abandoned = (await copiesOf(root, '')).filter(({ name, mtimeMs }) => !name.startsWith(prefix) && Date.now() - mtimeMs > ABANDONED_MS);
   // One still in use on Windows cannot be removed. The end of the run, or a later copy, tries again.
   for (const { name } of [...own, ...abandoned]) await removeGameCopy(path.join(root, name)).catch(() => {});

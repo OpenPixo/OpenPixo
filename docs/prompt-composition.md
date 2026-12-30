@@ -217,7 +217,7 @@ Use the checks for the current stage and report what the input changed.
 If the host cannot drive real input or the outcome is unknown, report the loop
 as untested and give a manual check. A screenshot alone cannot prove playability.
 
-The gameplay discussion illustrates the confirmed combination in the first minute
+The plan illustrates the agreed combination in the first minute
 and the art samples keep its camera angle. In a 2D isometric build, simulation
 uses world coordinates and screen input uses the inverse of the drawing projection.
 A 3D isometric build uses an angled orthographic camera and a ray to pick a
@@ -254,12 +254,11 @@ this renders as it did before.
 
 Setup content is a stable input attributed to the `project` section of
 `runtimes/stable-prompt-sections.ts`. The first agent turn after the wizard is an
-ordinary user message (the web `kickoffPrompt`), not prompt text; the plan block tells the
-agent to confirm what it calls decided briefly and to follow its steps even when it names a
-shorter route.
+ordinary user message (the web `kickoffPrompt`), not prompt text. It asks for the open questions
+only and then the plan.
 
-While the plan is pending the block calls the setup answers starting points to confirm with
-the user rather than requirements. A style's own palette renders as a suggestion; only a palette
+While the plan is pending the block takes the setup answers as decided. The agent says what it took
+from them, and what the user says in chat wins. A style's own palette renders as a suggestion; only a palette
 the user set (Game setup or chat) is a requirement.
 
 ## New game plan
@@ -269,30 +268,27 @@ Owner decision: every new project is planned in chat before work starts.
 facts: engines this machine can run (`gameEngineOptions` in `apps/daemon/src/game/plan.ts`)
 and the installed art styles. The composer does no lookup.
 
-Owner decision (2026-11-10), replacing the earlier "a quick game gets one round" and "build
-what it says, do not re-interview" rules: while `status` is `planning`, the `New game plan` block
-follows `Game setup` and walks five steps, `GAME_PLAN_STEPS`: 玩法 Gameplay, 画风 Art, 引擎与技术
-Engine and tech, 计划 Plan, 制作 Build. Every planning reply starts with the step label in the
-user's language ("第 2 步 / 共 5 步：画风"). A step may take several turns, each with one short
-`<question-form>` of concrete, recommended options; every step ends with the user's confirmation,
-and two steps never share a form. A step is never skipped because Game setup answers it.
+While `status` is `planning`, the `New game plan` block follows `Game setup` and says what the
+approval is, how to ask, what to settle (Gameplay 玩法, Size, Look 画风, Engine 引擎) and what the written
+Plan 计划 holds. It is one short conversation without numbered steps. The approval is the one confirmation, so
+no question only asks whether something is right, and once nothing is open the reply is the plan. This
+replaces the five confirmed steps of 2026-11-10 ([why](game-planning.md#planning-in-chat)).
 
-- Gameplay covers the second-to-second actions, goal or signs of progress, any win or loss conditions, controls, what makes it fun
-  and the first version's size, and ends with a "one minute of play" the user confirms. A run that
-  can read files is told to read `game-design-doc`'s `references/design-lenses.md` before its first
-  gameplay form and offer its optional twists there (2026-12-02: linked only from the skill, Flash
+- Gameplay covers the second-to-second actions, what the player is after, how it can go wrong and what makes it fun.
+  A run that can read files is told to read `game-design-doc`'s `references/design-lenses.md` before its first
+  form and may offer a twist from it as an option there (2026-12-02: linked only from the skill, Flash
   never opened it in planning).
 - A design document the user brings is read to its end before the first planning reply, and the agent
   says so when it could not (`prompts/game-design-document.ts`, 2026-12-27). The planning tool returns
   [a long file in parts](game-planning.md#reading-a-design-document).
-- Gameplay also settles what the idea asks of the player and why to play again. The written plan
+- The agent works out what the idea asks of the player and why to play again, without asking. The written plan
   gives the engine a line of its own and names the finishing parts, and the last build stage builds
   and checks them and rewrites `README.md` for this game. See
-  [the five steps](game-planning.md#the-five-steps-in-chat).
+  [planning in chat](game-planning.md#planning-in-chat).
 - `gameIs3d` decides what is said about characters: by the saved view, else by the starter the approved
   plan names, else by the project's own (`templateId`, or Three.js). A 3D plan says how characters and props are made, and a 3D build is told to
   draw no pose or walk sheets. `hd-2d` keeps the sprite rules.
-- A view the user left open is printed as not decided, and this step settles it. The user's own words
+- A view the user left open is printed as not decided and follows from how the game plays. The user's own words
   about it win over the starter the project was made with.
 - A number or size the user gave is the finished game: the stages lead there, and the agent never
   recommends less (2026-12-25: "ten rooms" was planned as five).
@@ -312,7 +308,7 @@ and two steps never share a form. A step is never skipped because Game setup ans
   [game-feel-review](../skills/game-feel-review/SKILL.md) before a stage with a fight or a big moment is called
   done. Both stay out of planning and text-only prompts. The review records bursts of frames
   because still screenshots passed a game whose merge vanished in a single frame (2026-12-22).
-- Art makes 2-3 small style samples of the confirmed game (`concept/style-<n>.png`) and the user
+- The look is shown as 2-3 small style samples of the agreed game (`concept/style-<n>.png`) and the user
   picks one or asks for changes; the pick is the style reference the plan names. How they are paid is said once, by
   `planningMediaContract`, for the models this run really has: own tools use no OpenPixo credits,
   budget-paid ones cost about `ART_BUDGET_ESTIMATE_CREDITS.image` each. With no model the agent offers a
@@ -320,12 +316,12 @@ and two steps never share a form. A step is never skipped because Game setup ans
   [Art budget](#art-budget)); otherwise it describes styles in words with
   concrete differences in rendering, lighting and composition. Planning images have no count (owner, 2026-11-20): the user may ask for as
   many rounds as they like, and paid ones are bounded by their art budget.
-- Engine and tech is one confirming sentence when the engine is chosen and ready. A missing
+- The engine is one sentence, not a question, when it is chosen and ready. A missing
   tool is raised and the user asked to install it or switch, with the starters that run here. While the
-  view is open, the plain starters with a view this one lacks are listed too: when the confirmed game does not fit
-  the project's starter, the agent recommends one of those and the plan names it on an `Engine:` line. An unchosen
-  engine is recommended only from the ready ones. A quick game prefers Phaser when a ready Phaser
-  starter fits the confirmed view and gameplay.
+  view is open, the plain starters with a view this one lacks are listed too: when the game does not fit
+  the project's starter, the agent takes one of those and the plan names it on an `Engine:` line. An unchosen
+  engine is taken only from the ready ones, and only an experienced user is asked about it. A quick game prefers Phaser when a ready Phaser
+  starter fits the view and gameplay.
 - The approve button exists only while the latest reply is the complete plan, so the agent answers a question or a
   yes in chat in a line or two and gives the complete plan again.
 - What each screen shows and lets the player do belongs in the plan. Pixel sizes, file names and version
@@ -364,8 +360,8 @@ and cloud tool commands appear only after approval.
 The agent cannot end planning. It asks the user to press the approve button
 (`GAME_PLAN_APPROVE_LABELS`, shared with the UI wording), and `Plan mode` is forced
 for the run regardless of the client's mode. Approval requires the exact message ID and full text of
-the successful proposal the user saw. A complete step 4 proposal includes consecutive stages
-and an explicit final line as documented in [Game planning](game-planning.md#the-five-steps-in-chat).
+the successful proposal the user saw. A complete proposal includes consecutive stages
+and an explicit final line as documented in [Game planning](game-planning.md#planning-in-chat).
 The daemon rejects oversize proposals. It stores the plan without host markup as
 `metadata.gamePlan.approvedPlan` (`approvedPlanText` in `apps/daemon/src/game/plan.ts`). The
 transcript a fresh session is seeded with can drop it (another agent's turns cut it, a long message
@@ -776,6 +772,26 @@ The desktop sidecar hosts capture. A web-only `tools-dev run web` reports `SCREE
 
 New games avoid the last two from the start. A cut sheet and the painting of `pixo asset iso cut` get `importer="skip"` in a Godot 4.3 or later project (`apps/daemon/src/game/godot-leave-out.ts`), so they stay on disk and out of the game. Import settings that are already there stay. The Godot starters ship `concept/` and `references/` with an empty `.gdignore`. On 2026-12-29 an export of 堕天 was 813 MB instead of 246 MB, its 1920x1080 window was cut off on a laptop, and 17 places loaded from working folders. The rule for pixel art in both game prompts had recommended `integer`. It now names `Camera2D.zoom`.
 
+### Seen from outside, and what a player sees
+
+Every `--fast` round that a script or a `--player` plays (Phaser and 2D Godot) is also watched from outside, without a flag. The result is `playtest.watch`; the CLI prints it as `Seen from outside:` and puts the same sentences into `notes`. In the test round of 2026-12-29 a boss's charge never hurt, balls sank into bombs that were painted larger than they counted, a sword struck sparks without damage and 13 of 15 clicks on an enemy's body did nothing. The agents' own players had passed all of those games, because they steered by the numbers of `openpixoState()`.
+
+One small recorder per engine (`GAME_WATCHER` in `packages/contracts/src/api/game-watch-page.ts`, `playtest-godot-watch.ts`) looks about thirty times per second of game time and writes down what is drawn where. It looks between two frames, while the clock stands still, and only reads. It looks less often when a look gets expensive. The conclusions come from one place on the host, `GameWatcher` (`game-watch.ts`), so change a measure there. Change the notes in both recorders together.
+
+| Finding | What is compared | Left out on purpose |
+| --- | --- | --- |
+| Touches | Painted pixels of a quick thing and what it meets. How often nothing answered although it usually does, and how deep it lay in the picture when it bounced | Pairs that never answer one another, such as a hero and a bush |
+| Blows | A figure's strike on another one, by the picture the other showed, against a health field of the state | Games whose state names no health |
+| Clicks, presses | Whether anything changed that does not change by itself | Input during a busy state or right before the next one |
+| Numbers | A number that pops up beside a figure and what the state lost | Moments with several losses at once |
+| Stiffness | How long a figure keeps one unmoving picture while it acts | Rest, hurt and defeat |
+
+It reports facts and never fails a check. A round must show a thing several times before it is worth a line, so a short round says less than a long one, and a line is a question to look into and no verdict. A false alarm in every game would teach agents to ignore it: match-three and gear-forge of that round stay silent. Tune it on recorded games before a threshold changes. It does not see 3D games, web games without Phaser, a promise such as the damage a warning sign names before the blow, or a charge that only pushes the hero along: a measure for that never met its case in a recorded round and was taken out.
+
+**What a player sees.** `play(state, ms, seen)` gets a third argument, also in Godot, where a player with two still works. `seen.things` lists what is drawn in the window now, the topmost first, with name, box and text. `seen.find("raider")` gives all of that name and `seen.spot("raider")` a point on the biggest one that nothing covers, so `click: seen.spot("raider")` clicks the painted body. It is null when the thing is hidden or gone.
+
+**Players that see nothing.** `--player still`, `circles`, `onward` and `masher` come with OpenPixo (`GAME_BLIND_PLAYERS`). They get through titles and choices with the usual keys or a click on a drawn button, then do their one thing. `playtest.watch.round` says how far they got and how the round ended as far as the state tells. A round that one of them wins asks nothing of a player. Their own input is not judged. A project's own player is named with its ending (`still.js`), so the two never mix. The players exist in JavaScript and GDScript (`game-blind-players.ts`, `playtest-godot-blind.ts`), so change both.
+
 ## Workers and waiting
 
 Two full Codex builds measured on 2026-12-27 spent 26% and 37% of their time with nothing running but a picture or a
@@ -870,7 +886,7 @@ values": the art worker made up a chapel, and the item box came out without its 
 the stage closes goes into the plan file by name, because "the town's details are simplified" told its user nothing to decide on.
 
 Lean adds a goal for the whole game (`LEAN_WHOLE_GAME_GOAL`), a "The whole game" list in
-the plan (every place with its size in screens and its connections, every story moment,
+the plan's notes for the builder (every place with its size in screens and its connections, every story moment,
 and which picture shows it) and a check of each stage against that list. The user's
 approvals, the art list before spending, the stop after a stage, real playtests, text sizes,
 real sounds and the length check are the same.

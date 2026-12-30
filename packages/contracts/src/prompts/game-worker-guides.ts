@@ -29,7 +29,7 @@ const ART_WORKER_PICTURES = [
 
 /** What a checker's playing alone does not show: 堕天 passed every check, and its owner saw eight faults in three minutes (2026-12-29). */
 const checkerWatch = (reviewSkillPath: string | undefined, walks: boolean) => (walks
-  ? '- Run `game playtest --walk` in every place the hero gets to, after a script that brings it there, and open `playtest.walk.image`. A painted table it walks through, a stop in the open and a hit from something that never touched it are problems to report, whatever the game\'s own state says.\n' : '')
+  ? '- Run `game playtest --walk` in every place the hero gets to, after a script that brings it there, and open `playtest.walk.image`. A painted table it walks through, a stop in the open and a hit from something that never touched it are problems to report, whatever the game\'s own state says.\n- Play a round with `--fast`, with a player that aims by what is on the screen (`seen`), and one with `--player masher`. Its `notes` say where the player saw one thing and the game counted another: look at each of them yourself. A round that somebody who never looks can win is a problem too.\n' : '')
   + '- Then watch it move, because a still and a win count hide what a player notices first.'
   + (reviewSkillPath ? ` Read \`${reviewSkillPath}\` and go by it.` : '')
   + ' Take a `burst` in a playtest of the busiest moment, of what the player does most, and of their character close to others and to what stands in its way. Does what you see always match what happens, can you always find the character, and does anything get between the player and the play?';

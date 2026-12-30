@@ -26,7 +26,7 @@ describe('explicit planning evidence', () => {
     for (const runStatus of ['failed', 'canceled', 'running', undefined]) expect(gamePlanProposal({ ...turn, runStatus })).toBeNull();
     expect(gamePlanProposal({ ...turn, role: 'user' })).toBeNull();
     for (const content of ['Hello', 'Step 4 of 5: Plan', turn.content.slice(0, -2),
-      turn.content.replace('Stage 2', 'Stage 4'), turn.content.replace('Step 4', 'Step 3'),
+      turn.content.replace('Stage 2', 'Stage 4'),
       turn.content.replace('Gameplay target:', 'Gameplay target: ../'),
       turn.content.replace('Jump', 'x'.repeat(GAME_PLAN_RECORD_MAX_CHARS)), turn.content + '\n<question-form>']) {
       expect(gamePlanProposal({ ...turn, content })).toBeNull();
@@ -53,7 +53,8 @@ describe('explicit planning evidence', () => {
       + '说明'.repeat(8200) + '\n等待批准。';
     expect(check(long)).toEqual({ proposal: null, problems: [{ code: 'too-long', length: long.length, max: 16000 }] });
     expect(check(long.replace('说明'.repeat(8200), '说明')).proposal).toMatchObject({ visualTarget: 'references/ui/combat-hud.png', stageCount: 3 });
-    expect(check(turn.content.replace('Step 4 of 5: Plan', 'Here is the plan')).problems).toEqual([{ code: 'heading' }]);
+    // Numbered stages and the approval line make it the plan, whatever stands above them.
+    expect(check(turn.content.replace('Step 4 of 5: Plan', 'Here is the plan')).proposal).toMatchObject({ stageCount: 3 });
     expect(check(turn.content.replace('Ready for approval.', 'Please approve.')).problems).toEqual([{ code: 'ending' }]);
     expect(check(turn.content.replace(/^Stage .*\n/gmu, '')).problems).toEqual([{ code: 'stages', found: 0, max: GAME_STAGE_MAX }]);
     expect(check(turn.content.replace('Stage 2', 'Stage 4')).problems).toEqual([{ code: 'stage-numbers' }]);

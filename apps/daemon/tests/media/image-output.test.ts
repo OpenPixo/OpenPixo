@@ -45,6 +45,16 @@ describe('image output shaping', () => {
     }
   });
 
+  it('says where the drawing ended up when its shape is not the file\'s', async () => {
+    // A square subject in a tall file is centred, with an empty strip above and below it.
+    const shaped = await shapeImageOutput(await subjectOn([255, 0, 255]), planImageOutput({ width: 200, height: 400, background: 'transparent' }));
+    expect(shaped).toMatchObject({ width: 200, height: 400 });
+    expect(shaped.drawn!.width).toBe(200);
+    expect(Math.abs(shaped.drawn!.top - 100)).toBeLessThanOrEqual(2);
+    expect(Math.abs(400 - shaped.drawn!.top - shaped.drawn!.height - 100)).toBeLessThanOrEqual(2);
+    expect((await shapeImageOutput(await subjectOn([255, 0, 255]), planImageOutput({ width: 200, height: 400 }))).drawn).toBeUndefined();
+  });
+
   it('removes only the backdrop connected to the border', async () => {
     // A magenta "eye" inside the subject must not become a hole.
     const base = await subjectOn([255, 0, 255], 200);

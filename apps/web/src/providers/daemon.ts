@@ -11,7 +11,7 @@ import { PRODUCT_NAME } from '@openpixo/contracts';
  *                 non-zero (tail appended to the error message).
  */
 import type { AgentEvent, ChatMessage } from '../types';
-import { isAgentOutput, isRunEndStatus, liveChatEvent, nativeCodexProviderForConfig, readRunOutcome, renderCompactedConversationSummary, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
+import { isAgentOutput, isRunEndStatus, liveChatEvent, nativeCodexProviderForConfig, readRunOutcome, renderCompactedConversationSummary, restartedReplyChars, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
 
 
 import type { ApiErrorResponse, ChatAnalyticsHints, ChatConcurrentRun, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEndPayload, ChatSseEvent, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, RunOutcome, SseErrorPayload } from '@openpixo/contracts';
@@ -322,6 +322,8 @@ export function buildDaemonPriorTranscript(
 
 export interface DaemonStreamHandlers {
   onDelta: (textDelta: string) => void;
+  /** The agent writes the reply it was in again: the last `chars` characters of the text go. */
+  onReplyRestarted?: (chars: number) => void;
   onDone: (fullText: string) => void;
   onError: (err: Error) => void;
   onAgentEvent: (ev: AgentEvent) => void;
@@ -1310,6 +1312,10 @@ async function consumeDaemonRun(options: DaemonReattachOptions): Promise<void> {
       taskText += delta;
       options.handlers.onDelta(delta);
     },
+    onReplyRestarted: (chars) => {
+      taskText = taskText.slice(0, taskText.length - chars);
+      options.handlers.onReplyRestarted?.(chars);
+    },
     onDone: () => options.handlers.onDone(taskText),
   };
   await consumeDaemonPhysicalRun({ ...options, handlers: taskHandlers });
@@ -1594,6 +1600,12 @@ async function consumeDaemonPhysicalRun({
           }
 
           if (event.event === 'start') onRunStatus?.('running');
+          const restartedChars = event.event === 'agent' ? restartedReplyChars(event.data) : 0;
+          if (restartedChars > 0) {
+            acc = acc.slice(0, acc.length - restartedChars);
+            handlers.onReplyRestarted?.(restartedChars);
+            continue;
+          }
           const chatEvent = liveChatEvent(event.event, event.data, Date.now());
           if (chatEvent) {
             /*

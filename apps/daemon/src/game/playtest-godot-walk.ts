@@ -17,6 +17,7 @@ var trace := {"ended": "time", "views": [], "trail": [], "stops": [], "lost": []
 var root: Window
 # The project's own player answers its menus. Where to go is decided here.
 var helper: Object
+var seen_by_helper: Object
 var health := ""
 var wish := {}
 var state := {}
@@ -59,7 +60,7 @@ func play(fields: Dictionary, ms: int) -> Dictionary:
     now = ms
     state = fields
     if helper and not over:
-        var help: Variant = helper.call("play", fields, ms)
+        var help: Variant = helper.callv("play", [fields, ms] + ([seen_by_helper] if seen_by_helper else []))
         if help is Dictionary and (help.get("press") != null or help.get("click") != null):
             helped += 1
             help.erase("hold")

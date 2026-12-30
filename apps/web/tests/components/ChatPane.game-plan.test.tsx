@@ -394,12 +394,23 @@ describe('the next stage from the plan', () => {
     expect(onSend.mock.calls).toEqual([[en['chat.nextStage.askReplay'], []]]);
   });
 
-  it('is offered under any finished reply while a stage is ready', async () => {
+  it('is offered under any finished reply while a stage is ready, in this chat when it has built none', async () => {
     plan = ready();
-    show();
+    const onSend = vi.fn();
+    show({ onSend });
+    await waitFor(() => expect(open('next-stage-line')).toBe(true));
+    expect(screen.getByTestId('next-stage-start')).toHaveTextContent('Build stage 4 of 4');
+    expect(screen.getByTestId('next-stage-start')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('next-stage-start'));
+    await settle();
+    expect(onSend.mock.calls).toEqual([['Build stage 4 of 4 of the approved plan now.', []]]);
+  });
+
+  it('goes to a new conversation from the chat that built a stage', async () => {
+    plan = ready();
+    show({ messages: reply('Stage 3 of 4: The shop\n\nDone.\nStage complete.') });
     await waitFor(() => expect(open('next-stage-line')).toBe(true));
     expect(screen.getByTestId('next-stage-start')).toHaveTextContent('Continue stage 4 of 4 in a new conversation');
-    expect(screen.getByTestId('next-stage-start')).toBeEnabled();
   });
 
   // The daemon starts no stage while any chat of the game has a turn, so the button would only fail.

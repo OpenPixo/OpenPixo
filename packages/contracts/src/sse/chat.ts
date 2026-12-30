@@ -92,6 +92,13 @@ export type DaemonAgentPayload =
   | { type: 'status'; label: string; model?: string; ttftMs?: number; detail?: string }
   | { type: 'text_delta'; delta: string }
   /**
+   * The agent lost its connection in the middle of a reply and writes that reply again
+   * from its start. `chars` is how much of the text sent so far was the lost attempt: it
+   * is the end of the text, and it is taken back before the next `text_delta`. Sent only
+   * once the new attempt has begun, so a reply that is never finished keeps what it had.
+   */
+  | { type: 'reply_restarted'; chars: number }
+  /**
    * This turn's one-time done key, emitted once before any model output. See
    * the `done_key` member of `PersistedAgentEvent` for the protocol rationale.
    */

@@ -12,6 +12,8 @@ import {
   isAgentOutput,
   liveChatEvent,
   pendingAgentReconnect,
+  restartedReplyChars,
+  withoutTrailingText,
   savedChatEvent,
   statusLabelRule,
   type ChatEventDelivery,
@@ -145,6 +147,25 @@ describe('status labels', () => {
     expect(liveChatEvent('error', error, RECEIVED_AT)).toBeNull();
     expect(savedChatEvent('error', error)).toEqual({ kind: 'status', label: 'error', detail: 'Model overloaded', code: 'UPSTREAM', stderrTail: 'tail' });
     expect(savedChatEvent('error', { message: 'Old shape' })).toEqual({ kind: 'status', label: 'error', detail: 'Old shape' });
+  });
+});
+
+describe('a reply the agent begins again', () => {
+  it('names how much text goes, and nothing for any other event', () => {
+    expect(restartedReplyChars({ type: 'reply_restarted', chars: 12 })).toBe(12);
+    for (const event of [undefined, null, { type: 'text_delta', chars: 12 }, { type: 'reply_restarted' }, { type: 'reply_restarted', chars: -1 }]) {
+      expect(restartedReplyChars(event)).toBe(0);
+    }
+    expect(live({ type: 'reply_restarted', chars: 12 })).toBeNull();
+  });
+
+  it('takes the text back from the end and leaves everything that is not text', () => {
+    const row: PersistedAgentEvent = { kind: 'status', label: 'agent_reconnecting', detail: '1/8' };
+    const events: PersistedAgentEvent[] = [{ kind: 'text', text: 'done. lost' }, row, { kind: 'text', text: ' too' }];
+    expect(withoutTrailingText(events, 8)).toEqual([{ kind: 'text', text: 'done. ' }, row]);
+    expect(withoutTrailingText(events, 0)).toEqual(events);
+    expect(withoutTrailingText(events, 99)).toEqual([row]);
+    expect(events[0]).toEqual({ kind: 'text', text: 'done. lost' });
   });
 });
 

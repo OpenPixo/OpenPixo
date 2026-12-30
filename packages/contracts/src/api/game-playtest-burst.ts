@@ -1,3 +1,4 @@
+import { parseGameMoment } from './game-moments.js';
 import type { GamePlaytestPoint, GamePlaytestStep } from './game-project.js';
 
 /**
@@ -15,6 +16,8 @@ export interface GamePlaytestBurst {
   around?: GamePlaytestPoint;
   /** 1 shows the whole window, 2 (the default) half its width, 4 a quarter. */
   zoom?: number;
+  /** What it shows, by the plan's name for it (`game-moments.ts`). */
+  moment?: string | string[];
 }
 
 export const GAME_BURST = {
@@ -22,7 +25,7 @@ export const GAME_BURST = {
   seconds: 1.2, minSeconds: 0.4, maxSeconds: 6,
   zoom: 2, maxZoom: 8,
 } as const;
-export const GAME_BURST_FIELDS: readonly string[] = ['seconds', 'around', 'zoom'];
+export const GAME_BURST_FIELDS: readonly string[] = ['seconds', 'around', 'zoom', 'moment'];
 
 /** What a capture host works through: a burst is only pictures between the other steps by then. */
 export type GamePlaytestHostStep = Exclude<GamePlaytestStep, GamePlaytestBurst> | { picture: string };
@@ -49,7 +52,8 @@ export function parseGameBurst(value: Record<string, unknown>, point: (at: unkno
   };
   if (typeof burst !== 'string' || !/^[\w-]{1,64}$/.test(burst)) return wrong('a burst name has 1 to 64 letters, digits, _ and -.');
   const length = within(seconds, GAME_BURST.minSeconds, GAME_BURST.maxSeconds), closer = within(zoom, 1, GAME_BURST.maxZoom);
-  return { burst, ...(length === undefined ? {} : { seconds: length }), ...(around === undefined || around === null ? {} : { around: point(around) }), ...(closer === undefined ? {} : { zoom: closer }) };
+  return { burst, ...(length === undefined ? {} : { seconds: length }), ...(around === undefined || around === null ? {} : { around: point(around) }), ...(closer === undefined ? {} : { zoom: closer }),
+    ...(value.moment === undefined || value.moment === null ? {} : { moment: parseGameMoment(value.moment, wrong) }) };
 }
 
 /**

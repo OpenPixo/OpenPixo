@@ -117,6 +117,7 @@ import {
   type WizardDraft,
   type WizardReference,
 } from './new-game/wizard-state';
+import { nameFromIdea } from './new-game/idea-name';
 
 export interface NewGameDialogProps {
   onClose: () => void;
@@ -702,7 +703,9 @@ export function NewGameDialog({
         ...(startsPlanning ? { firstMessage: true } : {}),
       });
       const followUps = declared.ok && Object.keys(declared.followUps).length ? { followUps: declared.followUps } : {};
-      const make = () => createGameFromTemplate({ templateId, ...checked.target, setup, ...followUps }, checked.token);
+      // Named after the idea rather than "my-game". A name or title the user typed wins.
+      const projectName = name.trim() || derivedTitle ? '' : nameFromIdea(draft.pitch);
+      const make = () => createGameFromTemplate({ templateId, ...checked.target, ...(projectName ? { projectName } : {}), setup, ...followUps }, checked.token);
       const created = await make().catch(async err => {
         // Taken since the check. A name the user never typed moves on to the next free one.
         if (name.trim() || !targetExists(err)) throw err;

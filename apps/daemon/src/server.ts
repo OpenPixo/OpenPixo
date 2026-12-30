@@ -527,6 +527,7 @@ import { setMessageArtifactHtmlVersionIds } from './chat-artifacts/store.js';
 import { registerImportRoutes, registerProjectExportRoutes } from './import-export-routes.js';
 import { registerGameTemplateRoutes } from './routes/game-templates.js';
 import { registerGameSetupRoutes } from './routes/game-setup.js';
+import { registerGameMomentsRoutes } from './routes/game-moments.js';
 import { registerGamePlanRoutes } from './routes/game-plan.js';
 import { gameEngineOptions, gamePlanPromptInput, planArtStyles } from './game/plan.js';
 import { GamePlanKeeper } from './game/plan-keeper.js';
@@ -599,6 +600,7 @@ import {
 } from './plugins/marketplace-seed.js';
 import { PLUGIN_SHARE_ACTION_LABELS, USER_PLUGIN_SOURCE_KINDS, copyPluginFolderForProjectContext, detectSkillPluginCandidateOnRunSuccess, githubRepoNameFromPluginName, hasGeneratedPluginArtifacts, isPluginAuthoringRun, normalizePluginShareAction, reconcileAssistantMessageOnRunEnd, renderPluginBriefTemplate, renderPluginSharePrompt } from './plugins/share-helpers.js';
 import { sanitizeArchiveFilename } from './projects/archive-filename.js';
+import { keepReadFilesFree } from './read-files-free.js';
 import {
   isLoopbackHostname,
   isLoopbackPeerAddress,
@@ -609,6 +611,7 @@ import { bearerTokenFromRequest, createToolRequestAuth } from './http/tool-reque
 import {
   advanceAuthenticatedDoneCapture,
   isTodoWriteToolName,
+  restartedReplyChars,
   stopReasonIsTruncation,
   todoItemsFromTodoWriteInput,
 } from '@openpixo/contracts';
@@ -1938,6 +1941,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   inheritedEnvironment = () => ({}),
 }: StartServerOptions = {}) {
   host = normalizeDaemonBindHost(host);
+  keepReadFilesFree();
   let resolvedPort = port;
   let daemonShuttingDown = false;
   const extraAllowedOrigins = configuredAllowedOrigins();
@@ -2896,6 +2900,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     installPackages: stopGameRuns.control.installPackages };
   registerGameVerifyRoutes(app, gameVerifyRouteDeps);
   registerGamePlaytestRoutes(app, gameVerifyRouteDeps);
+  registerGameMomentsRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, planKeeper: gamePlanKeeper });
   const gameWorkerGuides = createGameWorkerGuides();
   registerGameWorkerRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, guides: gameWorkerGuides });
   registerGameMapRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
@@ -4996,6 +5001,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // signal fails CLOSED: the turn keeps reporting its TodoWrite verdict rather
     // than inventing a form.
     let visibleAssistantText = '';
+    /** Where the reply the agent is writing begins in it, in case the agent has to write it again. */
+    let currentReplyStart = 0;
+    /** What earlier attempts of this run already put into `run.askUserScanText`. */
+    const earlierAskUserScanText = run.askUserScanText ?? '';
     // Everything this attempt put on stderr, kept as a bounded rolling window so
     // the terminal `error` frame can carry the ORIGINAL cause and not only the
     // daemon's own generic sentence. The window is deliberately larger than the
@@ -5094,6 +5103,19 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
             awaitingConclusion: run.completionMarkerAwaitingConclusion,
             authenticatedConclusion: run.authenticatedDoneConclusion,
           },
+        });
+        run.completionMarkerTail = doneCapture.markerTail;
+        run.completionMarkerAwaitingConclusion = doneCapture.awaitingConclusion;
+        run.authenticatedDoneConclusion = doneCapture.authenticatedConclusion;
+      }
+      if (event === 'agent' && data?.type === 'reply_restarted') {
+        // What the lost text said about this turn, a question or its end, is taken back with it.
+        visibleAssistantText = visibleAssistantText.slice(0, visibleAssistantText.length - restartedReplyChars(data));
+        run.askUserScanText = (earlierAskUserScanText + visibleAssistantText).slice(0, ASK_USER_SCAN_CAP);
+        const doneCapture = advanceAuthenticatedDoneCapture({
+          fullVisibleText: visibleAssistantText,
+          delta: visibleAssistantText,
+          key: typeof run.doneKey === 'string' ? run.doneKey : '',
         });
         run.completionMarkerTail = doneCapture.markerTail;
         run.completionMarkerAwaitingConclusion = doneCapture.awaitingConclusion;
@@ -6592,10 +6614,11 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // and `enabled` means "adopt this title", not "strip it". Both fixes are
     // kept — the call site below reads correctly against the new semantics, and
     // main's regression test (`enabled: true` + no-op emit) still passes.
-    const rawTitleMarkerStripper = createAgentTitleMarkerStripper({
+    const newRawTitleMarkerStripper = () => createAgentTitleMarkerStripper({
       enabled: Boolean(titleGenerationRequested),
       emitTitle: (title) => send('agent', { type: 'conversation_title', title }),
     });
+    let rawTitleMarkerStripper = newRawTitleMarkerStripper();
     /*
      * 评审剧场的通信语法**兜底剥离**(见 `panel-grammar-strip.ts` 的注释)。
      *
@@ -6604,7 +6627,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
      * 顺序是「先剥标题、再剥面板语法」—— 两者互不重叠,谁先都行,
      * 但两个都必须有各自的半截缓冲,否则会闪出半截标签。
      */
-    const panelGrammarStripper = createPanelGrammarStripper();
+    let panelGrammarStripper = createPanelGrammarStripper();
     /*
      * **思考流**的那一份 —— 独立实例,不和正文共用。
      *
@@ -6629,10 +6652,11 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
      * key 只管**采纳**,不管**剥离**:key 不对、没写 key、这一轮压根没 key,
      * 标记照样吃掉。这是 `<pixo-title>` 拿线上事故换来的规矩。
      */
-    const nextStepMarkerStripper = createNextStepMarkerStripper({
+    const newNextStepMarkerStripper = () => createNextStepMarkerStripper({
       key: typeof run.doneKey === 'string' && run.doneKey ? run.doneKey : null,
       emit: (suggestions) => send('agent', { type: 'next_steps', suggestions }),
     });
+    let nextStepMarkerStripper = newNextStepMarkerStripper();
     /*
      * 这一轮的「显示什么」(`<pixo-focus …/>`,见 `artifact-focus-marker.ts`)。
      *
@@ -6695,6 +6719,20 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
        * Fire-and-forget on purpose; the run must not block on a stat.
        */
       void artifactFocusStripper.settle();
+    }
+
+    /**
+     * The agent lost its connection inside a reply and begins that reply again. The text it had
+     * sent of it goes, and so does what the strippers still hold of it. They start over as well,
+     * because the new text brings its own markers.
+     */
+    function restartAgentReply() {
+      artifactFocusStripper.flush();
+      rawTitleMarkerStripper = newRawTitleMarkerStripper();
+      panelGrammarStripper = createPanelGrammarStripper();
+      nextStepMarkerStripper = newNextStepMarkerStripper();
+      const chars = visibleAssistantText.length - currentReplyStart;
+      if (chars > 0) send('agent', { type: 'reply_restarted', chars });
     }
 
     function guardTextDelta(delta) {
@@ -6947,7 +6985,12 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       }
       lastAgentEventPhase = summarizeAgentEventForInactivity(ev);
       noteAgentActivity();
+      if (ev?.type === 'reply_restarted') {
+        restartAgentReply();
+        return;
+      }
       if (ev?.type === 'text_delta' && typeof ev.delta === 'string') {
+        if (ev.startsReply) currentReplyStart = visibleAssistantText.length;
         const decodedAt = Date.now();
         if (emitTitleFilteredGuardedTextDelta(ev.delta)) {
           noteFirstTokenAt(decodedAt);

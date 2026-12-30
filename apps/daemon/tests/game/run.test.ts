@@ -45,7 +45,7 @@ beforeEach(async () => {
       // A server with its own fixed port: it listens and answers, but not where OpenPixo looks.
       if (says && says[1].includes('BOTH')) http.createServer((_req, res) => res.end('game')).listen(Number(process.env.PORT), '127.0.0.1');
       const port = says ? 0 : Number(at >= 0 ? args[at + 1] : process.env.PORT);
-      const server = http.createServer((_req, res) => res.end('game'));
+      const server = http.createServer((req, res) => { if (req.url === '/dies') { console.error("EBUSY: resource busy or locked, watch"); process.exit(1); } res.end('game'); });
       server.listen(port, says && says[1].includes('SIX') ? '::1' : '127.0.0.1', () => {
         if (says) {
           const actual = server.address().port;
@@ -169,6 +169,39 @@ it('opens a game at the address of its last run, and no other game there', async
   expect(await play(after, 'game')).toBe(game);
   expect(after.status('game').usualAddressTaken).toBeUndefined();
 }, 60_000);
+
+// 2026-12-30: a first-time user approved a plan with the starter running. The skills copied into the game's folder
+// for the first building turn ended Vite with "EBUSY … watch", and the first thing they saw was a red error.
+it('starts a game again at its address when its server dies under it, and gives up on one that keeps dying', async () => {
+  await mkdir(path.join(projectDir, 'node_modules'));
+  const runs = manager();
+  await runs.start('game', async () => context());
+  await vi.waitFor(() => expect(runs.status('game').status).toBe('running'), { timeout: 10_000 });
+  const url = runs.status('game').url!;
+  const starts = async () => (await readFile(path.join(dataDir, 'starts.log'), 'utf8')).trim().split('\n').length;
+  const die = () => fetch(`${url}dies`).catch(() => undefined);
+  for (const time of [2, 3, 4]) {
+    await die();
+    await vi.waitFor(async () => { expect(await starts()).toBe(time); expect(runs.status('game')).toMatchObject({ status: 'running', url }); }, { timeout: 30_000 });
+    expect(await (await fetch(url)).text()).toBe('game');
+  }
+  await die();
+  await vi.waitFor(() => expect(runs.status('game')).toMatchObject({ status: 'failed', reasonCode: 'PROCESS_EXITED', exitCode: 1 }), { timeout: 30_000 });
+  expect(await starts()).toBe(4);
+}, 150_000);
+
+it('does not bring back a game that was stopped while its server was coming back', async () => {
+  await mkdir(path.join(projectDir, 'node_modules'));
+  const runs = manager();
+  await runs.start('game', async () => context());
+  await vi.waitFor(() => expect(runs.status('game').status).toBe('running'), { timeout: 10_000 });
+  await fetch(`${runs.status('game').url!}dies`).catch(() => undefined);
+  await vi.waitFor(() => expect(runs.status('game').status).toBe('starting'), { timeout: 10_000, interval: 5 });
+  await runs.stop('game');
+  await new Promise(resolve => setTimeout(resolve, 500));
+  expect(runs.status('game').status).toBe('exited');
+  await expect(readdir(path.join(dataDir, 'game-processes', 'active'))).resolves.toEqual([]);
+}, 30_000);
 
 it.each([
   ['is damaged', async (file: string) => writeFile(file, '{"game": [')],

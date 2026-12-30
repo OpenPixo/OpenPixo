@@ -14,6 +14,7 @@ import { parseGameUrlQuery } from './game-capture.js';
 import { parseGamePlayerPath, type GameFastState } from './game-fast-playtest.js';
 import { GAME_BURST, GAME_BURST_FIELDS, gameBurstTimes, parseGameBurst, type GamePlaytestBurst } from './game-playtest-burst.js';
 import { GAME_WALK_LIMITS } from './game-walk.js';
+import { parseGameMoment, type GameMomentClaim } from './game-moments.js';
 
 export const GAME_ENGINE_IDS = [
   'godot',
@@ -351,6 +352,8 @@ export interface CreateGameFromTemplateRequest {
   /** Absolute path of the user-chosen parent directory. */
   parentDir: string;
   name: string;
+  /** What the app calls the project while `setup` has no title. The folder keeps `name`, and the agent is not told of it. */
+  projectName?: string;
   /** Explicit consent to create a missing parent directory recursively. */
   createParent?: boolean;
   /** Wizard answers stored as `metadata.gameSetup`; `art.styleId` also sets the project art style and `title` names the project. */
@@ -449,8 +452,9 @@ export type GamePlaytestPoint = [number, number];
 export type GamePlaytestButton = 'right';
 export type GamePlaytestStep = { wait: number } | { key: string; down: boolean }
   | { key: string; press: true; holdMs?: number } | { click: GamePlaytestPoint; button?: GamePlaytestButton }
-  /** A named picture. `compare` puts it beside a picture of the project, so a screen is compared as the replay reached it. */
-  | { capture: string; compare?: string }
+  /** A named picture. `compare` puts it beside a picture of the project, so a screen is compared as the replay reached it.
+   *  `moment` is the plan's name for what it shows (`game-moments.ts`). */
+  | { capture: string; compare?: string; moment?: string | string[] }
   /** A moment filmed close up while the steps after it go on (`game-playtest-burst.ts`). */
   | GamePlaytestBurst
   /** Pointer movement with no button change (hover, aim). */
@@ -485,7 +489,7 @@ export interface GamePlaytestRequest {
   query?: string;
   /** Web and Godot games: run the game's own clock as fast as the PC can. Every time here and in the report is then game time. */
   fast?: boolean;
-  /** With `fast`: a file in the project folder that plays after the script, such as `checks/player.js` or, in Godot, `checks/player.gd`. */
+  /** With `fast`: a file in the project folder that plays after the script, such as `checks/player.js` or, in Godot, `checks/player.gd`. Or a player that sees nothing, by its name (`GAME_BLIND_PLAYERS`). */
   player?: string;
   /** Phaser and 2D Godot games, on the fast clock: walk the hero over everything after the script and draw where its feet went (`game-walk.ts`). A `player` then only answers menus. */
   walk?: boolean;
@@ -523,6 +527,8 @@ export interface GameWebPlaytestCapture {
   bursts?: GamePlaytestBurst[];
   /** Fast clock only: what a walk wrote down, for `parseGameWalkTrace`. */
   walk?: string;
+  /** Fast clock only, when somebody played: where the round looked different from what counted in it (`game-watch.ts`). */
+  watch?: import('./game-watch.js').GameWatchReport;
 }
 export type GamePlaytestReason = 'UNSUPPORTED_ENGINE' | 'RUN_COMMAND_UNAVAILABLE' | 'SCRIPT_UNSUPPORTED'
   | 'SCREENSHOT_HOST_UNAVAILABLE' | 'CAPTURE_UNAVAILABLE' | 'GODOT_CAPTURE_UNAVAILABLE';
@@ -541,13 +547,15 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   bursts?: GamePlaytestFilm[];
   /** Named pictures beside the pictures their capture steps asked for, in script order. */
   comparisons?: GamePlaytestComparison[];
+  /** What the script and the player said their pictures show, by the plan's names. */
+  moments?: GameMomentClaim[];
   /** Provenance copied from the request: replaying `preset` with `seed` reproduces the exact input script. */
   preset?: GamePlaytestPresetId; seed?: number;
   /** The window size the request asked for; absent for the default. */
   viewport?: GameViewport;
   /** Played on the fast clock: `durationMs` and every `atMs` are game time. */
   fast?: boolean;
-  /** The project module that played on the fast clock. */
+  /** The project module that played on the fast clock, or the name of a built-in player. */
   player?: string;
   /** Where the hero could and could not walk, when the request asked for a walk. */
   walk?: import('./game-walk.js').GameWalkReport;
@@ -668,7 +676,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   const pressed = new Set<'left' | 'right'>(), bursts = new Set<string>();
   const script = raw.map((item: unknown, index): GamePlaytestStep => {
     const wrong = (why: string): never => fail(`Step ${index + 1} of the playtest script, ${(JSON.stringify(item) ?? 'undefined').slice(0, 120)}: ${why}`);
-    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp; add "button":"right" for the right button), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"} (add "compare":"concept/screen-bag.png" to put it beside a picture) and {"burst":"swing"} (films the next moment close up; add "seconds", "around":[x,y] and "zoom").';
+    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp; add "button":"right" for the right button), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"} (add "compare":"concept/screen-bag.png" to put it beside a picture) and {"burst":"swing"} (films the next moment close up; add "seconds", "around":[x,y] and "zoom"). A capture and a burst take "moment":"The ritual", the plan\'s name for what they show.';
     const point = (at: unknown): GamePlaytestPoint => gamePlaytestPoint(at, viewport) ?? wrong(`a point is [x, y] inside the ${viewport.width}x${viewport.height} window.`);
     const gesture = (ms: unknown, fallback: number): number => {
       const value = ms ?? fallback;
@@ -677,7 +685,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     };
     const released = (button: 'left' | 'right' = 'left') => { if (pressed.has(button)) wrong(`the ${button} button is still down. Release it with mouseUp first.`); };
     if (!item || typeof item !== 'object' || Array.isArray(item)) return wrong(shape);
-    const step = item as Record<string, unknown>, keys = Object.keys(step).filter(key => key !== 'button' && !(key === 'compare' && 'capture' in step) && !('burst' in step && GAME_BURST_FIELDS.includes(key))), only = keys.length === 1 ? keys[0] : undefined;
+    const step = item as Record<string, unknown>, keys = Object.keys(step).filter(key => key !== 'button' && !((key === 'compare' || key === 'moment') && 'capture' in step) && !('burst' in step && GAME_BURST_FIELDS.includes(key))), only = keys.length === 1 ? keys[0] : undefined;
     if ('button' in step && !(['click', 'mouseDown', 'mouseUp'].includes(only ?? '') && (step.button === 'left' || step.button === 'right'))) {
       return wrong('"button" is "left" or "right" and goes with click, mouseDown or mouseUp.');
     }
@@ -687,7 +695,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
     if (only === 'wait' && Number.isInteger(step.wait) && (step.wait as number) >= 0) { elapsed += step.wait as number; return { wait: step.wait as number }; }
     if (only === 'capture') {
       if (typeof step.capture !== 'string' || !/^[\w-]{1,64}$/.test(step.capture)) return wrong('a capture name has 1 to 64 letters, digits, _ and -.');
-      captures++; return { capture: step.capture, ...('compare' in step ? { compare: compareTarget(step.compare, wrong) } : {}) };
+      captures++; return { capture: step.capture, ...('compare' in step ? { compare: compareTarget(step.compare, wrong) } : {}), ...('moment' in step ? { moment: parseGameMoment(step.moment, wrong) } : {}) };
     }
     if (only === 'burst') {
       const burst = parseGameBurst(step, point, wrong);

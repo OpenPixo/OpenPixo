@@ -112,6 +112,16 @@ describe('planning step of a reply', () => {
     expect(gamePlanStepOfReply('第 7 步 / 共 5 步')).toBeNull();
     expect(gamePlanStepOfReply(undefined)).toBeNull();
   });
+
+  // Planning has no numbered steps since 2026-12-30. The plan model still writes the plan (owner decision, 2026-11-13).
+  it('hands over to the plan model after a question, because the next reply can be the plan', () => {
+    const planning = { planPending: true, planTurnsUsed: 0, planModelOffered: true };
+    const after = (reply: string) => chooseOpenPixoAgentAutoModel({ ...planning, lastPlanStep: gamePlanStepOfReply(reply) }).planTurn;
+    expect(gamePlanStepOfReply('A quiet lake it is.\n<question-form id="play">{}</question-form>')).toBe(3);
+    expect(gamePlanStepOfReply('Your lake, with the changes.\n\n## Game plan: Still Water\nYou fish.')).toBe(4);
+    expect(gamePlanStepOfReply('改好了。\n\n**游戏计划：静水**\n你在钓鱼。')).toBe(4);
+    expect([after('A quiet lake it is.\n<question-form id="play">{}</question-form>'), after('Game plan: Still Water'), after('Phaser is a game engine.')]).toEqual([true, true, false]);
+  });
 });
 
 describe('retired hosted models', () => {

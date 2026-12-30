@@ -21,9 +21,10 @@ Open the picture and look closely, region by region. Write `art/picture/<screen>
 ```
 
 - **Everything that moves, changes, can be pressed, collected or broken is a part of its own.** What only stands there stays in the backdrop. Count repeats and give the number in `count`.
+- **The picture shows one case.** Ask of each thing in it what stands there after another choice: other boots on the anvil, other armour on the hero, a lost round. Whatever differs is a part too, and each case gets its own art. A victory page with the sword on it is wrong for the player who forged boots.
 - **Nearest layer first.** Things that overlap go in different layers: what stands on a shelf before the shelf, an icon before its panel. Up to 16 names a layer, and few layers: each one costs two edits.
 - `what` tells an image model where the thing is and what belongs to it, with its rim and attachments. `solid: true` for anything filled to its rim, never for an arch.
-- `remove`, in a layer without parts, holds the words and numbers that change in play. Fixed lettering stays on its panel or sign.
+- `remove`, in a layer without parts, holds the words and numbers that change in play, and whatever your game puts there from art of its own, such as the pieces on a board. Fixed lettering stays on its panel or sign.
 - `does`: player, actor, solid, scenery, pickup, button, panel, plant, cloth, light, glitter (sparkles only), effect (a mark of this moment, gone once the player acts). It decides how the part comes alive.
 - `walks`: "two legs" or "four legs" for who walks about, one edit each. `light`: where its glow falls. `breaks`: wood or stone, for whatever is smashed in play: the command cuts its broken pieces along the painted joints or the grain. `with`: the part it moves with.
 

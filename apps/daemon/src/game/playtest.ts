@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, canWalkGame, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, gameWalkReport, isGameWalkPicture, parseGamePlaytestRequest, parseGameWalkTrace, type EngineProfile, type GameDrawing, type GamePlaytestReason,
+import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, canWalkGame, checkedGameWatchReport, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameMomentClaims, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, gameWalkReport, isGameBlindPlayer, isGameWalkPicture, parseGamePlaytestRequest, parseGameWalkTrace, type EngineProfile, type GameDrawing, type GamePlaytestReason,
   type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
 import { resolveGameCompareTarget, type GameWebCapture } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
@@ -20,6 +20,7 @@ import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-di
 import { checkedFastStates, checkedSnapshots } from './playtest-store.js';
 import { auditVisualScreen } from './visual-check.js';
 import { gameWalkHitsPicture, gameWalkPicture } from './walk-picture.js';
+import { mapWalkLines } from './map/walked.js';
 
 /** A request that names a preset (and seed) must be replayable: its script has to be exactly that
  * preset's output, otherwise the report's provenance would describe a run that never happened. */
@@ -32,6 +33,7 @@ export function assertGamePlaytestProvenance(request: ParsedGamePlaytestRequest)
 
 /** The player as the game names it: a path in the folder that the dev server hands out, or that Godot opens. */
 async function servedPlayer(projectDir: string, cwd: string, player: string, web: boolean): Promise<string> {
+  if (isGameBlindPlayer(player)) return player;
   if (player.endsWith('.gd') === web) throw new Error(web ? '--player names a .js or .ts file for a web game' : '--player names a .gd file for a Godot game, for example checks/player.gd');
   const folder = cwd.replaceAll('\\', '/').replace(/^\.\/|\/$/g, '');
   const served = player.startsWith(folder + '/') ? player.slice(folder.length + 1) : player;
@@ -102,6 +104,8 @@ export async function playtestGame(options: {
     result.playtest = { completed: capture.completed, durationMs: capture.durationMs, console: capture.console,
       pageErrors: capture.pageErrors, fps: capture.fps, ...(capture.freezes ? { freezes: capture.freezes } : {}), frames: [], inputSupported, ...provenance,
       ...(request.fast ? { states: checkedFastStates(capture.states ?? []) } : {}) };
+    const moments = gameMomentClaims(request.script, capture.bursts);
+    if (moments.length) result.playtest.moments = moments;
     if (request.assertGenre || request.assertions) {
       const labels = request.script.flatMap(step => 'capture' in step ? [step.capture] : []);
       const snapshots = checkedSnapshots(capture.snapshots ?? []);
@@ -129,10 +133,14 @@ export async function playtestGame(options: {
       const image = pictures && await saveGameBurst(artifactDir, burst, pictures, request.viewport ?? (web ? GAME_VIEWPORT_DEFAULT : undefined));
       if (image) (result.playtest.bursts ??= []).push({ name: burst.burst, atMs: pictures[0]!.atMs, durationMs: pictures.at(-1)!.atMs - pictures[0]!.atMs, pictures: pictures.length, image });
     }
+    // It comes through the game's own page or process, so it is read field by field. It only tells: without it the round is as good.
+    const watch = capture.watch && checkedGameWatchReport(capture.watch);
+    if (watch) result.playtest.watch = watch;
     const trace = request.walk ? parseGameWalkTrace(capture.walk) : null;
     if (trace) {
-      const [image, hits] = await Promise.all([gameWalkPicture(trace, walked), gameWalkHitsPicture(trace, walked)]);
-      result.playtest.walk = gameWalkReport(trace, { ...(image ? { image: await saveGameFrame(artifactDir, image) } : {}), ...(hits ? { hits: await saveGameFrame(artifactDir, hits) } : {}) });
+      // The maps only add to what the walk says. Without them the walk is as good.
+      const [image, hits, maps] = await Promise.all([gameWalkPicture(trace, walked), gameWalkHitsPicture(trace, walked), mapWalkLines(options.projectDir, profile, trace, name => walked.get(name)).catch(() => [])]);
+      result.playtest.walk = gameWalkReport(trace, { ...(image ? { image: await saveGameFrame(artifactDir, image) } : {}), ...(hits ? { hits: await saveGameFrame(artifactDir, hits) } : {}) }, maps);
     }
     const overview = await saveGamePlaytestOverview(artifactDir, result.playtest.frames, (scriptInput || request.player) && !filmed.size ? farApart(result.playtest.frames) : '');
     if (overview) result.playtest.overview = overview;
@@ -199,7 +207,7 @@ export async function playtestGame(options: {
       result.playtest.pageErrors = errors;
       if (!round?.frames.length) throw new Error(errors.length ? 'Godot stopped with errors before the first picture.' : 'The Godot round never started. Check the log and the project autoloads.');
       await saveFrames({ completed: round.completed && outcome.exitCode === 0, durationMs: round.durationMs, pageErrors: errors, fps: null,
-        console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states, bursts: round.bursts, freezes: round.freezes, ...(round.walk ? { walk: round.walk } : {}),
+        console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states, bursts: round.bursts, freezes: round.freezes, ...(round.walk ? { walk: round.walk } : {}), ...(round.watch ? { watch: round.watch } : {}),
         ...(request.assertGenre || request.assertions ? { snapshots: await playback!.snapshots() } : {}),
         frames: round.frames.map(({ picture, atMs, label }) => ({ imageBase64: picture.toString('base64'), width: 0, height: 0, atMs, ...(label ? { label } : {}) })) }, await playback!.drawings());
       fastInput = round.played;

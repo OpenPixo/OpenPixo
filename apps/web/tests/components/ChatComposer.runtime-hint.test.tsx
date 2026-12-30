@@ -19,10 +19,11 @@ it('shows the approval hint inside the composer only for unsupported runtimes an
   ));
   vi.stubGlobal('fetch', fetchMock);
   const hint = "This AI won't ask first. It changes files and runs commands right away.";
-  const composer = (agentId: string, locale: 'en' | 'zh-CN' = 'en') => (
+  const composer = (agentId: string, locale: 'en' | 'zh-CN' = 'en', planning = false) => (
     <I18nProvider initial={locale}>
       <ChatComposer
         agentId={agentId}
+        planning={planning}
         projectId="project-1"
         projectFiles={[]}
         streaming={false}
@@ -34,8 +35,14 @@ it('shows the approval hint inside the composer only for unsupported runtimes an
   );
   const { rerender, unmount } = render(composer('opencode'));
   expect(await within(screen.getByTestId('chat-composer')).findByText(hint)).toBeTruthy();
+  // The line says it. No greyed-out "Approvals unavailable" beside the send button as well.
+  expect(screen.queryByTestId('approval-mode-picker')).toBeNull();
+  // Until the plan is approved the AI cannot change anything, and all it does is ask.
+  rerender(composer('opencode', 'en', true));
+  expect(screen.queryByText(hint)).toBeNull();
   rerender(composer('codex'));
   expect(screen.queryByText(hint)).toBeNull();
+  expect(screen.getByTestId('approval-mode-picker')).toBeTruthy();
   rerender(composer('unknown-runtime'));
   expect(screen.queryByText(hint)).toBeNull();
   unmount();

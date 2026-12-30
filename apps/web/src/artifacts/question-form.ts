@@ -12,6 +12,7 @@ export {
   formOptionValueForLabel,
   hasUnterminatedQuestionForm,
   isFormAnswersMessage,
+  keepLastQuestionForms,
   normalizeHexColor,
   parseFormAnswersHeader,
   parsePartialQuestionForm,

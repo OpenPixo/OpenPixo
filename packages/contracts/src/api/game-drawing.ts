@@ -80,10 +80,12 @@ export const GAME_DRAWING_LEAST_TEXT = { latin: 16, cjk: 18 } as const;
 /**
  * Both capture hosts install this before the game's own scripts. A bundled game keeps its Phaser
  * instance to itself, but its constructor sets `isBooted`, which this sees once and passes on.
+ * A fast playtest has it in its clock already, so it may run twice.
  */
 export const GAME_DRAWING_HOOK = `(() => {
+  if (window.__pixoPhaserGames) return;
   const games = [];
-  Object.defineProperty(window, '__pixoPhaserGames', { value: games });
+  Object.defineProperty(window, '__pixoPhaserGames', { value: games, writable: true, configurable: true });
   Object.defineProperty(Object.prototype, 'isBooted', { configurable: true, enumerable: false, get() { return undefined; },
     set(value) {
       Object.defineProperty(this, 'isBooted', { value, writable: true, enumerable: true, configurable: true });

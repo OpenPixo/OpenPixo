@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { gamePlanProposalCheck } from '../src/api/game-plan.js';
-import { gamePlanDocument, readGamePlanFile, renderGamePlanFile } from '../src/api/game-plan-file.js';
+import { gamePlanDocument, gamePlanForReader, readGamePlanFile, renderGamePlanFile } from '../src/api/game-plan-file.js';
 
 const check = (content: string) => gamePlanProposalCheck({ id: 'msg', role: 'assistant', runStatus: 'succeeded', content });
 
@@ -132,5 +132,89 @@ describe('finding the plan in a reply', () => {
     expect(codes('第 4 步 / 共 5 步：计划\n\n1. **阶段 1：双桥战场**\n   - 可试玩\n2. **阶段 2：全部建筑**\n\n请点击「批准计划，开始制作」。')).toEqual(['ending']);
     expect(codes('第 4 步 / 共 5 步：计划\n\n| 阶段 | 完成后能试玩什么 |\n|---|---|\n| **1．核心循环** | 野蛮人 |\n| **2．正式换装** | 武器 |\n\n请点击「批准计划，开始制作」。')).toEqual(['ending', 'stages']);
     expect(check('Step 4 of 5: Plan\n\n| Stage 1 | Dive |\n| Stage 2 | Shop |\n\nReady for approval.').problems).toEqual([{ code: 'stage-line', line: 'Stage 1' }]);
+  });
+});
+
+// Since 2026-12-30 a plan opens with the name of the game, and what only its builder needs stands below.
+const TIDE = `You want a quiet game about one lake, so I kept it to one lake.
+
+**Game plan: Still Water**
+
+You row out and fish until dark.
+
+Stage 1: One evening
+
+Cast, wait, pull.
+
+Pictures: 6
+Screen target: The lake = concept/lake.png
+
+Stage 2: The shop
+
+Sell the catch.
+
+Pictures: 4
+
+## How long it takes
+
+About two hours of work. Press "Approve plan and start building" above the message box.
+
+## Notes for the builder
+
+Engine: Phaser
+Gameplay target: concept/lake.png
+
+### The whole game
+- The lake: 3 screens wide, 1 high. Stage 1
+- The shop: 1 screen. Stage 2
+
+### Stage 1
+- The rower: idle and row.
+
+Ready for approval.`;
+const LANTERN = '定下来了：一条河，一个晚上。\n\n游戏计划：河灯\n\n划船放灯。\n\n阶段 1：放第一盏灯\n\n先出 3 张画风样图供你挑选。\n\n图片：7\n\n阶段 2：灯会\n\n整条河都亮了。\n\n## 制作备注\n\n引擎：Phaser\n\n### 整个游戏\n- 河面：宽 3 屏，高 1 屏。阶段 1\n\n等待批准。';
+
+describe('a plan with a part for its builder', () => {
+  it('can be approved without a step number, in both languages', () => {
+    expect(stagesOf(TIDE)).toEqual(['One evening', 'The shop']);
+    expect(check(TIDE).proposal).toMatchObject({ stageCount: 2, visualTarget: 'concept/lake.png' });
+    expect(stagesOf(LANTERN)).toEqual(['放第一盏灯', '灯会']);
+  });
+
+  it('keeps the name on top of the plan file, and the notes out of the last stage', () => {
+    const plan = gamePlanDocument(TIDE)!;
+    expect(plan.about).toBe('# Still Water\n\nYou row out and fish until dark.');
+    expect(plan.stages[1]!.body).toBe('Sell the catch.\n\nPictures: 4');
+    expect(plan.rest).toMatch(/^## How long it takes\n[\s\S]*\n## Notes for the builder\n\nEngine: Phaser[\s\S]*### Stage 1\n- The rower: idle and row\.$/u);
+    expect(gamePlanDocument(LANTERN)!.about).toContain('# 河灯');
+    expect(gamePlanDocument(LANTERN)!.rest).toMatch(/^## 制作备注/u);
+  });
+
+  it('gives the reader their part, with the notes and the lines for the app apart', () => {
+    const shown = gamePlanForReader(TIDE)!;
+    expect(shown.plan).toContain('Stage 2: The shop');
+    expect(shown.plan).toContain('Pictures: 6');
+    expect(shown.plan).toContain('Press "Approve plan and start building"');
+    expect(shown.plan).not.toMatch(/Engine:|Screen target|Notes for the builder/);
+    expect(shown.notes).toMatch(/^Engine: Phaser/);
+    expect(shown.notes).not.toContain('Ready for approval.');
+    expect(shown.ending).toBe('Ready for approval.');
+    expect(gamePlanForReader(LANTERN)).toMatchObject({ ending: '等待批准。' });
+    // While it is still being written the last line is missing, and the notes stay folded away.
+    expect(gamePlanForReader(TIDE.slice(0, TIDE.indexOf('### The whole game')))).toMatchObject({ ending: '' });
+  });
+
+  it('hides no stage: a plan that has one only below the notes is shown and counted whole', () => {
+    const moved = TIDE.replace('### Stage 1\n', 'Stage 3: The festival\n');
+    expect(gamePlanForReader(moved)).toBeNull();
+    expect(stagesOf(moved)).toEqual(['One evening', 'The shop', 'The festival']);
+  });
+
+  it('leaves plans made up to 1.1.4 as they were', () => {
+    for (const old of [GULL, PLAN]) expect(gamePlanForReader(old)).toBeNull();
+    // Such a plan can have a line that begins like the new one. Its label still says where it starts.
+    const named = PLAN.replace('A lantern game.', 'Game plan: a lantern game.');
+    expect(stagesOf(named)).toEqual(['Dive once', 'Shells']);
+    expect(gamePlanDocument(named)!.about).toBe('Game plan: a lantern game.');
   });
 });

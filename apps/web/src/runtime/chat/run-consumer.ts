@@ -61,6 +61,8 @@ export interface RunFollowPort {
   persistSoon: () => void;
   pushReconnectSignal: (signal: ChatReconnectSignal) => void;
   onText: (delta: string) => void;
+  /** The last `chars` characters of the text are gone: the agent writes that reply again. */
+  onTextDropped: (chars: number) => void;
   onEvent: (event: AgentEvent) => void;
   /** False: this status says nothing new about the message, so it is dropped. */
   statusCounts: (status: ChatRunStatus) => boolean;
@@ -86,6 +88,10 @@ export function followRun(port: RunFollowPort): RunCallbacks {
       onDelta: (delta) => {
         noteOutput();
         port.onText(delta);
+      },
+      onReplyRestarted: (chars) => {
+        noteOutput();
+        port.onTextDropped(chars);
       },
       onAgentEvent: (event) => {
         noteOutput();

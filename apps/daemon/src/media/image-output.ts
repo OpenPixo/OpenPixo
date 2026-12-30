@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import { resolveImageOutputSize, type ImageOutputSize } from '@openpixo/contracts';
+import { resolveImageOutputSize, type ImageOutputSize, type MediaDrawnBox } from '@openpixo/contracts';
 
 /**
  * Final shaping of a generated image: exact size and real transparency.
@@ -42,6 +42,8 @@ export interface ShapedImage {
   alpha: 'native' | 'keyed' | 'none';
   /** Painted letterbox bars were found and cut away, instead of a fixed centred crop. */
   letterboxed?: true;
+  /** Where the drawing sits in a transparent result, in its own pixels; absent when it is empty. */
+  drawn?: MediaDrawnBox;
   warnings: string[];
 }
 
@@ -312,6 +314,11 @@ function alphaBounds(data: Buffer, width: number, height: number) {
   return right < 0 ? null : { left, top, width: right - left + 1, height: bottom - top + 1 };
 }
 
+async function drawnBox(png: Buffer): Promise<MediaDrawnBox | null> {
+  const { data, info } = await sharp(png, { limitInputPixels: INPUT_PIXEL_LIMIT }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return alphaBounds(data, info.width, info.height);
+}
+
 /**
  * Applies a plan to provider bytes. Bytes pass through untouched when the
  * plan asks for nothing; otherwise the result is always a PNG.
@@ -372,6 +379,7 @@ export async function shapeImageOutput(bytes: Buffer, plan: ImageOutputPlan): Pr
   // An opaque render stays opaque; only a transparent request adds alpha.
   if (!plan.transparent && !hadAlpha) pipeline = pipeline.removeAlpha();
   const output = await pipeline.png().toBuffer({ resolveWithObject: true });
+  const drawn = plan.transparent ? await drawnBox(output.data) : null;
   return {
     bytes: output.data,
     ext: '.png',
@@ -382,6 +390,7 @@ export async function shapeImageOutput(bytes: Buffer, plan: ImageOutputPlan): Pr
     transparent: plan.transparent,
     alpha,
     ...(letterboxed ? { letterboxed: true as const } : {}),
+    ...(drawn ? { drawn } : {}),
     warnings,
   };
 }

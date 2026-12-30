@@ -788,6 +788,13 @@
   color: var(--text-strong);
 }
 
+.scopeFirst {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
 .scopePillMeta {
   font-size: 12px;
   color: var(--text-muted);

@@ -155,13 +155,15 @@ For anything longer than 30 seconds, such as a whole trip, night or round, let a
 extends RefCounted
 
 # Asked ten times per second of game time. Every field is optional; leave a key out of "hold" to let it go.
-func play(state: Dictionary, ms: int) -> Dictionary:
+func play(state: Dictionary, ms: int, seen: RefCounted) -> Dictionary:
 	if state.get("boss_down", false):
 		return {"done": true}
 	if state.get("hp", 100) < 30:
 		return {"press": "Q"}
-	return {"hold": ["D"], "click": [900, 360], "button": "right"}
+	return {"hold": ["D"], "click": seen.spot("raider"), "button": "right"}
 ```
+
+`seen` is what a player sees now: `seen.spot(name)` is a point on that picture, or null when it is hidden or gone. Use `state` to decide when a round is over, and `seen` to aim and to react, or your player wins fights no person could.
 
 Compare the two frames in `playtest.overview.path`. A successful replay alone cannot prove that the player moved. Use project-specific tests for hidden state and test controllers by hand. Movie capture needs a working renderer and runs at a fixed simulation rate. Measure FPS in an interactive run.
 

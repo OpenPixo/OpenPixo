@@ -149,7 +149,7 @@ export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTempla
     try {
       const input = req.body as CreateGameFromTemplateRequest | undefined;
       if (!input || typeof input.templateId !== 'string' || typeof input.parentDir !== 'string' ||
-          typeof input.name !== 'string' || (input.createParent !== undefined && typeof input.createParent !== 'boolean')) {
+          typeof input.name !== 'string' || (input.projectName !== undefined && typeof input.projectName !== 'string') || (input.createParent !== undefined && typeof input.createParent !== 'boolean')) {
         return sendApiError(res, 400, 'BAD_REQUEST', 'templateId, parentDir and name required');
       }
       // The setup is validated before authorization spends a picker token or anything is copied.
@@ -181,7 +181,7 @@ export function registerGameTemplateRoutes(app: Express, ctx: RegisterGameTempla
         ? { ...body, git, ...passesFor((body as { project?: { id?: unknown } }).project?.id) } : body);
       const extraMetadata = { templateId: input.templateId,
         ...(setup?.ok ? { gameSetup: setup.setup, ...(styleId ? { artStyleId: styleId } : {}) } : {}) };
-      try { return await ctx.folderImporter.importFolder(req, res, { baseDir, name: setup?.ok && setup.setup.title ? setup.setup.title : input.name }, authorized, extraMetadata); }
+      try { return await ctx.folderImporter.importFolder(req, res, { baseDir, name: (setup?.ok && setup.setup.title) || input.projectName?.trim().slice(0, 80) || input.name }, authorized, extraMetadata); }
       finally { res.json = json; }
     } catch (error) {
       return sendApiError(res, 400, 'BAD_REQUEST', error instanceof Error ? error.message : String(error), { details: { reasonCode: gameTemplateErrorCode(error) } });

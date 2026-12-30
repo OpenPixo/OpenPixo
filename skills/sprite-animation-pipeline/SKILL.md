@@ -52,7 +52,7 @@ An image model draws the same person at another size in every sheet, so the hero
 # 1. The idle comes first. Its frames (hero-idle-1.png, hero-idle-2.png, …) are the measure for every other state.
 pixo media generate --project "$PIXO_PROJECT_ID" --surface image --model <model-id> --output public/assets/hero/hero-idle-sheet.png --sheet 2x2 --frames --clips idle --fps 6 --size 128x128 --image public/assets/hero/hero.png --prompt "<idle, frame by frame>"
 # 2. A new state that already fits.
-pixo media generate … --output public/assets/hero/hero-walk-sheet.png --sheet 3x2 --frames --clips walk --fps 10 --size 128x128 --image public/assets/hero/hero.png --match public/assets/hero/hero-idle-1.png,public/assets/hero/hero-idle-2.png --prompt "<walk, frame by frame>"
+pixo media generate … --output public/assets/hero/hero-walk-sheet.png --sheet 4x2 --frames --clips walk --fps 10 --size 128x128 --image public/assets/hero/hero.png --match public/assets/hero/hero-idle-1.png,public/assets/hero/hero-idle-2.png --prompt "<walk, frame by frame>"
 # 3. Frames you already have, without a new picture.
 pixo asset frames align <walk frames in order...> --match <idle frames, comma-separated> --out public/assets/hero-walk --json
 # 4. Are they right? summary.issues says it in a sentence per problem. A sheet from step 1 or 2 says it in file.note and file.warnings.
@@ -63,6 +63,28 @@ pixo asset frames check <walk frames in order...> --match <idle frames, comma-se
 - When both sets show the same directions, give one idle frame per cell in the same order. They are then compared pair by pair.
 - The canvas becomes the idle's, or larger when a pose needs the room. Draw every frame at its own size from the bottom centre. Forcing one display size brings the fault back.
 - A crouch or a jump may be shorter than the idle. The painted surface is compared, not the height.
+
+## A blow the player can read
+
+A blow drawn as one wind-up picture and one hit picture jumps between two stills, however good they are. Eight consecutive moments read as one movement, and a 4x4 sheet holds two such blows for the price of one image.
+
+```sh
+pixo media generate … --output public/assets/boss/boss-blows-sheet.png --sheet 4x4 --frames --clips sweep,slam --no-loop --fps 12 --size 320x320 --image <design> --match <idle frame> --prompt "Side view, facing left. Cells 1 to 8, one sideways sweep of the hammer: guard; weight back; fully wound up behind the shoulder; step in with the hammer still behind; the swing at full speed with a curved smear; contact at full reach; follow-through past and low; straightening up. Cells 9 to 16, one overhead slam: …"
+```
+
+- Say where the weight and the weapon are in every cell. The smear belongs in the one picture at full speed.
+- Each blow gets its own pictures. Two blows that share a wind-up look the same until it is too late to answer.
+- The rules own the time and the pictures share it out: the wind-up pictures over the warning, ending on the one that shows what is coming, the smear and contact in a few hundredths of a second, the rest over the recovery. A fixed frame rate drifts away from the moment the blow counts.
+
+```gdscript
+# Pictures 0-2 wind up, 3-5 strike, 6-7 recover. part runs from 0 to 1 within the phase.
+const PICTURES := { "windup": [0, 3], "strike": [3, 3], "recover": [6, 2] }
+func blow_picture(phase: String, part: float) -> int:
+	var run: Array = PICTURES[phase]
+	return run[0] + mini(int(part * run[1]), run[1] - 1)
+```
+
+The same three numbers work in Phaser with `sprite.setFrame(first + Math.min(Math.floor(part * count), count - 1))`. A picture that has to wait, such as a long wind-up, stays alive on the visual child: a slow lean, a trembling weapon, a step of the body into the blow. `game-feel-juice` has the answer of the one who is hit.
 
 ## Several directions on one sheet
 

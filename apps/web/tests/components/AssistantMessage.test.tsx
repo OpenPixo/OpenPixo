@@ -724,7 +724,7 @@ describe('AssistantMessage thinking blocks', () => {
 });
 
 describe('AssistantMessage question forms', () => {
-  it('renders repeated question forms once as an interactive inline form', () => {
+  it('renders a repeated question form once, the one asked last, as an interactive inline form', () => {
     const firstForm = [
       '<question-form id="discovery" title="Quick brief — tailored">',
       JSON.stringify({
@@ -761,7 +761,7 @@ describe('AssistantMessage question forms', () => {
           events: [
             {
               kind: 'text',
-              text: `${firstForm}\n\nFirst answer the tailored brief:\n\n${duplicateForm}`,
+              text: `${duplicateForm}\n\nFirst answer the tailored brief:\n\n${firstForm}`,
             } as ChatMessage['events'][number],
           ],
         })}
@@ -788,6 +788,7 @@ describe('AssistantMessage question forms', () => {
       undefined,
       undefined,
       'discovery',
+      expect.objectContaining({ answers: { audience: 'Product evaluators' } }),
     );
     expect(screen.queryByText('Quick brief — 30 seconds')).toBeNull();
     expect(screen.queryByText('What are we making?')).toBeNull();

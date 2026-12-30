@@ -24,7 +24,7 @@ const planning: GameProjectPromptInput = { gamePlan: { status: 'planning', engin
 const LIMITS = {
   building: ['smallest complete change', 'do not add features, effects', 'Keep visual evaluation within 60 to 90 seconds', 'Do not hunt for more to polish',
     'Start with one playable screen even if', 'Make other art only for what no picture shows', 'A piece that is plainer than in the picture is not done', 'and all required comparisons'],
-  planning: ['Keep stage 1 to one playable screen', 'recommend starting with the small version', 'propose a small, recognizable interaction'],
+  planning: ['the core loop on one screen; rewards, a map and other systems come later'],
 };
 
 describe('the lean rules', () => {
@@ -45,7 +45,7 @@ describe('the lean rules', () => {
     }
     const lean = compose({ ...building, lean: true });
     expect(lean).toContain('make it as good as you can within the plan');
-    expect(lean).toMatch(/hold it against the plan, item by item[^\n]+still missing, smaller or simpler/u);
+    expect(lean).toMatch(/hold it against the plan, item by item[^\n]+smaller than promised/u);
     // The starter ships the old limits in the game's own folder.
     expect(lean).toMatch(/`VISUALS\.md`\) may limit how long you look[^\n]+these instructions win/u);
     expect(lean.length).toBeLessThan(compose(building).length * 0.6);
@@ -63,12 +63,12 @@ describe('the lean rules', () => {
       'Decide by `error.nextStep` only', 'game picture <screen>', 'autoReference: true',
     ]) expect(lean, kept).toContain(kept);
     const plan = compose({ ...planning, lean: true });
-    for (const kept of ['only the user\'s approval does', 'End every step by asking the user to confirm it', 'Ready for approval.', 'Never invent a path for skipped samples']) expect(plan, kept).toContain(kept);
+    for (const kept of ['Only the user\'s approval ends planning', 'you cannot approve for them', 'Ready for approval.', 'never invent a path for samples nobody made']) expect(plan, kept).toContain(kept);
   });
 
   it('asks the plan for every place and story moment, in a list that is not read as stages', () => {
     const plan = compose({ ...planning, lean: true });
-    expect(plan).toMatch(/"## The whole game" or "## 整个游戏"[^\n]+how big it is in screens[^\n]+One line for each story moment/u);
+    expect(plan).toMatch(/"### The whole game" or "### 整个游戏"[^\n]+how big it is in screens[^\n]+One line for each story moment/u);
     const document = gamePlanDocument(`Step 4 of 5: Plan
 A courier walks home through three valleys.
 
@@ -126,7 +126,7 @@ Ready for approval.`);
     expect(lean).toMatch(/watch it move[^\n]+`game-feel-review` skill says how to watch[^\n]+when the user says it doesn't feel right/u);
     expect(lean).toContain('{"burst":"swing","seconds":1.2}');
     expect(lean).toContain("`burst: 'crowd'`");
-    expect(lean).toMatch(/The user reads your reply, not your files: say there plainly everything you know is still missing[^\n]+also what the plan never mentioned/u);
+    expect(lean).toMatch(/The reply that ends a stage is for someone who wants to play[^\n]+everything you know is still missing[^\n]+also what the plan never mentioned/u);
     // The skills are files a text-only or read-only turn cannot open.
     expect(compose({ ...planning, lean: true })).not.toContain('game-feel-review');
   });

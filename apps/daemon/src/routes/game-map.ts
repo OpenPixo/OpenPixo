@@ -3,6 +3,7 @@ import { isGameMapName, type GameMapReaderResponse, type GameMapsResponse } from
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { drawMap } from '../game/map/draw.js';
 import { lookAtMap, mapFolder, MapWatch } from '../game/map/files.js';
+import { drawOver } from '../game/map/over/draw.js';
 import { mapReader } from '../game/map/reader.js';
 import { drawSide } from '../game/map/side/draw.js';
 import { projectCallerRoute, type ProjectCaller } from '../http/project-caller.js';
@@ -50,6 +51,11 @@ export function registerGameMapRoutes(app: Express, ctx: RegisterGameMapRoutesDe
     if (looked?.side) {
       res.setHeader('Cache-Control', 'no-store');
       res.type('png').send(await drawSide(looked.side, looked.report.findings));
+      return;
+    }
+    if (looked?.laid) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('png').send(await drawOver(looked.laid));
       return;
     }
     const one = looked?.trips?.[0] ?? looked;

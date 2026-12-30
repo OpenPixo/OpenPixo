@@ -1,4 +1,4 @@
-import { GAME_MAP_BODY, gameMapCameraBox, gameMapFaults, gameMapOwnFields, type GameMap, type GameMapBox, type GameMapCell, type GameMapExit, type GameMapFinding, type GameMapReport, type GameMapSide,
+import { GAME_MAP_BODY, gameMapCameraBox, gameMapFaults, gameMapOwnFields, isGameMapPainted, type GameMap, type GameMapBox, type GameMapCell, type GameMapExit, type GameMapFinding, type GameMapReport, type GameMapSide,
   type GameMapThing, type GameMapWhat } from '@openpixo/contracts';
 import { roomFindings, roomOf, type OpenEdge } from './rooms.js';
 import { exitCells, FINE, Floor, Ways } from './walk.js';
@@ -53,12 +53,13 @@ export function checkMap(value: unknown): CheckedMap {
     if (ways.nearest(at, reach, reached) >= 0) continue;
     if (ways.nearest(at, reach, passable) < 0) inside(what, id, at); else findings.push({ level: 'problem', kind: 'unreachable', what, id, at });
   }
-  const room = roomOf(map, floor.things), { strays, own } = map.joined ? { strays: [], own: [] } : gameMapOwnFields(map), found = [findings, roomFindings(map, floor, view, room), overlaps(floor), edges(map, floor), start >= 0 ? closedOff(ways, Boolean(map.joined)) : [], start >= 0 ? narrow(floor, ways, start, targets) : [], outside(map, targets), hidden(floor, view, ways, targets), strays].flat()
+  const painted = isGameMapPainted(map), room = roomOf(map, floor.things), { strays, own } = map.joined ? { strays: [], own: [] } : gameMapOwnFields(map), found = [findings, painted ? [] : roomFindings(map, floor, view, room), overlaps(floor), edges(map, floor), start >= 0 ? closedOff(ways, Boolean(map.joined || painted), painted ? LOST : 0.5) : [], start >= 0 ? narrow(floor, ways, start, targets) : [], outside(map, targets), hidden(floor, view, ways, targets), strays].flat()
     .sort((a, b) => Number(a.level === 'note') - Number(b.level === 'note'));
 
   let longest = 0;
   for (const steps of ways.steps) longest = Math.max(longest, steps);
-  return { floor, view, open: room.open, report: {
+  // A painting shows its walls itself.
+  return { floor, view, open: painted ? [] : room.open, report: {
     name, ok: found.every(one => one.level !== 'problem'), faults: [], findings: found, size: [floor.width, floor.depth],
     walkable: Math.round(ways.steps.reduce((sum, steps) => sum + (steps >= 0 ? 1 : 0), 0) / FINE ** 2), longest: Math.round(longest / FINE),
     exits: (map.exits ?? []).map(({ id, to }) => ({ id, ...(to ? { to } : {}) })), ...(own.length ? { own } : {}),
@@ -129,13 +130,16 @@ function edges(map: GameMap, floor: Floor): GameMapFinding[] {
   return found;
 }
 
-/** In a trip, the stub of road behind a shut exit is meant to be closed, and the pieces were checked on their own. */
-function closedOff(ways: Ways, trip: boolean): GameMapFinding[] {
+/**
+ * In a trip, the stub of road behind a shut exit is meant to be closed, and the pieces were checked on their own.
+ * Over a painting it can be a roof, or floor whose way there is not sorted yet.
+ */
+function closedOff(ways: Ways, meant: boolean, least: number): GameMapFinding[] {
   const found: GameMapFinding[] = [], seen = ways.steps.slice();
   for (let i = 0; i < seen.length; i++) {
     if (!ways.open[i] || seen[i]! >= 0) continue;
     const corner = ways.walk(i, seen), cells = Math.round(corner.length / FINE ** 2 * 10) / 10;
-    if (cells >= 0.5) found.push({ level: cells >= LOST && !trip ? 'problem' : 'note', kind: 'closed-off', cells, at: ways.cell(corner[Math.floor(corner.length / 2)]!) });
+    if (cells >= least) found.push({ level: cells >= LOST && !meant ? 'problem' : 'note', kind: 'closed-off', cells, at: ways.cell(corner[Math.floor(corner.length / 2)]!) });
   }
   return found;
 }

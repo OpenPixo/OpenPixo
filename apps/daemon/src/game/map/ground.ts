@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { GAME_MAP_WORK_DIR, gameMapCameraBox, type GameMap, type GameMapCell, type GameMapGroundWork, type GameMapPicture } from '@openpixo/contracts';
 import { hexRgb } from '../../assets/ops/iso/layout.js';
+import { renameHeld } from '../../held-rename.js';
 import { groundShown } from './rooms.js';
 
 /** One painting, in pixels a side: a size every image model paints. */
@@ -230,7 +231,7 @@ async function finish(projectDir: string, name: string, map: GameMap, { scale, c
   for (let y = y0; y < y1; y += PART) for (let x = x0; x < x1; x += PART) {
     const part = { left: x, top: y, width: Math.min(PART, x1 - x), height: Math.min(PART, y1 - y) }, file = `${name}-ground-${pictures.length + 1}.webp`, target = path.join(dir, file);
     await writeFile(`${target}.tmp`, await whole.clone().extract(part).webp({ quality: 92 }).toBuffer());
-    await rename(`${target}.tmp`, target);
+    await renameHeld(`${target}.tmp`, target);
     pictures.push({ file: `maps/${file}`, left: left + x, top: top + y, width: part.width, height: part.height });
   }
   return pictures;

@@ -8,6 +8,7 @@ import type { PictureSource } from './peel.js';
 import { delta, resample, type Rgb } from './raster.js';
 import { drift, straighten } from './register.js';
 import { pictureEditCount, pictureEdits, STAY } from './requests.js';
+import { takeWriting } from './writing.js';
 
 /** The time was up before every edit was there. What was asked for goes on, and is picked up next time. */
 export class StillPainting extends Error {}
@@ -53,7 +54,10 @@ export class PictureWorkshop implements PictureSource {
   /** Every edit that needs only the picture, each as soon as the one it starts from is there. */
   async paint(): Promise<void> {
     const ready = new Map<string, Promise<void>>([['plate0', Promise.resolve()]]);
-    for (const { from, key, prompt, steady } of pictureEdits(this.list)) ready.set(key, ready.get(from)!.then(() => this.#edit(from, key, prompt, steady)));
+    for (const { from, key, prompt, steady } of pictureEdits(this.list)) {
+      if (from === 'clean' && !ready.has(from)) ready.set(from, Promise.all([ready.get('writing')!, ready.get('writing-map')!]).then(() => this.#clean()));
+      ready.set(key, ready.get(from)!.then(() => this.#edit(from, key, prompt, steady)));
+    }
     const problems = (await Promise.allSettled(ready.values())).flatMap(one => one.status === 'rejected' ? [one.reason as Error] : []);
     // An edit that failed says more than those that wait for it.
     const first = problems.find(one => !(one instanceof StillPainting)) ?? problems[0];
@@ -76,9 +80,19 @@ export class PictureWorkshop implements PictureSource {
     return this.read(key);
   }
 
+  /** The picture without its live words, for the plates to start from. */
+  async #clean(): Promise<void> {
+    const picture = await this.read('plate0'), { clean } = takeWriting(picture, { erased: await this.read('writing'), map: await this.read('writing-map') }, Math.min(picture.w, picture.h) / 1000);
+    const before = await exists(this.file('clean.png')) ? await this.read('clean') : null;
+    if (!before || before.w !== clean.w || before.h !== clean.h || meanOff(before, clean) > 0.3) await writeRgb(this.file('clean.png'), clean);
+  }
+
   async #edit(from: string, key: string, prompt: string, steady: boolean): Promise<void> {
-    const input = this.file(`${from}.png`), made = createHash('sha256').update(prompt).update(await readFile(input)).digest('hex').slice(0, 12), out = this.file(`${key}.png`);
+    const input = this.file(`${from}.png`), out = this.file(`${key}.png`);
+    const madeFrom = async (file: string) => createHash('sha256').update(prompt).update(await readFile(file)).digest('hex').slice(0, 12), made = await madeFrom(input);
     let record = this.#records[key];
+    // Up to 1.1.4 the first plate was painted from the picture itself. One that is there and paid for still serves.
+    if (from === 'clean' && record?.done && record.from === await madeFrom(this.file('plate0.png')) && await exists(out)) return;
     if (record?.from !== made) record = this.#records[key] = { from: made };
     if (record.done && await exists(out)) return;
     delete record.done;

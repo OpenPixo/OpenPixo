@@ -57,6 +57,22 @@ it('reports what a walk found with its pictures and keeps them through registrat
   await expect(lie({ crossed: 'all of it' })).rejects.toThrow(/Invalid playtest walk/);
 });
 
+it('brings in what the maps of the project say about the walk', async () => {
+  const put = async (file: string, text: string) => { await mkdir(path.dirname(path.join(projectDir, file)), { recursive: true }); await writeFile(path.join(projectDir, file), text); };
+  await put('package.json', '{"name":"yard","scripts":{"dev":"vite"},"devDependencies":{"vite":"1"}}');
+  await put('index.html', '<script type="module" src="/src/main.ts"></script>');
+  await put('src/main.ts', 'const solid = [[1, 2, 3, 4]];');
+  await put('public/maps/yard.json', '{"map":1,"name":"Yard"}');
+  const { result } = await walk({ walk: JSON.stringify(trace) }), told = expect.stringContaining('public/maps/yard.json is not named anywhere');
+  expect(result.playtest.walk!.maps).toEqual([told]);
+  expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest?.walk?.maps).toEqual([told]);
+  vi.stubEnv('PIXO_TOOL_TOKEN', '');
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(result)));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runGameCli(['playtest', '--project', 'game', '--daemon-url', 'http://127.0.0.1:7456', '--walk']);
+  expect(log.mock.calls.flat().join('\n')).toContain('- public/maps/yard.json is not named anywhere');
+});
+
 it('marks the feet, the stop and the loss where they were in the picture', async () => {
   const drawn = (await gameWalkPicture(trace, new Map([['pixo-walk#0', await grey()]])))!;
   const { data, info } = await sharp(drawn).raw().toBuffer({ resolveWithObject: true }), top = info.height - 720;

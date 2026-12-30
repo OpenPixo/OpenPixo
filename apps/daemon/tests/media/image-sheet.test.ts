@@ -93,9 +93,9 @@ describe('generate --sheet', () => {
     expect(result).toMatchObject({ name: 'assets/icons/pickups-sheet.png', width: 1536, height: 1024, renderedWidth: 1536, renderedHeight: 1024,
       sheet: { columns: 3, rows: 2, frames: false, cellWidth: 512, cellHeight: 512 } });
     expect(result.pieces).toEqual([
-      { cell: 1, name: 'assets/icons/coin.png', width: 64, height: 64 },
-      { cell: 2, name: 'assets/icons/heart.png', width: 64, height: 64 },
-      { cell: 3, name: 'assets/icons/key.png', width: 64, height: 64, touchesEdge: true },
+      { cell: 1, name: 'assets/icons/coin.png', width: 64, height: 64, drawn: { left: 0, top: 0, width: 64, height: 64 } },
+      { cell: 2, name: 'assets/icons/heart.png', width: 64, height: 64, drawn: expect.objectContaining({ left: 0, width: 64 }) },
+      { cell: 3, name: 'assets/icons/key.png', width: 64, height: 64, touchesEdge: true, drawn: expect.any(Object) },
       { cell: 4, name: 'assets/icons/gem.png', width: 64, height: 64, empty: true },
     ]);
     expect(result.warnings).toEqual(expect.arrayContaining([
@@ -214,14 +214,15 @@ describe('generate --sheet', () => {
     await mkdir(game, { recursive: true });
     await writeFile(path.join(game, 'package.json'), JSON.stringify({ dependencies: { phaser: '3.90.0' } }));
     const even = [1, 2, 4, 5].map((cell) => ({ cell, left: 200, top: 100, width: 100, height: 300 }));
-    const good = await make(even, { clips: ['idle', 'run'], fps: 12, loop: false });
+    const eight = [0, 1].flatMap((row) => [0, 1, 2, 3].map((column) => ({ cell: 1, left: column * 384 + 142, top: row * 512 + 100, width: 100, height: 300 })));
+    const good = await make(eight, { columns: 4, clips: ['idle', 'run'], fps: 12, loop: false });
     const base = 'public/assets/hero/hero-clips';
-    expect(good.sheet).toMatchObject({ steady: true, clips: { names: ['idle', 'run'], framesEach: 2, fps: 12, loop: false,
+    expect(good.sheet).toMatchObject({ steady: true, clips: { names: ['idle', 'run'], framesEach: 4, fps: 12, loop: false,
       files: [`${base}.png`, `${base}.phaser.json`, `${base}.animations.json`, `${base}.sheet.json`] } });
-    expect(await sharp(path.join(game, `${base}.png`)).metadata()).toMatchObject({ width: 96, height: 192 });
-    expect(JSON.parse(await readFile(path.join(game, `${base}.sheet.json`), 'utf8'))).toMatchObject({ animations: ['idle', 'run'], columns: 2, fps: 12, loop: false, cell: { width: 48, height: 96 } });
+    expect(await sharp(path.join(game, `${base}.png`)).metadata()).toMatchObject({ width: 192, height: 192 });
+    expect(JSON.parse(await readFile(path.join(game, `${base}.sheet.json`), 'utf8'))).toMatchObject({ animations: ['idle', 'run'], columns: 4, fps: 12, loop: false, cell: { width: 48, height: 96 } });
     expect(good.note).toContain(`Joined for the engine as ${base}.png, ${base}.phaser.json`);
-    expect(good.note).toContain('clips idle, run of 2 frames at 12 a second, played once.');
+    expect(good.note).toContain('clips idle, run of 4 frames at 12 a second, played once.');
     expect(good.warnings ?? []).toEqual([]);
 
     // One frame drawn at half the height: said in words, and made again it replaces the files it left before.
@@ -242,6 +243,23 @@ describe('generate --sheet', () => {
     expect(() => imageSheetCliRequestOptions({ sheet: '4x2', frames: true, clips: 'run', fps: 'fast' })).toThrow('fps');
     expect(() => imageSheetCliRequestOptions({ sheet: '4x2', frames: true, fps: '8' })).toThrow('go with clips');
     expect(() => imageSheetCliRequestOptions({ clips: 'run' })).toThrow('--sheet');
+  });
+
+  it('gives every movement on a shared sheet enough pictures, and tells the model which cells are which', () => {
+    const base = { surface: 'image', model: 'custom-image', prompt: 'The bell ringer', output: 'art/gom-sheet.png' };
+    const sheet = (columns: number, rows: number, clips: string[], extra: Record<string, unknown> = {}) => resolveSheetRequest({ ...base, sheet: { columns, rows, frames: true, clips, ...extra } }, 'openai');
+    // r1 and r2 of the boss duel: idle, walk and jump on six cells, two pictures each.
+    expect(sheet(3, 2, ['idle', 'walk', 'jump'])).toMatchObject({ ok: false, message: expect.stringMatching(/^2 pictures each is too few for 3 movements.*--sheet 4x4/) });
+    expect(sheet(2, 1, ['blink'])).toMatchObject({ ok: true });
+    expect(sheet(4, 4, ['west', 'north-west', 'north', 'south'])).toMatchObject({ ok: true });
+    const blows = sheet(4, 4, ['sweep', 'floor_slam'], { loop: false });
+    if (!blows.ok) throw new Error(blows.message);
+    expect(blows.body.prompt).toContain('The cells show 2 movements of the same character: cells 1 to 8 sweep, cells 9 to 16 floor slam. Within a movement each cell is the moment right after the cell before it');
+    expect(blows.body.prompt).not.toContain('leads back into its first');
+    const walk = sheet(4, 2, ['walk']);
+    if (!walk.ok) throw new Error(walk.message);
+    expect(walk.body.prompt).toContain('one movement of the same character: cells 1 to 8 walk');
+    expect(walk.body.prompt).toContain('whose last moment leads back into its first: the same design');
   });
 
   it('names a frame it cannot match before anything is generated', async () => {
@@ -291,5 +309,18 @@ describe('the tool facts note', () => {
     // A transparent subject is fitted whole, never cut.
     expect(imageGenerationNote({ renderedWidth: 1024, renderedHeight: 1536, width: 864, height: 1536, transparent: true }))
       .toBe('rendered 1024x1536, resized to 864x1536.');
+  });
+
+  it('says where a figure stands, because each pose leaves another strip under its feet', () => {
+    const pose = { renderedWidth: 1024, renderedHeight: 1536, width: 512, height: 768, transparent: true };
+    expect(imageGenerationNote({ ...pose, drawn: { left: 0, top: 180, width: 512, height: 408 } }))
+      .toBe("rendered 1024x1536, resized to 512x768. The drawing is 512x408 of that, with 180px (23%) empty under it: what stands on the ground stands on row 588, not on the picture's lower edge.");
+    // Feet on the lower edge, or an icon that stands on nothing, need no word.
+    expect(imageGenerationNote({ ...pose, drawn: { left: 40, top: 0, width: 432, height: 768 } })).toBe('rendered 1024x1536, resized to 512x768.');
+    expect(imageGenerationNote({ ...pose, width: 128, height: 128, drawn: { left: 0, top: 40, width: 128, height: 48 } })).not.toContain('empty');
+    expect(imageGenerationNote({ renderedWidth: 1536, renderedHeight: 1024, sheet: { columns: 2, rows: 1, frames: false, cellWidth: 768, cellHeight: 1024 }, pieces: [
+      { cell: 1, name: 'art/stand.png', width: 512, height: 512, drawn: { left: 128, top: 0, width: 256, height: 512 } },
+      { cell: 2, name: 'art/lunge.png', width: 512, height: 512, drawn: { left: 0, top: 120, width: 512, height: 272 } }] }))
+      .toBe('rendered 1536x1024 as one sheet, cut into 2 pieces of 512x512. Empty rows under the drawing, so what stands on the ground stands that much higher: lunge.png 120px.');
   });
 });

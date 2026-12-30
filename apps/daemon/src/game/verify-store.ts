@@ -11,6 +11,7 @@ import { normalizeGamePlaytestReport } from './playtest-store.js';
 import { gameFrameSize, pruneGameVerifyArtifacts } from './frame-store.js';
 import type { GameScreenState } from './plan-record.js';
 import { FROZEN_GAME_ID } from './frozen-copy.js';
+import { keepGameMoments } from './moments-store.js';
 
 const REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -137,6 +138,9 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
   const record = randomUUID();
   const data = JSON.stringify(result);
   await writePrivateFileAtomic(path.join(dir, `${record}.json`), data);
+  // Also from a frozen copy: the worker that plays a finished stage plays one. What was seen never costs a result.
+  await keepGameMoments(dir, result, (value.playtest as { moments?: unknown } | undefined)?.moments, runId)
+    .catch(error => console.warn('[game-moments] could not keep what a playtest saw', error));
   if (result.frozen) {
     // A worker played an older version. That must neither complete a stage, stand as a screen's
     // comparison, nor replace what the game view shows for the game as it is.

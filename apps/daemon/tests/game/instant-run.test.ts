@@ -207,14 +207,20 @@ it('keeps playing when the dev server does not start', async () => {
   expect((await fetch(started.url!, { redirect: 'manual' })).status).toBe(200);
 });
 
-it('ends the run when the dev server it moved to ends', async () => {
+// Until 2026-12-30 the run ended with an error. The player only sees the same address come back.
+it('starts the dev server it moved to again when that one ends', async () => {
   const started = await run('POST');
   await finishInstall();
   await onSource(started.url!);
-  process.kill(Number(await readFile(path.join(data, 'server.pid'), 'utf8')), 'SIGKILL');
-  await vi.waitFor(async () => expect(await run()).toMatchObject({ status: 'failed', reasonCode: 'PROCESS_EXITED' }), { timeout: 15_000 });
-  await expect(fetch(started.url!)).rejects.toThrow();
-});
+  const server = () => readFile(path.join(data, 'server.pid'), 'utf8');
+  const first = await server();
+  process.kill(Number(first), 'SIGKILL');
+  await vi.waitFor(async () => {
+    expect(await server()).not.toBe(first);
+    expect(await run()).toMatchObject({ status: 'running', url: started.url });
+  }, { timeout: 30_000 });
+  await onSource(started.url!);
+}, 60_000);
 
 it('stops a background install, the game and its server with the daemon', async () => {
   const started = await run('POST');

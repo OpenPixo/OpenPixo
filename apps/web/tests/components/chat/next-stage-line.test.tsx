@@ -193,6 +193,38 @@ describe('for a plan the app keeps', () => {
     expect(screen.queryByTestId('next-stage-finish')).toBeNull();
   });
 
+  // 夏令营 (r1, 2026-12-29): "everyone grows antlers", said the message. The game had none, and no check had played that evening.
+  it('names what no playtest has seen, and has the AI play it on a click', async () => {
+    const onAsk = vi.fn(async () => {}), unseen = ['The ritual', 'First snow', 'The pier', 'The lighthouse'];
+    renderLine({ view: at({ state: 'ready' }), unseen, onAsk });
+    expect(line().textContent).toContain('The AI has not shown these in a playtest yet: The ritual, First snow, The pier and 1 more.');
+    expect(start()).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: en['chat.nextStage.makeSeen'] }));
+    await waitFor(() => expect(onAsk.mock.calls).toEqual([[en['chat.nextStage.askUnseen'].replace('{stage}', '3').replace('{list}', unseen.join(', '))]]));
+    cleanup();
+    // Beside what a screen lacks it is one more sentence, and one message asks for both.
+    renderLine({ view: at({ state: 'ready', screens: [{ name: 'Shop', target: 'concept/shop.png', check: 'compared', faults: 0, lacks: 'the sign.', gap: 1 }] }), unseen: ['The ritual'], onAsk });
+    expect(line().textContent).toContain('Beside your picture, Shop still lacks: the sign. The AI has not shown these in a playtest yet: The ritual.');
+    fireEvent.click(screen.getByRole('button', { name: en['chat.nextStage.makeLacks'] }));
+    await waitFor(() => expect(onAsk).toHaveBeenCalledTimes(2));
+    expect(onAsk.mock.lastCall![0 as never]).toContain('the plan lists under “Still missing”');
+    expect(onAsk.mock.lastCall![0 as never]).toContain('The ritual');
+  });
+
+  it('says what is missing at the end of the last stage too, with nothing to go on to', () => {
+    const last = (state: GameStageView['state']) => { const view = planView(); return { ...view, currentStageId: 's4', stages: view.stages.map((item) => ({ ...item, state: item.id === 's4' ? state : 'done' as const })) }; };
+    const done = 'Stage 4 of 4: The ending\n\nThe sun comes up.\nStage complete.';
+    renderLine({ view: last('ready'), unseen: ['The sunrise'], latestReply: done, onAsk: vi.fn(async () => {}) });
+    expect(line()).toHaveAttribute('aria-hidden', 'false');
+    expect(line().textContent).toContain('The AI has not shown these in a playtest yet: The sunrise.');
+    expect(screen.queryByTestId('next-stage-start')).toBeNull();
+    for (const [view, props] of [[last('ready'), {}], [last('done'), { unseen: ['The sunrise'] }], [last('ready'), { unseen: ['The sunrise'], latestReply: 'The sky is redder now.' }]] as const) {
+      cleanup();
+      renderLine({ view, latestReply: done, onAsk: vi.fn(async () => {}), ...props });
+      expect(line()).toHaveAttribute('aria-hidden', 'true');
+    }
+  });
+
   it('asks only which screen has to be compared again', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stageReview: { messageId: 'turn', status: 'needs-comparison',
       firstScreen: { status: 'stale', screen: 'prepare', changed: ['inventory'] } } })));

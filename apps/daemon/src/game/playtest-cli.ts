@@ -1,27 +1,32 @@
 import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gameDrawingFaultText, gameFreezeText, gamePlaytestPreset,
-  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, gameWalkLines, GAME_WALK_LIMITS, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
+import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BLIND_PLAYERS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, gameDrawingFaultText, gameFreezeText, gamePlaytestPreset,
+  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, gameWalkLines, gameWatchLines, GAME_WALK_LIMITS, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
   randomGamePlaytestSeed, type GamePlaytestReport, type GameViewport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { decodeAgentTextBytes } from '../text-file-decoding.js';
 import { gameToolResolver } from './verify.js';
 import { playtestGame } from './playtest.js';
 import { frozenGameDir } from './frozen-copy.js';
+import { gameMomentNotes } from './moments-cli.js';
 import { gameReportPathFromArgs, withPlayerNotes, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
 const starterGenres = GAME_ASSERTION_GENRES.filter(genre => gameStarterPlaytest(genre)).join(', ');
 export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project <id>] [--starter-inputs <genre> | --script <file|-> [--assert-genre <genre> | --assertions-file <file|->] | --preset <'
-  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30, up to 3600 with --fast>] [--fast [--player <project file>]] [--walk [--health <state field>]] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--query <name=value&…>] [--keep-saves] [--frozen <id>] [--json] [--report <file>]\n'
+  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30, up to 3600 with --fast>] [--fast [--player <project file|' + Object.keys(GAME_BLIND_PLAYERS).join('|') + '>]] [--walk [--health <state field>]] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--query <name=value&…>] [--keep-saves] [--frozen <id>] [--json] [--report <file>]\n'
   + PRODUCT_CLI_NAME + ' game playtest --list-presets [--json]\n'
   + '    --starter-inputs runs the default Phaser controls and gameplay checks for ' + starterGenres + '.\n'
   + '    Use named capture steps in --script for gameplay checks. {"capture":"bag","compare":"concept/screen-bag.png"} also puts that moment beside a picture of the project. Supported genres include ' + GAME_ASSERTION_GENRES.join(', ') + '.\n'
   + '    {"burst":"swing"} films the next 1.2 seconds close up while the script goes on: ' + GAME_BURST.pictures + ' pictures in one image, cut to where most moves. Add "seconds" (up to ' + GAME_BURST.maxSeconds + '), "around":[x,y] and "zoom" (1 is the whole window, 2 half of it) to choose the time and the place. Up to ' + GAME_BURST.perPlaytest + ' in a playtest.\n'
+  + '    Give a capture or a burst "moment":"The ritual", the plan\'s name for what it shows, and OpenPixo keeps that picture for the moment. `game moments` lists every place and story moment of the plan with its picture, or "not seen yet".\n'
   + '    --assertions-file accepts a JSON array such as [{"step":"harvest","path":"harvested","op":"gt","value":0}].\n'
   + '    --fast plays a web or Godot game on its own clock as fast as this PC can draw, so a whole round takes seconds. --duration is then game time.\n'
-  + '    --player names a .js or .ts file in the project whose default export plays after the script: (state, ms) => ({ hold: ["D"], press: "Enter", click: [x, y], done: false }).\n'
-  + '    It may also answer burst: "crowd" (with seconds, around and zoom) when the state shows a moment worth seeing. The first answer with a name films it, later ones with the same name do nothing.\n'
-  + '    For a Godot game it is a .gd file with func play(state: Dictionary, ms: int) -> Dictionary, and the same fields. "button": "right" beside click presses the right button.\n'
+  + '    --player names a .js or .ts file in the project whose default export plays after the script: (state, ms, seen) => ({ hold: ["D"], press: "Enter", click: [x, y], done: false }).\n'
+  + '    seen is what a player sees now: click: seen.spot("raider") clicks the painted raider, or null when it is not there or hidden. seen.find("raider") lists all of them, and seen.things everything on the screen, the topmost first: { name, box: [x, y, width, height], text, press }. A player that aims by the state alone finds a way no person would.\n'
+  + '    It may also answer burst: "crowd" (with seconds, around, zoom and moment) when the state shows a moment worth seeing. The first answer with a name films it, later ones with the same name do nothing.\n'
+  + '    For a Godot game it is a .gd file with func play(state: Dictionary, ms: int, seen: RefCounted) -> Dictionary, and the same fields. seen may be left out. "button": "right" beside click presses the right button.\n'
+  + '    Players that see nothing come with it: ' + Object.entries(GAME_BLIND_PLAYERS).map(([name, does]) => name + ' ' + does).join(', ') + '. They get through titles and choices by themselves. A round that one of them wins, or in which it lives as long as a player who tries, asks nothing of a player.\n'
+  + '    A fast round that somebody plays is also watched from outside, and "Seen from outside" says where it looked different from what counted: things that went through one another, blows and clicks without an answer, wrong numbers, figures that stand still while they act. It reports and never fails the check.\n'
   + '    --walk sends the hero everywhere with the real keys and draws onto the game\'s own picture where its feet went, what stopped them and where it was lost. So you see what is solid, and what only looks it. It names the pictures its feet went through and those that touched it, with the health that cost.\n'
   + '    For Phaser and 2D Godot games with a hero on WASD or the arrow keys. It starts after the script, on the clock of --fast, for ' + GAME_WALK_LIMITS.durationMs / 1000 + ' s of game time unless --duration says otherwise. A --player then only answers menus.\n'
   + '    --health names the state field with the hero\'s health for --walk, such as player.candles, when its name does not say so.\n'
@@ -150,7 +155,8 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
     const assertions = result.playtest.assertions;
     if (checking && result.status === 'passed' && !assertions?.checks.length) throw new Error('No gameplay assertion results returned');
     if (result.status === 'passed' && assertions?.ok === false) result = { ...result, status: 'failed' };
-    const told = withPlayerNotes(result);
+    const moments = result.status !== 'unavailable' && values.frozen === undefined ? await gameMomentNotes({ base, projectId, headers }) : null;
+    const told = { ...withPlayerNotes(result), ...moments?.json };
     const saved = await writeGameReport(values.report, told);
     if (json) process.stdout.write(JSON.stringify(told, null, 2) + '\n');
     else {
@@ -169,9 +175,10 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       for (const { atMs, state } of result.playtest.states ?? []) console.log((atMs / 1000).toFixed(0) + ' s: ' + JSON.stringify(state));
       if (result.playtest.fps) console.log('FPS avg/min: ' + result.playtest.fps.avg.toFixed(1) + '/' + result.playtest.fps.min.toFixed(1));
       if (result.playtest.freezes?.length) console.log(gameFreezeText(result.playtest.freezes));
-      const { walk } = result.playtest;
+      const { walk, watch } = result.playtest, seen = watch ? gameWatchLines(watch) : [];
+      if (seen.length) console.log(['Seen from outside:', ...seen].join('\n- '));
       if (walk) {
-        console.log(['Walk:', ...gameWalkLines(walk)].join('\n- '));
+        console.log(['Walk:', ...gameWalkLines(walk), ...walk.maps ?? []].join('\n- '));
         if (walk.image) console.log((walk.hero ? 'Where its feet went (yellow), were stopped (red) and it was lost (pink): ' : 'What the game showed: ') + walk.image.path);
         if (walk.hits) console.log('What cost it health or pushed it: ' + walk.hits.path);
       }
@@ -187,6 +194,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       for (const error of result.playtest.pageErrors) console.log(error);
       for (const message of result.playtest.console) console.log(message.level + ': ' + message.text);
       for (const step of result.steps) console.log('Log: ' + step.logRef + (step.message ? '\n' + step.message : ''));
+      for (const line of moments?.lines ?? []) console.log(line);
       if (saved) console.log('Report: ' + saved);
     }
     if (result.status !== 'passed') process.exitCode = result.status === 'unavailable' ? 2 : 1;

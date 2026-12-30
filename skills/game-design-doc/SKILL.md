@@ -32,7 +32,7 @@ pixo:
 
 Use the user's scope, existing GDD, project conventions, engine and version.
 
-- **New-game planning** stays read-only. Use the focused design jobs below within the existing gameplay step and its confirmation. After approval, follow the confirmed stages.
+- **New-game planning** stays read-only. Use the focused design jobs below for what is still open; they add no question and no confirmation of their own. After approval, follow the confirmed stages.
 - **Scope review** compares proposed work with the agreed game. Report findings in the reply. For a broken path between screens and gameplay, `game-flow-review` covers the player action and its consequences when available.
 - **Written design** follows the quick path when requested. Revise only the affected sections. Continue authorized implementation without introducing a separate approval step.
 
@@ -60,7 +60,7 @@ When the task is one of these, also read the file named here. It adds the method
 | Situation | Response |
 | --- | --- |
 | Clear single-rule change | Update that rule and its acceptance case |
-| Rough idea without a loop | Suggest a loop with explicit reversible assumptions in the current planning step or requested document |
+| Rough idea without a loop | Suggest a loop with explicit reversible assumptions in the plan or the requested document |
 | Choice changes the core game, such as co-op vs solo | Ask for the essential decision in a short `<question-form>`; continue independent inspection |
 | Broad feature wish list | Select a playable slice and name scope cuts |
 | Existing implementation also requested | Use the GDD to guide that work; continue within the authorized request |

@@ -12,6 +12,13 @@ export type GameStageContent =
   | { kind: 'shot'; shot: GameStageShot }
   | { kind: 'empty' };
 
+/**
+ * A new game that is not there yet. While its plan is being made, all there is to run is the empty starter, and a
+ * first-time user of 2026-12-30 who followed "press Run and your game opens here" got a green square on a dark field.
+ * The first build then takes half an hour to an hour and a half, and the same line stood there all that time.
+ */
+export type GameNotYet = 'planning' | 'building' | 'building-notifies';
+
 export interface GameStageShot { src: string; alt: string; source: 'verify' | 'playtest' }
 
 /**
@@ -37,13 +44,16 @@ export function gameStageContent({ running, liveUrl, shot, engine }: {
  * game. A canvas engine's page never scrolls, whatever the project's own CSS
  * does; a page-based web game may need to.
  */
-export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, ring }: {
+export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, playable, ring }: {
   content: GameStageContent;
   /**
    * Set while the game is installing or starting. The empty stage then says so
    * instead of 「还没有运行」 and a second Run button next to the toolbar's Stop.
    */
   startingLabel?: string | undefined;
+  notYet?: GameNotYet | undefined;
+  /** The AI's last check of the unfinished game passed. A first build takes about an hour, and the game runs long before its end. */
+  playable?: boolean;
   /** Absent when this project cannot run here (no Run button then). */
   onRun?: () => void;
   runDisabled?: boolean;
@@ -73,7 +83,16 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
       <LoaderCircle size={20} aria-hidden="true" className={`${styles.icon} ${styles.spinner}`} />
       <p className={styles.title}>{startingLabel}</p>
     </div> : null}
-    {content.kind === 'empty' && !startingLabel ? <div className={styles.empty}>
+    {content.kind === 'empty' && !startingLabel && notYet ? <div className={styles.empty} data-not-yet={notYet}>
+      <Icon name="play" size={20} className={styles.icon} />
+      <p className={styles.title}>{t('panel.game.notYetTitle')}</p>
+      <p className={styles.body}>{t(notYet === 'planning' ? 'panel.game.planningBody' : 'panel.game.buildingBody')}</p>
+      {notYet === 'building-notifies' ? <p className={styles.body}>{t('panel.game.buildingNotice')}</p> : null}
+    </div> : null}
+    {notYet === 'planning' && (content.kind === 'live' || content.kind === 'shot') ? <p className={styles.starterNote} role="note">{t('panel.game.starterNote')}</p> : null}
+    {notYet && notYet !== 'planning' && content.kind === 'shot' && playable && onRun && !startingLabel
+      ? <p className={styles.starterNote} role="note" data-half-done="true">{t('panel.game.halfDoneNote')}</p> : null}
+    {content.kind === 'empty' && !startingLabel && !notYet ? <div className={styles.empty}>
       <Icon name="play" size={20} className={styles.icon} />
       <p className={styles.title}>{t('panel.game.emptyTitle')}</p>
       {onRun ? <Button size="sm" variant="primary" className={styles.run} disabled={runDisabled} onClick={onRun}>

@@ -54,7 +54,7 @@ it('plays a whole round on the fast clock through the debugger, muted, and gives
     if (!expression.includes('.run(')) return undefined;
     const until = Number(/run\(([\d.]+)/.exec(expression)![1]);
     now = Math.min(until, now + 40_000);
-    return JSON.stringify({ now, ...(now === 40_000 && expression.includes(', true, ') ? { wish: { hold: ['D'], done: false } } : {}) });
+    return JSON.stringify({ now, notes: [['s', now, [], []]], ...(now === 40_000 && expression.includes(', true, ') ? { wish: { hold: ['D'], done: false } } : {}) });
   };
   const contents = {
     setAudioMuted: (muted: boolean) => { events.push('muted ' + muted); }, setFrameRate: (rate: number) => { events.push('rate ' + rate); },
@@ -76,6 +76,8 @@ it('plays a whole round on the fast clock through the debugger, muted, and gives
   // The clock, and a mouse lock a hidden window can grant: a first-person game's own request used to fail its playtest.
   expect(installed).toEqual([GAME_POINTER_LOCK, expect.stringContaining('__openpixoClock')]);
   expect(result.playtest).toMatchObject({ completed: true, durationMs: 480_000, fps: null, played: true });
+  // What the page's watcher noted down reaches the report.
+  expect(result.playtest!.watch).toMatchObject({ touches: [], clicks: [] }); expect(result.playtest!.watch!.looks).toBeGreaterThan(5);
   expect(result.playtest!.states!.at(-1)).toEqual({ atMs: 480_000, state: { hp: 60 } });
   expect(result.playtest!.frames.at(-1)).toMatchObject({ atMs: 480_000, label: 'final' });
   expect(commands.filter(([method]) => method === 'Input.dispatchKeyEvent').map(([, params]) => [params.type, params.key])).toEqual([['keyDown', 'D'], ['keyUp', 'D']]);
@@ -85,4 +87,5 @@ it('plays a whole round on the fast clock through the debugger, muted, and gives
   const walked = await captureGamePlaytest(contents as unknown as WebContents, parseGamePlaytestRequest({ walk: true }), async () => {}, () => 60_000);
   expect(commands.filter(([method]) => method === 'Page.addScriptToEvaluateOnNewDocument').map(([, params]) => params.source)).toContain(GAME_DRAWING_HOOK);
   expect(walked).toMatchObject({ status: 'passed', playtest: { completed: true, durationMs: 180_000, walk: '{"ended":"time"}' } });
+  expect(walked.status === 'passed' && walked.playtest).not.toHaveProperty('watch');
 });

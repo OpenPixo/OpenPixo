@@ -31,6 +31,7 @@ import { createGodotErrorCollector, godotProjectUsesCSharp, godotReadTooEarly } 
 import { webProjectCwd } from '../publish/web-project.js';
 import { findOutsideProjectReferences, formatOutsideProjectReferences } from './project-boundary.js';
 import { findGameShippingNotes } from './shipping/index.js';
+import { unusedMaps, unusedMapsText } from './map/used.js';
 export { gameLocalUrl, VERIFY_LOG_LIMIT } from './verify-process.js';
 export type GameWebCapture = (input: GameWebCaptureRequest) => Promise<GameWebCaptureResult>;
 
@@ -167,6 +168,8 @@ export async function verifyGame(options: {
     const shipping = await findGameShippingNotes(options.projectDir, profile.engine, web ? webProjectCwd(profile) : profile.commands[boundaryStep]?.cwd).catch(() => []);
     if (shipping.length) result.shipping = shipping;
   }
+  // A map that was checked and never loaded is no fault of the check, and the agent has to hear of it here: nothing else tells.
+  const maps = boundaryStep ? await unusedMaps(options.projectDir, profile).catch(() => []) : [];
   let unavailable = false;
   // The capture at its own size: the stored screenshot is smaller, which hides a blurred edge.
   let captured: Buffer | undefined, drawing: GameDrawing | null = null;
@@ -319,6 +322,7 @@ export async function verifyGame(options: {
         step.status = 'failed';
         step.message = [step.message, formatOutsideProjectReferences(outside)].filter(Boolean).join('\n');
       }
+      if (name === boundaryStep && maps.length) step.message = [step.message, unusedMapsText(maps)].filter(Boolean).join('\n');
       step.durationMs = Date.now() - started; if (step.message) append('\n' + step.message + '\n');
       await writeFile(path.join(artifactDir, logRef + '.log'), log);
       if (movieDir) await rm(movieDir, { recursive: true, force: true, maxRetries: 3 });

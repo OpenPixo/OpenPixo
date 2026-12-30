@@ -211,6 +211,8 @@ interface Props {
   gameViewRequest?: number;
   /** The game has an approved plan, so 计划 may have something to show. */
   gamePlanApproved?: boolean;
+  /** A game made from a starter: whether its plan still waits for the user's yes, and whether the end of a turn is announced. */
+  newGame?: { planning: boolean; notifies: boolean } | undefined;
   /** Checklist "open assets": 资源库 showing its pictures; "generate" opens the 生成 page for this game. */
   gameTabRequest?: { tab: 'assets' | 'generate'; nonce: number } | null;
   /** Overrides the 改动 badge count the Changes view reports; hidden when 0. */
@@ -361,6 +363,7 @@ export function FileWorkspace({
   gameControls,
   gameViewRequest,
   gamePlanApproved = false,
+  newGame,
   gameTabRequest,
   changesBadge,
   changesActions,
@@ -431,6 +434,8 @@ export function FileWorkspace({
   // A turn in another conversation of this game holds the plan too.
   const projectRunActive = useProjectRunActive(projectId, { enabled: planView !== null });
   const projectRunning = runInFlight || projectRunActive;
+  const firstBuild = projectRunning && Boolean(planView?.stages.length) && planView!.stages.every(({ state }) => state !== 'ready' && state !== 'done');
+  const notYet = !newGame ? undefined : newGame.planning ? 'planning' : !firstBuild ? undefined : newGame.notifies ? 'building-notifies' : 'building';
   useEffect(() => {
     if (panelState.projectId === projectId) writeStoredPanelView(projectId, panelState.nav.view);
   }, [panelState.projectId, panelState.nav.view, projectId]);
@@ -1552,6 +1557,7 @@ export function FileWorkspace({
               onOpenAccount={onOpenAccount}
               refreshKey={filesRefreshKey}
               agentRunning={runInFlight}
+              notYet={notYet}
               onOpenFileAtLine={(path, line) => openFileAtLine(path, line)}
               onRefreshFiles={refreshFilesWithoutResult}
             />

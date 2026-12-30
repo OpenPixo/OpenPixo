@@ -2,6 +2,7 @@ import {
   PRODUCT_CLI_NAME,
   formatFormAnswers,
   formOptionValueForLabel,
+  keepLastQuestionForms,
   splitOnQuestionForms,
   type FormQuestion,
   type QuestionForm,
@@ -57,7 +58,7 @@ async function json<T>(response: Response, what: string): Promise<T> {
 /** The forms a message renders, exactly as the chat renders them. */
 export function questionFormsIn(content: string): QuestionForm[] {
   const forms: QuestionForm[] = [];
-  for (const segment of splitOnQuestionForms(content)) if (segment.kind === 'form') forms.push(segment.form);
+  for (const segment of splitOnQuestionForms(keepLastQuestionForms([content])[0]!)) if (segment.kind === 'form') forms.push(segment.form);
   return forms;
 }
 

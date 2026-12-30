@@ -17,6 +17,7 @@ import { isPlanFilePath } from '../projects/plan-file-names.js';
 import { projectRelativeWritePath, reportedRunFileWrites } from '../projects/run-file-writes.js';
 import { ensureProject, resolveProjectDir } from '../projects.js';
 import { detectEngineProfile } from './engine-detect.js';
+import { copyGameMoments, forgetGameMoments } from './moments-store.js';
 import { folderHoldsExistingWork } from './plan.js';
 import {
   applyPlanEdit, approvedStages, approvePlanChange, changeWork, currentStageId, marksFromReplies, markPlanStage, newPlanRecord, planEdit, planView, restorePlanRecord,
@@ -606,6 +607,8 @@ export class GamePlanKeeper {
       // A file that an undone turn left broken goes back too. Only the user's own edit waits for them.
       else if (!this.editedOutside(current, file)) record = await this.tryWriteFile(project, folder, record, file);
       this.save(projectId, record);
+      await forgetGameMoments(gameVerifyArtifactDir(this.deps.artifactsRoot, projectId), at, keepRunIds)
+        .catch(error => console.warn('[game-moments] what was seen did not go back with the plan', { projectId, error }));
     });
   }
 
@@ -617,6 +620,8 @@ export class GamePlanKeeper {
       if (!record || !copy?.metadata?.gamePlan) return;
       const folder = resolveProjectDir(this.deps.projectsRoot, toId, copy.metadata) as string;
       this.save(toId, { ...record, runs: [], file: record.file && { ...record.file, folder }, ...(record.undoneEdit ? { undoneEdit: { text: record.undoneEdit.text } } : {}) });
+      await copyGameMoments(gameVerifyArtifactDir(this.deps.artifactsRoot, fromId), gameVerifyArtifactDir(this.deps.artifactsRoot, toId))
+        .catch(error => console.warn('[game-moments] what was seen was not copied', { toId, error }));
     });
   }
 }

@@ -69,7 +69,7 @@ import { promisify } from 'node:util';
 import { Agent as UndiciAgent } from 'undici';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import { load as loadHtml } from 'cheerio';
-import { ImageOutputSizeError, isOpenPixoRemoveBgService, OPENPIXO_REMOVE_BG_PROMPT, SETTINGS_MEDIA_PROVIDERS_PATH, type GeneratedProjectAssetFile, type MediaSheetPiece, type MediaSheetResult, type OpenPixoGenerationAspect, type OpenPixoGenerationResolution, type ProjectMetadata, hostedResolution } from '@openpixo/contracts';
+import { ImageOutputSizeError, isOpenPixoRemoveBgService, OPENPIXO_REMOVE_BG_PROMPT, SETTINGS_MEDIA_PROVIDERS_PATH, type GeneratedProjectAssetFile, type MediaDrawnBox, type MediaSheetPiece, type MediaSheetResult, type OpenPixoGenerationAspect, type OpenPixoGenerationResolution, type ProjectMetadata, hostedResolution } from '@openpixo/contracts';
 import {
   findRealTagOffset,
   HTML_TAG_PATTERNS,
@@ -1130,13 +1130,14 @@ export function imageOutputParams(plan: ImageOutputPlan | null, shaped: ShapedIm
 }
 
 /** Size and alpha facts on the task file, for the chat card and the CLI. */
-export function imageOutputFileFields(shaped: ShapedImageResult | null): { width?: number; height?: number; renderedWidth?: number; renderedHeight?: number; transparent?: boolean } {
+export function imageOutputFileFields(shaped: ShapedImageResult | null): { width?: number; height?: number; renderedWidth?: number; renderedHeight?: number; transparent?: boolean; drawn?: MediaDrawnBox } {
   if (!shaped) return {};
   return {
     ...(shaped.width ? { width: shaped.width } : {}),
     ...(shaped.height ? { height: shaped.height } : {}),
     ...(shaped.sourceWidth && shaped.sourceHeight ? { renderedWidth: shaped.sourceWidth, renderedHeight: shaped.sourceHeight } : {}),
     ...(shaped.transparent ? { transparent: true } : {}),
+    ...(shaped.drawn ? { drawn: shaped.drawn } : {}),
   };
 }
 

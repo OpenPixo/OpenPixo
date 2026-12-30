@@ -9,7 +9,7 @@ import { GameMapsSummary, useGameMaps } from '../game/GameMaps';
 import { GameVerifyNotice, GameVerifySummary, useGameVerify } from '../game/GameVerify';
 import { GamePlaytestEditor, GamePlaytestNotice, GamePlaytestSummary, useGamePlaytest } from '../game/GamePlaytest';
 import { GameViewportSelect } from '../game/GameViewportSelect';
-import { GameStage, gameStageContent, type GameStageShot } from '../game/GameStage';
+import { GameStage, gameStageContent, type GameNotYet, type GameStageShot } from '../game/GameStage';
 import { ShareButton, ShareDialog, useShareAvailable } from '../game/ShareDialog';
 import { GameToolbarMenu, type GameToolbarMenuItem } from '../game/GameToolbarMenu';
 import { GAME_PLAYTEST_PRESETS, PLAYTEST_PRESET_COPY } from '../game/playtest-presets';
@@ -54,6 +54,7 @@ export function GameView({
   probeHeld,
   refreshKey,
   agentRunning,
+  notYet,
   onOpenEngineSettings,
   onOpenAccount,
   onOpenFileAtLine,
@@ -72,6 +73,8 @@ export function GameView({
   refreshKey?: number;
   /** An agent turn is in flight in this project: it may start or stop the game, so watch the run closely. */
   agentRunning?: boolean;
+  /** A new game that is still being planned or built for the first time. */
+  notYet?: GameNotYet | undefined;
   onOpenEngineSettings?: () => void;
   onOpenAccount?: () => void;
   onOpenFileAtLine: (path: string, line: number) => void;
@@ -117,6 +120,9 @@ export function GameView({
     shot: newestShot(verify, playtest, t),
     engine: run.run.engine,
   });
+  // While a new game is built for the first time the agent checks it halfway, and a red "failed" then is no verdict on
+  // the game. Its last check stands once the turn ends. A check the user started shows at once.
+  const unfinishedCheck = notYet !== undefined && !verify.fresh && !!verify.result && verify.result.status !== 'passed';
   const busy = playtest.busy || verify.busy || run.installing || run.run.status === 'starting';
   const statusText = playtest.busy ? t('gamePlaytest.running') : verify.busy ? t('gameVerify.running') : run.statusLabel;
 
@@ -170,6 +176,7 @@ export function GameView({
           <GameStage content={stage} onRun={showRun ? run.start : undefined} runDisabled={!runEnabled || run.installing || !!run.busy}
             reloadKey={`${stageReload}:${run.run.refreshedAt ?? ''}`}
             startingLabel={runEnabled && (run.installing || run.run.status === 'starting') ? run.statusLabel : undefined}
+            notYet={notYet} playable={verify.result?.status === 'passed'}
             ring={stage.kind === 'live' ? guide?.stageRing ?? undefined : undefined} />
           {guide ? guide.render(run.installing ? 'installing' : run.run.status === 'starting' ? 'starting'
             : run.run.status === 'running' ? 'running'
@@ -180,7 +187,7 @@ export function GameView({
             onCommit={split.commit} onReset={split.reset} />
         ) : null}
         <div className={styles.bottom} data-split={splitOpen ? 'true' : undefined} data-testid="panel-game-bottom">
-          {verifyEnabled ? <GameVerifySummary verify={verify} now={now} /> : null}
+          {verifyEnabled && !unfinishedCheck ? <GameVerifySummary verify={verify} now={now} /> : null}
           {verifyEnabled ? <GamePlaytestSummary playtest={playtest} now={now} /> : null}
           {maps ? <GameMapsSummary found={maps} now={now} /> : null}
           {hasTuning ? (

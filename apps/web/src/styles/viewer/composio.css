@@ -602,6 +602,32 @@
   padding-inline-start: 5px;
   padding-inline-end: 11px;
 }
+/* An option that stands for a picture shows it above its words. Side by side only where each stays big enough to judge. */
+.qf-options:has(> .qf-chip-pictured) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+.qf-options:has(> .qf-chip-pictured) > :not(.qf-chip-pictured) {
+  grid-column: 1 / -1;
+}
+.qf-options .qf-chip-pictured {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  padding: 5px;
+}
+.qf-chip-picture {
+  grid-column: 1 / -1;
+  width: 100%;
+  max-height: 300px;
+  object-fit: contain;
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+}
+.qf-chip-on .qf-chip-picture {
+  outline: 2px solid var(--select-ink);
+  outline-offset: 1px;
+}
 /* 选项现在**每一项**都是 <button>(稿子就是 `.opt`),按钮的浏览器默认值要归零:
    字体不继承、内容居中。原来只给「自己填」那颗单独补过,现在是全体的公共项。 */
 .qf-chip {
@@ -1381,6 +1407,7 @@ legend.qf-color-legend {
    —— 在白底里面,所以没有上边线也没有另一层底色 */
 .question-form-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 0 11px 8px;

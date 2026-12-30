@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -53,6 +54,26 @@ describe('the folder where a picture is taken apart', () => {
     changed.layers[2]!.parts![0]!.what = 'the big round hero at the left';
     await (await open(some.painter, changed)).paint();
     expect(some.keys().sort()).toEqual(['map2', 'plate2']);
+  });
+
+  it('starts the plates from the picture without its words, so that nothing taken out comes back', async () => {
+    const asked = fakePainter(), shop = await open(asked.painter);
+    await shop.paint();
+    expect(asked.orders.find(order => order.output.includes('/plate1-'))!.input).toBe('art/picture/level/clean.png');
+    expect(off(await shop.read('clean'), saved.writing!)).toBe(0);
+    // Without live words there is nothing to take out first.
+    expect(pictureEdits({ ...list, layers: list.layers.slice(1) }).find(edit => edit.key === 'plate1')!.from).toBe('plate0');
+  });
+
+  it('keeps a plate that an earlier version painted from the picture itself', async () => {
+    await (await open(fakePainter().painter)).paint();
+    const file = path.join(root, 'art/picture/level/edits.json'), records = JSON.parse(await readFile(file, 'utf8')) as Record<string, { from: string }>;
+    const { prompt } = pictureEdits(list).find(edit => edit.key === 'plate1')!;
+    records.plate1!.from = createHash('sha256').update(prompt).update(await readFile(path.join(root, 'art/picture/level/plate0.png'))).digest('hex').slice(0, 12);
+    await writeFile(file, JSON.stringify(records));
+    const none = fakePainter();
+    await (await open(none.painter)).paint();
+    expect(none.orders).toEqual([]);
   });
 
   it('stops when the time is up and goes on with the same task, not a second one', async () => {

@@ -62,6 +62,21 @@ interface RunEntry {
   stop?: Promise<void>;
   cleanup?: Promise<void>;
   startupTimer?: ReturnType<typeof setTimeout>;
+  /** How often in a row the game's own server was started again after it died. */
+  restarts?: number;
+}
+
+/** A server that dies more often than this, never having run for `STEADY_RUN_MS`, is broken, and the user is told so. */
+const MAX_RESTARTS = 3;
+const STEADY_RUN_MS = 60_000;
+
+/**
+ * Whether a game whose server died under it may be started again. On Windows Vite dies with "EBUSY … watch" when it
+ * looks at a file that is just being written, which an agent at work does all the time.
+ */
+function mayRestart(entry: RunEntry, ranMs: number): boolean {
+  entry.restarts = (ranMs >= STEADY_RUN_MS ? 0 : entry.restarts ?? 0) + 1;
+  return entry.restarts <= MAX_RESTARTS;
 }
 
 /** Require a URL terminator so a port split across stdout chunks is never accepted. */
@@ -379,12 +394,13 @@ export class GameRunManager {
   }
 
   /** Starts the game's own command. A game that already plays keeps playing, whatever becomes of this command. */
-  private async startCommand(projectId: string, entry: RunEntry, { command, cwd, tool, executable, web }: {
+  private async startCommand(projectId: string, entry: RunEntry, game: {
     command: EngineCommand; cwd: string; tool: string; executable: string; web: boolean;
-  }): Promise<void> {
+  }, samePort?: number): Promise<void> {
+    const { command, cwd, tool, executable, web } = game;
     const { instant } = entry;
     // Behind a game that already plays, the dev server's own port is not the one the game is opened on.
-    const port = !web ? undefined : instant ? await loopbackPort() : await this.gamePort(projectId, entry);
+    const port = !web ? undefined : samePort ?? (instant ? await loopbackPort() : await this.gamePort(projectId, entry));
     if (entry.stopRequested) { entry.state.status = 'exited'; return; }
     const script = web ? await gameCommandScript(cwd, command) : '';
     if (entry.stopRequested) { entry.state.status = 'exited'; return; }
@@ -406,6 +422,13 @@ export class GameRunManager {
         clearTimeout(entry.startupTimer);
         if (instant && !instant.handedOver && !entry.stopRequested) {
           this.append(entry, `\nThe dev server ended (${code ?? 'signal'}). The game keeps playing from its files.\n`);
+        } else if (ready && web && code !== 0 && !entry.stopRequested && entry.state.status === 'running' && mayRestart(entry, Date.now() - readyAt)) {
+          this.append(entry, `\nThe game's server ended (${code ?? 'signal'}); starting it again.\n`);
+          entry.state = { ...entry.state, status: 'starting' };
+          void (async () => {
+            await entry.cleanup;
+            await this.startCommand(projectId, entry, game, port);
+          })().catch(error => this.fail(entry, 'START_FAILED', error instanceof Error ? error.message : String(error)));
         } else {
           entry.state.exitCode = code;
           if (entry.state.status !== 'failed') {
@@ -419,6 +442,7 @@ export class GameRunManager {
     });
     let urlTail = '';
     let ready = !web;
+    let readyAt = 0;
     /** Ports the server named that are not the one it was given; looked at only when it is given up on. */
     const otherPorts = new Set<number>();
     const output = (chunk: Buffer) => {
@@ -428,8 +452,9 @@ export class GameRunManager {
       const url = gameRunUrlFromOutput(urlTail, port);
       if (!url) { for (const other of gamePortsFromOutput(urlTail, port!)) otherPorts.add(other); return; }
       ready = true;
+      readyAt = Date.now();
       clearTimeout(entry.startupTimer);
-      if (!instant) { this.markRunning(projectId, entry, url); return; }
+      if (!instant || instant.handedOver) { this.markRunning(projectId, entry, instant?.url ?? url); return; }
       void warmUpDevServer(url).then(() => { if (entry.child === child && !entry.stopRequested) instant.handOver(url); });
     };
     child.stdout!.on('data', output);

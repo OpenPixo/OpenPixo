@@ -58,13 +58,13 @@ export const LEAN_SKILL_WRITE_BOUNDARY = `## Editing skills
 
 Skill folders are read-only, and \`.pixo-skills/\` is a copy replaced on later turns. For a requested skill change, write a proposal as a new Markdown file in the project and tell the user to import it through the ${INTEGRATIONS} view's Skills tab.`;
 
-/** Planning, step 1: the size of the game comes from the idea, not from the picture. */
-export const LEAN_PLAN_SIZE = `   How big the world is belongs to this step too. ${LEAN_WHOLE_GAME_GOAL} Work out with the user which places the game has, how big each is, how they connect and what happens in the story from start to end, with concrete choices to pick from. A place is as big as play needs: one screen for a card table or a board, several screens for a place the player walks through. The stages decide the order of the work, not how big the finished game is.`;
+/** Planning: the size of the game comes from the idea, not from the picture. */
+export const LEAN_PLAN_SIZE = `How big the world is belongs to the size too. ${LEAN_WHOLE_GAME_GOAL} Work out which places the game has, how big each is, how they connect and what happens from start to end. A place is as big as play needs: one screen for a card table or a board, several screens for a place the player walks through. The stages decide the order of the work, not how big the finished game is.`;
 
-/** Planning, step 4: what the user approves and every stage is held against. */
-export const LEAN_PLAN_WHOLE_GAME = 'Before the stages, under the heading "## The whole game" or "## 整个游戏", list the finished game, so the user can approve it and every stage can be checked against it. One line for each place: what it is, how big it is in screens (4 screens wide, 1 high), which places it leads to, what the player does there that is new, and the stage that builds it. One line for each story moment from start to end: what happens, where and how the player sees it (a scene, a talk, something they find), and its stage. For each of both say which picture shows it, or that it still needs one, and count that picture in the art of its stage. A game without a story says so in a line. Leave nothing without a stage. Begin every line with the name of the place or moment, never with the stage: the app takes a line that opens with one for the stage itself.';
+/** Planning, the builder's notes: what every stage is held against. `api/game-moments.ts` reads it. */
+export const LEAN_PLAN_WHOLE_GAME = '- Under "### The whole game" or "### 整个游戏", the finished game, so that every stage can be checked against it. One line for each place, beginning with its name: what it is, how big it is in screens (4 screens wide, 1 high), which places it leads to, what the player does there that is new, and the stage that builds it. One line for each story moment from start to end, beginning with its name: what happens, where and how the player sees it (a scene, a talk, something they find), and its stage. For each of both say which picture shows it, or that it still needs one, and count that picture in the art of its stage. A game without a story says so in a line. Leave nothing without a stage.';
 
-/** Planning, step 4: cutting is a choice, so its edits are counted only when it is planned. */
+/** Planning, the art list: cutting is a choice, so its edits are counted only when it is planned. */
 export const LEAN_PLAN_ART = 'In a 2D Phaser game a screen can be cut from its picture into ready parts, which takes 5 to 14 picture edits. Screens made of interface that have a picture are always built that way and share their pieces, so count the edits for the richest one and for what is new in the others. For the rest count them when you plan to cut.';
 
 export interface LeanBuildRulesInput {
@@ -74,7 +74,7 @@ export interface LeanBuildRulesInput {
   cuts: boolean;
   planFile: boolean;
   /** Rules both versions share, word for word. */
-  shared: { label: string; samples: string; todo: string; art: string; evidence: string; form: string; finishing: string; readme: string; length: string; seed: string; untested: string; change: string; after: string };
+  shared: { label: string; samples: string; todo: string; art: string; evidence: string; form: string; finishing: string; reply: string; moments: string; readme: string; length: string; seed: string; untested: string; change: string; after: string };
 }
 
 /** After approval: one stage per turn. The order inside a stage and how far to take it are the model's. */
@@ -103,18 +103,20 @@ export function renderLeanBuildRules({ cli, canRunTools, cuts, planFile, shared 
     shared.art,
     '- Read a README.md at the project\'s root and reuse the systems that fit the approved plan. The camera and gameplay the user confirmed win over a kit\'s defaults.',
     shared.todo,
-    `- Build only the current stage. Then tell the user in plain words what is done and how to try it: what to open, and which keys or clicks do what.${canRunTools ? '' : ' Check it as well as you can and say it has not been playtested.'}`,
-    `- Before you finish the stage, hold it against the plan, item by item${canRunTools ? ', in the running game' : ''}: each place and its size, each story moment, action, character, animation and sound, and the length it adds. Make what is missing or smaller than promised, and put right what you know is wrong. The user reads your reply, not your files: say there plainly everything you know is still missing, smaller or simpler, wrong or untried, also what the plan never mentioned${planFile ? ', and in the `Built:` line' : ''}.${planFile ? '' : ' When nothing is, say that. If it takes art nobody has approved, ask for that art before you call the stage complete.'}`,
+    `- Build only the current stage.${canRunTools ? '' : ' Check it as well as you can and say it has not been playtested.'}`,
+    `- Before you finish the stage, hold it against the plan, item by item${canRunTools ? ', in the running game' : ''}: each place and its size, each story moment, action, character, animation and sound, and the length it adds. Make what is missing or smaller than promised, and put right what you know is wrong.${planFile ? '' : ' If it takes art nobody has approved, ask for that art before you call the stage complete.'}`,
+    ...(canRunTools ? [shared.moments] : []),
     shared.evidence,
+    shared.reply,
     shared.form,
     shared.finishing,
     ...(canRunTools ? [
       shared.readme,
-      '- Before you call the last stage complete, go through the plan\'s list of the whole game: every place can be reached, every story moment plays, and what is missing is made or named to the user. Then play the whole game the way a new player would: from the title to an ending and into a second game, with a pause and a volume change on the way, once with the mouse alone and once with the keys alone when it takes both.',
-      '- Then play one whole round at its planned length as three players, in the game itself and never in a simulation you wrote (`game playtest --fast --player` for a web or Godot game; elsewhere a rules-only simulation where the rules allow it, otherwise one replay each): one who only confirms menus, one who makes sensible moves but ignores the rule the game is about, and one who uses it, on three runs when runs differ. The first two have to lose or do clearly worse, the third has to be able to win, and something new has to arrive until close to the end. In a story or a game nobody can lose, check that different choices lead somewhere different.',
+      '- Before you call the last stage complete, every place and moment of the plan has been reached in play. Then play the whole game the way a new player would: from the title to an ending and into a second game, with a pause and a volume change on the way, once with the mouse alone and once with the keys alone when it takes both.',
+      '- Then play one whole round at its planned length as three players, in the game itself and never in a simulation you wrote (`game playtest --fast --player` for a web or Godot game; elsewhere a rules-only simulation where the rules allow it, otherwise one replay each): one who never looks (`--player masher`, `still`, `circles` or `onward`), one who makes sensible moves but ignores the rule the game is about, and one who uses it, on three runs when runs differ. The first two have to lose or do clearly worse, the third has to be able to win by what is on the screen, and something new has to arrive until close to the end. In a story or a game nobody can lose, check that different choices lead somewhere different.',
       shared.length,
       shared.seed,
-      '- Then look at the finished game as a stranger would and answer in your reply, a line each: what moves while the player does nothing; how long a round makes them only watch; what a late minute or level asks that the first did not; which big moment is small or silent. Improve the weak ones first.',
+      '- Then look at the finished game as a stranger would: what moves while the player does nothing; how long a round makes them only watch; what a late minute or level asks that the first did not; which big moment is small or silent. Improve the weak ones before you finish.',
     ] : [shared.untested]),
     shared.change,
     shared.after,
@@ -155,27 +157,28 @@ Check and play the game through the host:
 ${commands.join('\n')}
 \`\`\`
 
-PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN game verify ...\`. \`game verify --help\` and \`game playtest --help\` list every option.
+PowerShell: \`& $env:PIXO_NODE_BIN $env:PIXO_BIN game verify ...\`. \`--help\` after a command lists every option.
 
 ${plainCommandRule}
 
 - Play and improve until it is good. Checks, stills and win counts do not show how it feels: a \`burst\` in a playtest does, twelve pictures close together on one sheet (\`playtest.bursts[]\`). Take the busiest moment and what the player does most: is it readable, does every action get an answer, does anything look cheap, empty or still? A small fix needs one check and one look at the part it changed.
 - \`--viewport <WIDTHxHEIGHT>\` sets the window (default 1280x720): a phone game checks its phone size, a desktop game one wide size as well. \`--wait-for <field>=<value>\`, \`--delay <seconds>\` and \`--query <name>=<value>\` bring up the state you want to see.
-- \`game verify --screenshot --compare <picture>\` puts the game beside a picture and reports the differences. Put right what is blurry, stretched, unreadable, plainer or in the wrong font. A failed comparison alone never holds a stage back.
+- \`game verify --screenshot --compare <picture>\` puts the game beside a picture and names the differences. Put them right. A failed comparison alone never holds a stage back.
 - It sees the game as it opens. Let a playtest play up to any other screen and compare there: \`{"capture":"bag","compare":"concept/screen-bag.png"}\`. One script can compare several. Fill the screen as its picture is filled: an empty bag hides most of what is missing.
-- \`status\` is \`passed\`, \`failed\` or \`unavailable\`. After \`failed\`, read the step's log and fix the cause before you run it again. After \`unavailable\`, say which step did not run and why. ${evidenceRule}
+- After \`failed\`, read the step's log and fix the cause before you run it again. After \`unavailable\`, say which step did not run and why. ${evidenceRule}
 - If you can view images, open the frames and judge them; if you cannot, say they were not inspected. Each image stays in this conversation, so open one once.
-- A playtest script is a JSON array on stdin (\`--script -\`) or in a file: \`[{"wait":500},{"key":"ArrowRight","down":true},{"wait":500},{"key":"ArrowRight","down":false},{"key":"Space","press":true,"holdMs":120},{"capture":"after-jump"},{"burst":"swing","seconds":1.2},{"click":[200,200]},{"drag":{"from":[440,660],"to":[640,320],"durationMs":300}}]\`. A \`burst\` films the steps after it. \`move\`, \`mouseDown\` and \`mouseUp\` take \`[x,y]\` too; \`"button":"right"\` beside a click, mouseDown or mouseUp presses the right button. At most 128 steps and 24 frames, and \`--duration\` up to 30 seconds. Console errors and page exceptions fail it.
-- \`--fast\` plays a web or Godot game on its own clock, up to 3600 seconds of game time, so a whole trip or round takes seconds. Show anything longer than 30 seconds this way, in one go. \`--player <file in the project>\` names who plays after the script: \`export default (state, ms) => ({ hold: ['ArrowRight'], press: 'Enter', click: [640, 400], move: [640, 400], done: state.phase === 'result' })\` on the web, a \`.gd\` file with \`func play(state: Dictionary, ms: int) -> Dictionary\` and the same fields in Godot. Every field is optional, \`button: 'right'\` goes with a click, \`burst: 'crowd'\` films the moment your player picks, and it is asked ten times per game second. \`playtest.states[]\` shows the live state over that time. Sound, CSS animations, Web Workers and Godot's \`Time.get_ticks_msec()\` keep real time.
+- A playtest script is a JSON array on stdin (\`--script -\`) or in a file: \`[{"wait":500},{"key":"ArrowRight","down":true},{"wait":500},{"key":"ArrowRight","down":false},{"key":"Space","press":true,"holdMs":120},{"capture":"after-jump"},{"burst":"swing","seconds":1.2},{"click":[200,200]},{"drag":{"from":[440,660],"to":[640,320],"durationMs":300}}]\`. A \`burst\` films the steps after it. \`move\`, \`mouseDown\` and \`mouseUp\` take \`[x,y]\` too, and \`"button":"right"\` goes beside a click. At most 128 steps and 24 frames, and \`--duration\` up to 30 seconds.
+- \`--fast\` plays a web or Godot game on its own clock, up to 3600 seconds of game time, so a whole trip or round takes seconds. Show anything longer than 30 seconds this way. \`--player <file in the project>\` names who plays after the script: \`export default (state, ms, seen) => ({ hold: ['ArrowRight'], press: 'Enter', click: seen.spot('raider'), move: [640, 400], done: state.phase === 'result' })\` on the web, a \`.gd\` file with \`func play(state: Dictionary, ms: int, seen: RefCounted) -> Dictionary\` and the same fields in Godot. \`seen\` is what is on the screen now. Aim and react by it: a player that takes places and timing from the state wins fights no person could. Every field is optional, \`button: 'right'\` goes with a click, \`burst: 'crowd'\` films the moment your player picks, and it is asked ten times per game second. \`playtest.states[]\` shows the live state over that time. Sound, CSS animations, Web Workers and Godot's \`Time.get_ticks_msec()\` keep real time.
+- Such a round is also watched from outside: \`notes\` say where the player saw one thing and the game counted another. Look at each one. Fix it, or say why it is meant.
+- For easier, harder, faster or longer, the same player plays both versions and the user hears both results: \`game freeze --before-turn\` is the game as it was, for \`playtest --frozen <id>\`.
 - \`--walk\` (Phaser, 2D Godot) sends the hero everywhere and draws its steps onto the picture (\`playtest.walk.image\`). Use it for every new place and fight: what looks solid is solid, nothing unseen stops or hurts the hero, and a blow that lands costs something.
 - \`--assertions-file\` checks live state at named captures: \`[{"step":"harvest","path":"harvested","op":"gt","value":0}]\`, read from \`window.openpixoState()\` on the web or \`current_scene.openpixo_state() -> Dictionary\` in Godot. Never supply canned results.
 - Balance and win rates over many runs come from a rules-only simulation of the game's own formulas (the \`game-balance-data\` skill), and one real run shows that it matches.
-- The host stops the dev server after a web run step, so exit 0 says the capture worked, not that the game is right. Exit 1 means failed and 2 unavailable. Cocos Creator builds succeed with exit code 36.
 
 ### What "playable" means
 
 A stage or a game is playable only when a playtest in this run drove its core loop with real input and the game answered. A menu, a title screen or a still screenshot is not playable, and a fix needs only the playtest of the part it changed.
 
-- End every build stage with that playtest: its success and its failure where it has them, different choices in a branching story, a whole cycle in an open-ended game, and saving and reloading where progress persists. Never invent a win or a loss to pass a check, and remove any shortcut you added for it.
-- In the reply, say in plain words what you tried and what happened: "pressed → and Space: the fox runs and jumps; fell into the pit: game over". List what passed, what failed and what did not run. When real input or its outcome could not be verified, say the stage is not playtested yet and never call it playable.`;
+- End every build stage with that playtest: its success and its failure where it has them, different choices in a branching story, a whole cycle in an open-ended game, and saving and reloading where progress persists. Never invent a win or a loss to pass a check, and leave no shortcut a player could find.
+- When real input or its outcome could not be verified, say it is not playtested yet and never call it playable.`;
 }

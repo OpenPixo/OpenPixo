@@ -84,7 +84,7 @@ import { conversationWaitsFor } from '../runtime/chat/run-status';
 import { followNewRun, followRun, type FollowedRun, type RunRetryCounts } from '../runtime/chat/run-consumer';
 import { listNamesConversation, routedConversationVerdict } from '../runtime/chat/routed-conversation';
 import { loadConversationTranscript } from '../state/load-conversation-transcript';
-import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, GAME_PLAN_FILE, nativeCodexProviderForConfig, turnAskedUserFor, turnCutShortReason, type ChatRunPurpose } from '@openpixo/contracts';
+import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, GAME_PLAN_FILE, gamePlanIsPending, nativeCodexProviderForConfig, turnAskedUserFor, turnCutShortReason, withoutTrailingText, type ChatRunPurpose } from '@openpixo/contracts';
 import type { ChatRunStatusResponse, ProjectCheckpoint, RewindConversationResponse } from '@openpixo/contracts';
 import { watchedRunId } from '../runtime/chat/stale-run';
 import { useStaleRunWatchdog } from '../hooks/useStaleRunWatchdog';
@@ -4546,7 +4546,7 @@ export function ProjectView({
           textBuffer.flush();
           persistMessageById(message.id, options);
         };
-        const parser = createArtifactParser();
+        let parser = createArtifactParser();
         let parsedArtifact: Artifact | null = null;
         let liveHtml = '';
         let replayedContent = needsFullReplay ? '' : message.content;
@@ -4657,6 +4657,12 @@ export function ProjectView({
             onText: (delta) => {
               replayedContent += delta;
               textBuffer.appendContent(delta);
+            },
+            onTextDropped: (chars) => {
+              replayedContent = replayedContent.slice(0, replayedContent.length - chars);
+              replayedEvents = withoutTrailingText(replayedEvents, chars);
+              textBuffer.dropText(chars);
+              parser = createArtifactParser();
             },
             // History opens no files: every event goes to the message only.
             onEvent: (ev) => {
@@ -5847,7 +5853,7 @@ export function ProjectView({
         })
         .filter((file): file is { name: string; path: string; mtime: number } => file !== null);
 
-      const parser = createArtifactParser();
+      let parser = createArtifactParser();
       let parsedArtifact: Artifact | null = null;
       let liveHtml = '';
       let streamedText = '';
@@ -6779,6 +6785,12 @@ export function ProjectView({
             onText: (delta) => {
               streamedText += delta;
               textBuffer.appendContent(delta);
+            },
+            onTextDropped: (chars) => {
+              streamedText = streamedText.slice(0, streamedText.length - chars);
+              textBuffer.dropText(chars);
+              // A half-written artifact of the lost text must not swallow the new one.
+              parser = createArtifactParser();
             },
             onStatus: (runStatus, endedAt) => {
               if (supersededRunsRef.current.has(controller)) return;
@@ -9214,6 +9226,10 @@ export function ProjectView({
           }}
           gameViewRequest={gameRequest?.projectId === project.id ? gameRequest.nonce : 0}
           gamePlanApproved={currentProject.metadata?.gamePlan?.status === 'approved'}
+          newGame={currentProject.metadata?.templateId && currentProject.metadata.gamePlan ? {
+            planning: gamePlanIsPending(currentProject.metadata),
+            notifies: (config.notifications ?? DEFAULT_NOTIFICATIONS).soundEnabled || (config.notifications ?? DEFAULT_NOTIFICATIONS).desktopEnabled,
+          } : undefined}
           onOpenEngineSettings={() => onOpenSettings('gameEngines', { modal: true })}
           onOpenAccount={() => onOpenSettings('account', { modal: true })}
           // An art card in the chat waits for its own answer; "go on" would pass it over.
@@ -10078,6 +10094,21 @@ export function createBufferedTextUpdates({
     scheduleFlush();
   };
 
+  /** The agent writes its reply again: take back the last `chars` characters it had sent. */
+  const dropText = (chars: number) => {
+    if (disposed) return;
+    flushPending();
+    nonDeltaEventDeduper.reset();
+    noteReplayActivity();
+    replayContentDelta = replayContentDelta.slice(0, Math.max(0, replayContentDelta.length - chars));
+    commit((prev) => ({
+      ...prev,
+      content: prev.content.slice(0, Math.max(0, prev.content.length - chars)),
+      events: withoutTrailingText(prev.events ?? [], chars),
+    }));
+    commitPersistSoon();
+  };
+
   const appendEvent = (ev: AgentEvent) => {
     if (disposed) return;
     if (ev.kind === 'text') {
@@ -10155,7 +10186,7 @@ export function createBufferedTextUpdates({
   // tool's stream position) add 1 for this still-buffered preamble.
   const hasPendingText = () => pendingTextEventDelta.length > 0;
 
-  return { appendContent, appendTextEvent, appendEvent, flush, cancel, hasPendingText };
+  return { appendContent, appendTextEvent, appendEvent, dropText, flush, cancel, hasPendingText };
 }
 
 function isSnapshotAgentEvent(event: AgentEvent): event is Extract<AgentEvent, { kind: 'tool_use' }> {

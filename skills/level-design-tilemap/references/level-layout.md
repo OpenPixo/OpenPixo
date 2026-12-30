@@ -7,6 +7,8 @@ zh_name: 关卡布局与节奏
 
 Part of the level-design-tilemap skill; read its SKILL.md first, including "Movement budgets", which every number here depends on. The game's style reference and the confirmed plan decide the tiles, props and colours. This file decides the route: what the player meets, in what order, and how they know where to go.
 
+**Is the level one painted picture?** Then the road, the field and what is solid are measured in it, not guessed: `pixo game map <name> --over <picture>` lays a grid or a way over the painting, shows where it does not fit and writes the file the game reads. See "Painted already" in `references/isometric-map.md` of the `game-art-set` skill, which holds for every kind of game.
+
 ## Decide first
 
 Write a beat sheet before placing tiles: one line per section, with its purpose and the one new thing in it.

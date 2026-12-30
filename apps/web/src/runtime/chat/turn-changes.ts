@@ -13,6 +13,7 @@
  * 媒体文件不列:它们在 `AssetGallery` 里已经画过了,这里只说代码和文本。
  * 引擎给每个素材和脚本自动写的附属文件(`.import`、`.uid`、`.meta`)新增或删除时不列:几十张图就有几十行,把真正改了的盖住。
  * 计划文件也不列:这一轮改了计划的什么,由 `TurnPlanChanges` 那一行说。
+ * 依赖锁文件也不列:装依赖时工具自己写的。第一次用的人只回答了一个规划问题,却看到「改了 1 个文件 pnpm-lock.yaml +689」(2026-12-30)。改动视图里照样有。
  */
 import { GAME_PLAN_FILE, type ProjectCheckpoint } from '@openpixo/contracts';
 import type { ShellItem, TurnBlock } from './contract';
@@ -49,8 +50,10 @@ function engineWrote(path: string, status: TurnChangeRow['status']): boolean {
   return status !== 'modified' && /\.(?:import|uid|meta)$/i.test(path);
 }
 
+const INSTALLER_WROTE = /(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i;
+
 function listed(path: string, status: TurnChangeRow['status']): boolean {
-  return !engineWrote(path, status) && !isTurnMediaPath(path) && !/(^|\/)\.pixo/.test(path) && path.toLowerCase() !== GAME_PLAN_FILE;
+  return !engineWrote(path, status) && !INSTALLER_WROTE.test(path) && !isTurnMediaPath(path) && !/(^|\/)\.pixo/.test(path) && path.toLowerCase() !== GAME_PLAN_FILE;
 }
 
 interface ToolChange { status: TurnChangeRow['status']; added: number | null; removed: number | null }

@@ -23,7 +23,7 @@ function setup(id?: string) {
     },
     persistSoon: () => { calls.push('save soon'); },
     pushReconnectSignal: (signal) => { calls.push(signal.kind); },
-    onText: () => {}, onEvent: () => {}, onDone: () => {}, onError: () => {},
+    onText: () => {}, onTextDropped: (chars) => { calls.push(`drop ${chars}`); }, onEvent: () => {}, onDone: () => {}, onError: () => {},
     onStatus: (status) => { calls.push(status); },
   } satisfies Omit<RunFollowPort, 'keepDisconnectCount' | 'textFirst' | 'statusCounts' | 'canceledSave'>;
   const again: RunFollowPort = { ...shared, keepDisconnectCount: true, textFirst: true, statusCounts: () => true, canceledSave: undefined };

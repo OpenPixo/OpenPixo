@@ -121,5 +121,5 @@ When something comes out the wrong size, give its box in pixels in the retry. Ne
 
 - A named reference or style word (HD-2D, 吉卜力, 黏土) gives rendering: platform, era, light, line, colour. Prompts carry those in plain words, never a title.
 - Characters, creatures, places, items, moves, logo and terms are this game's own. Give each creature a body, material or colour of its own, so a fan could not name what it came from. When the user asks how it compares, point to something only this game has.
-- A named game's signature mechanic is offered to the user in the gameplay step, never slipped in through a picture.
+- A named game's signature mechanic is offered to the user while planning, never slipped in through a picture.
 - A failed generation is reported as failed, with its prompt kept. A placeholder never stands in for it.

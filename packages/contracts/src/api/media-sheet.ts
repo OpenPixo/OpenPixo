@@ -6,6 +6,12 @@
 
 /** At most this many cells in one sheet; more pieces take more sheets. */
 export const MEDIA_SHEET_MAX_CELLS = 16;
+/**
+ * When several movements share a sheet, each keeps at least this many pictures. A boss of 2026-12-30 had idle,
+ * walk and jump on six cells and every blow in two: good pictures that jumped from still to still, although
+ * sixteen cells cost the same.
+ */
+export const MEDIA_SHEET_MIN_CLIP_FRAMES = 4;
 /** At most this many columns or rows. */
 export const MEDIA_SHEET_MAX_SIDE = 8;
 
@@ -66,6 +72,14 @@ export interface MediaOverviewResponse {
 /** Tasks one overview can be asked for. */
 export const MEDIA_OVERVIEW_MAX_TASKS = 64;
 
+/** The box around everything visible in a transparent picture, in its own pixels. */
+export interface MediaDrawnBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 /** One piece the daemon cut from a sheet, on the task file (`file.pieces`). */
 export interface MediaSheetPiece {
   /** 1-based cell number, read left to right, then top to bottom. */
@@ -78,6 +92,8 @@ export interface MediaSheetPiece {
   empty?: boolean;
   /** The drawing runs into its neighbour or off the sheet, so part of it is missing or not its own. */
   touchesEdge?: boolean;
+  /** Where the drawing sits in a transparent piece. Absent for frames, which all stand on the bottom edge. */
+  drawn?: MediaDrawnBox;
 }
 
 /** Facts about the cut on the task file (`file.sheet`). */
@@ -139,6 +155,9 @@ export function validateMediaImageSheet(sheet: unknown): MediaSheetValidation {
     if (new Set(clipNames.map((name) => (name as string).trim())).size !== clipNames.length) return { ok: false, message: 'clip names must be different' };
     const used = Array.isArray(names) ? names.length : cells;
     if (used % clipNames.length) return { ok: false, message: `${used} frames cannot be split evenly into ${clipNames.length} clips` };
+    if (clipNames.length > 1 && used / clipNames.length < MEDIA_SHEET_MIN_CLIP_FRAMES) {
+      return { ok: false, message: `${used / clipNames.length} pictures each is too few for ${clipNames.length} movements: on screen they jump from still to still. A sheet of ${MEDIA_SHEET_MAX_CELLS} cells costs the same, so --sheet 4x4 gives two movements eight each. Single poses that are no movement take --names instead of --clips` };
+    }
     if (fps !== undefined && (typeof fps !== 'number' || !Number.isFinite(fps) || fps < 1 || fps > MAX_CLIP_FPS)) return { ok: false, message: `sheet fps must be 1 to ${MAX_CLIP_FPS}` };
     if (loop !== undefined && typeof loop !== 'boolean') return { ok: false, message: 'sheet loop must be true or false' };
   }
@@ -192,15 +211,23 @@ export function mediaSheetAspect(columns: number, rows: number, offered: readonl
     Math.abs(Math.log(ratio(aspect)) - target) < Math.abs(Math.log(ratio(best)) - target) ? aspect : best, offered[0] ?? '1:1');
 }
 
+/** Which cells are which movement, so that a sheet of two blows is drawn as two movements and not as sixteen poses. */
+function movementCells(clips: { names: readonly string[]; loop: boolean } | undefined, frames: number): string {
+  if (!clips) return 'Each cell is the next frame of one animation of the same character';
+  const each = frames / clips.names.length;
+  const runs = clips.names.map((name, index) => `cells ${index * each + 1} to ${(index + 1) * each} ${name.replace(/[-_]+/gu, ' ')}`).join(', ');
+  return `The cells show ${clips.names.length === 1 ? 'one movement' : `${clips.names.length} movements`} of the same character: ${runs}. Within a movement each cell is the moment right after the cell before it, so that played quickly they are one continuous motion${clips.loop ? ' whose last moment leads back into its first' : ''}`;
+}
+
 /**
  * The layout the provider is asked for, after the caller's own prompt. The same text
  * goes to the price quote and the render, so the quoted request is the one sent.
  */
-export function mediaSheetPrompt(prompt: string, sheet: { columns: number; rows: number; frames: boolean }, names: readonly string[]): string {
+export function mediaSheetPrompt(prompt: string, sheet: { columns: number; rows: number; frames: boolean; clips?: { names: readonly string[]; loop: boolean } | undefined }, names: readonly string[]): string {
   const cells = sheet.columns * sheet.rows;
   const grid = `Layout: one image split into an even grid of ${sheet.columns} columns and ${sheet.rows} rows (${cells} equal cells), read left to right, then top to bottom.`;
   const content = sheet.frames
-    ? `Each cell is the next frame of one animation of the same character: the same design, size and lighting in every cell, the whole body inside its cell, feet on one shared baseline near the bottom of the cell.`
+    ? `${movementCells(sheet.clips, names.length)}: the same design, size and lighting in every cell, the whole body inside its cell, feet on one shared baseline near the bottom of the cell.`
     : `Each cell holds one separate object, centred, at the same scale and lighting as the others, with clear empty space around it. Cells in order: ${names.map((name, index) => `${index + 1} ${name.replace(/[-_.]+/gu, ' ')}`).join(', ')}${names.length < cells ? `; the remaining ${cells - names.length} cell${cells - names.length === 1 ? '' : 's'} empty` : ''}.`;
   return [prompt.trim(), [grid, content, 'Nothing crosses into a neighbouring cell. No text, labels, numbers, borders, frames or grid lines.'].join(' ')]
     .filter(Boolean).join('\n\n');

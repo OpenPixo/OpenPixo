@@ -272,7 +272,9 @@ const GAME_ANIMATION_SHEET_STEPS = `1. Design: one full-body image of the charac
    in a side view), made as the table above says, or the project's own when it
    has one. Every state copies it.
 2. One sheet per state, one call each with \`--sheet <C>x<R> --frames\`: 4 frames
-   as 2x2, 6 as 3x2, 8 as 4x2. A sheet costs one image. The host lays out the
+   as 2x2, 6 as 3x2, 8 as 4x2. A blow takes about eight pictures to be seen coming,
+   landing and recovering, a walk six to eight, an idle four. A sheet costs one
+   image up to 4x4, which holds two whole blows. The host lays out the
    grid, renders it once and writes the frames next to the sheet
    (\`hero-run-sheet.png\` gives \`hero-run-1.png\`, \`hero-run-2.png\`, …) on one
    canvas, at one scale, feet on one line. \`--size\` is each frame's size in the
@@ -292,7 +294,7 @@ const GAME_ANIMATION_SHEET_STEPS = `1. Design: one full-body image of the charac
    one line with \`asset frames align <frames...> --canvas <W>x<H>\`.
 4. \`--clips run --fps 10\` on the same call also joins the frames into the sheet the
    engine loads, \`hero-run-clips.png\` and the files named beside it in
-   \`file.sheet.clips\`. \`--clips idle,run\` makes two clips of half the frames each,
+   \`file.sheet.clips\`. \`--sheet 4x4 --clips sweep,slam\` makes two clips of eight frames each,
    \`--no-loop\` a one-shot. Pixel art first goes through \`asset pixelate\`, then
    \`asset export-spritesheet <frames...> --columns <n> --fps <n> --out <asset folder>\`.
 5. Load each state as its own clip and switch clips from the character's state in

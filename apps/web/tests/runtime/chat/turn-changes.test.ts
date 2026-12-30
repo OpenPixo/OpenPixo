@@ -56,6 +56,13 @@ describe('turnChangeRows', () => {
     expect(rows.map((row) => row.path)).toEqual(['src/a.js']);
   });
 
+  // A first-time user of 2026-12-30 only answered a question of the plan and read "1 file changed, pnpm-lock.yaml +689".
+  it('says nothing about lock files the installer wrote', () => {
+    const rows = (...paths: string[]) => turnChangeRows({ blocks: [], scope, checkpoint: checkpoint(paths.map((path) => ({ path, status: 'modified' as const }))), counts: new Map() });
+    expect(rows('pnpm-lock.yaml')).toEqual([]);
+    expect(rows('tools/package-lock.json', 'package.json').map((row) => row.path)).toEqual(['package.json']);
+  });
+
   // 龙骨城, 2026-12-28: 199 changed files, most of them Godot's own notes beside pictures and scripts.
   it('leaves out what the engine writes by itself, but shows an import setting somebody changed', () => {
     const rows = turnChangeRows({

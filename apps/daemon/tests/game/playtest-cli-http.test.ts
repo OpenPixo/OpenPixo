@@ -200,8 +200,9 @@ it('sends --viewport with a script, scales a preset to it, and prints it in the 
   await runGameCli(['playtest', '--project', 'game', '--script', file, '--viewport', '540x960', '--daemon-url', 'http://127.0.0.1:7456']);
   expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ durationMs: 5000, captureIntervalMs: 1000, script: [{ click: [500, 900] }], viewport });
   expect(lines).toContain('Playtest: passed (100 ms, 540x960)');
+  request.mockClear();
   await runGameCli(['playtest', '--project', 'game', '--preset', 'monkey', '--seed', '9', '--viewport', '540x960', '--daemon-url', 'http://127.0.0.1:7456']);
-  expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual(parseGamePlaytestRequest(gamePlaytestPreset('monkey', { seed: 9, viewport })));
+  expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual(parseGamePlaytestRequest(gamePlaytestPreset('monkey', { seed: 9, viewport })));
   expect(lines.join('\n')).toContain('--preset monkey --seed 9 --viewport 540x960');
 });
 it('refuses a --viewport out of bounds and a script point outside the chosen viewport', async () => {

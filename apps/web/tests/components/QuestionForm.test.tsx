@@ -1021,7 +1021,7 @@ describe('QuestionFormView', () => {
     expect(
       nextStep.closest('.question-form-foot')?.getAttribute('data-chat-scroll-anchor'),
     ).toBe('question-footer');
-    // The delivered first-step footer is Skip | spacer | Next. A disabled
+    // The first-step footer is Skip, You decide the rest | spacer | Next. A disabled
     // Back action here both invents a fourth state and looks actionable once
     // the footer's ghost-button styling removes disabled chrome.
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
@@ -1029,7 +1029,7 @@ describe('QuestionFormView', () => {
       Array.from(document.querySelectorAll('.question-form-foot button')).map((button) =>
         button.textContent?.trim(),
       ),
-    ).toEqual(['Skip', 'Next step']);
+    ).toEqual(['Skip', 'You decide the rest', 'Next step']);
     expect(screen.getByText('required')).toBeTruthy();
 
     fireEvent.change(screen.getByRole('textbox'), {
@@ -1049,7 +1049,7 @@ describe('QuestionFormView', () => {
       Array.from(document.querySelectorAll('.question-form-foot button')).map((button) =>
         button.textContent?.trim(),
       ),
-    ).toEqual(['Skip', 'Back', 'Next step']);
+    ).toEqual(['Skip', 'You decide the rest', 'Back', 'Next step']);
     fireEvent.click(chip('Standard · 12 slides'));
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(onInteraction).toHaveBeenCalledWith({
@@ -1124,6 +1124,30 @@ describe('QuestionFormView', () => {
       },
       'submit',
     );
+  });
+
+  // r1 bench, 2026-12-30: eleven questions before a cozy fishing game, and no way to say "you decide" once.
+  it('hands over what is still open at once, keeping the answers already given', () => {
+    const onSubmit = vi.fn();
+    render(<QuestionFormView form={steppedForm} interactive onSubmit={onSubmit} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+    fireEvent.click(chip('Concise · 8 slides'));
+    fireEvent.click(screen.getByRole('button', { name: 'You decide the rest' }));
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const [text, answers, source] = onSubmit.mock.calls[0]!;
+    expect(text.split('\n').slice(0, 3)).toEqual([`[form answers — ${steppedForm.id}]`, 'Decide the rest for me.', '- Who will see this deck?: (skipped)']);
+    expect(answers).toEqual({ audience: '', length: '8', constraints: '' });
+    expect(source).toBe('skip');
+    // Read back from the chat, that line is no answer to anything.
+    expect(parseSubmittedAnswers(steppedForm, text)).toEqual(answers);
+  });
+
+  it('hands over in the language of the card, which is the one the user writes in', () => {
+    const onSubmit = vi.fn();
+    render(<QuestionFormView form={{ ...steppedForm, lang: 'zh-CN' } as QuestionForm} interactive onSubmit={onSubmit} />);
+    fireEvent.click(screen.getByRole('button', { name: 'You decide the rest' }));
+    expect(onSubmit.mock.calls[0]![0]).toContain('\n其余的都由你来决定。\n');
   });
 
   it('preserves earlier file answers when skipping the final optional step', () => {

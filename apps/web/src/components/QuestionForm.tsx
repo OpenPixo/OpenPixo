@@ -94,6 +94,8 @@ interface Props {
   ) => void;
   submitDisabled?: boolean;
   visualStyleContext?: VisualStyleContext;
+  /** Where a picture of the project is loaded from. Without it an option shows only its words. */
+  pictureSrc?: (path: string) => string;
 }
 
 export interface QuestionFormFileSubmission {
@@ -126,6 +128,7 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
     onSubmit,
     submitDisabled = false,
     visualStyleContext,
+    pictureSrc,
   },
   ref,
 ) {
@@ -509,15 +512,17 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
   function finalizeSubmission(
     source: 'submit' | 'skip',
     skippedIds: ReadonlySet<string> = skippedQuestionIds,
+    note?: string,
   ) {
     if (!onSubmit) return;
     const submittedAnswers = answersWithSkippedQuestions(form, answers, skippedIds);
     const submissionForm = formWithVisualStyleOptions(form, visualStyleContext);
     const files = collectFileSubmissions(form, fileAnswers, skippedIds);
+    const text = formatFormAnswers(submissionForm, submittedAnswers, note);
     if (files.length > 0) {
-      onSubmit(formatFormAnswers(submissionForm, submittedAnswers), submittedAnswers, source, files);
+      onSubmit(text, submittedAnswers, source, files);
     } else {
-      onSubmit(formatFormAnswers(submissionForm, submittedAnswers), submittedAnswers, source);
+      onSubmit(text, submittedAnswers, source);
     }
   }
 
@@ -550,6 +555,19 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
       return;
     }
     finalizeSubmission('skip', nextSkipped);
+  }
+
+  /** Keeps what the user answered, leaves everything else to the agent and says so, so that it asks nothing more. */
+  function handleDecideRest() {
+    if (locked || !onSubmit || !activeQuestion) return;
+    onInteraction?.({
+      element: 'step_skip',
+      questionId: activeQuestion.id,
+      stepIndex: activeQuestionIndex + 1,
+      stepCount: form.questions.length,
+    });
+    const open = form.questions.filter((q) => colorTextIsInvalid(q.id) || !questionAnswerIsPresent(answers[q.id]));
+    finalizeSubmission('skip', new Set([...skippedQuestionIds, ...open.map((q) => q.id)]), t('questions.decideRestMessage'));
   }
 
   function handlePreviousQuestion() {
@@ -815,6 +833,7 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
                     <OptionButton
                       key={opt.value}
                       option={opt}
+                      pictureSrc={pictureSrc}
                       role="radio"
                       on={pickedOption(q) === opt.value}
                       disabled={locked}
@@ -835,6 +854,7 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
                       <OptionButton
                         key={opt.value}
                         option={opt}
+                        pictureSrc={pictureSrc}
                         role="checkbox"
                         on={on}
                         maxed={maxed}
@@ -1043,6 +1063,9 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
                   disabled={submitDisabled}
                 >
                   {uiT('questionForm.skip')}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={handleDecideRest} disabled={submitDisabled}>
+                  {uiT('questions.decideRest')}
                 </Button>
                 <span className="qf-submit-actions">
                   {activeQuestionIndex > 0 ? (
@@ -1321,6 +1344,7 @@ function SelectChoice({
 
 function OptionButton({
   option,
+  pictureSrc,
   role,
   on,
   maxed,
@@ -1328,21 +1352,26 @@ function OptionButton({
   onPick,
 }: {
   option: FormOption;
+  pictureSrc?: ((path: string) => string) | undefined;
   role: 'radio' | 'checkbox';
   on: boolean;
   maxed?: boolean;
   disabled?: boolean;
   onPick: () => void;
 }) {
+  // A picture that is not there (deleted, never made) leaves the option as words.
+  const [missing, setMissing] = useState<string | null>(null);
+  const picture = option.picture && pictureSrc && missing !== option.picture ? option.picture : null;
   return (
     <button
       type="button"
       role={role}
       aria-checked={on}
       disabled={disabled === true}
-      className={`qf-chip${on ? ' qf-chip-on' : ''}${maxed === true ? ' qf-chip-disabled' : ''}`}
+      className={`qf-chip${on ? ' qf-chip-on' : ''}${maxed === true ? ' qf-chip-disabled' : ''}${picture ? ' qf-chip-pictured' : ''}`}
       onClick={onPick}
     >
+      {picture ? <img className="qf-chip-picture" src={pictureSrc!(picture)} alt="" decoding="async" onError={() => setMissing(picture)} /> : null}
       <span className="qf-chip-box"><ChipCheck /></span>
       <OptionCopy option={option} />
     </button>
