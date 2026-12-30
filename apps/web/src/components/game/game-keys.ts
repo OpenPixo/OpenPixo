@@ -3,7 +3,7 @@
  * of the app's buttons takes it away: after Run it stayed on the button, which was Stop by then, so Space stopped the game
  * instead of jumping, and Enter after "enlarge" made the window small again (first-time user, 2026-12-30).
  */
-const FRAME = 'iframe[data-testid="panel-game-frame"]';
+export const FRAME = 'iframe[data-testid="panel-game-frame"]';
 
 /** Never from somebody who writes. */
 function writing(): boolean {

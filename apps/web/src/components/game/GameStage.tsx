@@ -1,7 +1,7 @@
 import { Button } from '@openpixo/components';
 import type { GameEngineId } from '@openpixo/contracts';
 import { LoaderCircle, Play } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 
 import { useT } from '../../i18n';
 import { Icon } from '../Icon';
@@ -54,7 +54,7 @@ export function gameStageContent({ running, liveUrl, shot, engine, starterOnly }
  * game. A canvas engine's page never scrolls, whatever the project's own CSS
  * does; a page-based web game may need to.
  */
-export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, lookSrc, playable, ring, keys }: {
+export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, lookSrc, playable, ring, keys, cover }: {
   content: GameStageContent;
   /**
    * Set while the game is installing or starting. The stage then says so, also over
@@ -75,13 +75,15 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   ring?: string | undefined;
   /** Set when the user asked for the game: it gets the keys once it is there. */
   keys?: MutableRefObject<boolean>;
+  /** Lies over the whole stage (`GameMark`). A running game stands still out of sight meanwhile and goes on afterwards. */
+  cover?: ReactNode;
 }) {
   const t = useT();
   const ownKeys = useRef(false);
   const [lostLook, setLostLook] = useState<string>();
   const look = content.kind === 'empty' && notYet && notYet !== 'planning' && lookSrc !== lostLook ? lookSrc : undefined;
   const dimmed = content.kind === 'shot' && (Boolean(startingLabel) || (Boolean(onRun) && !content.shot.asked));
-  return <div className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind}>
+  return <div className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind} data-covered={cover ? 'true' : undefined}>
     {content.kind === 'live' ? <GameFrame key={`${content.url}#${reloadKey}`} url={content.url} fixedPage={content.fixedPage} keys={keys ?? ownKeys} /> : null}
     {content.kind === 'shot' || (content.kind === 'native' && content.shot) ? (
       <img className={dimmed ? `${styles.shot} ${styles.dimmed}` : styles.shot} src={content.kind === 'shot' ? content.shot.src : content.shot!.src}
@@ -123,6 +125,7 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
         <Play size={13} aria-hidden="true" />{t('gameRun.run')}
       </Button> : null}
     </div> : null}
+    {cover}
   </div>;
 }
 

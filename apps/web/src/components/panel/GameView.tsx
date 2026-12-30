@@ -9,6 +9,7 @@ import { GameRunButton, GameRunNotice, useGameRunController } from '../game/Game
 import { GameMapsSummary, useGameMaps } from '../game/GameMaps';
 import { GameVerifyNotice, GameVerifySummary, useGameVerify } from '../game/GameVerify';
 import { GamePlaytestEditor, GamePlaytestNotice, GamePlaytestSummary, useGamePlaytest } from '../game/GamePlaytest';
+import { GameMarkButton, GameMarkSheet, useGameMark, type ShowAi } from '../game/GameMark';
 import { giveKeysAfterClick, giveKeysToGame } from '../game/game-keys';
 import { GameViewportSelect } from '../game/GameViewportSelect';
 import { GameStage, gameStageContent, type GameNotYet, type GameStageShot } from '../game/GameStage';
@@ -58,6 +59,7 @@ export function GameView({
   agentRunning,
   notYet,
   look,
+  onShowAi,
   onOpenEngineSettings,
   onOpenAccount,
   onOpenFileAtLine,
@@ -80,6 +82,8 @@ export function GameView({
   notYet?: GameNotYet | undefined;
   /** The picture the user approved with the plan, by its path in the project. */
   look?: string | undefined;
+  /** Sends the AI a picture of the game that the user drew on, with their words. */
+  onShowAi?: ShowAi | undefined;
   onOpenEngineSettings?: () => void;
   onOpenAccount?: () => void;
   onOpenFileAtLine: (path: string, line: number) => void;
@@ -132,11 +136,12 @@ export function GameView({
     engine: run.run.engine,
     starterOnly: notYet !== undefined && notYet !== 'planning' && run.run.starterOnly === true,
   });
+  const mark = useGameMark({ projectId, content: stage, onShowAi: runEnabled && !viewerOnly && notYet !== 'planning' ? onShowAi : undefined });
   // While a new game is built for the first time the agent checks it halfway, and a red "failed" then is no verdict on
   // the game. Its last check stands once the turn ends. A check the user started shows at once.
   const unfinishedCheck = notYet !== undefined && !verify.fresh && !!verify.result && verify.result.status !== 'passed';
   const busy = playtest.busy || verify.busy || run.installing || run.run.status === 'starting';
-  const statusText = playtest.busy ? t('gamePlaytest.running') : verify.busy ? t('gameVerify.running') : run.statusLabel;
+  const statusText = playtest.busy ? t('gamePlaytest.running') : verify.busy ? t('gameVerify.running') : mark.failed ? t('panel.game.markNoPicture') : run.statusLabel;
 
   const playtestItems: GameToolbarMenuItem[] = [
     ...GAME_PLAYTEST_PRESETS.map((info) => ({
@@ -156,6 +161,7 @@ export function GameView({
     <div className={toolbar.view} hidden={hidden} data-testid="panel-game-view" aria-busy={held || undefined}>
       <div className={toolbar.toolbar} role="toolbar" aria-label={t('panel.game.toolbar')}>
         {showRun ? <GameRunButton controller={run} disabled={held} onStart={play} /> : null}
+        <GameMarkButton mark={mark} />
         {controls?.verifyAvailable ? (
           <>
             <Button size="sm" variant="secondary" disabled={!verifyEnabled || verify.busy} data-testid="game-verify"
@@ -189,7 +195,8 @@ export function GameView({
             reloadKey={`${stageReload}:${run.run.refreshedAt ?? ''}`}
             startingLabel={runEnabled && (run.installing || run.run.status === 'starting') ? run.statusLabel : undefined}
             notYet={notYet} lookSrc={look ? projectRawUrl(projectId, look) : undefined} playable={verify.result?.status === 'passed'}
-            ring={stage.kind === 'live' ? guide?.stageRing ?? undefined : undefined} />
+            ring={stage.kind === 'live' && !mark.taking && !mark.picture ? guide?.stageRing ?? undefined : undefined}
+            cover={mark.picture ? <GameMarkSheet mark={mark} /> : undefined} />
           {guide ? guide.render(run.installing ? 'installing' : run.run.status === 'starting' ? 'starting'
             : run.run.status === 'running' ? 'running'
               : run.run.status === 'failed' || run.installation?.status === 'failed' ? 'failed' : 'stopped') : null}

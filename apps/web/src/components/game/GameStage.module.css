@@ -25,6 +25,12 @@
   border: 0;
 }
 
+/* Under a cover nothing hears the mouse or the keys. Beside the stage a frame of another origin draws no pictures, so the game
+   stands still, and as it keeps its size it notices nothing else. */
+.stage[data-covered] > * { visibility: hidden; }
+.stage[data-covered] > :last-child { visibility: visible; }
+.stage[data-covered] > .frame { transform: translateX(-200%); }
+
 .shot {
   display: block;
   flex: 1 1 auto;

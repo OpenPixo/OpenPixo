@@ -42,6 +42,7 @@ import { ProjectExtensionsPanel } from './ProjectExtensionsPanel';
 import { useGamePlan } from './game-plan/useGamePlan';
 import { ChangesView } from './panel/ChangesView';
 import { ChangeDiffViewer } from './changes/ChangeDiffViewer';
+import type { ShowAi } from './game/GameMark';
 import { GameView, type GameViewControls } from './panel/GameView';
 import { LibraryView } from './panel/LibraryView';
 import { PlanView } from './panel/PlanView';
@@ -225,6 +226,8 @@ interface Props {
   onPlanGoOn?: (newStage: boolean) => void | Promise<void>;
   /** 计划 sends a message the app wrote for the user. */
   onPlanAsk?: (message: string) => void | Promise<void>;
+  /** Sends the AI a picture of the game that the user drew on, with their words. */
+  onShowAi?: ShowAi;
   /**
    * Disable mutations while the local project is unavailable or pending.
    */
@@ -371,6 +374,7 @@ export function FileWorkspace({
   onOpenAccount,
   onPlanGoOn,
   onPlanAsk,
+  onShowAi,
   viewerOnly = false,
   materializationPending = false,
   filesAuthoritative = true,
@@ -1562,6 +1566,7 @@ export function FileWorkspace({
               agentRunning={runInFlight}
               notYet={notYet}
               look={newGame?.look}
+              onShowAi={onShowAi}
               onOpenFileAtLine={(path, line) => openFileAtLine(path, line)}
               onRefreshFiles={refreshFilesWithoutResult}
             />
