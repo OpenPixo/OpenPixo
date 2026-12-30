@@ -17,7 +17,7 @@ adding art; change code only for what the story needs. README.md has the full fo
   with expressions `calm|smile|happy|angry|sad|surprised|shy`.
 - Menu and button text: `i18n/strings.csv`. Game name: `config/name` in `project.godot`.
 - Text speeds: `@export` properties at the top of `game/game.gd` (OpenPixo's Tune tab edits them). Look: `game/game.tscn`, `ui/theme.tres`. How buttons move and sound: `ui/menu_feel.gd` (autoload `MenuFeel`). After the mouse, the first direction key only shows the choice.
-- `ui/painted_frame.gd` turns a painted frame into the look of a panel or button that keeps its corners at any size. A `PanelContainer` with it is as big as what is in it.
+- `ui/painted_frame.gd` keeps words inside painted panels and buttons, without numbers to guess. `look(picture)` is for a plate that grows with what is in it, `words(plate, text)` for a plate of one size: too long a text gets smaller letters, the plate stays.
 - Story engine (names no autoload, so the check can use it): `game/story/parser.gd`,
   `runner.gd`, `library.gd`. Stage drawing: `game/stage.gd`.
 - `addons/story_files` packs `.story` and `.pxmo` files into exports; keep it enabled.

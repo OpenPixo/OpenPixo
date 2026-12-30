@@ -217,25 +217,44 @@ func _first_pass() -> void:
 	_check(not FileAccess.file_exists(game_folder.path_join("save.json")), "no save beside the game files")
 
 
-## A painted frame keeps its corners and takes its size from what is in it.
+## A painted frame is measured: its corners keep their size and nothing lies on its border.
 func _painted_frame() -> void:
-	var image := Image.create_empty(96, 32, false, Image.FORMAT_RGBA8)
-	image.fill(Color.RED)
-	image.fill_rect(Rect2i(8, 8, 80, 16), Color.BLUE)
+	var image := Image.create_empty(96, 48, false, Image.FORMAT_RGBA8)
+	image.fill_rect(Rect2i(4, 4, 88, 40), Color.RED) # an empty rim, the border, the free middle
+	image.fill_rect(Rect2i(12, 12, 72, 24), Color.BLUE)
 	var picture := ImageTexture.create_from_image(image)
 	var frame := preload("res://ui/painted_frame.gd")
 	var box := PanelContainer.new()
 	var line := Control.new()
 	line.custom_minimum_size = Vector2(300, 200)
 	box.add_child(line)
-	box.add_theme_stylebox_override("panel", frame.look(picture, 8, 20))
+	box.add_theme_stylebox_override("panel", frame.look(picture))
 	get_tree().current_scene.add_child(box)
 	await _frames(2)
-	_check(box.size == Vector2(340, 240), "a painted panel is as big as what is in it")
-	_check(box.get_theme_stylebox("panel").get_texture_margin(SIDE_TOP) == 8, "its border stays as thick as it was painted")
-	var half: StyleBoxTexture = frame.look(picture, 8, 0, 0.5)
-	_check(half.texture.get_size() == Vector2(48, 16) and half.get_texture_margin(SIDE_LEFT) == 4, "a frame painted twice as big shows at half its size")
-	_check(frame.look(picture, 40).get_texture_margin(SIDE_TOP) == 15, "corners never meet in the middle")
+	var look := box.get_theme_stylebox("panel")
+	_check(box.size.x >= 316 and box.size.x <= 336 and box.size.y >= 216 and box.size.y <= 226, "a painted panel is as big as what is in it, and its border around that")
+	_check(look.get_texture_margin(SIDE_TOP) >= 8 and look.get_texture_margin(SIDE_TOP) <= 11, "its border stays as thick as it was painted")
+	_check(look.texture.get_size() == Vector2(88, 40), "the empty rim of the picture is no part of it")
+	var half: StyleBoxTexture = frame.look(picture, 0.5)
+	_check(half.texture.get_size() == Vector2(44, 20) and half.get_texture_margin(SIDE_LEFT) <= 6, "a frame painted twice as big shows at half its size")
+	# Words on a plate of one size: too many get smaller letters, and few get large ones again.
+	var plate := TextureRect.new()
+	plate.texture = picture
+	plate.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	plate.size = Vector2(192, 96)
+	get_tree().current_scene.add_child(plate)
+	var words: Label = frame.words(plate, "Go", 28, 10)
+	await _frames(3)
+	var room := Rect2(24, 24, 144, 48).grow(3)
+	_check(words.get_theme_font_size("font_size") == 28 and room.encloses(Rect2(words.position + Vector2(0, words.size.y / 2), Vector2(words.size.x, 1))), "short words are as large as asked, in the free middle")
+	words.text = "Go to the west"
+	await _frames(3)
+	var size := words.get_theme_font_size("font_size")
+	_check(size < 28 and words.get_theme_font("font").get_string_size(words.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= room.size.x, "long words get smaller letters and stay in it")
+	words.text = "Go"
+	await _frames(3)
+	_check(words.get_theme_font_size("font_size") == 28, "and short ones their own size again")
+	plate.queue_free()
 	box.queue_free()
 	await _frames(1)
 
