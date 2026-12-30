@@ -64,6 +64,7 @@ Compare each owned value with its stated target first: a design range, a cap or 
 | Progression | Grinding an early area or skipping one | Either strategy breaks the intended pacing |
 | Progression | Each upgrade at its highest level, as a count the player can feel: hits to beat each enemy, hits survived, seconds saved | The count never changes (+96% attack against 2 health is still two hits), so the player pays for nothing |
 | The game's own rule | A player who ignores it (never uses the hook, plants the same crop every time) against one who uses it | The first one wins or scores about the same, so the rule decorates the game instead of driving it. Raise what the rule is worth, or what ignoring it costs, until that player loses |
+| Difficulty | What the winner still had: moves, health, time, potions, over several seeds and an ordinary player | It wins a "hard" level with more than half of it unused, so nothing was ever at stake. Count the narrow wins and the narrow losses, not only the wins |
 | Random rewards | Expected attempts per rarity, including any pity counter | Pity triggers later than designed or resets on the wrong event |
 
 Report each finding with the values, the formula and a scenario that shows it. Propose the smallest owned change, then rerun the same scenario and seeds after it.

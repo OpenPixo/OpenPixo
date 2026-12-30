@@ -175,7 +175,7 @@ ${plainCommandRule}
 - For easier, harder, faster or longer, the same player plays both versions and the user hears both results: \`game freeze --before-turn\` is the game as it was, for \`playtest --frozen <id>\`.
 - \`--walk\` (Phaser, 2D Godot) sends the hero everywhere and draws its steps onto the picture (\`playtest.walk.image\`). Use it for every new place and fight: what looks solid is solid, nothing unseen stops or hurts the hero, and a blow that lands costs something.
 - \`--assertions-file\` checks live state at named captures: \`[{"step":"harvest","path":"harvested","op":"gt","value":0}]\`, read from \`window.openpixoState()\` on the web or \`current_scene.openpixo_state() -> Dictionary\` in Godot. Never supply canned results.
-- Balance and win rates over many runs come from a rules-only simulation of the game's own formulas (the \`game-balance-data\` skill), and one real run shows that it matches.
+- Balance and win rates over many runs come from a rules-only simulation of the game's own formulas (the \`game-balance-data\` skill), and one real run shows that it matches. A win with most moves, health or time left was too easy.
 
 ### What "playable" means
 
