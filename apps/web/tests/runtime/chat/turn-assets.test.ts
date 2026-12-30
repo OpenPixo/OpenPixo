@@ -11,6 +11,7 @@ import {
   collectTurnAssets,
   isGalleryImagePath,
   isTurnMediaPath,
+  withCheckpointAssets,
   withoutGalleryImages,
 } from '../../../src/runtime/chat/turn-assets';
 
@@ -144,6 +145,22 @@ describe('withoutGalleryImages', () => {
     const entries = [entry('index.html')];
     expect(withoutGalleryImages(entries, [{ path: 'assets/hero.png', source: 'media', kind: 'image' }])).toBe(entries);
     expect(withoutGalleryImages(entries, [])).toBe(entries);
+  });
+});
+
+// First-time user, 2026-12-30: between the painted town and the sky stood two black pictures with red blots.
+describe('the working pictures of a picture that is taken apart', () => {
+  const made = (name: string) => JSON.stringify({ status: 'done', file: { name } });
+  const names = ['art/picture/flight/tries/plate1-9b9e.png', 'art/picture/flight/tries/map1-1a2b.png', 'art/picture/flight/writing-map.png', 'art/flight/raven.png'];
+  const written = ['art/picture/flight/plate1.png', 'art/picture/flight/map1.png', 'art/picture/flight/again.jpg', 'art/flight/owl.png'];
+
+  it('leaves masks and tries out while the turn runs, after it, and in the cards below', () => {
+    const events = [use('g', 'Bash', { command: 'pixo media generate --surface image' }), result('g', names.map(made).join('\n'))];
+    expect(assets(events).map((a) => a.path)).toEqual(['art/picture/flight/tries/plate1-9b9e.png', 'art/flight/raven.png']);
+    // What the tool then lays beside them is the same pictures again.
+    expect(withCheckpointAssets([], written.map((path) => ({ path, status: 'added' }))).map((a) => a.path)).toEqual(['art/flight/owl.png']);
+    expect(withoutGalleryImages([{ path: 'art/picture/flight/map1.png' }, { path: 'art/picture/flight.json' }], []))
+      .toEqual([{ path: 'art/picture/flight.json' }]);
   });
 });
 
