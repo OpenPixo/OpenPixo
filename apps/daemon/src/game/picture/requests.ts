@@ -1,4 +1,5 @@
 import { goesBeyond, type GamePictureList, type GamePicturePart } from '@openpixo/contracts';
+import type { Box, Size } from './raster.js';
 
 /**
  * What the image model is asked for. Every edit starts from one saved picture and keeps its framing:
@@ -13,6 +14,10 @@ export interface PictureEdit {
   from: string;
   key: string;
   prompt: string;
+  /** What versions up to 1.1.4 asked with. An edit they paid for still serves. */
+  former?: string;
+  /** The map of what this edit takes away, named before it, to look afterwards whether it did. */
+  map?: string;
   /** The scene has to stay where it was. A map may come back shifted: it is lined up later. */
   steady: boolean;
 }
@@ -29,15 +34,24 @@ export const EXTEND = 'Paint the grey so that the same place simply goes on. Add
 
 const COUNTED = /\b(?:all|every|each|both|two|three|four|five|six|seven|eight|nine|ten|[2-9]|[1-9]\d+)\b/iu;
 /** The image model only knows how many there are if somebody says so. */
-const told = (part: Pick<GamePicturePart, 'what' | 'count'>) => (part.count ?? 1) < 2 || COUNTED.test(part.what) ? part.what : `all ${part.count} of these, not just one: ${part.what}`;
+export const told = (part: Pick<GamePicturePart, 'what' | 'count'>) => (part.count ?? 1) < 2 || COUNTED.test(part.what) ? part.what : `all ${part.count} of these, not just one: ${part.what}`;
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export const mapPrompt = (parts: ReadonlyArray<Pick<GamePicturePart, 'what' | 'count'>>): string =>
   `Edit image 1 into a colour map of its objects, for cutting them out. ${SAME} Fill each object listed here with one single flat colour right up to its outer edge, outline included: `
   + 'no shading, no texture, no glow, no lines inside, no text, no blur, hard edges. '
   + parts.map((part, i) => `${capital(told(part))}: ${MAP_COLOURS[i]![0]} #${MAP_COLOURS[i]![1]}.`).join(' ') + ' Everything else: black #000000.';
-export const platePrompt = (things: string, note = ''): string =>
-  `Edit image 1. Remove only these things, together with the shadows they cast, and paint what was behind them so that nothing looks missing: ${things}. ${note} Keep everything else exactly as it is. ${SAME}`;
+/** `whole` is for things that become parts. Without these words the model took the filling out of a card and left its frame (tower-path, 2026-12-30). */
+export const platePrompt = (things: string, note = '', whole = false): string =>
+  `Edit image 1. Remove only these things${whole ? ', each of them whole with its own rim and frame' : ''}, together with the shadows they cast, and paint what was behind them so that nothing looks missing: ${things}. ${note} Keep everything else exactly as it is. ${SAME}`;
+const percent = (part: number, whole: number) => Math.round(100 * part / whole);
+/** Another one of a kind that nobody listed. What it is called in the list says where the listed one stands, not this one. */
+export const alikePrompt = (what: string, { x, y, w, h }: Box, all: Size): string =>
+  `another one that looks like "${what}", centered ${percent(x + w / 2, all.w)} percent from the left and ${percent(y + h / 2, all.h)} percent from the top`;
+/** The place as the picture shows it is smeared where the things stood. Told in words what to keep, the model painted another place again. */
+export const smearPrompt = ({ x, y, w, h }: Box, all: Size): string =>
+  `Edit image 1. The surface between ${percent(x, all.w)} and ${percent(x + w, all.w)} percent from the left and between ${percent(y, all.h)} and ${percent(y + h, all.h)} percent from the top is smeared and blurred in spots. `
+  + `Paint each of these spots like the clean surface around it, as sharp as the rest of the picture. Every path, surface and edge keeps its place and its width, and nothing new is added. Keep everything else exactly as it is. ${SAME}`;
 export const walkPrompt = (legs: string): string =>
   `Edit this 2 by 2 sheet. Show the four key poses of one ${legs === 'four legs' ? 'crawling' : 'walking'} cycle on ${legs}, in reading order. `
   + 'Everything above the hips stays the same drawing in the same place. Each copy stays in its own quarter. Flat pure green #00ff00, no shadow, no text.';
@@ -51,12 +65,14 @@ export const thrownLights = (list: GamePictureList) => cutLayers(list).flatMap(l
 export function pictureEdits(list: GamePictureList): PictureEdit[] {
   const layers = cutLayers(list), words = liveWriting(list), lights = thrownLights(list), edits: PictureEdit[] = [];
   if (words) {
-    edits.push({ from: 'plate0', key: 'writing', prompt: platePrompt(words), steady: true },
-      { from: 'plate0', key: 'writing-map', prompt: mapPrompt([{ what: words + ' (only the letters and digits themselves, not the panel behind them)' }]), steady: false });
+    edits.push({ from: 'plate0', key: 'writing-map', prompt: mapPrompt([{ what: words + ' (only the letters and digits themselves, not the panel behind them)' }]), steady: false },
+      { from: 'plate0', key: 'writing', prompt: platePrompt(words), map: 'writing-map', steady: true });
   }
-  layers.forEach((layer, i) => edits.push(
-    { from: `plate${i}`, key: `map${i + 1}`, prompt: mapPrompt(layer.parts!), steady: false },
-    { from: words && !i ? 'clean' : `plate${i}`, key: `plate${i + 1}`, prompt: platePrompt(layer.remove || layer.parts!.map(told).join('; '), layer.note), steady: true }));
+  layers.forEach((layer, i) => {
+    const things = layer.remove || layer.parts!.map(told).join('; ');
+    edits.push({ from: `plate${i}`, key: `map${i + 1}`, prompt: mapPrompt(layer.parts!), steady: false },
+      { from: words && !i ? 'clean' : `plate${i}`, key: `plate${i + 1}`, prompt: platePrompt(things, layer.note, true), former: platePrompt(things, layer.note), map: `map${i + 1}`, steady: true });
+  });
   if (lights.length) {
     edits.push({ from: `plate${layers.length}`, key: 'unlit', steady: true, prompt: `Edit image 1. Take away only this light, its reflections and the shadows inside it: ${lights.join('; ')}. `
       + `What remains is the same surface in the unlit colours of the rest of the scene. All other lights stay. Keep everything else exactly as it is. ${SAME}` });
