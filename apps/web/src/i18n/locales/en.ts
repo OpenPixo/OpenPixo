@@ -5373,6 +5373,8 @@ export const en = {
   "gamePlaytest.burst": "{name}: {seconds} s of play from {time} s, picture by picture.",
   "gamePlaytest.walkMenu": "See where the hero can walk",
   "gamePlaytest.walk": "Yellow is where the hero's feet went, red is where it was stopped, and pink is where it was lost.",
+  "gamePlaytest.walkShort": "The hero got through only {part}% of this place, so the rest has not been checked.",
+  "gamePlaytest.walkStuck": "The hero kept falling at the same spot and never got past it, so the rest of this place has not been checked.",
   "gamePlaytest.walkImage": "The game with everywhere the hero could walk",
   "gamePlaytest.walkCrossed": "It walked through: {names}.",
   "gamePlaytest.walkHits": "What cost it health, pushed it or hid it",

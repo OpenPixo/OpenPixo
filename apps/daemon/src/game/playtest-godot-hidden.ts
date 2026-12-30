@@ -20,12 +20,13 @@ var was: Variant = null
 var first := true
 
 # How strongly a picture is painted, cell by cell. Null when it cannot be read.
-func _grid(texture: Texture2D, part: Rect2, wide: int, high: int) -> Variant:
-    var key := str(texture.get_instance_id(), part, wide, "x", high)
+func _grid(id: int, part: Rect2, wide: int, high: int) -> Variant:
+    var key := str(id, part, wide, "x", high)
     if grids.has(key):
         return grids[key]
     grids[key] = null
-    var kept: Image = null if texture is ViewportTexture else texture.get_image()
+    var texture := instance_from_id(id) as Texture2D
+    var kept: Image = null if texture == null or texture is ViewportTexture else texture.get_image()
     var image: Image = kept.duplicate() if kept and not kept.is_empty() else null
     if image and (not image.is_compressed() or image.decompress() == OK) and Rect2(Vector2.ZERO, image.get_size()).encloses(part) and int(part.size.x) > 0 and int(part.size.y) > 0:
         image = image.get_region(Rect2i(part))

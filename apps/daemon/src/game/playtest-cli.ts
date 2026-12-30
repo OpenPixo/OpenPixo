@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BLIND_PLAYERS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, GAME_RELOAD, gameDrawingFaultText, gameFreezeText, gameReloadLines, gamePlaytestPreset,
-  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, gameLookLines, gameWalkLines, gameWatchLines, GAME_WALK_LIMITS, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
+  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, gameLookLines, gameWalkLines, gameWalkShortLines, gameWatchLines, GAME_WALK_LIMITS, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
   randomGamePlaytestSeed, type GamePlaytestReport, type GameViewport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { decodeAgentTextBytes } from '../text-file-decoding.js';
@@ -30,7 +30,7 @@ export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project
   + '    Players that see nothing come with it: ' + Object.entries(GAME_BLIND_PLAYERS).map(([name, does]) => name + ' ' + does).join(', ') + '. They get through titles and choices by themselves. A round that one of them wins, or in which it lives as long as a player who tries, asks nothing of a player.\n'
   + '    A fast round that somebody plays is also watched from outside, and "Seen from outside" says where it looked different from what counted: things that went through one another, blows and clicks without an answer, wrong numbers, figures that stand still while they act, and what a player could not see the hero behind. "Sound:" says what a player hears: how often each file played, what happened without a sound, what covers the music, repeats, crackling and silence. Nothing is played aloud. It reports and never fails the check.\n'
   + '    It also names what a player sees at first sight in the pictures: a background that repeats with a hard line, a picture that ends in a straight cut, art that is loaded and never shown, and a burst in which nothing changes.\n'
-  + '    --walk sends the hero everywhere with the real keys and draws onto the game\'s own picture where its feet went, what stopped them and where it was lost. So you see what is solid, and what only looks it. It names the pictures its feet went through and those that touched it, with the health that cost, and what a player cannot see the hero behind.\n'
+  + '    --walk sends the hero everywhere with the real keys and draws onto the game\'s own picture where its feet went, what stopped them and where it was lost. So you see what is solid, and what only looks it. It names the pictures its feet went through and those that touched it, with the health that cost, and what a player cannot see the hero behind. A walk that saw only a small part of the place fails and says where it got no further: bring the hero past that spot with --script.\n'
   + '    For Phaser and 2D Godot games with a hero on WASD or the arrow keys. It starts after the script, on the clock of --fast, for ' + GAME_WALK_LIMITS.durationMs / 1000 + ' s of game time unless --duration says otherwise. A --player then only answers menus.\n'
   + '    --health names the state field with the hero\'s health for --walk, such as player.candles, when its name does not say so.\n'
   + '    --query opens a web game with these URL parameters, for example --query layout=example, instead of a switch built into the game.\n'
@@ -166,6 +166,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       console.log('Playtest: ' + result.status + ' (' + result.playtest.durationMs + (result.playtest.fast ? ' ms game time' : ' ms')
         + (result.playtest.viewport ? ', ' + gameViewportText(result.playtest.viewport) : '')
         + (result.playtest.query ? ', ?' + result.playtest.query : '') + ')');
+      if (result.playtest.walk) for (const line of gameWalkShortLines(result.playtest.walk)) console.log(line);
       const replay = gamePlaytestReplayHint(result.playtest);
       if (replay) console.log(replay);
       if (result.playtest.reasonCode) console.log(result.playtest.reasonCode);

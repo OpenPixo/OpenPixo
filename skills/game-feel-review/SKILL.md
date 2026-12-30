@@ -76,7 +76,7 @@ export default (state) => ({ hold: ['KeyD'], ...(state.enemiesNear >= 5 ? { burs
 
 ### Where the hero can walk
 
-A game's own checks know only what its code calls solid or a hit. The player knows only the picture. `pixo game playtest --walk` compares the two from outside, for a Phaser or 2D Godot game with a hero on the keys: it walks the hero everywhere and draws each step onto the picture. When the game does not open in the place you mean, bring the hero there with `--script` first.
+A game's own checks know only what its code calls solid or a hit. The player knows only the picture. `pixo game playtest --walk` compares the two from outside, for a Phaser or 2D Godot game with a hero on the keys: it walks the hero everywhere and draws each step onto the picture. When the game does not open in the place you mean, bring the hero there with `--script` first. A walk that fails with "The walk saw only …" says nothing about the rest of the place: bring the hero past that spot the same way, and walk on from there.
 
 `playtest.walk.image` is the game's own picture with every step in it. Read it as a player would:
 

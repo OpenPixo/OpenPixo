@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, canWalkGame, checkedGameHeardReport, checkedGameReloads, checkedGameWatchReport, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameMomentClaims, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, gameWalkReport, isGameBlindPlayer, isGameLookPicture, isGameWalkPicture, parseGamePlaytestRequest, parseGameWalkTrace, type EngineProfile, type GameDrawing, type GamePlaytestReason,
+import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, canWalkGame, checkedGameHeardReport, checkedGameReloads, checkedGameWatchReport, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameMomentClaims, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, gameWalkReport, gameWalkShortLines, isGameBlindPlayer, isGameLookPicture, isGameWalkPicture, parseGamePlaytestRequest, parseGameWalkTrace, type EngineProfile, type GameDrawing, type GamePlaytestReason,
   type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
 import { resolveGameCompareTarget, type GameWebCapture } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
@@ -264,7 +264,10 @@ export async function playtestGame(options: {
       : 'burst' in input && !result.playtest.bursts?.some(({ name }) => name === input.burst) ? [input.burst] : []);
     if (lost.length && !step.message) step.message = `The report had no room for these named pictures: ${lost.join(', ')}. Ask for fewer at once${web ? ' or use a smaller --viewport' : ''}.`;
     if (request.walk && !result.playtest.walk && !step.message) throw new Error('The walk left no record behind. Play the game once without --walk to see whether it starts.');
-    const failed = !result.playtest.completed || result.playtest.assertions?.ok === false
+    // It read like a pass once, after the hero had fallen into the first gap for three minutes.
+    const short = result.playtest.walk && gameWalkShortLines(result.playtest.walk)[0];
+    if (short && !step.message) step.message = short;
+    const failed = !result.playtest.completed || Boolean(short) || result.playtest.assertions?.ok === false
       || result.playtest.pageErrors.length > 0 || result.playtest.console.some(message => message.level === 'error');
     step.status = result.status = failed ? 'failed' : 'passed';
   } catch (error) {

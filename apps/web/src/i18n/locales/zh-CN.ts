@@ -5352,6 +5352,8 @@ export const zhCN: Dict = {
   "gamePlaytest.burst": "{name}：从第 {time} 秒起 {seconds} 秒的连续画面。",
   "gamePlaytest.walkMenu": "看看主角能走到哪里",
   "gamePlaytest.walk": "黄色是主角走过的地方，红色是被挡住的地方，粉色是主角倒下或掉落的地方。",
+  "gamePlaytest.walkShort": "主角只走到了这个地方的 {part}%，其余部分还没有检查。",
+  "gamePlaytest.walkStuck": "主角总在同一个地方掉下去，没能走过去，后面的部分还没有检查。",
   "gamePlaytest.walkImage": "标出主角能走到哪里的游戏画面",
   "gamePlaytest.walkCrossed": "主角穿过了：{names}。",
   "gamePlaytest.walkHits": "让主角掉血、把它推开或挡得看不见的瞬间",

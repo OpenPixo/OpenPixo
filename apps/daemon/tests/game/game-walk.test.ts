@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EngineProfile, GameWalkTrace, GameWebCaptureResult } from '@openpixo/contracts';
 import { pruneGameVerifyArtifacts } from '../../src/game/frame-store.js';
 import { withPlayerNotes } from '../../src/game/cli-report.js';
+import { keepGameMoments, readGameMoments } from '../../src/game/moments-store.js';
 import { playtestGame } from '../../src/game/playtest.js';
 import { registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { runGameCli } from '../../src/game/verify-cli.js';
@@ -104,6 +105,32 @@ it('draws who walked where no hero is, and what the game showed where nobody wal
   expect(await blue((await gameWalkPicture({ ...alone, views: [] }, pictures))!)).toBe(false);
 });
 
+// escape-run, 2026-12-30: 16 of 360 steps, and the result read like a pass.
+it('does not let a walk pass that saw only a small part, and says so first wherever it is read', async () => {
+  const jumps = Array.from({ length: 9 }, () => [...Array.from({ length: 12 }, (_, i) => [200 + i * 25, 500]), ...Array.from({ length: 6 }, (_, i) => [500 + i * 10, 520 + i * 35]), null]).flat() as GameWalkTrace['trail'];
+  const { others: _others, hidden: _hidden, ...plain } = trace, fell: GameWalkTrace = { ...plain, ended: 'keys-stopped', way: 'sides', trail: jumps, place: [0, 0, 12_160, 720] }, told = /^The walk saw only 3% of the place: the hero fell at \(550, 695\) 9 times/u;
+  const { result } = await walk({ walk: JSON.stringify(fell) });
+  expect(result).toMatchObject({ status: 'failed', steps: [{ status: 'failed', message: expect.stringMatching(told) }], playtest: { completed: true, walk: { short: { part: 0.029, at: [550, 695], times: 9, fell: true } } } });
+  expect(withPlayerNotes(result)).toMatchObject({ notes: [expect.stringMatching(told)] });
+  expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest?.walk?.short).toEqual(result.playtest.walk!.short);
+  await expect(registerGameVerifyResult(artifactDir, { ...result, status: 'passed' })).rejects.toThrow(/Invalid passing playtest/);
+
+  vi.stubEnv('PIXO_TOOL_TOKEN', '');
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(result)));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await runGameCli(['playtest', '--project', 'game', '--daemon-url', 'http://127.0.0.1:7456', '--walk']);
+  const said = log.mock.calls.flat().join('\n');
+  expect(said).toMatch(/^Playtest: failed[^\n]*\nThe walk saw only 3% of the place/u);
+  expect(process.exitCode).toBe(1);
+
+  const kept = path.join(root, 'moments'), mapped = (walked: object) => ({ ...result, playtest: { ...result.playtest, walk: { ...walked, places: ['forest'] } } }) as typeof result;
+  await keepGameMoments(kept, mapped(result.playtest.walk!), undefined);
+  expect((await readGameMoments(kept))?.walked).toBeUndefined();
+  const { short: _short, ...whole } = result.playtest.walk!;
+  await keepGameMoments(kept, mapped(whole), undefined);
+  expect((await readGameMoments(kept))?.walked).toEqual(['forest']);
+});
+
 it('says so when a walk left nothing behind, and refuses an engine it cannot look into', async () => {
   for (const nothing of [{}, { walk: '{"ended":"won"}' }]) {
     expect((await walk(nothing)).result).toMatchObject({ status: 'failed', steps: [{ message: expect.stringMatching(/walk left no record/) }] });
@@ -132,12 +159,12 @@ it('sends --walk and prints what it found in words', async () => {
   expect(error).toHaveBeenLastCalledWith(expect.stringMatching(/--script, not a preset/));
 });
 
-const godotGame = async (script: string, request: object = { walk: true }) => {
+const godotGame = async (script: string, request: object = { walk: true }, says = expect.stringMatching(/^$/)) => {
   await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n[application]\nconfig/name="Room"\nrun/main_scene="res://main.tscn"\n[display]\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n');
   await writeFile(path.join(projectDir, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n');
   await writeFile(path.join(projectDir, 'main.gd'), script);
   const result = await playtestGame({ profile: profile(['godot', '--path', '.'], 'godot', 60_000), projectDir, artifactDir, request, resolveTool: () => process.env.PIXO_TEST_GODOT! });
-  expect(result.steps[0]!.message ?? '').toBe('');
+  expect(result.steps[0]!.message ?? '').toEqual(says);
   return result;
 };
 // camp-day, 2026-12-29: tents, a well and a signpost that everyone walked through.
@@ -318,4 +345,43 @@ func openpixo_state() -> Dictionary:
     return {}
 `, { fast: true, durationMs: 12_000, script });
   expect(playtest.watch!.hidden).toMatchObject([{ name: 'Duke' }]);
+});
+
+it.runIf(process.env.PIXO_TEST_GODOT)('jumps late over the first gap of a Godot game and says that it never got past the second', { timeout: 180_000 }, async () => {
+  const { status, playtest } = await godotGame(`extends Node2D
+var hero := Sprite2D.new()
+var fall := 0.0
+func _ready() -> void:
+    var picture := Image.create(60, 50, false, Image.FORMAT_RGBA8)
+    picture.fill(Color.CORAL)
+    hero.name = "Fox"
+    hero.texture = ImageTexture.create_from_image(picture)
+    hero.offset = Vector2(0, -25)
+    hero.position = Vector2(200, 500)
+    add_child(hero)
+    var camera := Camera2D.new()
+    camera.limit_left = 0
+    camera.limit_top = 0
+    camera.limit_right = 8000
+    camera.limit_bottom = 720
+    hero.add_child(camera)
+func _process(delta: float) -> void:
+    hero.position.x = clampf(hero.position.x + (int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_A))) * 400 * delta, 40, 7960)
+    var hole := hero.position.x > 900 and hero.position.x < 1200 or hero.position.x > 2000 and hero.position.x < 3000
+    if hero.position.y >= 500 and not hole and (Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_SPACE)):
+        fall = -700
+    fall += 1500 * delta
+    hero.position.y += fall * delta
+    if not hole and hero.position.y >= 500 and hero.position.y < 560:
+        hero.position.y = 500
+        fall = 0
+    if hero.position.y > 760:
+        hero.position = Vector2(200, 500)
+        fall = 0
+func openpixo_state() -> Dictionary:
+    return {}
+`, { walk: true }, expect.stringMatching(/^The walk saw only 27% of the place: the hero fell at/));
+  const { short } = playtest.walk!;
+  expect([status, short]).toMatchObject(['failed', { fell: true, part: expect.closeTo(0.27, 1) }]);
+  expect([short!.at[0] > 2000 && short!.at[0] < 2700, short!.times > 2]).toEqual([true, true]);
 });

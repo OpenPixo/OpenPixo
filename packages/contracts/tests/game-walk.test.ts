@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkedGameWalkReport, GAME_WALK_LIMITS, gameWalkLines, gameWalkReport, parseGamePlaytestRequest, parseGameWalkTrace, type GameWalkTrace } from '../src/index.js';
+import { checkedGameWalkReport, GAME_WALK_LIMITS, gameWalkLines, gameWalkReport, gameWalkShortLines, parseGamePlaytestRequest, parseGameWalkTrace, type GameWalkTrace } from '../src/index.js';
 import { host, page, run } from './fast-page-fixture.js';
 
 /** A game of pictures that decides in its own code what is solid, as ten of the twelve 2D games of the test round of 2026-12-29 did. */
@@ -125,6 +125,61 @@ it('runs through a side view, jumps where it was lost before and marks every los
   // Every place it was lost at has a picture, though it may lie below its edge.
   expect(frames).toEqual(trace.views.map(view => view.picture));
   for (const [x] of trace.lost) expect(trace.views.some(({ at }) => x * at[0] + at[1] < 1 && x * at[0] + at[1] > 0)).toBe(true);
+});
+
+// escape-run, 2026-12-30: the walk passed with 0 stops and 0 lost after 16 of 360 steps, because the game put the same fox back at the start.
+describe('a walk that saw only a small part', { timeout: 60_000 }, () => {
+  const RUN = (holes: string, wide = 6000) => `${WORLD}
+    const hero = thing('fox', 200, 500, 60, 50), view = Object.assign(camera(), { useBounds: true, getBounds: () => ({ x: 0, y: 0, width: ${wide}, height: 720 }) }); let fall = 0, wall = Infinity; scenes.push(scene([hero, thing('mushroom', 420, 500, 90, 60)], view));
+    const hole = x => ${holes}, back = () => { hero.x = 200; hero.y = 500; fall = 0; };
+    window.tick = dt => { hero.x = Math.min(${wide} - 40, wall, Math.max(40, hero.x + axis('A', 'D') * 400 * dt)); const floor = hole(hero.x) ? 2000 : 500;
+      if (hero.y >= 500 && floor === 500 && (keys.has('W') || keys.has('Space'))) fall = -700; fall += 1500 * dt; hero.y += fall * dt; if (hero.y >= floor && hero.y < 560) { hero.y = floor; fall = 0; }
+      if (hero.y > 760) back(); view.scrollX = Math.max(0, hero.x - 640); };`;
+
+  it('says first how little it saw when the hero falls into the same hole again and again', async () => {
+    const { trace } = await walk(`${RUN('x > 900 && x < 1900')} every(tick);`), report = gameWalkReport(trace), { short } = report;
+    expect(trace.lost.length).toBeGreaterThan(5);
+    expect(short).toMatchObject({ fell: true, part: expect.closeTo(0.17, 1) });
+    expect([short!.at[0] > 900 && short!.at[0] < 1500, short!.times > 5]).toEqual([true, true]);
+    expect(gameWalkShortLines(report)[0]).toMatch(/^The walk saw only \d+% of the place: the hero fell at \(\d+, \d+\) \d+ times and never got past it\..+--script.+--player/u);
+  });
+
+  it('walks on from where a script brought the hero, and then has seen the place', async () => {
+    const { trace } = await walk(`${RUN('x > 900 && x < 1900')} every(dt => { if (keys.has('J')) hero.x = 2000; tick(dt); });`, { script: [{ key: 'J', down: true }, { wait: 200 }, { key: 'J', down: false }] });
+    expect(Math.max(...trail(trace).map(([x]) => x))).toBeGreaterThan(5800);
+    expect(gameWalkReport(trace).short).toBeUndefined();
+  });
+
+  it('jumps as late as it can where the hero fell, and once more in the air when that was too short', async () => {
+    // A jump goes 373 far here, so one that starts early does not reach the other side.
+    const { trace } = await walk(`${RUN('x > 900 && x < 1200', 3000)} every(tick);`);
+    expect(Math.max(...trail(trace).map(([x]) => x))).toBeGreaterThan(2800);
+    expect(gameWalkReport(trace).short).toBeUndefined();
+  });
+
+  it('says where it got no further when something stops the hero that no arrow key gets past', async () => {
+    const { trace } = await walk(`${RUN('false')} wall = 900; let still = 0; every(dt => { const x = hero.x; tick(dt); still = hero.x === x ? still + dt : 0; if (still > 2) { back(); still = 0; } });`), report = gameWalkReport(trace);
+    expect(report.short).toMatchObject({ fell: false, at: [900, 500] });
+    expect(gameWalkShortLines(report)[0]).toMatch(/^The walk saw only \d+% of the place: the hero got no further than \(900, 500\)/u);
+  });
+
+  it('is quiet about a place that was walked whole, one the hero cannot leave, a world that goes round, and a knight who comes down fast', async () => {
+    const quiet = async (game: string) => { const { trace } = await walk(game); return [gameWalkReport(trace).short, trace.lost.length]; };
+    expect(await quiet(`${RUN('false', 3000)} every(tick);`)).toEqual([undefined, 0]);
+    expect(await quiet(`${RUN('false', 1280).replace('-700', '-1500').replace('1500 * dt', '5000 * dt')} every(tick);`)).toEqual([undefined, 0]);
+    expect(await quiet(`${ROOM} Object.assign(scenes[0].cameras.main, { useBounds: true, getBounds: () => ({ x: 0, y: 0, width: 5000, height: 4000 }) }); every(move);`)).toEqual([undefined, 0]);
+    expect(await quiet(`${WORLD} const hero = thing('ship', 200, 500, 60, 50); scenes.push(scene([hero])); every(dt => { hero.x = (hero.x + axis('A', 'D') * 500 * dt + 1280) % 1280; });`)).toEqual([undefined, 0]);
+  });
+
+  it('takes no other word for it from a page or a report that is not trusted', () => {
+    const trace = { ended: 'time', hero: { name: 'fox', size: [60, 50] }, way: 'sides', views: [], trail: [[0, 0], [100, 0]], stops: [], lost: [], hits: [], crossed: [], stoppedBy: [], touched: [], lostApart: 0, unseen: 0 } as unknown as GameWalkTrace;
+    expect(parseGameWalkTrace(JSON.stringify({ ...trace, place: [0, 0, 'far', 1] }))).toBeNull();
+    const report = gameWalkReport(parseGameWalkTrace(JSON.stringify({ ...trace, place: [0, 0, 1000, 720] }))!);
+    // Nothing held it up, so more time is what helps.
+    expect(gameWalkShortLines(report)[0]).toMatch(/^The walk saw only 10% of the place: time ran out at \(100, 0\)\..+--duration/u);
+    expect(checkedGameWalkReport(report)).toEqual(report);
+    expect(checkedGameWalkReport({ ...report, short: { at: [1, 2], times: 'often', fell: true } } as never)).toBeNull();
+  });
 });
 
 // boss-duel, 2026-12-29: the boss rammed a knight through the whole hall and it cost him nothing.

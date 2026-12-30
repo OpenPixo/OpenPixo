@@ -174,7 +174,8 @@ func _note(node: CanvasItem, outer: Transform2D, alpha: float) -> void:
         var glows: bool = node.material is CanvasItemMaterial and node.material.blend_mode == CanvasItemMaterial.BLEND_MODE_ADD
         thing.picture = not look.soft and not glows and alpha > 0.5
         var turn := Vector2(-1 if flips[0] else 1, -1 if flips[1] else 1)
-        thing.merge({"texture": texture, "part": part, "alpha": alpha, "soft": look.soft or glows,
+        # Its id only: the walk is still waiting for its next turn when the game quits, and a picture it held on to would count as leaked.
+        thing.merge({"texture": texture.get_instance_id(), "part": part, "alpha": alpha, "soft": look.soft or glows,
             "cut": thing.lens * to_world * Transform2D(Vector2(area.size.x * turn.x, 0), Vector2(0, area.size.y * turn.y), Vector2(area.end.x if flips[0] else area.position.x, area.end.y if flips[1] else area.position.y))})
     shown[node] = thing
 
@@ -276,9 +277,13 @@ func _step(hold: Array) -> Variant:
         away += 1
     if trace.trail.size() < ${GAME_WALK_LIMITS.trail} and (trail_last == null or at.distance_to(trail_last) > 3):
         if trail_last != null and at.distance_to(trail_last) > leap:
+            # Up out of a hole and back where it was before, it starts over. Anything else that moves it, such as a door or its own way down, is no loss.
+            if trace.way == "sides" and trail_last.y - at.y > tall * 0.5 and absf(trail_last.x - at.x) > wide * 0.5 and trace.trail.any(func(been): return been != null and at.distance_to(Vector2(been[0], been[1])) < leap):
+                _lose(trail_last, false)
             trace.trail.append(null)
         trace.trail.append([snappedf(at.x, 0.1), snappedf(at.y, 0.1)])
         trail_last = at
+    _note_place(thing.node)
     var body := Rect2(at.x - wide * 0.35, at.y - tall * 0.85, wide * 0.7, tall * 0.75)
     var names := {}
     for other in _places().values():
@@ -333,6 +338,41 @@ func _step(hold: Array) -> Variant:
                 if touch.shove > tall:
                     await _shoot(hold, at, k, 0.0, [touch.name], 1)
     return at
+
+# All that the game's camera may show. A side without a limit is none.
+func _note_place(node: Node) -> void:
+    var camera := node.get_viewport().get_camera_2d()
+    if camera == null or camera.get("limit_enabled") == false:
+        return
+    var across: bool = camera.limit_right > camera.limit_left and camera.limit_right - camera.limit_left < 1000000
+    var down: bool = camera.limit_bottom > camera.limit_top and camera.limit_bottom - camera.limit_top < 1000000
+    if not across:
+        return
+    var now_is := [camera.limit_left, camera.limit_top if down else 0, camera.limit_right, camera.limit_bottom if down else 0]
+    var p: Array = trace.get("place", now_is)
+    trace.place = [mini(p[0], now_is[0]), mini(p[1], now_is[1]), maxi(p[2], now_is[2]), maxi(p[3], now_is[3])]
+
+# The hero is gone or starts over. Where it fell, the ground ended before that, and there it jumps the next time.
+var edges := []
+func _lose(last: Vector2, is_gone: bool) -> void:
+    var edge := last
+    var index: int = trace.trail.size() - 1
+    while index > 0 and trace.trail[index] != null and trace.trail[index - 1] != null and trace.trail[index - 1][1] < trace.trail[index][1]:
+        index -= 1
+        edge = Vector2(trace.trail[index][0], trace.trail[index][1])
+    var fell := last.y - edge.y > tall * 0.8
+    if not is_gone and not fell:
+        return
+    var x := edge.x if fell else last.x
+    var v: float = way.across.length() if way.across != null else way.down.length()
+    # A jump that fell short began at the edge it knows.
+    var known := edges.filter(func(one): return absf(one.x - x) < v * 0.8)
+    if known.is_empty():
+        edges.append({"x": x, "fell": fell, "times": 1})
+    else:
+        known[0].times += 1
+    if trace.lost.size() < ${GAME_WALK_LIMITS.lost}:
+        trace.lost.append([last.x, last.y])
 
 func _shoot(hold: Array, at: Vector2, k: Array, lost: float, by: Array, most: int) -> void:
     var kind := str(by) + ("" if lost else " pushes")
@@ -1034,6 +1074,8 @@ func _sideways() -> String:
     var v: float = way.across.length() if way.across != null else way.down.length()
     var begin: Variant = _feet()
     var went := 0.0
+    var hop_from := -1000000
+    var hop_twice := false
     for side in ["right", "left"]:
         var first: Variant = _feet()
         if first == null:
@@ -1045,8 +1087,14 @@ func _sideways() -> String:
         var ahead_is := 1.0 if side == "right" else -1.0
         while tries < 4:
             var place: Variant = _feet()
-            var risky: bool = place != null and trace.lost.any(func(spot): return (spot[0] - place.at.x) * ahead_is > -v * 0.1 and (spot[0] - place.at.x) * ahead_is < v * 0.35)
-            var at: Variant = await _step([keys[side], jump if jump != "" else "Space"] if risky else [keys[side]])
+            var near := edges.filter(func(one): return (one.x - place.at.x) * ahead_is > -v * 0.1 and (one.x - place.at.x) * ahead_is < v * (0.12 if one.fell else 0.35)) if place != null else []
+            # Over a gap it jumps as late as it can, and every other time once more in the air.
+            if not near.is_empty() and now - hop_from > 1000:
+                hop_from = now
+                hop_twice = near[0].times % 2 == 0
+            var air := now - hop_from
+            var up_now := air < 450 or hop_twice and air >= 550 and air < 950
+            var at: Variant = await _step([keys[side], jump if jump != "" else "Space"] if up_now else [keys[side]])
             if at == null:
                 return "hero-gone"
             var ahead: float = (at.x - last.x) * ahead_is
@@ -1120,8 +1168,8 @@ func _rounds() -> void:
             if not trace.has("health") or touches.is_empty():
                 return
             continue
-        if trail_last != null and ended == "hero-gone" and trace.lost.size() < ${GAME_WALK_LIMITS.lost}:
-            trace.lost.append([trail_last.x, trail_last.y])
+        if trail_last != null and ended == "hero-gone":
+            _lose(trail_last, true)
         trace.trail.append(null)
         trail_last = null
         # Most games start over on one of these.
