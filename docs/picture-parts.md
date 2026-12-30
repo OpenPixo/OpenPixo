@@ -28,7 +28,9 @@ All in `apps/daemon/src/game/picture/`. Each knows only the ones before it.
 - **Edits**: `requests` (what the image model is asked), `painter` (the media route), `workshop` (the folder
   with every edit and what it was made from, so a changed list repaints only what it changes). Live words go
   first: the edits without panels start from `clean.png`, the picture without its words. Painted from the picture
-  itself they brought the words back onto the empty stage.
+  itself they brought the words back onto the empty stage. Whole figures can go this way too, when the game puts
+  its own there. What the edit painted anew around them, such as the road they stood on, then comes along, each
+  change whole or not at all.
 - **Cutting**: `segment`, `matte`, `cut`, `stage`, `writing`, `walk`, `beyond`, `light`, `attach`, `overhang`
   (what the picture's edge cut off), `fracture` (where a thing gives way), `shards` (its pieces and their
   painted edges), `ambient` (light that belongs to no lamp), and `peel`, which runs them. `compose` puts
