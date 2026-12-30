@@ -237,7 +237,19 @@ function supportsPatchStreaming(userAgent: unknown): boolean {
 
 /** Codex only learns that a step was refused. It would tell the user that they refused it. */
 const UNANSWERED_APPROVAL = 'No one answered your request for approval in OpenPixo in time, so it was denied. The user may be away. '
-  + 'Do not ask for it again on your own. Finish what you can without it, then tell the user which step still needs their approval.';
+  + 'Do not ask for it again or get it another way on your own. Finish what you can without it, then tell the user which step still needs their approval.';
+
+/**
+ * Codex reads "rejected by user" as a no to that one command and may do the same thing with another its sandbox allows.
+ * The card promises the user that the step is skipped. Work on the project's own files never depended on the answer.
+ */
+function refusedApproval(request: CodexApprovalRequest): string {
+  const asked = (request.reason ?? request.command ?? request.paths.join(', ')).replace(/\s+/gu, ' ').trim().slice(0, 400);
+  return `The user answered Deny in OpenPixo${asked ? ` to this request of yours: "${asked}"` : ' to your request'}. `
+    + 'That is a no to the thing itself and not only to this command, so do not get it another way, inside the sandbox either. '
+    + 'Work on the project\'s own files goes on as usual. If something they asked for needs it, leave that out, '
+    + 'and tell them in your reply what is missing and that it needs the step they refused.';
+}
 
 export function attachCodexAppServerSession(
   opts: CodexAppServerSessionOptions,
@@ -321,6 +333,7 @@ export function attachCodexAppServerSession(
     approvals.delete(requestId);
     onAgentEvent({ type: 'approval_resolved', requestId, decision, ...(status ? { status } : {}) });
     if (approval.permissions && decision === 'cancel' && !aborted) interruptTurn();
+    if (decision === 'decline') void steer(status ? UNANSWERED_APPROVAL : refusedApproval(approval.request));
     return true;
   }
 
@@ -328,7 +341,6 @@ export function attachCodexAppServerSession(
   function expireApproval(request: CodexApprovalRequest): void {
     if (!respondApproval(request.requestId, 'decline', 'timed-out')) return;
     unanswered.push({ ...request, status: 'timed-out' });
-    void steer(UNANSWERED_APPROVAL);
   }
 
   function clearApprovals(cancel: boolean): void {
