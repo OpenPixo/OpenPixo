@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FirstRunGuidePrefs, ProjectMetadata } from '@openpixo/contracts';
 import { firstRunHint, guideAgent, guideAsk } from '../../../src/components/first-run/guide-state';
 import type { AgentInfo, AppConfig, ChatMessage } from '../../../src/types';
-import { planView, waitingPlanView } from '../../helpers/game-plan';
+import { planView } from '../../helpers/game-plan';
 
 const reply = (content: string, runStatus: ChatMessage['runStatus'] = 'succeeded') => ({ role: 'assistant' as const, content, runStatus });
 const ask = { role: 'user' as const, content: 'double jump', runStatus: undefined };
@@ -62,49 +62,36 @@ describe('one-time hints', () => {
   const stage = reply('阶段 1 / 共 4：能跑能跳\n\n点运行试试。\n阶段完成。');
   const art = reply('要画这些：\n<art-request credits="12">\n- 主角\n- 背景\n</art-request>');
 
-  it('shows each where it helps', () => {
-    expect(hint(planning, [reply('第 1 步 / 共 5 步：玩法')])).toBe('plan');
+  it('explains what art costs at the first list to approve', () => {
     expect(hint(approved, [art])).toBe('art');
-    expect(hint(approved, [reply('阶段 1 / 共 4：能跑能跳\n\n点运行试试。')])).toBeNull();
-    expect(hint(approved, [stage])).toBe('stage');
+    expect(hint(approved, [{ ...art, runStatus: 'failed' }])).toBeNull();
+    expect(hint(approved, [art], { messages: [art, ask] })).toBeNull();
   });
 
-  it('says to play a stage when the plan has one ready, whatever the reply is labelled', () => {
-    const at = (state: 'doing' | 'ready', missing: ('playtest')[] = []) => {
-      const view = planView();
-      return { ...view, stages: view.stages.map((item) => (item.id === 's3' ? { ...item, state, missing } : item)) };
-    };
-    const plain = reply('It rains harder now.');
-    expect(hint(approved, [plain], { plan: at('ready') })).toBe('stage');
-    // The reply calls it complete, but the app's own check did not pass: there is nothing to play yet.
-    expect(hint(approved, [stage], { plan: at('doing', ['playtest']) })).toBeNull();
-    expect(hint(approved, [stage], { plan: at('doing') })).toBeNull();
-    // What the plan asks the user comes first.
-    expect(hint(approved, [plain], { plan: { ...waitingPlanView(), stages: at('ready').stages } })).toBeNull();
+  // First-time user, 2026-12-30: "answer the AI, then approve" and "a stage is ready" stood beside the very card and bar that ask it.
+  it('says nothing where a card or the plan bar already asks', () => {
+    expect(hint(planning, [reply('第 1 步 / 共 5 步：玩法')])).toBeNull();
+    expect(hint(approved, [stage])).toBeNull();
   });
 
-  it('waits for the latest successful reply before offering a stage hint', () => {
-    expect(hint(approved, [{ ...stage, runStatus: 'failed' }])).toBeNull();
-    expect(hint(approved, [stage], { messages: [stage, ask] })).toBeNull();
-  });
-
-  it('mentions sharing only for a web game that has run, after the first stage', () => {
-    const ran = { ...approved, gameRunSucceededAt: 5 };
-    const seen = { ...guide, hintsSeen: ['stage' as const] };
-    expect(hint(ran, [reply('好了')], { guide: seen })).toBe('share');
+  it('mentions sharing only for a web game that has run, once a stage is built', () => {
+    const ran = { ...approved, gameRunSucceededAt: 5 }, at = (state: 'doing' | 'ready') => ({ ...planView(), stages: planView().stages.map((item) => ({ ...item, state })) });
+    expect(hint(ran, [stage, reply('好了')])).toBe('share');
     expect(hint(ran, [reply('好了')])).toBeNull();
-    expect(hint(approved, [reply('好了')], { guide: seen })).toBeNull();
-    expect(hint({ ...ran, engineProfile: { engine: 'godot' } } as Partial<ProjectMetadata>, [reply('好了')], { guide: seen })).toBeNull();
+    expect(hint(ran, [reply('好了')], { plan: at('ready') })).toBe('share');
+    expect(hint(ran, [stage], { plan: at('doing') })).toBeNull();
+    expect(hint(approved, [stage])).toBeNull();
+    expect(hint({ ...ran, engineProfile: { engine: 'godot' } } as Partial<ProjectMetadata>, [stage])).toBeNull();
   });
 
   it('stays away from everyone else', () => {
-    const messages = [reply('第 1 步 / 共 5 步：玩法')];
+    const messages = [art];
     // Never offered (an existing user), already closed, a run in flight, the sample itself.
-    expect(hint(planning, messages, { guide: null })).toBeNull();
-    expect(hint(planning, messages, { guide: undefined })).toBeNull();
-    expect(hint(planning, messages, { guide: { ...guide, hintsSeen: ['plan'] } })).toBeNull();
-    expect(hint(planning, messages, { running: true })).toBeNull();
-    expect(hint({ ...planning, templateId: 'phaser3-sample-platformer' }, messages)).toBeNull();
-    expect(hint(planning, [])).toBeNull();
+    expect(hint(approved, messages, { guide: null })).toBeNull();
+    expect(hint(approved, messages, { guide: undefined })).toBeNull();
+    expect(hint(approved, messages, { guide: { ...guide, hintsSeen: ['art'] } })).toBeNull();
+    expect(hint(approved, messages, { running: true })).toBeNull();
+    expect(hint({ ...approved, templateId: 'phaser3-sample-platformer' }, messages)).toBeNull();
+    expect(hint(approved, [])).toBeNull();
   });
 });

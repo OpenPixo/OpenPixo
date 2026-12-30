@@ -252,10 +252,10 @@ describe('the end', () => {
 
   it('then hints once in the user’s own game', async () => {
     publishFirstRunGuide({ status: 'done', step: 'make', projectId: 'sample' });
-    show({ project: own, messages: [message('assistant', 'Step 1 of 5: gameplay', 'succeeded')] });
-    expect(screen.getByTestId('first-run-hint').getAttribute('data-hint')).toBe('plan');
+    show({ project: own, messages: [message('assistant', 'I would draw these:\n<art-request credits="12">\n- Hero\n</art-request>', 'succeeded')] });
+    expect(screen.getByTestId('first-run-hint').getAttribute('data-hint')).toBe('art');
     fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
     expect(screen.queryByTestId('first-run-hint')).toBeNull();
-    expect(readFirstRunGuide()).toMatchObject({ hintsSeen: ['plan'] });
+    expect(readFirstRunGuide()).toMatchObject({ hintsSeen: ['art'] });
   });
 });

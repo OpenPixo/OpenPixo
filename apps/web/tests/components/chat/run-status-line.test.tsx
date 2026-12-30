@@ -204,6 +204,30 @@ describe('RunStatusLine inside ChatPane', () => {
     expect(form!.contains(document.activeElement)).toBe(true);
   });
 
+  // First-time user, 2026-12-30: a button to a card right above it was one more thing to press for the same step.
+  it('offers the way to the question only while the question is out of sight', () => {
+    let seen: ((entries: Array<{ isIntersecting: boolean }>) => void) | undefined;
+    const observed: Element[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: typeof seen) { seen = callback; }
+      observe = (element: Element) => { observed.push(element); };
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    });
+    try {
+      const content = '<question-form id="q-seen" title="One thing">\n{"questions":[{"id":"a","type":"text","label":"Goal?","required":true}]}\n</question-form>';
+      renderPane([user, assistant({ runStatus: 'succeeded', content, events: [{ kind: 'text', text: content }] })], false, { onSubmitQuestionForm: () => true });
+      expect(observed.at(-1)).toBe(document.querySelector('[data-form-id="q-seen"]'));
+      act(() => seen!([{ isIntersecting: true }]));
+      expect(screen.queryByTestId('chat-run-status-jump')).toBeNull();
+      expect(within(line()).getByRole('status').textContent).toBe('Waiting for your answer');
+      act(() => seen!([{ isIntersecting: false }]));
+      expect(screen.getByTestId('chat-run-status-jump')).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('waits for the approval when the last turn asked to spend on art, and never says done', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 503 }));
     const content = 'Next I need the hero.\n\n<art-request credits="32">\n- Hero: 1 image\n</art-request>';
@@ -248,7 +272,6 @@ describe('RunStatusLine inside ChatPane', () => {
       const before = reply.textContent;
       await wait(30_000);
       expect(reply.textContent).toBe(before);
-      expect(document.querySelector('[data-testid="chat-plan-pill"] [data-orb]')).toBeNull();
       expect(screen.getByTestId('composer-running-status').textContent).toBe('Waiting for you');
       expect(screen.queryByTestId('composer-running-dots')).toBeNull();
 

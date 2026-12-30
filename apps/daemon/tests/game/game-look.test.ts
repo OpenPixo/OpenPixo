@@ -1,0 +1,171 @@
+import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { EngineProfile, GameLookReport, GameWebCaptureResult } from '@openpixo/contracts';
+import { playtestGame } from '../../src/game/playtest.js';
+import { burstStandsStill } from '../../src/game/playtest-look.js';
+import { findUnplacedArt, unplacedArt } from '../../src/game/unplaced-art.js';
+import { registerGameVerifyResult } from '../../src/game/verify-store.js';
+import { runGameCli } from '../../src/game/verify-cli.js';
+
+let root: string, projectDir: string, artifactDir: string;
+beforeEach(async () => {
+  root = await mkdtemp(path.join(tmpdir(), 'pixo-look-'));
+  projectDir = path.join(root, 'game'); artifactDir = path.join(root, 'artifacts');
+  await Promise.all([mkdir(projectDir), mkdir(artifactDir)]);
+});
+afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); process.exitCode = undefined; await rm(root, { recursive: true, force: true }); });
+
+const profile = (argv: string[], engine: EngineProfile['engine'], timeoutMs = 5000): EngineProfile => ({ detectorVersion: 1, engine, confidence: 'certain', evidence: ['package.json'], languages: [], assetRoots: [],
+  importMetadata: 'none', commands: { run: { argv, cwd: '.', timeoutMs } }, tools: [], detectedAt: 0 });
+const W = 640, H = 360;
+/** Soft hills of light that get brighter towards the right end. With `around` they go on where they began. */
+const wood = (x: number, y: number, wide: number, around: boolean) => { const turn = x / wide * Math.PI * 2; return 90 + 25 * Math.sin(turn * 3 + y / 40) + 18 * Math.sin(turn * 7 - y / 23) + (around ? 0 : 45 * x / wide); };
+const picture = (at: (x: number, y: number) => number) => { const data = Buffer.alloc(W * H * 3); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const light = at(x, y); data.set([light * 0.4, light, light * 0.9], (y * W + x) * 3); } return sharp(data, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 90 }).toBuffer(); };
+const run = (moved: number, around = false) => picture((x, y) => wood((x + moved) % 500, y, 500, around));
+
+const round = async (playtest: object, request: object = { fast: true, player: 'still', viewport: { width: W, height: H } }) => {
+  const imageBase64 = (await picture(() => 90)).toString('base64');
+  const captureWeb = vi.fn(async (_input: unknown): Promise<GameWebCaptureResult> => ({ status: 'passed', playtest: { completed: true, durationMs: 9000, played: true, fps: { min: 60, avg: 60, samples: 9 }, console: [], pageErrors: [],
+    ...('fast' in request ? { states: [] } : {}), frames: [{ imageBase64, width: W, height: H, atMs: 5 }], ...playtest } }));
+  return playtestGame({ profile: profile(['node', '-e', "console.log('http://localhost:5199/');setInterval(()=>{},1000)"], 'phaser'), projectDir, artifactDir, request, resolveTool: () => process.execPath, captureWeb });
+};
+const looks = async (around: boolean) => {
+  const moved = [80, 150, 220, 290], frames = await Promise.all(moved.map(async (by, i) => ({ imageBase64: (await run(by, around)).toString('base64'), width: W, height: H, atMs: i * 1000, ...(i ? { label: `pixo-look#${i}` } : {}) })));
+  return { frames, look: { notes: moved.map((by, i) => ({ atMs: i * 1000, lines: [{ kind: 'repeat', name: 'forest-bg', axis: 'x', at: 500 - by, tile: 500, open: [[0, H]] }] })), copies: [] } };
+};
+
+describe('a playtest whose background repeats', () => {
+  it('says where the hard line stands, keeps it through registration, and does not keep the pictures it took for that', async () => {
+    const result = await round(await looks(false)), { look } = result.playtest;
+    expect(result.status).toBe('passed');
+    expect(look).toMatchObject({ seams: [{ name: 'forest-bg', axis: 'x', seen: 4, of: 4 }], cuts: [], unplaced: [], still: [] });
+    expect(result.playtest.frames).toHaveLength(1); expect(result.playtest).not.toHaveProperty('bursts');
+    expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
+    await expect(registerGameVerifyResult(artifactDir, { ...result, playtest: { ...result.playtest, look: { seams: 'many' } as unknown as GameLookReport } }, 'agent')).rejects.toThrow(/Invalid playtest/);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {}); vi.stubEnv('PIXO_TOOL_TOKEN', ''); vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(result)));
+    const cli = (...more: string[]) => runGameCli(['playtest', '--project', 'game', '--daemon-url', 'http://127.0.0.1:7456', '--fast', '--player', 'still', ...more]);
+    await cli();
+    expect(log.mock.calls.flat().join('\n')).toMatch(/Seen from outside:\n- forest-bg repeats and its ends do not meet: a hard line from top to bottom at x \d+/);
+    const out = vi.spyOn(process.stdout, 'write').mockReturnValue(true); await cli('--json');
+    const { notes } = JSON.parse(out.mock.calls.map(([text]) => String(text)).join('')) as { notes: string[] }; out.mockRestore();
+    expect(notes[0]).toMatch(/^forest-bg repeats/);
+  });
+  it('says nothing when the ends meet, or when the page tells nonsense', async () => {
+    expect((await round(await looks(true))).playtest).not.toHaveProperty('look');
+    const wrong = await round({ look: { notes: [{ atMs: 5, lines: [{ kind: 'cut', copy: 1, side: 'left', place: [0, 1, 2, 3], name: 'a', axis: 'x', at: 100, tile: 5, open: [[0, 300]] }] }], copies: [[1, 'AAAA']] } });
+    expect(wrong.status).toBe('passed'); expect(wrong.playtest).not.toHaveProperty('look');
+  });
+});
+
+describe('a burst', () => {
+  const film = async (at: (i: number) => (x: number, y: number) => number) => Promise.all(Array.from({ length: 12 }, (_, i) => picture(at(i))));
+  const menu = (x: number, y: number) => x > 200 && x < 440 && y > 90 && y < 270 ? 200 : wood(x, y, 500, true) * 0.4;
+  it('in which nothing changes is told, as when it films the pause menu', async () => {
+    expect(await burstStandsStill(await film(() => menu))).toBe(true);
+    const pictures = await film(() => menu), result = await round({ frames: [...pictures.map((image, i) => ({ imageBase64: image.toString('base64'), width: W, height: H, atMs: 3000 + i * 100, label: `big-hit#${i + 1}` })), { imageBase64: pictures[0]!.toString('base64'), width: W, height: H, atMs: 9000 }] },
+      { script: [{ key: 'Escape', press: true }, { burst: 'big-hit' }, { wait: 1500 }] });
+    expect(result.playtest).toMatchObject({ bursts: [{ name: 'big-hit' }], look: { seams: [], still: [{ burst: 'big-hit', pictures: 12, atMs: 3000 }] } });
+  });
+  it('with a small hero that walks, or one that breathes, is a moment', async () => {
+    expect(await burstStandsStill(await film(i => (x, y) => Math.hypot(x - 100 - i * 6, y - 200) < 9 ? 250 : menu(x, y)))).toBe(false);
+    expect(await burstStandsStill(await film(i => (x, y) => Math.abs(x - 320) < 20 && y > 200 - 3 * Math.sin(i / 2) && y < 290 ? 250 : wood(x, y, 500, true)))).toBe(false);
+  });
+});
+
+describe('art that is loaded and never shown', () => {
+  const pictures = ['public/assets/props/fall-trunk-a.png', 'public/assets/props/lamp.png', 'public/assets/bg/forest.png'];
+  const list = (rows: string) => ({ file: 'src/assets.ts', text: `export const IMAGES: Array<{ key: string; url: string }> = [\n${rows}\n];\n` });
+  const trunk = "  { key: 'prop-fall-trunk-a', url: 'assets/props/fall-trunk-a.png' },", lamp = "  { key: 'prop-lamp', url: 'assets/props/lamp.png' },";
+  const boot = { file: 'src/boot.ts', text: "import {\n  IMAGES,\n} from './assets';\nfor (const img of IMAGES) {\n  this.load.image(img.key, img.url);\n}\n" };
+  const game = (text: string) => ({ file: 'src/game.ts', text });
+  it('is named with the line that loads it', () => {
+    // r2-escape-run, 2026-12-30: brown bars drawn in code stood where the two painted trunks belong.
+    expect(findUnplacedArt([list(`${trunk}\n${lamp}`), boot, game("this.add.image(0, 0, 'prop-lamp'); g.fillRoundedRect(0, 0, 38, 200, 12);")], pictures))
+      .toEqual([{ name: 'prop-fall-trunk-a', picture: pictures[0], file: 'src/assets.ts', line: 2 }]);
+    expect(findUnplacedArt([{ file: 'src/boot.ts', text: "this.load.image('backdrop', 'assets/bg/forest.png');" }], pictures)).toMatchObject([{ name: 'backdrop', line: 1 }]);
+    expect(findUnplacedArt([{ file: 'game/hud.gd', text: 'extends Control\nconst DIVIDER := preload("res://art/divider.png")\nconst FRAME := preload("res://art/frame.png")\nfunc _draw():\n    draw_texture(FRAME, Vector2.ZERO)\n' }], ['art/divider.png', 'art/frame.png'])).toMatchObject([{ name: 'DIVIDER', line: 2 }]);
+    expect(findUnplacedArt([{ file: 'ui/pick.gd', text: 'func _load():\n    var paths := {\n        "divider": "res://art/divider.png",\n        "frame": "res://art/frame.png",\n    }\n    for k in paths:\n        _tex[k] = load(paths[k])\nfunc _build():\n    panel(_tex["frame"])\n' }], ['art/divider.png', 'art/frame.png'])).toMatchObject([{ name: 'divider', line: 3 }]);
+  });
+  it('is not named when the game could still show it', () => {
+    for (const other of [
+      game('this.add.image(0, 0, `prop-fall-trunk-${side}`);'), game("this.add.image(0, 0, 'prop-fall-trunk-' + side);"), game("this.add.image(0, 0, kind + '-' + side); const kinds = ['prop-fall-trunk'];"),
+      game("for (const { key } of IMAGES) gallery.add(this.add.image(0, 0, key));"), { file: 'public/level.json', text: '{"things":[{"art":"prop-fall-trunk-a"}]}' }, game("const FALL_TRUNK_A = 1; show('PROP_FALL_TRUNK_A');"),
+    ]) expect(findUnplacedArt([list(trunk), boot, other], pictures), other.text).toEqual([]);
+    // A row with a place is read by the game itself, a file that is not there is another fault, and a list that nobody loads is no list of pictures.
+    expect(findUnplacedArt([list("  { key: 'prop-fall-trunk-a', url: 'assets/props/fall-trunk-a.png', x: 40, y: 90 },"), boot], pictures)).toEqual([]);
+    expect(findUnplacedArt([list(trunk), boot], [])).toEqual([]);
+    expect(findUnplacedArt([list(trunk), game('for (const card of IMAGES) deal(card);')], pictures)).toEqual([]);
+  });
+  it('is looked for in the project, and not in its checks', async () => {
+    const write = async (file: string, text: string | Buffer) => { await mkdir(path.dirname(path.join(projectDir, file)), { recursive: true }); await writeFile(path.join(projectDir, file), text); };
+    await write('package.json', '{"dependencies":{"phaser":"3.90.0"}}'); await write(pictures[0]!, await picture(() => 90)); await write('src/assets.ts', list(trunk).text); await write('src/boot.ts', boot.text); await write('checks/view.ts', "expect('prop-fall-trunk-a')");
+    expect(await unplacedArt(projectDir, profile(['pnpm', 'dev'], 'phaser'))).toEqual([{ name: 'prop-fall-trunk-a', picture: pictures[0], file: 'src/assets.ts', line: 2 }]);
+  });
+});
+
+// The real engine, on a hidden desktop. The paintings are made in the scene.
+const SCENE = `extends Node2D
+var way := 0.0
+var layer: Node
+func wood(wide: int, around: bool) -> ImageTexture:
+    var picture := Image.create(wide, 720, false, Image.FORMAT_RGBA8)
+    for x in wide:
+        for y in 720:
+            var turn := float(x) / wide * TAU
+            var light := 0.35 + 0.1 * sin(turn * 3 + y / 80.0) + 0.07 * sin(turn * 7 - y / 46.0) + (0.0 if around else 0.18 * x / wide)
+            picture.set_pixel(x, y, Color(light * 0.4, light, light * 0.9))
+    return ImageTexture.create_from_image(picture)
+func wave() -> ImageTexture:
+    var picture := Image.create(300, 400, false, Image.FORMAT_RGBA8)
+    for y in range(20, 400):
+        for x in int(120 + 80 * sin(y / 18.0) + y * 0.2 + 15 * sin(y * 1.7)):
+            picture.set_pixel(x, y, Color(0.2 + 0.2 * absf(sin(y / 14.0 + x / 60.0)), 0.3 + 0.4 * absf(sin(y / 14.0 + x / 60.0)), 0.6))
+    return ImageTexture.create_from_image(picture)
+func sprite(id: String, texture: Texture2D, at: Vector2, parent: Node = self) -> Sprite2D:
+    var one := Sprite2D.new()
+    one.name = id
+    one.texture = texture
+    one.centered = false
+    one.position = at
+    parent.add_child(one)
+    return one
+func _ready() -> void:
+    SETUP
+func _process(delta: float) -> void:
+    way += delta * 90
+    MOVE
+func openpixo_state() -> Dictionary:
+    return {"phase": "playing", "way": way}
+`;
+const godot = async (setup: string[], move: string) => {
+  const write = (name: string, text: string) => writeFile(path.join(projectDir, name), text);
+  await write('project.godot', 'config_version=5\n[application]\nconfig/name="Wood"\nrun/main_scene="res://main.tscn"\n[display]\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n');
+  await write('main.tscn', '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n');
+  await write('main.gd', SCENE.replace('SETUP', setup.join('\n    ')).replace('MOVE', move));
+  const result = await playtestGame({ profile: profile(['godot', '--path', '.'], 'godot', 60_000), projectDir, artifactDir, request: { fast: true, durationMs: 12_000, player: 'onward' }, resolveTool: () => process.env.PIXO_TEST_GODOT! });
+  expect(result.steps[0]!.message ?? '').toBe(''); expect(result.playtest.pageErrors).toEqual([]);
+  expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
+  expect((await readdir(projectDir)).filter(name => !name.startsWith('.')).sort()).toEqual(['main.gd', 'main.tscn', 'project.godot']);
+  expect(result.playtest.frames.every(frame => !frame.label?.startsWith('pixo-look'))).toBe(true);
+  return result.playtest.look;
+};
+const parallax = (around: boolean) => ['layer = Parallax2D.new()', 'layer.repeat_size = Vector2(1000, 0)', 'layer.repeat_times = 3', 'add_child(layer)', `sprite("Wood", wood(1000, ${around}), Vector2.ZERO, layer)`];
+const region = (around: boolean) => [`layer = sprite("Wood", wood(1000, ${around}), Vector2.ZERO)`, 'layer.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED', 'layer.region_enabled = true', 'layer.region_rect = Rect2(0, 0, 1280, 720)'];
+const row = (around: boolean) => ['layer = Node2D.new()', 'add_child(layer)', `var art := wood(1000, ${around})`, 'for i in 4:', '    sprite("Wood" + str(i + 1), art, Vector2(i * 1000, 0), layer)'];
+describe.runIf(process.env.PIXO_TEST_GODOT)('a Godot game whose background repeats', () => {
+  it.each([['a Parallax2D', parallax, 'layer.scroll_offset.x = -way'], ['a region with texture_repeat', region, 'layer.region_rect.position.x = way'], ['sprites in a row', row, 'layer.position.x = -way']] as const)('as %s: the line is told, and nothing when the ends meet', { timeout: 120_000 }, async (_name, setup, move) => {
+    const look = await godot(setup(false), move);
+    expect(look?.seams).toMatchObject([{ axis: 'x' }]); expect(look!.seams[0]!.seen).toBeGreaterThanOrEqual(3); expect(look!.cuts).toEqual([]);
+    await rm(path.join(projectDir, '.godot'), { recursive: true, force: true });
+    expect(await godot(setup(true), move)).toBeUndefined();
+  });
+  it('tells a wave whose back was cut off, and no panel, letterbox or whole background', { timeout: 120_000 }, async () => {
+    const calm = ['sprite("Sky", wood(1280, true), Vector2.ZERO)', 'var panel := Panel.new()', 'panel.position = Vector2(500, 200)', 'panel.size = Vector2(300, 300)', 'add_child(panel)', 'var bar := ColorRect.new()', 'bar.color = Color.BLACK', 'bar.size = Vector2(120, 720)', 'add_child(bar)'];
+    expect(await godot(calm, 'pass')).toBeUndefined();
+    const look = await godot([...calm, 'layer = sprite("Wave", wave(), Vector2(200, 300))'], 'layer.position.x = 200 + 20 * sin(way / 60)');
+    expect(look).toMatchObject({ seams: [], cuts: [{ name: 'Wave', side: 'left' }] });
+  });
+});

@@ -716,7 +716,6 @@ export type ChatActivityKind =
 export type ChatActivityRole =
   | 'jump'
   | 'float'
-  | 'plan_pill'
   | 'question_form'
   | 'skeleton'
   | 'log'
@@ -901,7 +900,6 @@ export function classifyActivityRole(
   if (testId === 'chat-jump-btn' || has('chat-jump-btn') || has('chat-jump-btn-active')) {
     return 'jump';
   }
-  if (testId === 'chat-plan-pill' || has('chat-plan-pill')) return 'plan_pill';
   if (testId === 'chat-bottom-float-slot' || has('chat-bottom-float-slot')) return 'float';
   if (testId === 'question-form-loading' || has('question-form-loading')) return 'skeleton';
   if (has('question-form')) return 'question_form';

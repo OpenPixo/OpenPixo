@@ -98,6 +98,31 @@ describe('the screens of a stage', () => {
     expect((await game.begin('Go on')).facts!.note).toContain('"Tide" of stage 1 (`concept/tide.png`): 1 problem in the last comparison');
   });
 
+  // First-time user, 2026-12-30: "still missing: the lamp" stood in the app for hours after a later turn had put the lamp in.
+  it('stops saying what a screen lacks once the game changed and nobody looked again', async () => {
+    await open();
+    const lacks = async () => (await game.view()).stages[0]!.screens.map(screen => [screen.lacks, screen.lacksOld]);
+    const compare = async (runId: string) => {
+      const dir = gameVerifyArtifactDir(game.artifactsRoot, 'game'), picture = await sharp({ create: { width: 1280, height: 720, channels: 3, background: '#406080' } }).png().toBuffer();
+      await mkdir(dir, { recursive: true });
+      await registerGameVerifyResult(dir, { engine: 'phaser', status: 'passed', steps: [{ name: 'run', argv: ['node'], exitCode: 0, status: 'passed', durationMs: 1, timedOut: false, logRef: await log(dir) }], screenshots: [await saveGameFrame(dir, picture)], missingTools: [],
+        comparison: { target: 'concept/tide.png', image: await saveGameFrame(dir, picture) } }, runId);
+    };
+    await game.turn('Use my picture', { plan: inStage('s1', 'Screen target: Tide = concept/tide.png'), reply: 'It is in the plan.' });
+    const first = await game.begin('Start building');
+    await compare(first.run.id);
+    await game.finish(first, { plan: built('s1', 'the rocks are in.\nStill missing: Tide = the lamp'), wrote: ['src/main.ts'], played: true, reply: STAGE_1_DONE });
+    expect(await lacks()).toEqual([['the lamp', undefined]]);
+    await game.turn('Light the lamp', { wrote: ['src/main.ts'], reply: 'It shines.' });
+    expect(await lacks()).toEqual([['the lamp', true]]);
+    // The next turn hears the line and looks: what it leaves standing is still so.
+    const again = await game.begin('Brighter');
+    expect(again.facts!.note).toContain('still lacks this beside its pictures: "Tide": the lamp');
+    await compare(again.run.id);
+    await game.finish(again, { wrote: ['src/main.ts'], reply: 'Brighter.' });
+    expect(await lacks()).toEqual([['the lamp', undefined]]);
+  });
+
   it('names the screen-sized pictures of a plan that has no line for any', async () => {
     await open();
     await mkdir(path.join(game.folder(), 'concept', 'refs'), { recursive: true });

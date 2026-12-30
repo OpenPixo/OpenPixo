@@ -22,7 +22,7 @@ finished sample, its hints, or how the sample plays before its packages are inst
 - The first two steps must work with no AI, no credits and no Git.
 - At the AI step, describe the tool selected in the current conversation. A saved OpenPixo preference can survive sign-out and an empty balance. It does not count as a local CLI or a funded account. A subscription alone does not establish a spendable balance.
 - If a known setup issue prevents sending, leave the prompt and attachments in the composer. A failed hosted turn offers Account or the user’s own tools without starting another request.
-- Hints in the user's first own game show once each, and only to someone with a saved walkthrough state. Add one only where beginners get stuck; there is no quest list, score or achievement.
+- Hints in the user's first own game show once each, and only to someone with a saved walkthrough state. There are two: what art costs, and sharing. Add one only where beginners get stuck and nothing on screen asks for the same step already; there is no quest list, score or achievement.
 
 ## The finished sample
 

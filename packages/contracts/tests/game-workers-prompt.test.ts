@@ -29,6 +29,8 @@ describe('workers in the main prompt', () => {
     const checker = renderGameWorkersBlock({ note: NOTE, art: false, checker: true });
     expect(checker).toContain('**Checker**: when a stage is built, or a round of changes the user asked for after one');
     expect(checker).not.toContain('**Art worker**');
+    // Builders sat still for ten minutes while the big moment nobody had watched stayed weak (r2, 2026-12-30).
+    expect(checker).toContain('watch the moment players will remember in motion');
     expect(checker).toContain('A finding is gone when you have looked at the same moment again');
     const art = renderGameWorkersBlock({ note: NOTE, art: true, checker: false });
     expect(art).toContain('**Art worker**');

@@ -9228,6 +9228,7 @@ export function ProjectView({
           gamePlanApproved={currentProject.metadata?.gamePlan?.status === 'approved'}
           newGame={currentProject.metadata?.templateId && currentProject.metadata.gamePlan ? {
             planning: gamePlanIsPending(currentProject.metadata),
+            look: currentProject.metadata.gamePlan.visualTarget,
             notifies: (config.notifications ?? DEFAULT_NOTIFICATIONS).soundEnabled || (config.notifications ?? DEFAULT_NOTIFICATIONS).desktopEnabled,
           } : undefined}
           onOpenEngineSettings={() => onOpenSettings('gameEngines', { modal: true })}

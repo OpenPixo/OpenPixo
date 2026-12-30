@@ -1,7 +1,6 @@
 // The rules of the first-login walkthrough and its one-time hints, over facts
 // the project page already has. No DOM and no requests: `ProjectGuide.tsx` draws.
-import { gamePlanIsPending, parseArtRequest, type FirstRunGuidePrefs, type FirstRunHint, type GamePlanView, type ProjectMetadata } from '@openpixo/contracts';
-import { currentGameStage, nextStageOffer } from '../../runtime/chat/next-stage';
+import { finishedGameStage, parseArtRequest, type FirstRunGuidePrefs, type FirstRunHint, type GamePlanView, type ProjectMetadata } from '@openpixo/contracts';
 import type { ChatMessage } from '../../types';
 import { SAMPLE_TEMPLATE_ID } from '../new-game/wizard-state';
 import { cloudCanSpend, HOSTED_AGENT_ID, readyAgentSource } from '../onboarding/setup-readiness';
@@ -78,12 +77,10 @@ export function firstRunHint(input: {
   const latest = messages[messages.length - 1];
   const reply = latest?.role === 'assistant' && latest.runStatus === 'succeeded' ? latest.content : '';
   if (unseen('art') && reply && parseArtRequest(reply)) return 'art';
-  if (unseen('plan') && gamePlanIsPending(metadata) && reply) return 'plan';
-  // The hint says to play the stage that is ready. The offer can also be to start one, or say what a stage still lacks.
-  if (unseen('stage') && nextStageOffer(metadata.gamePlan, reply, plan)
-    && (!plan || currentGameStage(plan)?.state === 'ready')) return 'stage';
-  // Sharing comes after the user has been told to try a stage, and has run one.
-  if (unseen('share') && !unseen('stage') && metadata.gamePlan?.status === 'approved'
+  // Sharing comes once a stage is there to show, and the user has run the game.
+  const built = plan ? plan.stages.some((stage) => stage.state === 'ready' || stage.state === 'done')
+    : messages.some((message) => message.role === 'assistant' && finishedGameStage(message.content) !== null);
+  if (unseen('share') && built && metadata.gamePlan?.status === 'approved'
     && Number.isFinite(metadata.gameRunSucceededAt)
     && WEB_ENGINES.has(metadata.engineProfile?.engine ?? '')) return 'share';
   return null;

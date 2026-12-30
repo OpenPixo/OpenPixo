@@ -1,6 +1,7 @@
 import { Button } from '@openpixo/components';
 import type { GameEngineId } from '@openpixo/contracts';
 import { LoaderCircle, Play } from 'lucide-react';
+import { useState } from 'react';
 
 import { useT } from '../../i18n';
 import { Icon } from '../Icon';
@@ -19,7 +20,8 @@ export type GameStageContent =
  */
 export type GameNotYet = 'planning' | 'building' | 'building-notifies';
 
-export interface GameStageShot { src: string; alt: string; source: 'verify' | 'playtest' }
+/** `asked`: from a check or a replay the user has just started. They look at the picture, so nothing goes over it. */
+export interface GameStageShot { src: string; alt: string; asked?: boolean }
 
 /**
  * What the 游戏 stage shows (specs/current/openpixo-game-panel.md §4), in
@@ -44,14 +46,16 @@ export function gameStageContent({ running, liveUrl, shot, engine }: {
  * game. A canvas engine's page never scrolls, whatever the project's own CSS
  * does; a page-based web game may need to.
  */
-export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, playable, ring }: {
+export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, lookSrc, playable, ring }: {
   content: GameStageContent;
   /**
-   * Set while the game is installing or starting. The empty stage then says so
-   * instead of 「还没有运行」 and a second Run button next to the toolbar's Stop.
+   * Set while the game is installing or starting. The stage then says so, also over
+   * the last picture, instead of offering a second Run button next to the toolbar's Stop.
    */
   startingLabel?: string | undefined;
   notYet?: GameNotYet | undefined;
+  /** The picture the user approved with the plan. The first build takes long, and this is what they are waiting for. */
+  lookSrc?: string | undefined;
   /** The AI's last check of the unfinished game passed. A first build takes about an hour, and the game runs long before its end. */
   playable?: boolean;
   /** Absent when this project cannot run here (no Run button then). */
@@ -63,17 +67,27 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   ring?: string | undefined;
 }) {
   const t = useT();
+  const [lostLook, setLostLook] = useState<string>();
+  const look = content.kind === 'empty' && !startingLabel && notYet && notYet !== 'planning' && lookSrc !== lostLook ? lookSrc : undefined;
+  const dimmed = content.kind === 'shot' && (Boolean(startingLabel) || (Boolean(onRun) && !content.shot.asked));
   return <div className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind}>
     {content.kind === 'live' ? <iframe key={`${content.url}#${reloadKey}`} className={styles.frame} title={t('gameRun.preview')}
       sandbox="allow-scripts allow-same-origin allow-pointer-lock" referrerPolicy="no-referrer"
       allow="fullscreen; gamepad; camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'"
       scrolling={content.fixedPage ? 'no' : undefined} data-testid="panel-game-frame" src={content.url} /> : null}
     {content.kind === 'shot' || (content.kind === 'native' && content.shot) ? (
-      <img className={styles.shot} src={content.kind === 'shot' ? content.shot.src : content.shot!.src}
+      <img className={dimmed ? `${styles.shot} ${styles.dimmed}` : styles.shot} src={content.kind === 'shot' ? content.shot.src : content.shot!.src}
         alt={content.kind === 'shot' ? content.shot.alt : content.shot!.alt} data-testid="panel-game-shot" />
     ) : null}
-    {content.kind === 'shot' && onRun && !startingLabel ? <Button size="sm" variant="primary" className={styles.playShot}
-      disabled={runDisabled} onClick={onRun}><Play size={13} aria-hidden="true" />{t('gameRun.run')}</Button> : null}
+    {/* A picture of the game looks exactly like the game. Until it runs, the middle of it says what it is. */}
+    {content.kind === 'shot' && startingLabel ? <div className={styles.overShot} data-starting="true">
+      <p className={styles.startingShot}><LoaderCircle size={16} aria-hidden="true" className={styles.spinner} />{startingLabel}</p>
+    </div> : null}
+    {content.kind === 'shot' && onRun && !startingLabel ? (content.shot.asked
+      ? <Button size="sm" variant="primary" className={styles.runBeside} disabled={runDisabled} onClick={onRun}><Play size={13} aria-hidden="true" />{t('gameRun.run')}</Button>
+      : <div className={styles.overShot}>
+        <Button variant="primary" className={styles.playShot} disabled={runDisabled} onClick={onRun}><Play size={16} aria-hidden="true" />{t('gameRun.run')}</Button>
+      </div>) : null}
     {content.kind === 'native' ? <div className={styles.native} data-has-shot={content.shot ? true : undefined} role="status">
       <Icon name="external-link" size={16} className={styles.icon} />
       <p className={styles.title}>{t('panel.game.nativeWindow')}</p>
@@ -83,9 +97,10 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
       <LoaderCircle size={20} aria-hidden="true" className={`${styles.icon} ${styles.spinner}`} />
       <p className={styles.title}>{startingLabel}</p>
     </div> : null}
-    {content.kind === 'empty' && !startingLabel && notYet ? <div className={styles.empty} data-not-yet={notYet}>
-      <Icon name="play" size={20} className={styles.icon} />
-      <p className={styles.title}>{t('panel.game.notYetTitle')}</p>
+    {look ? <img className={`${styles.shot} ${styles.dimmed}`} src={look} alt="" data-testid="panel-game-look" onError={() => setLostLook(look)} /> : null}
+    {content.kind === 'empty' && !startingLabel && notYet ? <div className={look ? `${styles.empty} ${styles.overLook}` : styles.empty} data-not-yet={notYet}>
+      {look ? null : <Icon name="play" size={20} className={styles.icon} />}
+      <p className={styles.title}>{t(look ? 'panel.game.lookTitle' : 'panel.game.notYetTitle')}</p>
       <p className={styles.body}>{t(notYet === 'planning' ? 'panel.game.planningBody' : 'panel.game.buildingBody')}</p>
       {notYet === 'building-notifies' ? <p className={styles.body}>{t('panel.game.buildingNotice')}</p> : null}
     </div> : null}

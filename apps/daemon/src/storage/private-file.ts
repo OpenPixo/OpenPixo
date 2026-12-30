@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+
+import { renameHeld } from '../held-rename.js';
 
 /**
  * Atomically replace `file` with `contents` so that no byte of it is ever
@@ -11,6 +13,7 @@ import path from 'node:path';
  *   the umask default (typically 0644) waiting for a later chmod.
  * - The rename puts that 0600 inode in place of any earlier file, so a cache
  *   written by an older build with looser bits is replaced, not reused.
+ * - Windows refuses the rename while another reader or writer holds the file, so it is tried again for a few seconds.
  * - A temporary that never made it into place is removed, success or not.
  *
  * Windows ignores the POSIX bits; the data directory's ACLs apply there.
@@ -25,7 +28,7 @@ export async function writePrivateFileAtomic(file: string, contents: string | Ui
     throw error;
   }
   try {
-    await rename(tmp, file);
+    await renameHeld(tmp, file);
   } catch (error) {
     await rm(tmp, { force: true }).catch(() => {});
     throw error;

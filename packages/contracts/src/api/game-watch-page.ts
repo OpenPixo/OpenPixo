@@ -10,7 +10,7 @@
  * - `["l", number, kx, ox, ky, oy]` a layer: a place of the world is at (x * kx + ox, y * ky + oy) in the window.
  * - `["s", ms, [[thing, picture, layer, group, a, b, c, d, e, f, alpha, tint, look], ...], [gone, ...]]` one moment, with what changed.
  * - `["g", number, inside, name]` a figure or a layer made of several things. A thing names the nearest it is in as its group.
- * - `["t", thing, words]` a text, `["f", { field: value }]` state fields that changed.
+ * - `["t", thing, words]` a text, `["f", { field: value }, ms]` state fields that changed.
  * - `["i", ms, "click" | "press", what, [things under it, the topmost first]]` input. The runner adds these.
  */
 
@@ -201,7 +201,7 @@ export const GAME_WATCHER = `(() => {
       if (ms >= stateDue) {
         stateDue = ms + ${GAME_WATCH_STATE_MS} - 1; state = read(); const news = {}; let any = false;
         for (const [name, value] of Object.entries(flat(state))) if (fields.get(name) !== value) { fields.set(name, value); news[name.slice(0, 80)] = value; any = true; }
-        if (any) notes.push(['f', news]);
+        if (any) notes.push(['f', news, Math.round(ms)]);
       }
       // A full screen of monsters must not make the playtest slow: then it looks less often.
       cost += real() - began;
@@ -212,6 +212,8 @@ export const GAME_WATCHER = `(() => {
     notes() { const said = notes; notes = []; return said; },
     under: (x, y) => under(x, y).map(thing => thing.id),
     every: () => every,
+    /** What is drawn at this moment, for the page part of game-look: the topmost last, with the means to say where. */
+    drawn(ms) { if (seenAt !== ms) see(ms); return { order, boxOf, covers, plain }; },
     /** What a player sees now, the topmost first. */
     seen(ms) {
       let all = null; const own = new Map();

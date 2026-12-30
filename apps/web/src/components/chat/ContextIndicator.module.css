@@ -85,7 +85,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Opens upward, like the plan pill's list, and is kept mounted so it can fade out. */
+/* Opens upward and is kept mounted so it can fade out. */
 .popover {
   position: absolute;
   right: 0;

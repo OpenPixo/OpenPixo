@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_VISUAL_NOT_MEASURED, gameFreezeText, gameShippingNoteText, gameWatchLines, type GamePlaytestFreeze, type GameShippingNote, type GameVisualReport, type GameWalkReport, type GameWatchReport } from '@openpixo/contracts';
+import { gameFreezeText, gameLookLines, gameShippingNoteText, gameVisualCheckedNote, gameWatchLines, type GameLookReport, type GamePlaytestFreeze, type GameShippingNote, type GameVisualReport, type GameWalkReport, type GameWatchReport } from '@openpixo/contracts';
 
 /**
  * `--report <file>` on `pixo game verify` and `pixo game playtest`: the command saves the
@@ -31,10 +31,10 @@ async function writeReport(file: string, value: unknown): Promise<string> {
  * A result with what players would notice, and what was not checked, said in words, first in the JSON. Agents ask for JSON, and
  * there a setting or a number alone does not say what is wrong with it or what to do.
  */
-export function withPlayerNotes<Result extends { shipping?: GameShippingNote[]; playtest?: { freezes?: GamePlaytestFreeze[]; watch?: GameWatchReport; walk?: Pick<GameWalkReport, 'maps'> }; visual?: GameVisualReport }>(result: Result): Result | { notes: string[] } & Result {
+export function withPlayerNotes<Result extends { shipping?: GameShippingNote[]; playtest?: { freezes?: GamePlaytestFreeze[]; look?: GameLookReport; watch?: GameWatchReport; walk?: Pick<GameWalkReport, 'maps'> }; visual?: GameVisualReport }>(result: Result): Result | { notes: string[] } & Result {
   const { shipping = [], playtest } = result, freezes = playtest?.freezes ?? [];
-  const notes = [...shipping.map(gameShippingNoteText), ...(freezes.length ? [gameFreezeText(freezes)] : []), ...(playtest?.watch ? gameWatchLines(playtest.watch) : []), ...(playtest?.walk?.maps ?? []),
-    ...(result.visual?.measured === false ? [GAME_VISUAL_NOT_MEASURED] : [])];
+  const notes = [...shipping.map(gameShippingNoteText), ...(freezes.length ? [gameFreezeText(freezes)] : []), ...(playtest?.look ? gameLookLines(playtest.look) : []), ...(playtest?.watch ? gameWatchLines(playtest.watch) : []), ...(playtest?.walk?.maps ?? []),
+    ...gameVisualCheckedNote(result.visual)];
   return notes.length ? { notes, ...result } : result;
 }
 

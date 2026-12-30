@@ -6,6 +6,7 @@ import type { Project } from '../../../src/types';
 import { HomeContinue } from '../../../src/components/home/HomeContinue';
 import { notifyStarterFactsChanged } from '../../../src/components/project-start/events';
 import { I18nProvider } from '../../../src/i18n';
+import { takeProjectGameStart } from '../../../src/state/game-start-request';
 
 const progress = vi.hoisted(() => ({ data: null as ProjectNextStepsResponse | null }));
 vi.mock('../../../src/components/quest/useQuestProgress', () => ({ useQuestProgress: () => progress }));
@@ -104,7 +105,9 @@ it('shows only the latest project with its real image, and no counters', async (
   expect(open).toHaveBeenCalledExactlyOnceWith('new game');
 });
 
-it('shows verification only from completed facts and opens while attempting the run API', async () => {
+// First-time user, 2026-12-30: started from here, the project page read "not running" before the start had arrived,
+// and showed the last picture of the game for 15 seconds as if it were the game.
+it('shows verification only from completed facts, and leaves the start to the project page', async () => {
   quest(5);
   const fetchMock = mockFacts();
   const open = vi.fn();
@@ -112,10 +115,13 @@ it('shows verification only from completed facts and opens while attempting the 
   render(home([project('new game', Date.now())], open));
   await flush();
   expect(screen.getByText('Verification passed')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(takeProjectGameStart('new game')).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'Run game' }));
-  expect(open).toHaveBeenCalledExactlyOnceWith('new game');
+  expect(open.mock.calls).toEqual([['new game'], ['new game']]);
   await flush();
-  expect(fetchMock).toHaveBeenCalledWith('/api/projects/new%20game/game/run', { method: 'POST' });
+  expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/game/run'))).toBe(false);
+  expect(takeProjectGameStart('new game')).toBe(true);
 });
 
 // 堕天, 2026-12-29: after 14 finished screens Home still showed one cropped skeleton, the first file by name.

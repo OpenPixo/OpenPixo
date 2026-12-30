@@ -174,8 +174,7 @@ function buildChatLog(): HTMLElement {
  *       .chat-bottom-float-slot        ← sibling; holds exactly one pill
  *         button.chat-jump-btn         ← ".pixo-glass-refract" — the prime suspect
  *
- * The float slot swaps the jump button for `PlanPill`, so the button both
- * toggles `chat-jump-btn-active` in place AND mounts/unmounts. Both have to
+ * The button toggles `chat-jump-btn-active` in place and can mount/unmount. Both have to
  * be visible in the trail.
  */
 interface ChatSurface {
@@ -1219,8 +1218,7 @@ describe('chat-scroll-freeze-detector — activity ring buffer', () => {
     expect(classifyActivityRole('chat-jump-btn pixo-glass-refract', 'chat-jump-btn')).toBe(
       'jump',
     );
-    expect(classifyActivityRole('chat-bottom-float-slot has-plan-pill', null)).toBe('float');
-    expect(classifyActivityRole('', 'chat-plan-pill')).toBe('plan_pill');
+    expect(classifyActivityRole('chat-bottom-float-slot', null)).toBe('float');
     // The skeleton carries BOTH classes; the more specific one has to win.
     expect(
       classifyActivityRole('question-form question-form-loading', 'question-form-loading'),
@@ -1283,9 +1281,7 @@ describe('observability/chat-scroll-freeze — parallel activity', () => {
   });
 
   it('records the jump button unmounting and remounting beside the log', async () => {
-    // On this branch the float slot holds exactly one pill: `PlanPill` and
-    // the jump button swap places rather than stacking. A swap is a mount and
-    // an unmount right next to the scroller, which is a layout event the
+    // A mount or an unmount right next to the scroller is a layout event the
     // geometry half of the report cannot see.
     const { log, floatSlot, jump } = buildChatSurface();
     stubGeometry(log, { scrollTop: 91, scrollHeight: 2347, clientHeight: 583 });
@@ -1295,19 +1291,14 @@ describe('observability/chat-scroll-freeze — parallel activity', () => {
 
     advanceClock(100);
     jump.remove();
-    const pill = document.createElement('div');
-    pill.setAttribute('data-testid', 'chat-plan-pill');
-    floatSlot.appendChild(pill);
     await flushMutations();
 
     advanceClock(100);
-    pill.remove();
     floatSlot.appendChild(jump);
     await flushMutations();
 
     const trail = String(freeze(log).activity_trail);
     expect(trail).toContain('float_child_removed:jump');
-    expect(trail).toContain('float_child_added:plan_pill');
     expect(trail).toContain('float_child_added:jump');
   });
 

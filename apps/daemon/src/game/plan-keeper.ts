@@ -25,7 +25,7 @@ import {
 } from './plan-record.js';
 import { GamePlanStore, planFileHash, readPlanFile, writePlanFile, type PlanFile } from './plan-store.js';
 import { screenSizedPictures } from './screen-pictures.js';
-import { firstScreenReview, gameScreenStates, gameVerifyArtifactDir, stageReplayPassed } from './verify-store.js';
+import { firstScreenReview, gameScreenStates, gameVerifyArtifactDir, picturesComparedBy, stageReplayPassed } from './verify-store.js';
 
 const REQUEST_MAX_CHARS = 400;
 /** The newest changes the file lists for the agent. The page has them all. */
@@ -36,6 +36,9 @@ const CHANGED_WAIT_MS = 10_000;
 const NOTES = /^(?!(?:cmakelists|requirements[^/]*)\.txt$)(?:(?:docs?|notes?|design|art|concepts?|references?)\/(?:.+\/)?)?[^/]+\.(?:md|markdown|txt)$/iu;
 const LOOKS = /^(?:concepts?|references?|art\/references?)\/.+\.(?:png|jpe?g|webp|gif)$/iu;
 const isBesideGame = (name: string) => NOTES.test(name) || LOOKS.test(name);
+
+/** The pictures its screens are matched with. */
+const pictures = (document: GamePlanDocument) => document.stages.flatMap(stage => gameStageScreens(stage)).map(screen => screen.target);
 
 /** What the user said, as the app quotes it. The one answer to a single question needs neither the question nor the option's own name. */
 function ownWords(content: string): string {
@@ -274,8 +277,7 @@ export class GamePlanKeeper {
 
   /** How each picture the plan names stood beside the game the last time. */
   private screensOf(projectId: string, folder: string, record: GamePlanRecord): Promise<Awaited<ReturnType<typeof gameScreenStates>>> {
-    const targets = record.document.stages.flatMap(stage => gameStageScreens(stage)).map(screen => screen.target);
-    return gameScreenStates(gameVerifyArtifactDir(this.deps.artifactsRoot, projectId), folder, targets);
+    return gameScreenStates(gameVerifyArtifactDir(this.deps.artifactsRoot, projectId), folder, pictures(record.document));
   }
 
   /** What the page and the CLI show. Null for a game without an approved plan, or whose plan has no numbered stages. */
@@ -426,6 +428,7 @@ export class GamePlanKeeper {
       wrote: !open.readOnly && (!changed || changed.some(name => !isPlanFilePath(name))),
       changedGame: !open.readOnly && (!changed || changed.some(name => !isPlanFilePath(name) && !isBesideGame(name))),
       unchecked: succeeded ? await this.unchecked(project, folder, open) : [],
+      compared: await picturesComparedBy(gameVerifyArtifactDir(this.deps.artifactsRoot, project.id), pictures(read?.document ?? record.document), open.runId),
     });
     // Another turn still works from the file, and an edit made outside waits for the user.
     if (!next.runs.length && !open.editedOutside && !next.unreadable) next = await this.tryWriteFile(project, folder, next, read && file);

@@ -123,7 +123,7 @@ function viewLines(view: GamePlanView): string[] {
   const notes = gamePlanFileNotes(view);
   return [
     ...view.stages.flatMap(stage => [`${stage.number ?? '-'}. ${stage.title} [${stage.id}] ${notes.stages[stage.id]?.join('. ') ?? ''}`,
-      ...stage.screens.map(screen => `   Screen: ${screen.name} = ${screen.target} (${gameScreenText(screen, 'en')})${screen.lacks ? `. Still missing: ${screen.lacks}` : ''}`)].map(reviewText)),
+      ...stage.screens.map(screen => `   Screen: ${screen.name} = ${screen.target} (${gameScreenText(screen, 'en')})${screen.lacks ? `. ${screen.lacksOld ? 'Missing before the game last changed' : 'Still missing'}: ${screen.lacks}` : ''}`)].map(reviewText)),
     ...(view.changes.length ? ['Changes, newest first:', ...view.changes.map((change, i) => reviewText(`- [${change.id}] ${notes.changes[i]}`))] : []),
     ...(view.file.status === 'same' ? [] : [fileLines(view.file)]),
   ];

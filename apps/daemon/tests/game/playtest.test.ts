@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { gamePlaytestPreset, parseGamePlaytestRequest, type EngineProfile, type GamePlaytestStep, type GameWebCaptureResult } from '@openpixo/contracts';
 import { assertGamePlaytestProvenance, playtestGame, godotMovieArgs } from '../../src/game/playtest.js';
 import { createGodotErrorCollector } from '../../src/game/playtest-diagnostics.js';
-import { gameScreenStates, registerGameVerifyResult } from '../../src/game/verify-store.js';
+import { gameScreenStates, picturesComparedBy, registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { normalizeGamePlaytestReport } from '../../src/game/playtest-store.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
 import { GODOT_SAVES_DIRNAME } from '../../src/game/godot-saves.js';
@@ -69,8 +69,11 @@ it('puts a named picture beside the picture its step names, and the plan counts 
   // A replay that measured nothing does not clear what a verification measured on that screen.
   const { playtest, ...verified } = result, [{ step: _step, ...comparison }] = playtest.comparisons as [NonNullable<typeof playtest.comparisons>[number]];
   await registerGameVerifyResult(artifactDir, { ...verified, status: 'failed', comparison, drawing: [{ kind: 'missing-picture', name: 'frame' }] }, 'agent');
-  await registerGameVerifyResult(artifactDir, result, 'agent');
+  await registerGameVerifyResult(artifactDir, result, 'later agent');
   expect(await gameScreenStates(artifactDir, projectDir, [target])).toEqual(new Map([[target, { check: 'faults', faults: 1 }]]));
+  // It still counts as the run that looked at the screen last.
+  expect(await picturesComparedBy(artifactDir, [target, 'concept/other.png'], 'later agent')).toEqual([target]);
+  expect(await picturesComparedBy(artifactDir, [target], 'agent')).toEqual([]);
   // One that measured the screen speaks for it, whatever stood there before, and never fails for it.
   const states = async (drawing: object[]) => {
     const measured = { ...result, playtest: { ...playtest, comparisons: [{ ...playtest.comparisons![0]!, drawing }] } } as typeof result;

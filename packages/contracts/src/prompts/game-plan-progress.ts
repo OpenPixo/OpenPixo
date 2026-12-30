@@ -212,6 +212,9 @@ export function renderGamePlanProgressNote(input: GamePlanProgressInput): string
   // 堕天, 2026-12-29: a stage built what the shop lacked, and the plan went on telling the user that it was missing.
   const earlier = !current || !builds ? [] : approved.filter(stage => stage.state === 'done' && !building.includes(stage))
     .flatMap(stage => stage.screens.filter(screen => screen.lacks).map(screen => `"${screen.name}" of stage ${stage.number}`));
+  // First-time user, 2026-12-30: a line written when stage 1 was done went from turn to turn word for word, long after the game had what it named.
+  const said = !builds ? [] : (current?.screens ?? []).filter(screen => screen.lacks).map(screen => `"${screen.name}": ${words(screen.lacks!, 200)}`);
+  if (said.length) lines.push(`The app tells the user that stage ${current!.number} still lacks this beside its pictures: ${listed(said, 6)}. When this turn changes the game, compare these screens again before you finish, and bring their \`Still missing:\` lines up to date: take off what is there now.`);
   if (toSay.length) lines.push(`When you finish the stage, write under its \`Built:\` line what the user would still miss on each of these screens with its picture beside it, a \`Still missing:\` line each, the biggest gap first: ${toSay.join('; ')}.`);
   if (earlier.length) lines.push(`Once the stage is built, take off the \`Still missing:\` lines of earlier screens what it has brought: ${listed(earlier, 20)}.`);
   const unfinished = approved.filter(stage => stage.state !== 'todo' && stage.state !== 'done' && stage.id !== current?.id);

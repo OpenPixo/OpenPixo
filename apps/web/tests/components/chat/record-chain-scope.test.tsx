@@ -491,7 +491,7 @@ describe('那条竖线只穿步骤,顶层的东西一概不挂', () => {
   it('步骤也不挂线 —— 链整条撤掉了', () => {
     const root = mount(SCENE);
     expect(hasRail(topChild(root, 'Run Design Jury review and apply'))).toBe(false);
-    expect(hasRail(topChild(root, '执行计划'))).toBe(false);
+    expect(hasRail(topChild(root, 'AI 的待办'))).toBe(false);
   });
 
   it('夹在两步中间的小结不挂线,但**仍然落在 22px 那一列**', () => {

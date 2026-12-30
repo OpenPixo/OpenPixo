@@ -353,7 +353,7 @@ interface Surface {
   shell: HTMLElement | null;
   /** Ancestors whose `class`/`style` are watched. Identity set, for dispatch. */
   ancestors: Set<Element>;
-  /** The bottom float slot, where the jump button and the plan pill swap. */
+  /** The bottom float slot, where the jump button lives. */
   floatHost: HTMLElement | null;
   /** The jump button as currently mounted. Replaced wholesale on a swap. */
   jumpButton: HTMLElement | null;
@@ -788,7 +788,7 @@ function detach(): void {
 //     `subtree: true` childList anywhere near `.chat-log` would fire on
 //     every streamed token.
 //   * `childList` + `class`/`style` on the bottom float slot, because the
-//     jump button and the plan pill SWAP there rather than stacking.
+//     jump button is mounted there.
 //   * `class`/`style` on the chat log and on its ancestor chain. Two
 //     attribute names, never "all attributes".
 //   * `data-streaming` with `subtree: true` on the chat log — the ONE
@@ -918,9 +918,8 @@ function disarmActivity(active: Surface): void {
  * exist.
  *
  * Called at attach and again whenever the shell or the float slot changes
- * children, because on this branch the button is genuinely destroyed and
- * rebuilt when the plan pill takes the slot — the same node does not come
- * back.
+ * children, because the button can be destroyed and rebuilt — the same node does
+ * not come back.
  *
  * `initial` distinguishes "we arrived and it was already lit" (which is not
  * a transition and must not be dated as one) from "we watched it light up".
@@ -952,9 +951,8 @@ function adoptSurfaceParts(active: Surface, at: number, initial: boolean): void 
       active.jumpActive = lit;
       active.jumpActiveAtAttach = lit;
     } else if (lit !== active.jumpActive) {
-      // The button can arrive ALREADY lit — that is the documented path on
-      // this branch, where the plan pill stepping aside hands the slot back
-      // to a jump button that is on from its first frame. Dropping that
+      // The button can arrive ALREADY lit — a remount can
+      // hand over a jump button that is on from its first frame. Dropping that
       // would lose the exact event the report is hunting.
       active.jumpActive = lit;
       if (lit && active.jumpFirstActiveAt == null) active.jumpFirstActiveAt = at;

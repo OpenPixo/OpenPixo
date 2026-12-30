@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, canWalkGame, checkedGameWatchReport, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameMomentClaims, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, gameWalkReport, isGameBlindPlayer, isGameWalkPicture, parseGamePlaytestRequest, parseGameWalkTrace, type EngineProfile, type GameDrawing, type GamePlaytestReason,
+import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, canWalkGame, checkedGameWatchReport, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameMomentClaims, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, gameWalkReport, isGameBlindPlayer, isGameLookPicture, isGameWalkPicture, parseGamePlaytestRequest, parseGameWalkTrace, type EngineProfile, type GameDrawing, type GamePlaytestReason,
   type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
 import { resolveGameCompareTarget, type GameWebCapture } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
@@ -16,6 +16,7 @@ import { godotFillsScreen, godotMovieSamples, prepareGodotPlayback } from './pla
 import { godotHomeEnv } from './godot-home.js';
 import { godotRunSaves } from './godot-saves.js';
 export { godotMovieArgs } from './playtest-godot.js';
+import { lookAtPlaytest } from './playtest-look.js';
 import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-diagnostics.js';
 import { checkedFastStates, checkedSnapshots } from './playtest-store.js';
 import { auditVisualScreen } from './visual-check.js';
@@ -124,6 +125,7 @@ export async function playtestGame(options: {
       if (typeof frame.imageBase64 !== 'string' || frame.imageBase64.length > 28 * 1024 * 1024) throw new Error('Playtest frame exceeds capture limit');
       const image = Buffer.from(frame.imageBase64, 'base64'), film = gameBurstOf(frame.label);
       if (request.walk && isGameWalkPicture(frame.label)) { walked.set(frame.label, image); continue; }
+      if (isGameLookPicture(frame.label)) continue;
       if (film) { filmed.set(film, [...filmed.get(film) ?? [], { atMs: frame.atMs, image }]); continue; }
       const shot = await saveGameFrame(artifactDir, image);
       result.screenshots.push(shot);
@@ -137,6 +139,8 @@ export async function playtestGame(options: {
     // It comes through the game's own page or process, so it is read field by field. It only tells: without it the round is as good.
     const watch = capture.watch && checkedGameWatchReport(capture.watch);
     if (watch) result.playtest.watch = watch;
+    const look = await lookAtPlaytest({ capture, bursts: filmed, ...(request.viewport ? { viewport: request.viewport } : {}), projectDir: options.projectDir, profile });
+    if (look) result.playtest.look = look;
     const trace = request.walk ? parseGameWalkTrace(capture.walk) : null;
     if (trace) {
       // The maps only add to what the walk says. Without them the walk is as good.
@@ -208,7 +212,7 @@ export async function playtestGame(options: {
       result.playtest.pageErrors = errors;
       if (!round?.frames.length) throw new Error(errors.length ? 'Godot stopped with errors before the first picture.' : 'The Godot round never started. Check the log and the project autoloads.');
       await saveFrames({ completed: round.completed && outcome.exitCode === 0, durationMs: round.durationMs, pageErrors: errors, fps: null,
-        console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states, bursts: round.bursts, freezes: round.freezes, ...(round.walk ? { walk: round.walk } : {}), ...(round.watch ? { watch: round.watch } : {}),
+        console: playback!.notes.map(text => ({ level: 'warning' as const, text, atMs: 0 })), states: round.states, bursts: round.bursts, freezes: round.freezes, ...(round.walk ? { walk: round.walk } : {}), ...(round.watch ? { watch: round.watch } : {}), ...(round.look ? { look: round.look } : {}),
         ...(request.assertGenre || request.assertions ? { snapshots: await playback!.snapshots() } : {}),
         frames: round.frames.map(({ picture, atMs, label }) => ({ imageBase64: picture.toString('base64'), width: 0, height: 0, atMs, ...(label ? { label } : {}) })) }, await playback!.drawings());
       fastInput = round.played;

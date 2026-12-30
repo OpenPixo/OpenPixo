@@ -65,8 +65,8 @@ export async function auditVisualScreen(projectDir: string, probe: string | unde
   let partsReached = false;
   const feed = (part: 'inventory' | 'target' | 'images', data: string | Buffer) => { hash.update(data); parts[part]?.update(data); };
   let screen = 'unknown', target = compare ?? requiredTarget ?? '';
-  let rendered: string[] = [], measured: boolean | undefined;
-  const report = (): GameVisualReport => ({ screen, target, visible: rendered, issues, ...(measured === undefined ? {} : { measured }), revision: hash.digest('hex'),
+  let rendered: string[] = [], measured: boolean | undefined, partsOnly = false;
+  const report = (): GameVisualReport => ({ screen, target, visible: rendered, issues, ...(measured === undefined ? {} : { measured }), ...(partsOnly ? { partsOnly } : {}), revision: hash.digest('hex'),
     ...(partsReached ? { parts: { inventory: parts.inventory.digest('hex'), ...(parts.target ? { target: parts.target.digest('hex') } : {}),
       images: parts.images.digest('hex') } } : {}) });
   try {
@@ -112,6 +112,7 @@ export async function auditVisualScreen(projectDir: string, probe: string | unde
       } catch { issue(`The cut picture ${cut} is incomplete. Run "${PRODUCT_CLI_NAME} game picture ${cut}" again.`); }
     }
     // The parts of a cut picture are compared with it from outside. Elsewhere only the kit knows its own layout.
+    partsOnly = cut !== null;
     if (drawing) measured = cut !== null || drawnByKit(drawing, screen, components.flatMap(item => record(item) && id(item.id) && visible.has(item.id) ? [item.id] : []));
     const seen = new Set<string>();
     let bytes = 0, files = 0;
@@ -175,14 +176,15 @@ export function checkedVisualReport(input: unknown): GameVisualReport {
     throw new Error('Invalid visual report');
   }
   if (!Array.isArray(input.visible) || input.visible.length > 128 || !input.visible.every(id)) throw new Error('Invalid component IDs');
-  if (input.measured !== undefined && typeof input.measured !== 'boolean') throw new Error('Invalid visual report');
+  if ([input.measured, input.partsOnly].some(value => value !== undefined && typeof value !== 'boolean')) throw new Error('Invalid visual report');
   const hex = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
   const parts = input.parts;
   if (parts !== undefined && (!record(parts) || !hex(parts.inventory) || !hex(parts.images) || (parts.target !== undefined && !hex(parts.target))
     || Object.keys(parts).some(key => !['inventory', 'target', 'images'].includes(key)))) throw new Error('Invalid visual report');
   return { screen: input.screen, revision: input.revision, issues: input.issues, visible: input.visible,
     target: input.target === '' && input.issues.length ? '' : parseGameCompareTarget(input.target),
-    ...(input.measured === undefined ? {} : { measured: input.measured }),
+    ...(input.measured === undefined ? {} : { measured: input.measured as boolean }),
+    ...(input.partsOnly ? { partsOnly: true } : {}),
     ...(record(parts) ? { parts: { inventory: parts.inventory as string, ...(parts.target !== undefined ? { target: parts.target as string } : {}),
       images: parts.images as string } } : {}) };
 }
