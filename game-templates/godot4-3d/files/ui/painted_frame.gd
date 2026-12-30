@@ -4,8 +4,8 @@ extends Container
 ## picture is measured, so there are no numbers to guess.
 ##
 ##	const PaintedFrame := preload("res://ui/painted_frame.gd")
-##	var day := PaintedFrame.around(load("res://art/ui/pill.png"), "Day 1", Vector2(144, 52)) # always this size
-##	day.content.text = "Day 100"
+##	var lap := PaintedFrame.around(load("res://art/ui/pill.png"), "Lap 1", Vector2(144, 52)) # always this size
+##	lap.content.text = "Lap 100"
 ##	var goods := PaintedFrame.around(load("res://art/ui/pill.png"), row, Vector2(0, 36)) # always this high, as wide as the row of
 ##	                                                                                      # icons and numbers (an HBoxContainer) needs
 ##	var page := PaintedFrame.around(load("res://art/ui/panel.png"), lines) # as large as what is in it

@@ -6,7 +6,7 @@ pixel red: the sword and the candle wax turned too, and the cape stayed streaky.
 gives 25 slightly different knights.
 
 ```text
-pixo asset repaint "art/knight/*.png" --part "the cape" --as "deep red wool, same folds and patches"
+pixo asset repaint "art/pilot/*.png" --part "the sleeves" --as "green canvas, same folds and seams"
 ```
 
 ## How it works
