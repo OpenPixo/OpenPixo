@@ -42,7 +42,7 @@ export interface GameMomentSighting {
 }
 
 /** What the daemon kept of a game's playtests. `at` is the newest one, also when it showed no moment. */
-export interface GameMomentSightings { at: number; sightings: GameMomentSighting[] }
+export interface GameMomentSightings { at: number; sightings: GameMomentSighting[]; /** The maps a hero was sent through. */ walked?: string[] }
 
 export interface GameMomentView extends GameMoment {
   /** Its stage's place among the approved ones, and how far that is. */
@@ -64,6 +64,8 @@ export interface GameMomentsResponse {
   unseen: string[];
   /** Names the newest playtest gave that the plan does not have. */
   unknown: string[];
+  /** What nobody has tried of the places the game has maps for, one sentence each. */
+  places?: string[];
 }
 
 const WHOLE_GAME = /^(?:the\s+)?(?:whole|full|entire)\s+game\b|^(?:整个|整款|完整)\s*游戏/iu;
@@ -261,11 +263,12 @@ export function gameMomentsOf(view: Pick<GamePlanView, 'about' | 'rest' | 'curre
 }
 
 /** The last lines of a playtest or a verification. None when there is nothing to say. */
-export function gameMomentLines({ unseen, unknown }: Pick<GameMomentsResponse, 'unseen' | 'unknown'>): string[] {
+export function gameMomentLines({ unseen, unknown, places = [] }: Pick<GameMomentsResponse, 'unseen' | 'unknown' | 'places'>): string[] {
   const more = unseen.length - GAME_MOMENT_LIMITS.told;
   return [
     ...(unknown.length ? [`Not in the plan by that name: ${unknown.join(', ')}. \`${PRODUCT_CLI_NAME} game moments\` lists the names.`] : []),
     ...(unseen.length ? [`Not seen in a playtest yet: ${unseen.slice(0, GAME_MOMENT_LIMITS.told).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
       `Play one with its own keys, and name it where you picture it: {"capture":"picture-name","moment":${JSON.stringify(unseen[0])}}`] : []),
+    ...places,
   ];
 }

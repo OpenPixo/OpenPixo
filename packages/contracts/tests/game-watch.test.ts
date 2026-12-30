@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { checkedGameWatchReport, gameWatchLines, GameWatcher, type GameWatchReport } from '../src/index.js';
 
 const FULL = 'f'.repeat(256);
-type Look = { name: string; x: number; y: number; size?: number; wide?: number; high?: number; alpha?: number; tint?: number; text?: string };
+type Look = { name: string; x: number; y: number; size?: number; wide?: number; high?: number; alpha?: number; tint?: number; text?: string; group?: number };
 /** A game as its watcher writes it down: each look names everything that is on the screen, by an id. */
 class Stage {
   ms = 0; private pictures = new Map<string, number>(); private last = new Map<number, string>(); private words = new Map<number, string>(); private said: unknown[] = [];
@@ -12,7 +12,7 @@ class Stage {
     for (const [key, thing] of Object.entries(things)) {
       const id = Number(key), wide = thing.wide ?? thing.size ?? 40, high = thing.high ?? thing.size ?? 40, name = thing.text === undefined ? thing.name : 'text';
       if (!this.pictures.has(name)) { this.pictures.set(name, this.pictures.size + 1); this.said.push(['p', this.pictures.size, name, name.replace(/[-_]*\d+$/, ''), wide, high, thing.text === undefined ? FULL : '', thing.text === undefined ? 0 : 2]); }
-      const now = [this.pictures.get(name), 1, 0, wide, 0, 0, high, thing.x - wide / 2, thing.y - high / 2, thing.alpha ?? 100, thing.tint ?? 0xffffff, 0];
+      const now = [this.pictures.get(name), 1, thing.group ?? 0, wide, 0, 0, high, thing.x - wide / 2, thing.y - high / 2, thing.alpha ?? 100, thing.tint ?? 0xffffff, 0];
       if (this.last.get(id) !== String(now)) { changed.push([id, ...now]); this.last.set(id, String(now)); }
     }
     for (const id of gone) { this.last.delete(id); this.words.delete(id); }
@@ -62,7 +62,7 @@ describe('watching a round from outside', () => {
     expect(touches[0]!.inside).toBeGreaterThanOrEqual(17); expect(touches[0]!.inside).toBeLessThanOrEqual(24);
     expect(gameWatchLines(pinball(20))[0]).toMatch(/^ball x peg-bomb: turned 14 times, on average \d+ px inside its picture \(40 px thick\)\./);
   });
-  it('has nothing to say about a ball that bounces off what is painted', () => { expect(pinball(39)).toMatchObject({ touches: [], blows: [], clicks: [], numbers: [], stiff: [] }); });
+  it('has nothing to say about a ball that bounces off what is painted', () => { expect(pinball(39)).toMatchObject({ touches: [], blows: [], clicks: [], numbers: [], stiff: [], late: [] }); });
   it('counts how often it flew through one that answers otherwise', () => {
     const { touches } = pinball(39, 5);
     expect(touches).toMatchObject([{ mover: 'ball', other: 'peg-bomb', times: 14, unanswered: 5, bounces: 0 }]);
@@ -81,6 +81,36 @@ describe('watching a round from outside', () => {
     const stiff = (report: GameWatchReport) => report.stiff.filter(({ figure }) => figure === 'knight-attack');
     expect(stiff(duel(() => true))).toEqual([{ figure: 'knight-attack', times: 29, pictures: 1, ms: 264 }]);
     expect(stiff(duel(() => true, 5))).toEqual([]);
+  });
+
+  // boss-duel, 2026-12-30: the hammer lay on the ground for a third of a second before it cost a candle.
+  /** An ogre whose swing lands in its third picture. `wait` looks later it counts. Both stand on one small stage. */
+  const swings = (wait: number, name = 'ogre-swing', flinches = true) => {
+    const stage = new Stage(); let hp = 100; stage.watcher.add([['g', 9, 0, 'stage']]);
+    for (let blow = 0; blow < 6; blow++) {
+      for (let i = 0; i < 12; i++) stage.look({ 1: { name: 'ogre-idle-1', x: 300, y: 400, size: 200, group: 9 }, 2: { name: 'hero-idle-1', x: 560, y: 400, size: 120, group: 9 } }, { hero_hp: hp });
+      for (let i = 0; i < 26; i++) {
+        if (i === 8 + wait) hp -= 10;
+        stage.look({ 1: { name: `${name}-${Math.min(3, 1 + Math.floor(i / 4))}`, x: 480, y: 400, size: 200, group: 9 }, 2: { name: flinches && i >= 8 + wait && i < 14 + wait ? 'hero-hurt-1' : 'hero-idle-1', x: 560, y: 400, size: 120, group: 9 } }, { hero_hp: hp });
+      }
+    }
+    return stage.report.late;
+  };
+  it('says that a blow lies on somebody before it costs anything', () => {
+    expect(swings(12)).toEqual([{ figure: 'ogre-swing', field: 'hero_hp', times: 5, late: 5, ms: 396 }]);
+    expect(gameWatchLines({ ...pinball(39), late: swings(12) })).toEqual(['ogre-swing lay still on the other one for about 400 ms before hero_hp fell, 5 of 5 times. A player sees it land and feels it later.']);
+  });
+  it('is silent about a blow that hurts when it lands, a loss nobody felt and a body one runs into', () => {
+    expect(swings(1)).toEqual([]);
+    expect(swings(12, 'ogre-swing', false)).toEqual([]);
+    expect(swings(12, 'ogre-walk')).toEqual([]);
+  });
+  it('knows a strike by whole words', () => {
+    expect(swings(12, 'soldier-attack')).toHaveLength(1);
+    expect(swings(12, 'gruntSnap')).toHaveLength(1);
+    expect(swings(12, 'ogre-attack-down')).toHaveLength(1);
+    expect(swings(12, 'ogre-dying')).toEqual([]);
+    expect(swings(12, 'ogreFlying')).toEqual([]);
   });
 
   // tactics, 2026-12-29: 13 of 15 clicks on an enemy's body did nothing.
@@ -115,18 +145,18 @@ describe('watching a round from outside', () => {
     const watcher = new GameWatcher({ width: 1280, height: 720 });
     watcher.add(null); watcher.add([null, 1, [], ['s'], ['s', 'x', [], []], ['s', 1, [[1]], ['a']], ['s', 2, [[1, 99, 1, 0, 1, 0, 0, 1, 0, 0, 100, 0, 0]], []], ['p', 1, 5, {}, 1, 1, 'zz', 'q'], ['g', 7, 7, 'loop'],
       ['s', 3, [[7, 1, 1, 7, Infinity, 0, 0, 1, 0, 0, 100, 0, 0], [7, 1, 1, 7, 9, 0, 0, 9, 0, 0, 100, 0, 0]], []], ['f', { hp: { a: 1 } }], ['f', null], ['t', 3, 4], ['i', 1, 'click', null, 'x'], ['i', 1, 'steal']]);
-    expect(watcher.report()).toEqual({ looks: 3, touches: [], blows: [], clicks: [], presses: [], numbers: [], stiff: [] });
+    expect(watcher.report()).toEqual({ looks: 3, touches: [], blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [] });
   });
 });
 
 describe('a watch report from an agent\'s own process', () => {
-  const report: GameWatchReport = { ...pinball(39, 5), blows: duel(sweeps => !sweeps).blows, clicks: [{ on: 'raider', times: 15, dead: 13 }], presses: [], numbers: [{ field: 'hp', times: 4, wrong: 2, shown: 15, took: 10.5, atMs: 1200 }], stiff: [{ figure: 'knight', times: 3, pictures: 1, ms: 320 }],
+  const report: GameWatchReport = { ...pinball(39, 5), blows: duel(sweeps => !sweeps).blows, clicks: [{ on: 'raider', times: 15, dead: 13 }], presses: [], numbers: [{ field: 'hp', times: 4, wrong: 2, shown: 15, took: 10.5, atMs: 1200 }], stiff: [{ figure: 'knight', times: 3, pictures: 1, ms: 320 }], late: [{ figure: 'gom-sweep', field: 'candles', times: 7, late: 6, ms: 334 }],
     round: { player: 'still', menus: 2, playedMs: 4000, over: true, screen: 'victory', atMs: 6000 } };
   it('is copied field by field', () => {
     expect(checkedGameWatchReport(JSON.parse(JSON.stringify(report)))).toEqual(report);
     expect(checkedGameWatchReport({ ...report, extra: 1, clicks: [{ on: 'raider', times: 15, dead: 13, html: '<b>' }] })).toEqual(report);
   });
   it.each([null, 'x', {}, { ...report, looks: -1 }, { ...report, touches: 'x' }, { ...report, clicks: [{ on: 'raider', times: 2, dead: 3 }] }, { ...report, clicks: Array(9).fill(report.clicks[0]) }, { ...report, clicks: [{ on: 'a\nb', times: 3, dead: 3 }] },
-    { ...report, touches: [{ ...report.touches[0], answers: ['rm -rf'] }] }, { ...report, stiff: [null] }, { ...report, blows: [{ ...report.blows[0], elsewhere: [1] }] }, { ...report, round: { player: 'root' } }])('is refused when it lies (%#)', lie => { expect(checkedGameWatchReport(lie)).toBeNull(); });
+    { ...report, touches: [{ ...report.touches[0], answers: ['rm -rf'] }] }, { ...report, stiff: [null] }, { ...report, late: [{ ...report.late[0], late: 9 }] }, { ...report, blows: [{ ...report.blows[0], elsewhere: [1] }] }, { ...report, round: { player: 'root' } }])('is refused when it lies (%#)', lie => { expect(checkedGameWatchReport(lie)).toBeNull(); });
   it('says that somebody won who never looks', () => { expect(gameWatchLines(report)[0]).toBe('still (does nothing) got through 2 menus and played for 4.0 s. The round ended at "victory", won by somebody who never looks.'); });
 });

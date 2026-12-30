@@ -43,7 +43,7 @@ export function renderGameWorkersBlock(workers: GameWorkersPromptInput | null | 
     '- You keep the code, the plan, the to-do list and the chat. Only you talk to the user, ask for approval, and say what is done. The rule on listing art and waiting for the user\'s OK comes before the art worker starts.',
     '- While the art worker runs, leave its files alone and make no picture from its list yourself. Its files appear at their paths one after the other: put in those that are there without waiting for the last one, and look at the finished screen instead of opening every picture again.',
     ...(workers.checker ? [// r2 card-duel, 2026-12-30: its checker saw the figures hang over their shadows; the builder guessed an offset, called it fixed, and they still hung there.
-      '- A finding is gone when you have looked at the same moment again and a player would no longer notice it, not when you have changed the code for it. What is left of the list goes into your reply.',
+      '- A finding is gone when you have looked at the same moment again and a player would no longer notice it, not when you have changed the code for it. What is left of the list goes into your reply, and so does what it could not check, unless you have done that since.',
       '- The checker saw an older version, so its result does not count as this stage\'s playtest. After your fixes, end the stage with your own short one, as Verification says.'] : []),
     '- Never end your turn, write the completion line or show the final question form while a worker runs. Tell the user in one line when you start one and what it found.',
     '- If a worker cannot be started or comes back without a result, do its job yourself. Do not start it again.',

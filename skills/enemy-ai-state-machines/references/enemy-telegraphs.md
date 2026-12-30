@@ -64,6 +64,7 @@ Adjust waits to the attack's row. Check: the wind-up frame differs in silhouette
 | Wrong | Right |
 | --- | --- |
 | Hitbox active from the first wind-up frame | Hitbox on active frames only |
+| The whole swing plays during the wind-up, and the weapon lies still before it hurts | The wind-up holds the raised weapon. The picture in which it lands is the one that hurts |
 | The only tell is a colour change | Pose plus flash, sound or marker |
 | Area marker smaller or larger than the real hit | Marker shape is the hitbox shape |
 | Overlapping wind-ups with no way through | An attack token, or a pattern with a gap the player can find |

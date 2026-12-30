@@ -57,9 +57,11 @@ export interface GameWalkReport extends GameWalkFacts {
   hits?: GameVerifyScreenshot;
   /** Where the walk and the maps of the project disagree, one sentence each. */
   maps?: string[];
+  /** The maps the project had when the hero went through it. */
+  places?: string[];
 }
 
-export const GAME_WALK_LIMITS = { durationMs: 180_000, views: 8, trail: 6000, stops: 800, lost: 40, things: 24, hits: 6, name: 80, maps: 24, sentence: 400, chars: 512 * 1024 } as const;
+export const GAME_WALK_LIMITS = { durationMs: 180_000, views: 8, trail: 6000, stops: 800, lost: 40, things: 24, hits: 6, name: 80, maps: 24, places: 200, sentence: 400, chars: 512 * 1024 } as const;
 /** The engines whose pictures on the screen can be told apart, and so a hero among them. */
 export const canWalkGame = (engine: GameEngineId): boolean => engine === 'phaser' || engine === 'godot';
 /** Named as the pictures of a film are, so a capture host keeps them apart from the frames of the report. */
@@ -97,18 +99,22 @@ export function parseGameWalkTrace(json: unknown): GameWalkTrace | null {
     || !list(hits, GAME_WALK_LIMITS.hits, (hit: GameWalkHit) => Boolean(hit) && isGameWalkPicture(hit.picture) && reals(hit.box, 4) && real(hit.lost) && list(hit.by, 8, (name: unknown) => text(name)))) return null;
   return { ...found, views, trail, stops, lost, hits };
 }
-export function gameWalkReport({ views: _views, trail, stops, lost, hits: _hits, ...found }: GameWalkTrace, images: Pick<GameWalkReport, 'image' | 'hits'> = {}, maps: string[] = []): GameWalkReport {
-  return { ...found, steps: trail.filter(Boolean).length, stops: stops.length, lost: lost.length, ...images, ...mapSentences(maps) };
+export function gameWalkReport({ views: _views, trail, stops, lost, hits: _hits, ...found }: GameWalkTrace, images: Pick<GameWalkReport, 'image' | 'hits'> = {}, maps: string[] = [], places: string[] = []): GameWalkReport {
+  return { ...found, steps: trail.filter(Boolean).length, stops: stops.length, lost: lost.length, ...images, ...mapSentences(maps), ...mapPlaces(places) };
 }
 const mapSentences = (maps: unknown): Pick<GameWalkReport, 'maps'> => {
   const said = Array.isArray(maps) ? maps.filter((line): line is string => typeof line === 'string' && line.length > 0).slice(0, GAME_WALK_LIMITS.maps).map(line => line.slice(0, GAME_WALK_LIMITS.sentence)) : [];
   return said.length ? { maps: said } : {};
 };
+const mapPlaces = (places: unknown): Pick<GameWalkReport, 'places'> => {
+  const names = Array.isArray(places) ? places.filter(text).slice(0, GAME_WALK_LIMITS.places) : [];
+  return names.length ? { places: names } : {};
+};
 /** The facts of a report that came from an agent's own process, or null. Its pictures are looked up on disk instead. */
 export function checkedGameWalkReport(value: Omit<GameWalkReport, 'image' | 'hits'>, images: Pick<GameWalkReport, 'image' | 'hits'> = {}): GameWalkReport | null {
   const found = facts(value);
   return found && whole(value.steps, GAME_WALK_LIMITS.trail * 2) && whole(value.stops, GAME_WALK_LIMITS.stops) && whole(value.lost, GAME_WALK_LIMITS.lost)
-    ? { ...found, steps: value.steps, stops: value.stops, lost: value.lost, ...images, ...mapSentences(value.maps) } : null;
+    ? { ...found, steps: value.steps, stops: value.stops, lost: value.lost, ...images, ...mapSentences(value.maps), ...mapPlaces(value.places) } : null;
 }
 
 const named = (things: GameWalkThing[]) => things.map(({ name, count }) => count > 1 ? `${name} (${count})` : name).join(', ');
