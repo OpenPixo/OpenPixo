@@ -6,7 +6,7 @@ This is a playable Phaser 3 and TypeScript horde survival game. Start by reading
 - `src/tuning.json` is editable in OpenPixo. Keep adjustable values here and their numeric validation in `src/tuning.ts`.
 - `src/art.ts` draws the arena and sprites. Preserve texture names and collision sizes when changing art.
 - `src/interface.ts` owns HUD and menu layout, card hit areas and English and Simplified Chinese text.
-- `src/main.ts` connects Phaser input, sprites, audio and browser storage. Both `window.openpixoState()` and `window.orchard.state()` return a snapshot without advancing play.
+- `src/main.ts` connects Phaser input, sprites, audio and browser storage. `pageOpens(this)` keeps a page from taking a press the player made before seeing it. Both `window.openpixoState()` and `window.orchard.state()` return a snapshot without advancing play.
 
 ## Check and play
 
