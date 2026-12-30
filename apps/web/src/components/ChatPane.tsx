@@ -3463,9 +3463,10 @@ export function ChatPane({
       messageId: latestTurn.id,
       held: false,
       note: review === 'ready' ? stageLacksText(t, gaps, unseenMoments) || null : t(STAGE_CARD_FIRST[review]),
+      ...(nextStageOffered ? { takes: t('chat.nextStage.takes') } : {}),
       ...(review === 'ready' && gaps.length && onRequestOpenFile ? { onSeeLacks: () => onRequestOpenFile(PANEL_PLAN_SCREENS) } : {}),
     };
-  }, [latestTurn, gamePlan.view, cardHeld, onCard, planSettled, unseenMoments, onRequestOpenFile, t]);
+  }, [latestTurn, gamePlan.view, cardHeld, onCard, planSettled, nextStageOffered, unseenMoments, onRequestOpenFile, t]);
   useEffect(() => {
     if (!earlyGoOn || streaming || earlyGoOn.conversationId !== activeConversationId) return undefined;
     const release = () => {

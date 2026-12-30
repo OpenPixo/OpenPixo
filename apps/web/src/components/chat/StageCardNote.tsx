@@ -13,6 +13,8 @@ export interface StageCard {
   /** The reply that asks. */
   messageId: string;
   note: string | null;
+  /** How long the next stage takes, where the card goes on to one: said before the user decides (user2, 2026-12-30: 40 minutes without any time). */
+  takes?: string | undefined;
   /** The plan asks something above the message box, and that comes first. */
   held: boolean;
   /** Opens the Plan page at the stage's screens. Only with a note about them. */
@@ -23,11 +25,12 @@ export const StageCardContext = createContext<StageCard | null>(null);
 
 export function StageCardNote({ card }: { card: StageCard }) {
   const t = useT();
-  if (!card.note) return null;
+  if (!card.note && !card.takes) return null;
   return (
     <p className={styles.note} data-testid="stage-card-note">
       {card.note}
       {card.onSeeLacks ? <>{' '}<button type="button" className={styles.see} onClick={card.onSeeLacks}>{t('chat.nextStage.seeLacks')}</button></> : null}
+      {card.takes ? <>{card.note ? ' ' : null}{card.takes}</> : null}
     </p>
   );
 }
