@@ -3575,6 +3575,7 @@ export const zhCN: Dict = {
   "panel.game.asksBody": "AI 在聊天里问了你一个问题，你回答以后它才会接着做。",
   "panel.game.planningBody": "先在聊天里说好要做什么。你批准计划以后，AI 才开始做，所以现在还没有东西可以玩。",
   "panel.game.starterNote": "这只是空的起点，还不是你的游戏。",
+  "panel.game.stillBuildingNote": "还没做完，AI 正在做。现在的样子可能缺东西或出错。",
   "panel.game.halfDoneNote": "还没做完，但已经可以试玩了。AI 会继续做下去。",
   "panel.game.mark": "指给 AI 看",
   "panel.game.markTip": "停住现在的画面，在上面圈出哪里不对，再告诉 AI 怎么改",

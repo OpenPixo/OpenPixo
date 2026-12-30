@@ -88,12 +88,12 @@ describe('stage while the plan is still being made', () => {
     expect(stage.textContent).toContain('半小时到一个半小时');
     expect(stage.textContent!.includes('都会提醒你')).toBe(promised);
     expect(screen.queryByRole('button')).toBeNull();
-    // The first picture of the game takes its place, without a word over it.
+    // The first picture of the game takes its place, and says that this is not the finished game.
     const shot = gameStageContent({ running: false, liveUrl: null, shot: { src: '/shot.png', alt: 'shot' } });
     view.rerender(<I18nProvider initial="zh-CN"><GameStage content={shot} onRun={() => {}} notYet={notYet} /></I18nProvider>);
     expect(screen.getByTestId('panel-game-shot')).toBeTruthy();
     expect(stage.textContent).not.toContain('你的游戏会出现在这里');
-    expect(screen.queryByRole('note')).toBeNull();
+    expect(screen.getByRole('note').textContent).toContain('还没做完');
   });
 
   // They were sent away, and two minutes later the work stood still over the question which pictures to make (2026-12-30).
@@ -164,10 +164,28 @@ describe('stage while the plan is still being made', () => {
     const view = render(stage({ playable: true }));
     expect(screen.getByRole('note').textContent).toContain('已经可以试玩');
     expect(screen.getByRole('button').textContent).toContain('运行');
-    // Not after a failed check, not where nothing can run, not while it starts, and not once the stage is done.
-    for (const props of [{ playable: false }, { playable: true, onRun: undefined }, { playable: true, startingLabel: '正在启动' }, { playable: true, notYet: undefined }]) {
+    // A picture from a check that failed, or from none, promises nothing.
+    view.rerender(stage({ playable: false }));
+    expect(screen.getByRole('note').textContent).toMatch(/还没做完.*可能缺东西或出错/u);
+    // Not where nothing can run, not while it starts, not once the AI has stopped, and not once the stage is done.
+    for (const props of [{ playable: true, onRun: undefined }, { playable: false, notYet: 'asks' }, { playable: true, startingLabel: '正在启动' }, { playable: true, notYet: undefined }]) {
       view.rerender(stage(props as Partial<Parameters<typeof GameStage>[0]>));
       expect(screen.queryByRole('note')).toBeNull();
+    }
+  });
+
+  // First-time user, 2026-12-30: "from 17:53 the right side shows a game that looks finished". A pan grew over the whole screen, and the fox was a black box.
+  it('says above a running game that the AI is still building it', () => {
+    const content = gameStageContent({ running: true, liveUrl: 'http://127.0.0.1:5173/', shot: null, engine: 'phaser' });
+    const stage = (notYet?: 'building-notifies' | 'asks') => <I18nProvider initial="zh-CN"><GameStage content={content} notYet={notYet} /></I18nProvider>;
+    const view = render(stage('building-notifies'));
+    const note = screen.getByRole('note'), frame = screen.getByTestId('panel-game-frame');
+    expect(note.textContent).toMatch(/还没做完.*可能缺东西或出错/u);
+    expect(screen.getByTestId('panel-game-stage').contains(note)).toBe(false); // it covers nothing of the game
+    for (const later of ['asks', undefined] as const) {
+      view.rerender(stage(later));
+      expect(screen.queryByRole('note')).toBeNull();
+      expect(screen.getByTestId('panel-game-frame')).toBe(frame); // and its coming and going doesn't load the game again
     }
   });
 

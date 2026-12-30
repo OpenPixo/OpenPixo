@@ -88,7 +88,11 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   const [lostLook, setLostLook] = useState<string>();
   const look = content.kind === 'empty' && notYet && notYet !== 'planning' && lookSrc !== lostLook ? lookSrc : undefined;
   const dimmed = content.kind === 'shot' && (Boolean(startingLabel) || (Boolean(onRun) && !content.shot.asked));
-  return <div className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind} data-bare={bare || undefined} data-covered={cover ? true : undefined}>
+  // A game runs long before it is made, and looks finished then. Its faults of that hour are not the game's.
+  const building = notYet?.startsWith('building') === true;
+  return <>
+  {building && content.kind === 'live' ? <p key="building" className={styles.building} role="note">{t('panel.game.stillBuildingNote')}</p> : null}
+  <div key="stage" className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind} data-bare={bare || undefined} data-covered={cover ? true : undefined}>
     {content.kind === 'live' ? <GameFrame key={`${content.url}#${reloadKey}`} url={content.url} fixedPage={content.fixedPage} keys={keys ?? ownKeys} onLoaded={newVersion?.onLoaded} /> : null}
     {content.kind === 'shot' || (content.kind === 'native' && content.shot) ? (
       <img className={dimmed ? `${styles.shot} ${styles.dimmed}` : styles.shot} src={content.kind === 'shot' ? content.shot.src : content.shot!.src}
@@ -125,8 +129,8 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
       <Button size="sm" variant="secondary" onClick={newVersion.take}>{t('panel.game.newVersionTake')}</Button>
     </div> : null}
     {notYet === 'planning' && !newVersion?.waiting && (content.kind === 'live' || content.kind === 'shot') ? <p className={styles.starterNote} role="note">{t('panel.game.starterNote')}</p> : null}
-    {notYet && notYet !== 'planning' && content.kind === 'shot' && playable && onRun && !startingLabel
-      ? <p className={styles.starterNote} role="note" data-half-done="true">{t('panel.game.halfDoneNote')}</p> : null}
+    {notYet && notYet !== 'planning' && content.kind === 'shot' && (playable || building) && onRun && !startingLabel
+      ? <p className={styles.starterNote} role="note" data-half-done="true">{t(playable ? 'panel.game.halfDoneNote' : 'panel.game.stillBuildingNote')}</p> : null}
     {content.kind === 'empty' && !startingLabel && !notYet ? <div className={styles.empty}>
       <Icon name="play" size={20} className={styles.icon} />
       <p className={styles.title}>{t('panel.game.emptyTitle')}</p>
@@ -135,7 +139,8 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
       </Button> : null}
     </div> : null}
     {cover}
-  </div>;
+  </div>
+  </>;
 }
 
 /** One loading of the game. The next one takes its place, and keeps the keys if this one had them. */
