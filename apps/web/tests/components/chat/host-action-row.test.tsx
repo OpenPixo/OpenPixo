@@ -70,17 +70,27 @@ describe('OpenPixo 动作行', () => {
     expect(container.querySelector('summary')!.textContent).toContain('Ran test · dash_test.gd');
   });
 
-  it('验证输出顶层 status 是 failed 时,即使退出码为 0 也标「失败」', () => {
-    const base = rows.filter((r) => r.action?.kind === 'verify').at(-1)!;
+  // First-time user, 2026-12-30: a build that went well showed a row of red 「失败」, each one a check that had done its job.
+  it.each([['verify', 1, '验证游戏 · 检查'], ['verify', 0, '验证游戏 · 检查'], ['playtest', 1, '试玩游戏']] as const)('`game %s` 查出问题(退出码 %i):写「发现问题」,不标红色的失败', (what, code, words) => {
     const events = [
-      { kind: 'tool_use', id: 'v', name: 'Bash', input: { command: 'pixo game verify --steps check --json' } },
-      { kind: 'tool_result', toolUseId: 'v', content: '{\n  "status": "failed",\n  "steps": []\n}', isError: false },
+      { kind: 'tool_use', id: 'v', name: 'Bash', input: { command: `pixo game ${what} --steps check --json` } },
+      { kind: 'tool_result', toolUseId: 'v', content: '{\n  "status": "failed",\n  "steps": []\n}', isError: code !== 0 },
     ] as unknown as PersistedAgentEvent[];
     const [shell] = buildTurnBlocks({ events, runStatus: 'succeeded' }) as ExecutionShell[];
     const row = shell!.items.find((i): i is ToolRowData => i.kind === 'tool')!;
-    expect(base.failed).toBe(false);
-    expect(row.failed).toBe(true);
+    expect(row).toMatchObject({ failed: false, found: true, failReason: null });
     const { container } = summaryOf(row);
-    expect(container.querySelector('summary')!.textContent).toContain('失败');
+    expect(container.querySelector('summary')!.textContent).toContain(`${words}发现问题`);
+    expect(container.textContent).not.toContain('失败');
+  });
+
+  it('命令自己没跑起来,还是「失败」', () => {
+    const events = [
+      { kind: 'tool_use', id: 'v', name: 'Bash', input: { command: 'pixo game playtest --script checks/none.json --json' } },
+      { kind: 'tool_result', toolUseId: 'v', content: 'Cannot read checks/none.json', isError: true },
+    ] as unknown as PersistedAgentEvent[];
+    const row = (buildTurnBlocks({ events, runStatus: 'succeeded' }) as ExecutionShell[])[0]!.items.find((i): i is ToolRowData => i.kind === 'tool')!;
+    expect(row.failed).toBe(true);
+    expect(summaryOf(row).container.querySelector('summary')!.textContent).toContain('试玩游戏失败');
   });
 });

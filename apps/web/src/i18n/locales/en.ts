@@ -4484,6 +4484,7 @@ export const en = {
   'chat.record.verb.search': "Searched",
   'chat.record.verb.exec': "Ran",
   'chat.record.action.verify': "Verified game",
+  'chat.record.action.playtest': "Playtest",
   'chat.record.action.skill': "Used skill",
   'chat.turnSkills.used': "Skills used",
   'chat.turnSkills.subSkill': "{skill} › {subSkill}",
@@ -4493,6 +4494,7 @@ export const en = {
   'chat.record.action.test': "Ran test",
   'chat.record.listJoin': ", ",
   'chat.record.failed': "Failed",
+  'chat.record.found': "Found something to fix",
   'chat.record.stopped': "Stopped",
   'chat.record.hits': "{count} hits",
   /**

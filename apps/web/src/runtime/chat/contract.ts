@@ -60,6 +60,11 @@ export interface ToolRow {
   pending: boolean;
   failed: boolean;
   /**
+   * 检查跑完了,查出了问题(`status: failed`)。命令没有失败,这正是它该做的:行尾写「发现问题」,中性样式。
+   * 第一次用的人(2026-12-30)在一次顺利的搭建里看到一路红色的「失败」。
+   */
+  found?: boolean;
+  /**
    * agent 自己停掉的命令(给自己的后台进程发了 Ctrl+C,例如它为自查开的 dev server)。
    * 不是失败:这一行写「已停止」,中性样式,不挂失败标记(暗影锻炉实录 2026-12-05)。
    */

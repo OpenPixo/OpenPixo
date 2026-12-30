@@ -2306,7 +2306,7 @@ function buildToolRow(
    * `pixo game verify --json` 验证没过时退出码照样可能是 0 —— 结论在输出的顶层 `status` 上。
    * 只认 `failed`:`unavailable`(本机没装引擎)不是这次改动的错。
    */
-  const verifyFailed = hostAction?.kind === 'verify'
+  const found = (hostAction?.kind === 'verify' || hostAction?.kind === 'playtest')
     && /^\s*\{\s*"status"\s*:\s*"failed"/.test(result?.content ?? '');
   /*
    * `media wait` 退出 2 = 还在跑,不是失败。运行时把一切非零退出码都记成 `isError`,
@@ -2316,7 +2316,7 @@ function buildToolRow(
     && readMediaJobOutcome(result?.content)?.state === 'running';
   const stopped = result?.stoppedByAgent === true;
   const foundLess = Boolean(result?.isError) && command !== '' && !file && onlyFoundLess(command, result?.content ?? '');
-  const failed = (Boolean(result?.isError) && !stopped && !waitStillRunning && !foundLess && !isHeldMediaRequest(result?.content)) || verifyFailed;
+  const failed = (Boolean(result?.isError) && !stopped && !waitStillRunning && !foundLess && !isHeldMediaRequest(result?.content)) && !found;
   /*
    * 失败的那条命令不叫「使用技能」:命令常常顺带读了别的文件,失败的是整条命令,
    * 画成「使用技能 · X 失败」会把锅扣在技能上(真机 codex 2026-11-12)。照普通命令落行。
@@ -2352,6 +2352,7 @@ function buildToolRow(
     delta: diffStat(event.name, event.input),
     elapsedMs,
     failed,
+    ...(found ? { found: true } : {}),
     ...(stopped && !failed ? { stopped: true } : {}),
     failReason: failureReason(failed, result?.content),
     ...(action ? { action } : {}),

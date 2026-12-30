@@ -151,11 +151,13 @@ export function ToolRow({
     )
     : null);
 
-  /* 行尾的状态字:失败(红,可点看原因),或 agent 自己停掉的命令「已停止」(中性) */
+  /* 行尾的状态字:失败(红,可点看原因),检查「发现问题」(中性),或 agent 自己停掉的命令「已停止」(中性) */
   const failButton = row.failed && onShowFailure
     ? <button type="button" className={styles.why} onClick={() => onShowFailure(row)}>{t('chat.record.failed')}</button>
     : row.failed
       ? <span className={styles.why}>{t('chat.record.failed')}</span>
+      : row.found
+        ? <span className={styles.stopped}>{t('chat.record.found')}</span>
       : row.stopped
         ? <span className={styles.stopped}>{t('chat.record.stopped')}</span>
         : null;
@@ -428,6 +430,8 @@ function actionLabel(action: HostAction, t: Translate, skillNames: (ids: readonl
   const join = (parts: string[]): string => parts.join(t('chat.record.listJoin'));
   const [verb, detail] = action.kind === 'verify'
     ? [t(completed ? 'chat.record.action.verify' : 'projectStart.action.verify'), join(action.steps.map((step) => t(`gameVerify.step.${step}`)))]
+    : action.kind === 'playtest'
+      ? [t('chat.record.action.playtest')]
     : action.kind === 'skill'
       ? [t('chat.record.action.skill'), join(skillNames(action.names))]
       : action.kind === 'worker'

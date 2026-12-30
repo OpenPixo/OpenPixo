@@ -20,6 +20,8 @@ export type GameVerifyStep = 'check' | 'build' | 'run';
 export type HostAction =
   /** `pixo game verify`;`steps` 为空 = 没传 `--steps`,CLI 按引擎默认跑 */
   | { kind: 'verify'; steps: GameVerifyStep[] }
+  /** `pixo game playtest`:agent 用真的按键玩一段。一次搭建里它跑得最多,以前只写「运行了一条命令」 */
+  | { kind: 'playtest' }
   /**
    * 读 `.pixo-skills/<技能>-<哈希>/SKILL.md`;名字去掉 daemon 加的 10 位哈希,
    * 或 agent 用来代替哈希的通配符(`game-ui-hud-*`)。
@@ -37,7 +39,7 @@ const VERIFY_STEPS = new Set<GameVerifyStep>(['check', 'build', 'run']);
  * `pixo` 的三种写法:装好的 `pixo`、daemon 注入的 `$PIXO_BIN`(POSIX)和
  * `$env:PIXO_BIN`(PowerShell)。`npm run game verify` 这类不带这几个记号的不认。
  */
-const PIXO_GAME_VERIFY = /(?:^|[\s&;|('"])(?:pixo(?:\.cmd|\.exe)?|\$\{?PIXO_BIN\}?|\$env:PIXO_BIN)["']?\s+game\s+verify\b([^\n;|]*)/i;
+const PIXO_GAME_VERIFY = /(?:^|[\s&;|('"])(?:pixo(?:\.cmd|\.exe)?|\$\{?PIXO_BIN\}?|\$env:PIXO_BIN)["']?\s+game\s+(verify|playtest)\b([^\n;|]*)/i;
 const SKILL_FILE = /\.pixo-skills[\\/]+([^\\/'"\s]+)[\\/]+(?:SKILL\.md|references[\\/]+([A-Za-z0-9._-]+)\.md)/gi;
 /** `cwd-aliases.ts` 的 `${folder}-${sha256.slice(0, 10)}` */
 const SKILL_DIGEST = /(?:-[0-9a-f]{10}|-?\*)$/;
@@ -71,9 +73,10 @@ export function hostActionOf(command: string): HostAction | null {
 
   const verify = cmd.match(PIXO_GAME_VERIFY);
   if (verify) {
-    const args = verify[1] ?? '';
+    const args = verify[2] ?? '';
     // 查用法不是验证(同 `isMediaGenerateCommand` 拒 `--help` 那条)
-    if (/(?:^|\s)(?:--help|-h)\b/.test(args)) return null;
+    if (/(?:^|\s)(?:--help|-h|--list-presets)\b/.test(args)) return null;
+    if (verify[1]!.toLowerCase() === 'playtest') return { kind: 'playtest' };
     const raw = args.match(/--steps(?:=|\s+)["']?([\w,]+)/)?.[1] ?? '';
     const steps = raw.split(',').filter((s): s is GameVerifyStep => VERIFY_STEPS.has(s as GameVerifyStep));
     return { kind: 'verify', steps };
