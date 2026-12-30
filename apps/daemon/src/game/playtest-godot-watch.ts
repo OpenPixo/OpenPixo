@@ -213,6 +213,9 @@ func _note(node: CanvasItem, outer: Transform2D, tint: Color, group: int) -> int
     thing.merge({"one": one, "from": from, "across": across, "down": down, "canvas": canvas, "box": box, "alpha": tint.a, "glows": glows, "group": group}, true)
     order.append(thing)
     var now := [one.id, layer, group, snappedf(across.x, 0.1), snappedf(across.y, 0.1), snappedf(down.x, 0.1), snappedf(down.y, 0.1), snappedf(from.x, 0.1), snappedf(from.y, 0.1), roundi(tint.a * 50) * 2, tint.to_rgba32() >> 8, version]
+    # For how long it has stood where it is, as strong as it is. Its words may change meanwhile.
+    if thing.last.is_empty() or layers[node.get_canvas()].since == seen_at or now.slice(3, 10) != thing.last.slice(3, 10):
+        thing.since = seen_at
     if now != thing.last:
         thing.last = now
         changed.append([thing.id] + now)
@@ -228,10 +231,12 @@ func _drew(id: int) -> void:
 func _layer(canvas: RID, by: Transform2D) -> int:
     if not layers.has(canvas):
         ids += 1
-        layers[canvas] = {"id": ids, "at": []}
+        layers[canvas] = {"id": ids, "at": [], "moved": 0, "since": 0}
     var at := [snappedf(by.x.x, 0.001), snappedf(by.origin.x, 0.1), snappedf(by.y.y, 0.001), snappedf(by.origin.y, 0.1)]
     if at != layers[canvas].at:
         layers[canvas].at = at
+        layers[canvas].moved += 1
+        layers[canvas].since = seen_at
         _say(["l", layers[canvas].id] + at)
     return layers[canvas].id
 
