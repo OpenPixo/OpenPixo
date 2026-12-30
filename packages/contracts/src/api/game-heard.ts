@@ -69,11 +69,11 @@ const LOUD = 14, FAINT = -14;
 const SILENT = 1e-6;
 /** Moments whose sum is worked out, and how much of it has to lie how far over the top before anybody hears it: a millisecond, half a dB. */
 const CROWDED = { moments: 24, samples: 44, peak: 1.06 } as const;
-const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life|candles)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
+const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
 /** Goes on by itself: a clock, a way, a place. */
 const PASSING = /time|clock|elapsed|sec(?:ond)?s?$|ms$|tick|frame|dist|step|seed$|progress|(?:^|[._])[xyz]$|[a-z][XYZ]$|(?:^|[._])v[xyz]$|cooldown|cd$|energy|mana|stamina|charge/i;
 /** What a player wins. Other numbers that rise may be nobody's business. */
-const WON = /(?:score|points?|coins?|gold|money|cash|takings|gems?|stars?|keys?|seeds?|kills?|defeated|level|combo|sold|found|collected|captured|cleared)$/i;
+const WON = /(?:score|points?|coins?|gold|money|cash|gems?|stars?|keys?|kills?|defeated|level|combo|sold|found|collected|captured|cleared)$/i;
 const AIRBORNE = /ground|airborne|on_?floor|jump/i;
 const SCREEN = /(?:^|[._])(?:phase|screen|scene|state|status|mode|result|outcome)$/i;
 const ENDING = /^(?:won|win|victory|lost|lose|loss|defeat(?:ed)?|dead|death|game_?-?over|cleared)$/i;

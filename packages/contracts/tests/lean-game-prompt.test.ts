@@ -95,7 +95,7 @@ Ready for approval.`);
 
   // Bench, 2026-12-30: twice a red cape came from a shader, which turned the sword and the candle wax red as well.
   it('names the command for another colour of one part before a shader is written, in both versions', () => {
-    for (const lean of [true, false]) expect(compose({ ...building, lean }).replaceAll('\n', ' '), String(lean)).toMatch(/one part of a figure, such as its cape[^|]{0,60}asset repaint` on all its pictures[^|]{0,20}shader/u);
+    for (const lean of [true, false]) expect(compose({ ...building, lean }).replaceAll('\n', ' '), String(lean)).toMatch(/one part of a figure, such as its coat[^|]{0,60}asset repaint` on all its pictures[^|]{0,20}shader/u);
   });
 
   // 长夜, 2026-12-28: the hunters shrank by a fifth when they walked, and the shop was yellow boxes and system text.

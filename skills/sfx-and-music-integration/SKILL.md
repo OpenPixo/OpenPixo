@@ -111,7 +111,7 @@ pixo sound search rain --kind sfx --loop --json             # seamless loops onl
 pixo sound search --kind music --style horror --mood tense --json
 pixo sound add character-step-grass-1 character-step-grass-2 --json
 pixo sound add ui-soft-tap --folder src/assets/sounds --json   # where this game already keeps audio
-pixo sound beats public/assets/audio/music/cozy-fishing-at-dawn.ogg --json   # the second of every beat
+pixo sound beats public/assets/audio/music/<track>.ogg --json   # the second of every beat
 ```
 
 - Words match titles in English and Chinese, ids and every filter label, so `雨`, `rain` and `weather` all work. A filter takes the key `filters` prints. Another word is refused with the list of keys.

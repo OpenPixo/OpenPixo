@@ -94,8 +94,8 @@ interface Input { ms: number; kind: 'click' | 'press'; on: string; busy: boolean
 const N = GAME_WATCH_MASK, KEEP = 4500;
 const ANSWERS = ['bounced', 'the other bounced', 'was gone', 'the other was gone', 'changed its picture', 'the other changed its picture', 'flashed', 'the other flashed', 'something appeared there', 'health fell'];
 const [TURNED_A, TURNED_B, GONE_A, GONE_B, CHANGED_A, CHANGED_B, FLASH_A, FLASH_B, BORN, HEALTH] = ANSWERS.map((_, i) => 1 << i) as [number, number, number, number, number, number, number, number, number, number];
-/** State fields that sink when something is hurt. A game may call them candles, so what is beside a "max" counts too. */
-const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life|candles|hull|integrity)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
+/** State fields that sink when something is hurt. A game may call them something of its own, so what is beside a "max" counts too. */
+const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life|hull|integrity)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
 const BUSY = /(?:^|[._])(?:is_?)?(?:busy|animating|locked|transition(?:ing)?|paused)$/i;
 /** Whole words only: a swing is no win, a soldier does not die and a snap is no nap. Whoever strikes on the run strikes. */
 const does = (words: string): ((name: string) => boolean) => { const word = new RegExp(`(?<![a-z])(?:${words})+(?:s|d|n?ed|n?ing|t?ing)?(?![a-z])`); return name => { const plain = name.replace(/(?<=[a-z])(?=[A-Z])/g, ' ').toLowerCase(); return word.test(plain) && !STRIKES.test(plain); }; };
@@ -696,7 +696,7 @@ export function gameWatchLines(watch: GameWatchReport): string[] {
   for (const { on, times, dead } of watch.clicks) lines.push(`${dead} of ${times} clicks on ${on} did nothing that could be seen.`);
   for (const { on, times, dead } of watch.presses) lines.push(`${dead} of ${times} presses of ${on} did nothing that could be seen.`);
   for (const { field, times, wrong, shown, took, atMs } of watch.numbers) lines.push(`The number that popped up was not what ${field} lost, ${wrong} of ${times} times: at ${seconds(atMs)} it showed ${shown} and took ${took || 'nothing'}.`);
-  for (const { what, times, of, ms, x, y } of watch.clocked ?? []) lines.push(`${what} still bounced about when it was taken away after ${seconds(ms)}, ${times} times, last at ${x},${y}${of > times ? `; ${of - times} others ended before that` : ''}. A player sees it vanish. What keeps it from getting where it should?`);
+  for (const { what, times, of, ms, x, y } of watch.clocked ?? []) lines.push(`${what} was still moving when it was taken away after ${seconds(ms)}, ${times} times, last at ${x},${y}${of > times ? `; ${of - times} others ended before that` : ''}. A player sees it vanish. What keeps it from getting where it should?`);
   for (const { figure, field, times, late, ms } of watch.late) lines.push(`${figure} lay still on the other one for about ${Math.round(ms / 50) * 50} ms before ${field} fell, ${late} of ${times} times. A player sees it land and feels it later.`);
   for (const { figure, times, pictures, ms } of watch.stiff) lines.push(`${figure}: ${pictures === 1 ? `one unmoving picture for the whole move, ${ms} ms long` : `${pictures} pictures in one go, each unmoving for ${ms} ms`}, ${times} times.`);
   return [...lines, ...(watch.heard ? gameHeardLines(watch.heard) : [])];

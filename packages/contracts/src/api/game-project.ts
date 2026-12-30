@@ -501,7 +501,7 @@ export interface GamePlaytestRequest {
   player?: string;
   /** Phaser and 2D Godot games, on the fast clock: walk the hero over everything after the script and draw where its feet went (`game-walk.ts`). A `player` then only answers menus. */
   walk?: boolean;
-  /** With `walk`: the state field that holds the hero's health, such as `player.candles`, when its name does not say so. */
+  /** With `walk`: the state field that holds the hero's health, such as `player.oxygen`, when its name does not say so. */
   health?: string;
   /** Godot games: continue with what the replay before this one saved. Otherwise every replay starts as a new player. */
   keepSaves?: boolean;
@@ -662,7 +662,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   if (value.walk !== undefined && typeof value.walk !== 'boolean') return fail('walk is true or false.');
   const walk = value.walk === true, fast = value.fast === true || walk;
   if (value.player !== undefined && !fast) throw new Error('A player needs the fast clock: add --fast');
-  if (value.health !== undefined && (!walk || typeof value.health !== 'string' || !/^[\w.]{1,80}$/u.test(value.health))) return fail('health names one state field for a walk, such as player.candles.');
+  if (value.health !== undefined && (!walk || typeof value.health !== 'string' || !/^[\w.]{1,80}$/u.test(value.health))) return fail('health names one state field for a walk, such as player.oxygen.');
   const longest = fast ? GAME_PLAYTEST_LIMITS.fastDurationMs : GAME_PLAYTEST_LIMITS.durationMs;
   const viewport = parseGameViewport(value.viewport);
   const durationMs = value.durationMs ?? (walk ? GAME_WALK_LIMITS.durationMs : 5000);
@@ -690,7 +690,7 @@ export function parseGamePlaytestRequest(input: unknown): ParsedGamePlaytestRequ
   const pressed = new Set<'left' | 'right'>(), bursts = new Set<string>();
   const script = raw.map((item: unknown, index): GamePlaytestStep => {
     const wrong = (why: string): never => fail(`Step ${index + 1} of the playtest script, ${(JSON.stringify(item) ?? 'undefined').slice(0, 120)}: ${why}`);
-    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp; add "button":"right" for the right button), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"} (add "compare":"concept/screen-bag.png" to put it beside a picture) and {"burst":"swing"} (films the next moment close up; add "seconds", "around":[x,y] and "zoom") and {"reload":true} (closes a web game and opens it again as the same player). A capture and a burst take "moment":"The ritual", the plan\'s name for what they show.';
+    const shape = 'use one of {"wait":500}, {"key":"ArrowRight","down":true}, {"key":"Space","press":true,"holdMs":80}, {"click":[x,y]} (or move, mouseDown, mouseUp; add "button":"right" for the right button), {"drag":{"from":[x,y],"to":[x,y],"durationMs":300}} and {"capture":"name"} (add "compare":"concept/screen-bag.png" to put it beside a picture) and {"burst":"swing"} (films the next moment close up; add "seconds", "around":[x,y] and "zoom") and {"reload":true} (closes a web game and opens it again as the same player). A capture and a burst take "moment":"The parade", the plan\'s name for what they show.';
     const point = (at: unknown): GamePlaytestPoint => gamePlaytestPoint(at, viewport) ?? wrong(`a point is [x, y] inside the ${viewport.width}x${viewport.height} window.`);
     const gesture = (ms: unknown, fallback: number): number => {
       const value = ms ?? fallback;

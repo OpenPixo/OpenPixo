@@ -94,7 +94,7 @@ function samePicture(a: string, b: string): boolean {
 
 const words = (text: string) => plain(text).replace(/[`*]+/gu, '').replace(/\s+/gu, ' ').trim();
 
-/** `**The ritual (仪式)** — everyone sings` as its name and the rest, or null for a line that names nothing. */
+/** `**The launch (升空)** — everyone counts` as its name and the rest, or null for a line that names nothing. */
 function nameAndText(line: string): { name: string; text: string } | null {
   const body = line.replace(/^\s*(?:[-*+]\s+|\d{1,2}[.)、]\s*)/u, '').trim();
   const bold = /^(?:\*\*|__)(.+?)(?:\*\*|__)\s*(.*)$/u.exec(body);
@@ -195,7 +195,7 @@ export function gamePlanMoments(plan: { about: string; rest: string; stages: Rea
 export function parseGameMoment(value: unknown, wrong: (why: string) => never): string | string[] {
   const names = Array.isArray(value) ? value : [value];
   if (!names.length || names.length > GAME_MOMENT_LIMITS.perPicture || names.some(name => typeof name !== 'string' || !name.trim() || name.length > GAME_MOMENT_LIMITS.claim)) {
-    return wrong(`"moment" is the plan's name for what the picture shows, such as "The ritual", or a list of up to ${GAME_MOMENT_LIMITS.perPicture}. \`${PRODUCT_CLI_NAME} game moments\` lists them.`);
+    return wrong(`"moment" is the plan's name for what the picture shows, such as "The launch", or a list of up to ${GAME_MOMENT_LIMITS.perPicture}. \`${PRODUCT_CLI_NAME} game moments\` lists them.`);
   }
   return typeof value === 'string' ? value.trim() : (names as string[]).map(name => name.trim());
 }

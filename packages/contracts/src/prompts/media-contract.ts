@@ -89,7 +89,7 @@ character card or design, the asset it replaces, and where the game loads that
 asset. Start the recipe or generation, then read the rest of the game only to
 connect the result. Do not survey the project first: earlier attempts, old
 pipeline notes and scripts, logs and derived files are not inputs to a remake.
-Another colour or shape for one part of a figure, such as its cape, is
+Another colour or shape for one part of a figure, such as its coat, is
 \`"$PIXO_NODE_BIN" "$PIXO_BIN" asset repaint\` on all its pictures: a shader or
 tint catches similar colours, and new frames are another figure.
 
@@ -297,7 +297,7 @@ const GAME_ANIMATION_SHEET_STEPS = `1. Design: one full-body image of the charac
    one line with \`asset frames align <frames...> --canvas <W>x<H>\`.
 4. \`--clips run --fps 10\` on the same call also joins the frames into the sheet the
    engine loads, \`hero-run-clips.png\` and the files named beside it in
-   \`file.sheet.clips\`. \`--sheet 4x4 --clips sweep,slam\` makes two clips of eight frames each,
+   \`file.sheet.clips\`. \`--sheet 4x4 --clips jab,kick\` makes two clips of eight frames each,
    \`--no-loop\` a one-shot. Pixel art first goes through \`asset pixelate\`, then
    \`asset export-spritesheet <frames...> --columns <n> --fps <n> --out <asset folder>\`.
 5. Load each state as its own clip and switch clips from the character's state in

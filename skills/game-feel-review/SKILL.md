@@ -68,7 +68,7 @@ The fullest moment rarely waits for a script. Let a player play a web or Godot g
 export default (state) => ({ hold: ['KeyD'], ...(state.enemiesNear >= 5 ? { burst: 'crowd', seconds: 1.5 } : {}) });
 ```
 
-- When your player gets stuck, or something it does has no effect, find out why before you teach it a way around. A person will stand in the same spot with the same axe. In one build a tenth of all swings hit nothing because a candle stand was in the way, and only the test player had learned to step aside.
+- When your player gets stuck, or something it does has no effect, find out why before you teach it a way around. A person will stand in the same spot with the same tool. In one build a tenth of all swings hit nothing because something stood in the way, and only the test player had learned to step aside.
 - Reach a moment through the game's own rules and input. For a rare one, open a seed or a test start just before it, and leave no shortcut a player could find.
 - Film the routine and the peak for the same number of seconds, so they can be compared.
 - Each picture carries its time. When a web game's pictures lie further apart than you asked, film again in a smaller window.
@@ -85,7 +85,7 @@ A game's own checks know only what its code calls solid or a hit. The player kno
 - A place without yellow that a player would want to reach: find out what keeps them out.
 - Pink, where the hero was lost: does the picture there look deadly, and does it from the same distance?
 
-`playtest.walk.hits` shows the moments that cost health or pushed the hero, with what touched it. Health lost to nothing that moves needs something to see. A blow that lands and costs nothing is not a blow. Name the health with `--health` when the state calls it something else, such as `--health player.candles`.
+`playtest.walk.hits` shows the moments that cost health or pushed the hero, with what touched it. Health lost to nothing that moves needs something to see. A blow that lands and costs nothing is not a blow. Name the health with `--health` when the state calls it something else, such as `--health ship.hull`.
 
 ## 3. Watch it in order
 
@@ -96,7 +96,7 @@ What a player notices in the first minutes:
 - **Finding yourself.** Put a finger on the player's character in every picture. Is it ever lost under others, an effect or lettering?
 - **Hitting what it touches.** Is everything the blow is drawn over hit, and nothing beyond it? Does the hit come in the picture where the two meet?
 - **Answer.** What changes in the first picture after the input? Does whoever was hit recoil, flinch or change its face, or go on as if nothing happened?
-- **Solid things.** Do walls, trees, furniture and bodies stop what walks into them, or does it pass through? Does a thing that is pushed or dropped go over the edge and land on what is below, or fall through its own shelf? Does the hero stay where it stopped, with ground under its feet?
+- **Solid things.** Do walls, trees, furniture and bodies stop what walks into them, or does it pass through? Does a thing that is pushed or dropped go over the edge and land on what is below, or fall straight through it? Does the hero stay where it stopped, with ground under its feet?
 - **Room.** Do several enemies come at the player from different sides with room between them, or melt into one lump?
 - **Proportion.** Is an arrow, a flash or a number the size its cause deserves?
 - **Staying in the play.** Does a panel, label or tip open over the action when nobody asked for it?

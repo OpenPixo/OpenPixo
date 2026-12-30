@@ -18,8 +18,8 @@ export async function startOver(projectDir: string, folder: string, name: string
     return flat;
   }
   const said = corners.trim().split(/[\s;]+/u), size = /^(\d{1,3})x(\d{1,3})$/iu.exec(cells?.trim() ?? '');
-  if (said.length !== 4 || !said.every(one => POINT.test(one))) throw new Error('"--corners" takes the four corners of the floor in pixels of the painting: --corners "812,96 1400,390 790,700 210,402"');
-  if (!size || !Number(size[1]) || !Number(size[2])) throw new Error('"--cells" says how many tiles lie along the floor: --cells 8x10 for 8 from the far corner down to the right, and 10 down to the left. On a board it is across and down');
+  if (said.length !== 4 || !said.every(one => POINT.test(one))) throw new Error('"--corners" takes the four corners of the floor in pixels of the painting: --corners "700,90 1180,330 860,490 380,250"');
+  if (!size || !Number(size[1]) || !Number(size[2])) throw new Error('"--cells" says how many tiles lie along the floor: --cells 12x8 for 12 from the far corner down to the right, and 8 down to the left. On a board it is across and down');
   const wide = Number(size[1]), deep = Number(size[2]), { points, diamond } = around(said.map(one => one.split(',').map(Number) as GameOverPoint));
   const pins = points.map((at, i): GameMapPin => ({ cell: ([[0, 0], [wide, 0], [wide, deep], [0, deep]] as GameMapCell[])[i]!, at }));
   if (!diamond) {

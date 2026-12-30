@@ -7,7 +7,7 @@ zh_name: 横版场景：一段地形一个地图文件
 
 Part of the game-art-set skill. This file lays out what the player of a platformer, a runner or a side-scroller moves through: ground with slopes, cliffs and gaps, ledges to jump on, and what lies far behind.
 
-A stretch of land should look painted in one go, however long it is. Grass goes on over the top of a hill, a cliff has an edge somebody drew, roots go on where the last screen ended, and nothing comes back every few steps. The hero stands in the grass, not on it, takes the light of the lamp they pass, and never floats or sinks. What lies behind is clearly behind: nobody tries to jump onto it.
+A stretch of land should look painted in one go, however long it is. Grass goes on over the top of a hill, a cliff has an edge somebody drew, a crack goes on where the last screen ended, and nothing comes back every few steps. The hero stands in the grass, not on it, takes the light of the lamp they pass, and never floats or sinks. What lies behind is clearly behind: nobody tries to jump onto it.
 
 So each stretch is **one file** that says where the ground is. From one painted sheet the command lays the picture of any length along it, and the game reads from the same file what is solid. A few paintings set side by side show their cuts, and the ground in them outshines the one the hero stands on. Loose tiles show their repeat and break at every slope.
 
@@ -31,10 +31,10 @@ Everything is in pixels of the game's world: `x` runs right, `y` runs down.
 ```json
 {
   "side": 1,
-  "name": "苔谷",
+  "name": "沙丘",
   "size": [3840, 720],
   "view": [1280, 720],
-  "look": "forest",
+  "look": "dunes",
   "start": [120, 560],
   "hero": { "size": [40, 74], "jump": [420, 160] },
   "ground": [
@@ -42,18 +42,18 @@ Everything is in pixels of the game's world: `x` runs right, `y` runs down.
     [[1510, 530], [2060, 530], [2060, 440], [2640, 440], [3000, 560], [3840, 560]]
   ],
   "ledges": [
-    { "id": "root", "at": [1660, 385], "width": 270 },
+    { "id": "beam", "at": [1660, 385], "width": 270 },
     { "id": "lift", "at": [2330, 290], "width": 180, "moves": [[2330, 290], [2700, 290]] }
   ],
   "things": [
-    { "id": "lamp", "at": [1040, 470], "size": [90, 230] },
+    { "id": "beacon", "at": [1040, 470], "size": [90, 230] },
     { "id": "sign", "at": [420, 380], "size": [60, 50], "hangs": true }
   ],
   "lamps": [{ "at": [1040, 300], "reach": 420, "color": "#ffc070" }],
-  "spawns": [{ "id": "seed_1", "at": [1375, 300], "kind": "seed" }, { "id": "slime_1", "at": [3300, 560], "kind": "slime" }],
+  "spawns": [{ "id": "coin_1", "at": [1375, 300], "kind": "coin" }, { "id": "slime_1", "at": [3300, 560], "kind": "slime" }],
   "exits": [{ "id": "cave", "at": [3780, 560], "to": "cave" }],
-  "mist": "#3e8c9e",
-  "back": [{ "paintings": ["art/far-1.png", "art/far-2.png"], "speed": 0.2, "haze": "#3c8698", "fade": 0.6 }]
+  "mist": "#d8b98c",
+  "back": [{ "paintings": ["art/far-1.png", "art/far-2.png"], "speed": 0.2, "haze": "#cfae84", "fade": 0.6 }]
 }
 ```
 
@@ -96,8 +96,8 @@ Phaser, with its own movement instead of Arcade bodies for whoever walks:
 
 ```ts
 // preload: the file names its pictures, so they are loaded once it is there
-this.load.json('hollow', 'maps/hollow.json');
-this.load.once('filecomplete-json-hollow', (_key, _type, data) => {
+this.load.json('dunes', 'maps/dunes.json');
+this.load.once('filecomplete-json-dunes', (_key, _type, data) => {
   this.place = new PixoSide(data);
   for (const file of this.place.files()) this.load.image(file, file);
 });
@@ -122,7 +122,7 @@ this.hero.setPosition(this.body.x, this.body.y).setTint(place.tint(this.body.x, 
 Godot 4.3 or newer:
 
 ```gdscript
-var place := PixoSide.new("res://maps/hollow.json")
+var place := PixoSide.new("res://maps/dunes.json")
 var node := place.build()        # pictures, layers behind, solid ground, ledges at node.get_node("ledges/<id>")
 add_child(node)
 hero.position = place.start      # a CharacterBody2D whose origin is at its feet, z_index 5

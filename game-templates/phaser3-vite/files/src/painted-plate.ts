@@ -5,8 +5,8 @@ import Phaser from 'phaser';
  * painted shape. Letters and icons have their size in the design too, and get smaller only until they are clear of the frame. The picture
  * is measured, so there are no numbers to guess.
  *
- *   const day = plate(this, 640, 40, 'pill', 'Day 1', { width: 144, height: 52, style: { fontFamily, fontSize: 28 } });  // always this size
- *   day.text!.setText('Day 100');
+ *   const lap = plate(this, 640, 40, 'pill', 'Lap 1', { width: 144, height: 52, style: { fontFamily, fontSize: 28 } });  // always this size
+ *   lap.text!.setText('Lap 100');
  *   const goods = plate(this, 160, 100, 'pill', [wood, count, stone, stones], { height: 36 });   // pictures and texts in a row: always
  *                                                                                                  // this high, as wide as they need
  *   const page = plate(this, 640, 360, 'panel', [title, lines], { down: true });                  // as large as what is in it

@@ -150,7 +150,7 @@ export function gameWalkLines(walk: GameWalkReport): string[] {
   if (walk.lost) lines.push(`It was lost ${walk.lost} ${walk.lost === 1 ? 'time' : 'times'}, marked in the picture.`);
   if (walk.health && walk.touched.length) lines.push(`Touched it: ${walk.touched.map(({ name, seconds, lost, pushed }) => `${name} ${seconds} s, ${lost ? `${lost} health lost` : 'no health lost'}${pushed > walk.hero!.size[1] ? `, once pushed it ${Math.round(pushed)} without costing health` : ''}`).join('; ')}.`);
   if (walk.lostApart) lines.push(`Lost ${walk.lostApart} health while no moving picture touched it.`);
-  if (!walk.health) lines.push('The game state names no health of the hero, so what hits it was not measured. --health names the field, such as --health player.candles.');
+  if (!walk.health) lines.push('The game state names no health of the hero, so what hits it was not measured. --health names the field, such as --health ship.hull.');
   if (walk.unseen > 0.02) lines.push(`It was outside of the picture ${Math.round(walk.unseen * 100)}% of the time.`);
   if (walk.ended === 'keys-stopped') lines.push('The keys stopped moving it before it had been everywhere: a menu may have opened, or it is stuck.');
   if (walk.ended === 'hero-gone') lines.push('It was lost again and again before it had been everywhere.');

@@ -89,7 +89,7 @@ export function gameMapGridFaults(grid: Record<string, unknown>, what: string): 
 }
 
 export function gameMapOverFaults(over: unknown): string[] {
-  if (!isObject(over) || !isGamePictureFile(over.file)) return ['"over" must name the painting this place is read from: { "file": "art/bridge.png", "points": [...] }, relative to the project'];
+  if (!isObject(over) || !isGamePictureFile(over.file)) return ['"over" must name the painting this place is read from: { "file": "art/garden.png", "points": [...] }, relative to the project'];
   return gameMapGridFaults(over, '"over"');
 }
 
