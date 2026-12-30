@@ -79,6 +79,12 @@ describe.each(['phaser', 'godot'] as const)('words on a painted plate in a %s ga
     expect(say(on(pill(), 'BUILD', { down: -16 }))).toMatchObject([{ plate: { off: [{ side: 'upper' }] } }]);
   });
 
+  it('are told from where the frame begins, also when it shows between two letters', () => {
+    // The last letter of 'BUILD' lies wholly outside of the plate, and the one before it wholly inside: the frame fills the gap.
+    const wide = pill({ art: framed(200, 60, 0), corner: 9 }), at = 400 - 9 - (19 * 4 - 3), [found] = say({ words: 'BUILD', x: at, y: 122, plate: wide }), { off } = found!.plate!;
+    expect(off).toMatchObject([{ side: 'right' }]); expect(say({ words: 'BUILD', x: at - off[0]!.by * UNIT, y: 122, plate: wide })).toEqual([]); expect(off[0]!.by * UNIT).toBeGreaterThanOrEqual(19);
+  });
+
   it('in a plate that shrinks with them are told the size at which they fit the plate as it is now', () => {
     // 修建 behind its key in r2-camp-day, 2026-12-30. The key and the word lie around the middle of the plate and get smaller around it.
     const [found] = say(on(pill({ grows: true }), 'BUILD', { by: 50 })), { off, fit, grows } = found!.plate!;
@@ -126,6 +132,11 @@ describe.each(['phaser', 'godot'] as const)('words on a painted plate in a %s ga
     const first = pill({ box: [40, 40, 240, 100] }), second = pill({ box: [340, 40, 540, 100] }), third = pill({ box: [40, 200, 240, 260] });
     const [found, ...more] = say(on(first, 'BUILDCAMPS'), on(second, 'EVENING', { by: 40 }), on(third, 'YES', { by: 70 })); expect(more).toEqual([]);
     expect(found!.plate!.others).toHaveLength(2); expect([found!.words, ...found!.plate!.others!.map(({ words }) => words)].sort()).toEqual(['BUILDCAMPS', 'EVENING', 'YES']);
+  });
+
+  it('that share a line with others never name a size that is hard to read', () => {
+    const low = pill({ box: [40, 40, 240, 66], corner: 10, art: framed(200, 60, 9) }), [found] = say(on(low, 'BUY', { size: 12 }), on({ ...low, box: [340, 40, 540, 66] }, 'SELL', { size: 12 }));
+    expect(found!.plate!.others).toHaveLength(1); expect(found!.plate!.others![0]).not.toHaveProperty('fit');
   });
 
   it('are told as they were at their widest, for a number changes', () => {

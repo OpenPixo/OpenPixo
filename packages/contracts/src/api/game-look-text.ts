@@ -415,7 +415,7 @@ export class GameLookTextJudge {
       if (!alike) { told.push(one); continue; }
       if (one.kind === 'squeezed') continue;
       const others = alike.plate?.others ?? [];
-      if (alike.plate && others.length < GAME_LOOK_PLATE_OTHERS) alike.plate = { ...alike.plate, others: [...others, { words: one.words, off: one.plate!.off, font: one.plate!.font, ...(one.plate!.fit ? { fit: one.plate!.fit } : {}) }] }; else alike.more = (alike.more ?? 0) + 1;
+      if (alike.plate && others.length < GAME_LOOK_PLATE_OTHERS) alike.plate = { ...alike.plate, others: [...others, { words: one.words, off: one.plate!.off, font: one.plate!.font, ...(one.plate!.fit && !one.plate!.small ? { fit: one.plate!.fit } : {}) }] }; else alike.more = (alike.more ?? 0) + 1;
     }
     return told.slice(0, GAME_LOOK_TEXT_LIMITS.texts).map(({ copy: _copy, ...one }) => one);
   }

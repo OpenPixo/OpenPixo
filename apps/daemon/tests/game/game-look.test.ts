@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -166,15 +166,16 @@ func _process(delta: float) -> void:
 func openpixo_state() -> Dictionary:
     return {"phase": "playing", "way": way}
 `;
-const godot = async (setup: string[], move: string) => {
+const godot = async (setup: string[], move: string, files: Record<string, string> = {}) => {
   const write = (name: string, text: string) => writeFile(path.join(projectDir, name), text);
   await write('project.godot', 'config_version=5\n[application]\nconfig/name="Wood"\nrun/main_scene="res://main.tscn"\n[display]\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n');
   await write('main.tscn', '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n');
   await write('main.gd', SCENE.replace('SETUP', setup.join('\n    ')).replace('MOVE', move));
+  for (const [name, text] of Object.entries(files)) await write(name, text);
   const result = await playtestGame({ profile: profile(['godot', '--path', '.'], 'godot', 60_000), projectDir, artifactDir, request: { fast: true, durationMs: 12_000, player: 'onward' }, resolveTool: () => process.env.PIXO_TEST_GODOT! });
   expect(result.steps[0]!.message ?? '').toBe(''); expect(result.playtest.pageErrors).toEqual([]);
   expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
-  expect((await readdir(projectDir)).filter(name => !name.startsWith('.')).sort()).toEqual(['main.gd', 'main.tscn', 'project.godot']);
+  expect((await readdir(projectDir)).filter(name => !name.startsWith('.')).sort()).toEqual(['main.gd', 'main.tscn', 'project.godot', ...Object.keys(files)].sort());
   expect(result.playtest.frames.every(frame => !frame.label?.startsWith('pixo-look'))).toBe(true);
   return result.playtest.look;
 };
@@ -209,6 +210,15 @@ describe.runIf(process.env.PIXO_TEST_GODOT)('a Godot game whose background repea
     const look = await godot([...plate, ...pill('tight', 'Build here', 300, 5), ...sell('narrow', 'Sell now', 300, 5), ...sign('wide', 'Evening is near', 300)], 'pass'), told = look!.texts!.filter(({ kind }) => kind === 'plate').flatMap(({ words, plate }) => [{ words, ...plate! }, ...plate!.others ?? []]);
     expect(told.map(({ words }) => words).sort()).toEqual(['Build here', 'Evening is near', 'Sell now']); expect(look!.texts!.filter(({ kind }) => kind !== 'plate')).toEqual([]);
     for (const one of told) expect(one.off[0]!.side, one.words).toBe('wide');
+  });
+  it('is silent about the plates of the starter, which keep their size, and tells words that are pushed onto their frame', { timeout: 120_000 }, async () => {
+    const files = { 'painted_frame.gd': (await readFile(path.join(import.meta.dirname, '../../../../game-templates/godot4-2d/files/ui/painted_frame.gd'), 'utf8')) };
+    const scene = ['var image := Image.create(240, 120, false, Image.FORMAT_RGBA8)', 'for x in 240:', '    for y in 120:', '        var out := Vector2(maxf(maxf(60.0 - x, x - 179.0), 0), y - 59.5).length()', '        var deep := 60.0 - out', '        if deep > 0:', '            image.set_pixel(x, y, Color(0.1, 0.05, 0.03) if deep < 6 else Color(0.95, 0.7, 0.2) if deep < 14 else Color(0.27, 0.16, 0.1))', 'var art := ImageTexture.create_from_image(image)', 'RenderingServer.set_default_clear_color(Color(0.2, 0.4, 0.25))',
+      'var frame := load("res://painted_frame.gd")', 'layer = frame.around(art, "Dark in 1:10", Vector2(180, 52))', 'layer.position = Vector2(100, 100)', 'add_child(layer)', 'var line := HBoxContainer.new()', 'for words in ["40", "2", "8", "100"]:', '    var one := Label.new()', '    one.text = words', '    one.add_theme_font_size_override("font_size", 28)', '    line.add_child(one)', 'var goods: Control = frame.around(art, line, Vector2(0, 40))', 'goods.position = Vector2(100, 300)', 'add_child(goods)', 'var page: Control = frame.around(art, "As large as its words")', 'page.position = Vector2(100, 500)', 'add_child(page)'];
+    expect(await godot(scene, 'pass', files)).toBeUndefined();
+    await rm(path.join(projectDir, '.godot'), { recursive: true, force: true });
+    const look = await godot(scene, 'layer.content.position.x = 50', files);
+    expect(look?.texts).toMatchObject([{ kind: 'plate', words: 'Dark in 1:10', plate: { off: [{ side: 'right' }] } }]); expect(look!.texts![0]!.plate).not.toHaveProperty('grows');
   });
   it('tells a wave whose back was cut off, and no panel, letterbox or whole background', { timeout: 120_000 }, async () => {
     const calm = ['sprite("Sky", wood(1280, true), Vector2.ZERO)', 'var panel := Panel.new()', 'panel.position = Vector2(500, 200)', 'panel.size = Vector2(300, 300)', 'add_child(panel)', 'var bar := ColorRect.new()', 'bar.color = Color.BLACK', 'bar.size = Vector2(120, 720)', 'add_child(bar)'];

@@ -166,8 +166,7 @@ func _plate(index: int, rows: Array) -> Dictionary:
                 return _drawn(thing, node.texture if node is TextureRect else node.texture_normal, Rect2(), _shown(node), [0, 0, 0, 0])
             return {}
     if own:
-        var shown: float = own._fit(own.size).shown
-        var plate := _drawn({"node": own, "canvas": watcher.order[index].canvas}, own._plate.box.texture, Rect2(), Rect2(Vector2.ZERO, own.size), own._plate.corners.map(func(end): return end * shown))
+        var plate := _drawn({"node": own, "canvas": watcher.order[index].canvas}, own._plate.box.texture, Rect2(), Rect2(Vector2.ZERO, own.size), own._plate.corners, own._fit(own.size).shown)
         if not plate.is_empty():
             plate.grows = [false, false]
         return plate
@@ -186,7 +185,8 @@ func _shown(node: Control) -> Rect2:
             size *= maxf(by.x, by.y)
     return Rect2(Vector2.ZERO if int(node.stretch_mode) in [TextureRect.STRETCH_KEEP, TextureRect.STRETCH_KEEP_ASPECT] else (node.size - size) / 2, size)
 
-func _drawn(thing: Dictionary, texture: Texture2D, part: Rect2, area: Rect2, corners: Array) -> Dictionary:
+# The corners are in pixels of the picture, and shown is how large they are drawn.
+func _drawn(thing: Dictionary, texture: Texture2D, part: Rect2, area: Rect2, corners: Array, shown := 1.0) -> Dictionary:
     var node: CanvasItem = thing.node
     var by: Transform2D = thing.canvas * node.get_global_transform()
     if absf(by.x.y) + absf(by.y.x) > 0.01 or by.x.x <= 0 or by.y.y <= 0 or texture is ViewportTexture or texture is GradientTexture1D or texture is GradientTexture2D:
@@ -201,8 +201,8 @@ func _drawn(thing: Dictionary, texture: Texture2D, part: Rect2, area: Rect2, cor
         return {}
     var from := by * area.position
     var to := by * area.end
-    var x := [from.x, from.x + corners[0] * by.x.x, to.x - corners[2] * by.x.x, to.x]
-    var y := [from.y, from.y + corners[1] * by.y.y, to.y - corners[3] * by.y.y, to.y]
+    var x := [from.x, from.x + corners[0] * shown * by.x.x, to.x - corners[2] * shown * by.x.x, to.x]
+    var y := [from.y, from.y + corners[1] * shown * by.y.y, to.y - corners[3] * shown * by.y.y, to.y]
     if node.get("flip_h"):
         x.reverse()
     if node.get("flip_v"):

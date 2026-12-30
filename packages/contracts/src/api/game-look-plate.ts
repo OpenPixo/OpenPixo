@@ -51,6 +51,7 @@ export interface GameLookPlateFault {
   /** Other words that lie on the frame of a plate with the same picture. */
   others?: GameLookPlateOther[];
 }
+/** `fit` only when that size can still be read. */
 export interface GameLookPlateOther { words: string; off: GameLookOff[]; font: number; fit?: number }
 
 /** So many others are named. The rest is counted. */
@@ -181,16 +182,26 @@ export function plateFault(text: Lettered, size: number, plate: GameLookPlate, p
   if (Math.max(right - left, bottom - top) < size * 2 && Math.max(Math.abs(px[3] - px[0]), Math.abs(py[3] - py[0])) < size * 3) return null;
 
   const at = (x: number, y: number) => picture.at(shareAt(px, u0, u1, x + 0.5), shareAt(py, v0, v1, y + 0.5)), hits: [number, number][] = [];
-  /** How far in the frame reaches under the letters: left, top, right, bottom. */
-  const edge: Four = [left, top, right, bottom];
+  /** The innermost pixel of the letters on the frame at each side, in each of their rows or columns. */
+  const reach = [new Map<number, number>(), new Map<number, number>(), new Map<number, number>(), new Map<number, number>()] as const;
   for (let v = 0; v < text.high; v++) for (let u = 0; u < text.wide; u++) {
     const x = text.x + u, y = text.y + v; if (text.cells[v * text.wide + u] !== 2 || x + 0.5 >= l && x + 0.5 <= r && y + 0.5 >= t && y + 0.5 <= b) continue;
     const paint = at(x, y); if (paint && picture.usual(paint)) continue; hits.push([x, y]);
     // In a corner the shorter way out counts.
     const across = Math.max(l - x - 0.5, x + 0.5 - r, 0), down = Math.max(t - y - 0.5, y + 0.5 - b, 0);
-    if (across && (!down || across <= down)) { if (x < l) edge[0] = Math.max(edge[0], x + 1); else edge[2] = Math.min(edge[2], x); } else if (y < t) edge[1] = Math.max(edge[1], y + 1); else edge[3] = Math.min(edge[3], y);
+    const flat = across > 0 && (!down || across <= down), side = flat ? x < l ? 0 : 2 : y < t ? 1 : 3, [line, place] = flat ? [y, x] : [x, y], before = reach[side].get(line);
+    if (before === undefined || (side < 2 ? place > before : place < before)) reach[side].set(line, place);
   }
   if (hits.length < size * size * SEEN) return null;
+  // How far in the frame reaches there: left, top, right, bottom. It may go on where no letter is, between two of them.
+  const edge = reach.map((lines, side) => {
+    const flat = side % 2 === 0, way = side < 2 ? 1 : -1, end = [l, t, r, b][side]!; let most = [left, top, right, bottom][side]!;
+    for (const [line, place] of lines) {
+      let on = place; for (let next = on + way; (end - next - 0.5) * way > 0; next += way) { const paint = flat ? at(next, line) : at(line, next); if (paint && picture.usual(paint)) break; on = next; }
+      most = way > 0 ? Math.max(most, on + 1) : Math.min(most, on);
+    }
+    return most;
+  }) as Four;
   // The picture decides whether the frame is there to see: something may lie on it.
   const around = new Set<number>(), far = (text.rim ?? 2) + 4; for (const [x, y] of hits) for (let v = Math.max(0, y - far); v <= Math.min(page.high - 1, y + far); v++) for (let u = Math.max(0, x - far); u <= Math.min(page.wide - 1, x + far); u++) if (!busy[v * page.wide + u]) around.add(v * page.wide + u);
   let alike = 0, known = 0;
