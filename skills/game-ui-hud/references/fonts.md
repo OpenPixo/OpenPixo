@@ -41,6 +41,13 @@ These are starting points. The game's own pictures decide. `liu-jian-mao-cao` is
 
 A logo or a title with worn metal, light or brush texture is a picture, not a font. Paint it, and use the font for what changes.
 
+## As bold as in the picture
+
+Painted lettering is mostly bolder than a font, and most styles here come in one weight. Lay a line of the game beside the same line of the picture. When the picture's strokes are thicker, keep the style and thicken the font: a thin `kai` becomes the strong regular script of a painted title.
+
+- **Godot:** a `FontVariation` with the font as `base_font` and `variation_embolden` between 0.5 and 0.9, used like any font, also as the theme's `default_font`. Above 1 the small gaps in Chinese characters close.
+- **Phaser and canvas:** a stroke in the letters' own colour, about 4 to 6% of their size (`stroke: '#f6ead0', strokeThickness: 2` at 48 px). A dark rim then comes from the text's shadow.
+
 ## Load it
 
 **Phaser 3.87 and newer.** The key becomes the family name:
