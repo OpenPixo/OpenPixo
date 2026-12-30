@@ -922,8 +922,7 @@ export const zhCN: Dict = {
   'chat.approval.accept': "允许一次",
   'chat.approval.decline': "拒绝",
   'chat.approval.cancel': "取消任务",
-  'chat.approval.denyAndStop': "拒绝并停止本轮",
-  'chat.approval.noDecline': "Codex 这次没有提供单独的「拒绝」，拒绝会同时停止这一轮。",
+  'chat.approval.unsure': "不确定就选「拒绝」，AI 会跳过这一步继续做。{minutes} 分钟没人回答，也这样处理。",
   'chat.approval.loadFailure': "无法加载审批请求，正在重试…",
   'chat.approval.responseFailure': "无法发送审批决定，请重试。",
   "fileViewer.versions.sourceSync": "云端同步",
@@ -4163,7 +4162,7 @@ export const zhCN: Dict = {
   "notify.failureBody": "本轮任务出错，请查看错误信息。",
   // OpenPixo 在等用户：系统通知、本轮标题、通往卡片的按钮
   'notify.approvalTitle': "OpenPixo 在等你确认",
-  'notify.approvalBody': "它已经暂停，等你允许或拒绝一步操作。",
+  'notify.approvalBody': "它已经暂停，等你允许或拒绝一步操作。10 分钟没人回答，它会跳过这一步继续做。",
   'notify.artBody': "它想花积分生成美术素材。",
   'notify.questionTitle': "OpenPixo 有问题要问你",
   'notify.questionBody': "你回答之后，它才会继续。",

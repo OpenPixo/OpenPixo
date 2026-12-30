@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@openpixo/components';
-import type {
-  RunApprovalDecision,
-  RunApprovalListResponse,
-  RunApprovalRequest,
+import {
+  RUN_APPROVAL_TIMEOUT_MS,
+  type RunApprovalDecision,
+  type RunApprovalListResponse,
+  type RunApprovalRequest,
 } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { notifyRunsChanged } from '../../providers/daemon';
@@ -34,8 +35,7 @@ function ApprovalSummary({ approval }: { approval: RunApprovalRequest }) {
 
 /**
  * Only the decisions the runtime offers are drawn: a button that can never be used is no choice.
- * When there is no separate decline, "cancel" is the only way to say no, and it also stops the
- * run, so it is named that way instead of "Cancel task".
+ * Most people cannot judge a command, so the card says which answer is safe and what happens without one.
  */
 function ApprovalActions({ approval, submitting, onRespond }: {
   approval: RunApprovalRequest;
@@ -44,9 +44,8 @@ function ApprovalActions({ approval, submitting, onRespond }: {
 }) {
   const t = useT();
   const offered = (decision: RunApprovalDecision) => approval.availableDecisions?.includes(decision) ?? true;
-  const denyStops = !offered('decline') && offered('cancel');
   return <>
-    {denyStops ? <p className={styles.note}>{t('chat.approval.noDecline')}</p> : null}
+    {offered('decline') ? <p className={styles.note}>{t('chat.approval.unsure', { minutes: RUN_APPROVAL_TIMEOUT_MS / 60_000 })}</p> : null}
     <div className={styles.actions}>
       {offered('accept') ? <Button size="sm" variant="primary" disabled={submitting} onClick={() => onRespond('accept')}>
         {t('chat.approval.accept')}
@@ -54,8 +53,8 @@ function ApprovalActions({ approval, submitting, onRespond }: {
       {offered('decline') ? <Button size="sm" variant="secondary" disabled={submitting} onClick={() => onRespond('decline')}>
         {t('chat.approval.decline')}
       </Button> : null}
-      {offered('cancel') ? <Button size="sm" variant={denyStops ? 'secondary' : 'ghost'} disabled={submitting} onClick={() => onRespond('cancel')}>
-        {t(denyStops ? 'chat.approval.denyAndStop' : 'chat.approval.cancel')}
+      {offered('cancel') ? <Button size="sm" variant="ghost" disabled={submitting} onClick={() => onRespond('cancel')}>
+        {t('chat.approval.cancel')}
       </Button> : null}
     </div>
   </>;
@@ -176,7 +175,6 @@ function PendingRunApprovals({ runId, streaming, onWaitingChange }: {
           {approval.details ? <pre><code>{approval.details}</code></pre> : null}
           {approval.cwd ? <code className={styles.path}>{approval.cwd}</code> : null}
           {approval.paths?.map((path) => <code className={styles.path} key={path}>{path}</code>)}
-          <small>{approval.method ?? approval.tool}</small>
           {isClosed(approval) ? (
             <p role="status">{t(approval.status === 'timed-out' ? 'chat.approval.timedOut' : 'chat.approval.stoppedDenied')}</p>
           ) : <ApprovalActions approval={approval} submitting={submitting} onRespond={(decision) => void respond(approval.id, decision)} />}

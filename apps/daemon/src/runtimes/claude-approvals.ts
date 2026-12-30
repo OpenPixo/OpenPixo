@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  ClaudeApprovalInput, ClaudeApprovalResult, RunApprovalDecision, RunApprovalRequest,
+import {
+  RUN_APPROVAL_TIMEOUT_MS, type ClaudeApprovalInput, type ClaudeApprovalResult, type RunApprovalDecision, type RunApprovalRequest,
 } from '@openpixo/contracts';
 import type { RunApprovalSession } from './run-approvals.js';
 
-export const CLAUDE_APPROVAL_TIMEOUT_MS = 10 * 60 * 1_000;
+export const CLAUDE_APPROVAL_TIMEOUT_MS = RUN_APPROVAL_TIMEOUT_MS;
 
 export function claudeApprovalDenyMessage(tool: string, reason: 'decline' | 'timed-out' | 'stopped'): string {
   if (reason === 'timed-out') {

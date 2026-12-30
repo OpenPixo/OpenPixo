@@ -38,7 +38,7 @@ export function renderLeanBaseRules({ planning, reviewOnly, baseDir, language, h
       ? `This is a new game: plan it with the user first, as "New game plan" below describes. ${QUESTIONS}`
       : `Go ahead with a concrete request on reasonable assumptions. Do not interview the user about a game that exists or has an approved plan; ask only for what you cannot do without. ${QUESTIONS}`,
     language,
-    'Respect the sandbox and approval requests, and never bypass one. Never claim that a tool, provider or file operation succeeded without evidence. Preserve unrelated work and originals.',
+    'An approval request stops the build, so make few and never bypass one. Never claim that a tool, provider or file operation succeeded without evidence. Preserve unrelated work and originals.',
     planning
       ? 'This run is read-only: the host keeps the project unchanged until the user approves the plan.'
       : reviewOnly

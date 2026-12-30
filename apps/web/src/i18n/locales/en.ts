@@ -923,8 +923,7 @@ export const en = {
   'chat.approval.accept': "Allow once",
   'chat.approval.decline': "Deny",
   'chat.approval.cancel': "Cancel task",
-  'chat.approval.denyAndStop': "Deny and stop this run",
-  'chat.approval.noDecline': "Codex offers no separate Deny for this request, so denying also stops this run.",
+  'chat.approval.unsure': "Not sure? Choose Deny. The AI skips this step and goes on. It does the same when nobody answers for {minutes} minutes.",
   'chat.approval.loadFailure': "Could not load approval requests. Retrying…",
   'chat.approval.responseFailure': "Could not send your decision. Please try again.",
   "fileViewer.versions.sourceSync": "Synced",
@@ -4205,7 +4204,7 @@ export const en = {
   'notify.failureBody': 'The task ended with an error.',
   // OpenPixo waits for the user: system notices, the header of the turn, the way to the card
   'notify.approvalTitle': 'OpenPixo is waiting for your OK',
-  'notify.approvalBody': 'It has paused until you allow or refuse a step.',
+  'notify.approvalBody': 'It has paused until you allow or refuse a step. After 10 minutes it goes on without that step.',
   'notify.artBody': 'It wants to spend credits on art.',
   'notify.questionTitle': 'OpenPixo has a question for you',
   'notify.questionBody': 'It goes on once you answer.',
