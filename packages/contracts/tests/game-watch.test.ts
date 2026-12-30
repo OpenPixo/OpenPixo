@@ -84,7 +84,7 @@ describe('watching a round from outside', () => {
     const report = hopping(3);
     expect(report.clocked).toMatchObject([{ what: 'ball', times: 4, of: 12 }]);
     expect(report.clocked![0]!.ms).toBeGreaterThan(5000);
-    expect(gameWatchLines(report).join('\n')).toMatch(/^ball still bounced about when it was taken away after 5\.\d s, 4 times, last at 470,\d+; 8 others ended before that\./mu);
+    expect(gameWatchLines(report).join('\n')).toMatch(/^ball was still moving when it was taken away after 5\.\d s, 4 times, last at 470,\d+; 8 others ended before that\./mu);
     expect(checkedGameWatchReport(JSON.parse(JSON.stringify(report)))).toEqual(report);
     // Those that end each in their own time, or that fade away before the player's eyes.
     let next = 100; expect(hopping(3, false, () => next += 23).clocked).toBeUndefined();

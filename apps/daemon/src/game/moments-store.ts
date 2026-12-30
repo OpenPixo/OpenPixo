@@ -71,7 +71,7 @@ export function keepGameMoments(dir: string, result: GameVerifyResult, claimed: 
   return inOrder(dir, async () => {
     const before = await readStored(dir), all = [...before?.sightings ?? []];
     // The first time a hero went through a place counts, so an undone turn takes back only its own.
-    const known = before?.walked ?? [], places = playtest.walk?.hero ? (playtest.walk.places ?? []).filter(place => !known.some(item => item.place === place)) : [];
+    const known = before?.walked ?? [], places = playtest.walk?.hero && !playtest.walk.short ? (playtest.walk.places ?? []).filter(place => !known.some(item => item.place === place)) : [];
     const walked = [...known, ...places.map((place): Walked => ({ place, at, ...(runId ? { runId } : {}) }))];
     if (pictures.length) await mkdir(path.join(dir, FOLDER), { recursive: true });
     for (const { picture, file, compared } of pictures) {

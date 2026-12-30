@@ -1,12 +1,15 @@
 extends Container
 ## A painted plate, such as a panel, a sign, a pill or a key cap, and what lies on it. The plate keeps the size it has in the design and
-## its painted shape. What lies on it gets smaller until it is clear of the frame. The picture is measured, so there are no numbers to guess.
+## its painted shape. Letters and icons have their size in the design too, and get smaller only until they are clear of the frame. The
+## picture is measured, so there are no numbers to guess.
 ##
 ##	const PaintedFrame := preload("res://ui/painted_frame.gd")
-##	var day := PaintedFrame.around(load("res://art/ui/pill.png"), "Day 1", Vector2(144, 52)) # always this size
-##	day.content.text = "Day 100"
+##	var lap := PaintedFrame.around(load("res://art/ui/pill.png"), "Lap 1", Vector2(144, 52)) # always this size
+##	lap.content.text = "Lap 100"
 ##	var goods := PaintedFrame.around(load("res://art/ui/pill.png"), row, Vector2(0, 36)) # always this high, as wide as the row of
 ##	                                                                                      # icons and numbers (an HBoxContainer) needs
+##	goods.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN # at the left of its column. Without this in the middle, where it moves
+##	                                                        # whenever the column gets wider.
 ##	var page := PaintedFrame.around(load("res://art/ui/panel.png"), lines) # as large as what is in it
 ##
 ## What should fill the plate, such as a list that scrolls, has SIZE_EXPAND_FILL. A Button takes `look(picture, height)` as its "normal",
@@ -93,7 +96,7 @@ func _lay() -> void:
 		by = 1.0
 	content.scale = Vector2(by, by)
 	var needs := content.get_combined_minimum_size()
-	var across := content.size_flags_horizontal & SIZE_EXPAND or content is Label or content is RichTextLabel
+	var across: bool = content.size_flags_horizontal & SIZE_EXPAND or fit.broken or content is RichTextLabel
 	content.size = Vector2(room.size.x / by if across else needs.x, room.size.y / by if content.size_flags_vertical & SIZE_EXPAND else needs.y)
 	content.position = room.position + (room.size - content.size * by) / 2
 	_say(fit.by)
@@ -202,8 +205,15 @@ static func _measure(picture: Texture2D) -> Dictionary:
 	if w < 8 or h < 6:
 		return known
 	var cells := small.get_data()
-	var thick := [_frame(cells, w, h, false, -1), _frame(cells, w, h, true, -1), _frame(cells, w, h, false, 1), _frame(cells, w, h, true, 1)]
-	var free := _free(cells, w, h, thick)
+	var rope := _board(cells, w, h)
+	var board := cells.duplicate()
+	for y in h:
+		if y < rope.x or y > rope.y:
+			for x in w:
+				board[(y * w + x) * 4 + 3] = 0
+	var mid := _calm(cells, w, Rect2i(0, rope.x, w, rope.y - rope.x + 1))
+	var thick := [_frame(board, w, h, mid, false, -1), _frame(board, w, h, mid, true, -1), _frame(board, w, h, mid, false, 1), _frame(board, w, h, mid, true, 1)]
+	var free := _free(board, w, h, thick)
 	var room := _largest_box(free, w, h)
 	# Letters leave a little room above and below them, so only the middle of the height has to keep off round corners.
 	var slack := roundi((room.size.y - 1) * 0.14)
@@ -215,8 +225,8 @@ static func _measure(picture: Texture2D) -> Dictionary:
 	if room.get_area() < w * h * 0.24:
 		push_warning("%s has no free middle to put words in." % picture.resource_path)
 		return known
-	var across := _grows(cells, w, h, true)
-	var down := _grows(cells, w, h, false)
+	var across := _grows(cells, w, h, mid.x, true)
+	var down := _grows(cells, w, h, mid.y, false)
 	var to := Vector2(used.size) / Vector2(w, h)
 	known.room = [ceili(room.position.x * to.x), ceili(room.position.y * to.y), ceili((w - room.end.x) * to.x), ceili((h - room.end.y) * to.y)]
 	known.corners = [ceili(across.x * to.x), ceili(down.x * to.y), ceili((w - 1 - across.y) * to.x), ceili((h - 1 - down.y) * to.y)]
@@ -233,21 +243,80 @@ static func _seen(image: Image) -> Rect2i:
 	return used if used.has_area() else Rect2i(Vector2i.ZERO, image.get_size())
 
 
+# The first and the last row of the board itself, without the ropes it hangs on or the post it stands on: there the picture gets much
+# narrower at once. A round plate does so little by little.
+static func _board(cells: PackedByteArray, w: int, h: int) -> Vector2i:
+	var filled := range(h).map(func(y: int) -> int: return range(w).filter(func(x: int) -> bool: return cells[(y * w + x) * 4 + 3] >= 128).size())
+	var widest: int = filled.max()
+	var from := 0
+	var a := 0
+	var b := -1
+	for y in h:
+		if filled[y] < widest * 0.7:
+			from = y + 1
+		elif y - from > b - a:
+			a = from
+			b = y
+	if a >= 3 and filled[a - 3] <= widest * 0.45:
+		while filled[a - 1] >= widest * 0.5:
+			a -= 1
+	else:
+		a = 0
+	if b + 3 < h and filled[b + 3] <= widest * 0.45:
+		while filled[b + 1] >= widest * 0.5:
+			b += 1
+	else:
+		b = h - 1
+	return Vector2i(a, b) if b - a >= (h - 1) * 0.3 else Vector2i(0, h - 1) # several things in one picture are no plate
+
+
+# The middle, but not the gap between two planks: the column and the row there whose colour is the usual one.
+static func _calm(cells: PackedByteArray, w: int, board: Rect2i) -> Vector2i:
+	var mid := (board.position + board.end - Vector2i.ONE) / 2
+	var quarter := board.size / 4
+	var usual := []
+	for c in 3:
+		var all := []
+		for y in range(board.position.y + quarter.y, board.end.y - quarter.y):
+			for x in range(board.position.x + quarter.x, board.end.x - quarter.x):
+				all.append(cells[(y * w + x) * 4 + c])
+		all.sort()
+		usual.append(all[all.size() / 2] if all else 0)
+	var found := mid
+	for axis in 2:
+		var least := INF
+		var reach := mini(4, board.size.x / 16 if axis == 0 else board.size.y / 8)
+		for i in reach * 2 + 1:
+			var by := (i + 1) / 2 * (1 if i % 2 == 0 else -1)
+			var sum := 0.0
+			for along in range(-quarter[1 - axis], quarter[1 - axis] + 1):
+				var at := (mid.y + along) * w + mid.x + by if axis == 0 else (mid.y + by) * w + mid.x + along
+				for c in 3:
+					sum += absi(cells[at * 4 + c] - usual[c])
+			if i == 0:
+				sum *= 0.7
+			if sum < least:
+				least = sum
+				found[axis] = mid[axis] + by
+	return found
+
+
 static func _off(cells: PackedByteArray, a: int, b: int) -> int:
 	return maxi(maxi(absi(cells[a * 4] - cells[b * 4]), absi(cells[a * 4 + 1] - cells[b * 4 + 1])), maxi(absi(cells[a * 4 + 2] - cells[b * 4 + 2]), absi(cells[a * 4 + 3] - cells[b * 4 + 3])))
 
 
 # How thick the frame is on one side: rays go from the middle outwards until the colour changes. A gap between two planks is passed,
 # because behind it comes the same wood again. Each ray counts from where the plate ends for it, so a side may be round.
-static func _frame(cells: PackedByteArray, w: int, h: int, upright: bool, by: int) -> int:
+static func _frame(cells: PackedByteArray, w: int, h: int, from: Vector2i, upright: bool, by: int) -> int:
 	var length := h if upright else w
-	var mid := (w if upright else h) / 2
+	var mid := from.x if upright else from.y
+	var start := from.y if upright else from.x
 	var span := int((w if upright else h) * 0.22)
 	var found := []
 	for i in range(mid - span, mid + span + 1):
 		var step := (w if upright else 1) * by
-		var first := (length / 2) * w + i if upright else i * w + length / 2
-		var last := first + step * ((length - 1 - length / 2) if by > 0 else length / 2)
+		var first := start * w + i if upright else i * w + start
+		var last := first + step * ((length - 1 - start) if by > 0 else start)
 		while last != first and cells[last * 4 + 3] < 128:
 			last -= step
 		var at := first
@@ -335,22 +404,23 @@ static func _largest_box(free: PackedByteArray, w: int, h: int) -> Rect2i:
 
 
 # What can grow looks the same all along: from the middle outwards until a column or a row looks different.
-static func _grows(cells: PackedByteArray, w: int, h: int, upright: bool) -> Vector2i:
+static func _grows(cells: PackedByteArray, w: int, h: int, mid: int, upright: bool) -> Vector2i:
 	var length := w if upright else h
-	var mid := length / 2
-	var other := func(at: int) -> float:
-		var sum := 0
+	# A thin curl in a corner changes few cells of a column, but those a lot, so they are counted as well (y).
+	var other := func(at: int) -> Vector2:
+		var sum := Vector2.ZERO
 		for i in (h if upright else w):
-			sum += mini(80, _off(cells, i * w + at, i * w + mid) if upright else _off(cells, at * w + i, mid * w + i))
-		return sum / float(h if upright else w)
-	var most := 0.0
+			var by := _off(cells, i * w + at, i * w + mid) if upright else _off(cells, at * w + i, mid * w + i)
+			sum += Vector2(mini(80, by), 1 if by > STEP * 2 else 0)
+		return Vector2(sum.x / (h if upright else w), sum.y)
+	var most := Vector2.ZERO
 	for i in range(-int(length * 0.1), int(length * 0.1) + 1):
-		most = maxf(most, other.call(mid + i))
-	most = most * 1.5 + 5
+		most = most.max(other.call(mid + i))
+	most = Vector2(most.x * 1.5 + 5, most.y + 1)
 	var a := mid
 	var b := mid
-	while a > 0 and other.call(a - 1) <= most:
+	while a > 0 and other.call(a - 1).max(most) == most:
 		a -= 1
-	while b < length - 1 and other.call(b + 1) <= most:
+	while b < length - 1 and other.call(b + 1).max(most) == most:
 		b += 1
 	return Vector2i(a, b)

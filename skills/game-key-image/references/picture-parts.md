@@ -15,13 +15,13 @@ Open the picture and look closely, region by region. Write `art/picture/<screen>
     {"id": "score-panel", "what": "the dark wooden panel with the gold rim at the top left", "does": "panel", "solid": true},
     {"id": "play", "what": "the green round button at the lower right", "does": "button", "solid": true}]},
   {"name": "cast", "parts": [
-    {"id": "cat", "what": "the cat holding a lamp, on the left ledge", "does": "player", "walks": "four legs", "light": "its warm glow on the floor and the shelf"},
-    {"id": "coin", "what": "the gold coins in a row above the shelf", "count": 3, "does": "pickup"}]},
-  {"name": "furniture", "parts": [{"id": "shelf", "what": "the wooden shelf in the middle", "does": "solid", "breaks": "wood"}]}]}
+    {"id": "turtle", "what": "the turtle with the glowing shell, on the left rock", "does": "player", "walks": "four legs", "light": "its green glow on the sand and the crate"},
+    {"id": "coin", "what": "the gold coins in a row above the crate", "count": 3, "does": "pickup"}]},
+  {"name": "furniture", "parts": [{"id": "crate", "what": "the wooden crate in the middle", "does": "solid", "breaks": "wood"}]}]}
 ```
 
 - **Everything that moves, changes, can be pressed, collected or broken is a part of its own.** What only stands there stays in the backdrop. Count repeats and give the number in `count`.
-- **The picture shows one case.** Ask of each thing in it what stands there after another choice: other boots on the anvil, other armour on the hero, a lost round. Whatever differs is a part too, and each case gets its own art. A victory page with the sword on it is wrong for the player who forged boots.
+- **The picture shows one case.** Ask of each thing in it what stands there after another choice: another car on the podium, another flag on the mast, a lost round. Whatever differs is a part too, and each case gets its own art. A victory page with the red car on it is wrong for the player who drove the blue one.
 - **Nearest layer first.** Things that overlap go in different layers: what stands on a shelf before the shelf, an icon before its panel. Up to 16 names a layer, and few layers: each one costs two edits.
 - `what` tells an image model where the thing is and what belongs to it, with its rim and attachments. `solid: true` for anything filled to its rim, never for an arch.
 - `remove`, in a layer without parts, holds the words and numbers that change in play, and whatever your game puts there from art of its own, such as the pieces on a board. Fixed lettering stays on its panel or sign.

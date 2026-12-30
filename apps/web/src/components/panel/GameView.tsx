@@ -142,6 +142,7 @@ export function GameView({
   // the game. Its last check stands once the turn ends. A check the user started shows at once.
   const unfinishedCheck = notYet !== undefined && !verify.fresh && !!verify.result && verify.result.status !== 'passed';
   const busy = playtest.busy || verify.busy || run.installing || run.run.status === 'starting';
+  const calm = !busy && !mark.failed && ['idle', 'running', 'exited'].includes(run.run.status);
   const statusText = playtest.busy ? t('gamePlaytest.running') : verify.busy ? t('gameVerify.running') : mark.failed ? t('panel.game.markNoPicture') : run.statusLabel;
 
   const playtestItems: GameToolbarMenuItem[] = [
@@ -176,7 +177,7 @@ export function GameView({
         ) : null}
         {shareAvailable ? <ShareButton onClick={() => setShareOpen(true)} /> : null}
         <span className={toolbar.spacer} />
-        <span className={styles.status} role="status" aria-live="polite" data-testid="panel-game-status">
+        <span className={styles.status} role="status" aria-live="polite" data-calm={calm || undefined} data-testid="panel-game-status">
           {busy ? <LoaderCircle size={13} aria-hidden="true" className={styles.spinner} /> : null}
           <span className={styles.statusText}>{statusText}</span>
         </span>

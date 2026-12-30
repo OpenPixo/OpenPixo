@@ -164,6 +164,14 @@ describe('the working pictures of a picture that is taken apart', () => {
   });
 });
 
+describe('the picture the user has shown to the AI', () => {
+  it('is no result of the turn', () => {
+    const shown = 'screenshots/marked-game-20261230-185720.png';
+    expect(withCheckpointAssets([], [{ path: shown, status: 'added' }, { path: 'art/fox.png', status: 'added' }]).map((a) => a.path)).toEqual(['art/fox.png']);
+    expect(withoutGalleryImages([{ path: shown }, { path: 'art/fox.png' }], [])).toEqual([{ path: 'art/fox.png' }]);
+  });
+});
+
 describe('isGalleryImagePath', () => {
   it.each(['a.png', 'A.PNG', 'b.jpeg', 'c.webp', 'd.gif', 'e.svg', 'f.png?v=2'])('%s is an image', (p) => {
     expect(isGalleryImagePath(p)).toBe(true);

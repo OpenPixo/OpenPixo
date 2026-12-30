@@ -2,7 +2,7 @@
 
 const VISUAL_REVIEW = 'Start directly on the playable screen during its review. Keep the screen probe connected after replacing starter scenes. Capture one comparison using game verify --steps run --screenshot --compare <target> --json. '
   + 'A passing command proves neither visual fidelity nor user approval. If components are missing, the target differs or review is unavailable, stay on this screen and report the gap. Show the comparison and ask for visual acceptance before offering the next stage. '
-  + 'For a deckbuilder, follow the accepted first combat with a reward screen, then a branching map, then the other systems.';
+  + 'After the accepted first screen comes the one that follows it in play, then the rest.';
 
 /** For the plan: the edits a cut takes are art like any other, and the user should see them coming. */
 export const GAME_PICTURE_PLAN_ART = 'In a 2D Phaser game every screen with a picture is then cut into the parts the game is built from, which takes 5 to 14 picture edits, and each later moment of it that matters (won, lost, paused, a shop over it) takes one edit for its picture and 4 to 8 to cut it: count those too, in the stage that builds them.';

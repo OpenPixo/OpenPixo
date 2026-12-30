@@ -12,7 +12,7 @@ Part of the game-design-doc skill; read its SKILL.md first. This file is for wri
 Use a few beats in the player's language. At each beat, say what the player can tell, what they do and what changes. Estimate times where useful. A platformer might open like this.
 
 ```text
-0:00  The game opens on the forest; the fox is already standing on a log. Pressing → runs.
+0:00  The game opens on the street; the skater is already standing on the ramp. Pressing → rolls.
 0:05  A gap with grass below. Pressing jump clears it; falling just lands in the grass.
 0:12  First coin trail arcs over a stump: the player learns the jump arc by following it.
 0:20  A slime faces away. Jumping on it squashes it with a pop and a coin.

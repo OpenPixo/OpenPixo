@@ -160,7 +160,7 @@ func play(state: Dictionary, ms: int, seen: RefCounted) -> Dictionary:
 		return {"done": true}
 	if state.get("hp", 100) < 30:
 		return {"press": "Q"}
-	return {"hold": ["D"], "click": seen.spot("raider"), "button": "right"}
+	return {"hold": ["D"], "click": seen.spot("crate"), "button": "right"}
 ```
 
 `seen` is what a player sees now: `seen.spot(name)` is a point on that picture, or null when it is hidden or gone. Use `state` to decide when a round is over, and `seen` to aim and to react, or your player wins fights no person could.

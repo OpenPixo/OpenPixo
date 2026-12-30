@@ -11,6 +11,7 @@
  * - `["s", ms, [[thing, picture, layer, group, a, b, c, d, e, f, alpha, tint, look], ...], [gone, ...]]` one moment, with what changed.
  * - `["g", number, inside, name]` a figure or a layer made of several things. A thing names the nearest it is in as its group.
  * - `["t", thing, words]` a text, `["f", { field: value }, ms]` state fields that changed.
+ * - `["h", ms, part, name, x, y]` most of the hero was covered at this moment, by what and where (`game-hidden-page.ts`).
  * - `["i", ms, "click" | "press", what, [things under it, the topmost first]]` input. The runner adds these.
  */
 
@@ -209,6 +210,9 @@ export const GAME_WATCHER = `(() => {
       if (++looks % 60 === 0) { const most = Math.max((real() - since) * 0.12, every * 60 * ${GAME_WATCH_COST}); if (since && cost > most && every < 100) every *= 1.5; else if (cost < most / 3 && every > ${GAME_WATCH_LOOK_MS}) every /= 1.5; since = real(); cost = 0; }
       return state;
     },
+    /** When it last looked, and a note from whoever measures something in the same look. */
+    last: () => seenAt,
+    tell(note) { notes.push(note); },
     /** The notes since the last time. */
     notes() { const said = notes; notes = []; return said; },
     under: (x, y) => under(x, y).map(thing => thing.id),

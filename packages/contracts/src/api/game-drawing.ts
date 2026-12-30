@@ -50,7 +50,8 @@ export interface GameDrawing { width: number; height: number; items: GameDrawnIt
 
 export type GameDrawingFault =
   | { kind: 'enlarged' | 'stretched'; name: string; source: [number, number]; shown: [number, number]; scale: [number, number] }
-  | { kind: 'small-text'; name: string; size: number; least: number }
+  /** For a 1280×720 screen. `by` is how many of the game's own pixels one of those has, when it is not one. */
+  | { kind: 'small-text'; name: string; size: number; least: number; by?: number }
   | { kind: 'font'; name: string; font: string }
   | { kind: 'missing-picture'; name: string }
   /** Beside its picture: the part of the open backdrop that is in focus where the picture's is not, or the reverse. */
@@ -244,7 +245,7 @@ export function gameDrawingFaults(drawing: GameDrawing): GameDrawingFault[] {
     }
     if (item.font && item.fontLoaded === false && !DEVICE_FONT.test(item.font)) add({ kind: 'font', name: item.name, font: item.font }, 40);
     const size = Math.round((item.size ?? 0) * toReference * 10) / 10, least = GAME_DRAWING_LEAST_TEXT[CJK.test(item.name) ? 'cjk' : 'latin'];
-    if (size < least) add({ kind: 'small-text', name: item.name, size, least }, 10 + least - size);
+    if (size < least) add({ kind: 'small-text', name: item.name, size, least, ...(toReference === 1 ? {} : { by: Math.round(1000 / toReference) / 1000 }) }, 10 + least - size);
   }
   return found.sort((a, b) => b.weight - a.weight).map(({ fault }) => fault).filter(fault => {
     const key = fault.kind === 'font' ? `font/${fault.font}` : fault.kind === 'small-text' ? `text/${fault.name}` : fault.name;
@@ -262,7 +263,7 @@ export function gameDrawingFaultText(fault: GameDrawingFault): string {
   switch (fault.kind) {
     case 'enlarged': return `${fault.name} (${fault.source.join('×')} px) is enlarged to ${fault.shown.join('×')}: ${times(fault.scale[0])} wide, ${times(fault.scale[1])} tall, so it looks blurred. Make it at the size it is shown, or cut a frame into nine parts so its edges keep their width.`;
     case 'stretched': return `${fault.name} (${fault.source.join('×')} px) is squeezed to ${fault.shown.join('×')}: ${times(fault.scale[0])} wide but ${times(fault.scale[1])} tall. Keep its proportions, or cut a frame into nine parts.`;
-    case 'small-text': return `"${fault.name}" is ${fault.size} px high on a 1280×720 screen. ${fault.least} px is the least that reads on a phone.`;
+    case 'small-text': return `"${fault.name}" is ${fault.size} px high on a 1280×720 screen. ${fault.least} px is the least that reads on a phone${fault.by ? `, which is ${ownPixels(fault).least} px in this game` : ''}.`;
     case 'font': return `"${fault.name}" asks for the font ${fault.font}, which the game does not load, so other devices show another one.`;
     case 'missing-picture': return 'A picture is missing: the game shows the engine\'s placeholder instead.';
     case 'too-sharp': return `${fault.name} is in focus where the picture is not (${Math.round(fault.share * 100)}% of the open background), so the screen loses its depth. Soften what is far away as the picture has it and keep only what is near crisp.`;
@@ -271,6 +272,20 @@ export function gameDrawingFaultText(fault: GameDrawingFault): string {
     case 'colour': return `${fault.name} is mostly ${fault.shown}, but ${fault.wanted} in the picture. Take the colour from the picture, and check that the screen shows the same state (same level, same locks).`;
     case 'missing-part': return `${fault.name} is in the picture, but missing or changed on the screen (${Math.round(fault.share * 100)}% of it differs). Show it where it was painted, or drop it only when the user agreed.`;
   }
+}
+
+const ownPixels = ({ size, least, by = 1 }: { size: number; least: number; by?: number }) => ({ size: Math.round(size * by), least: Math.ceil(least * by) });
+const MAX_COMPARISON_LINES = 5;
+/** What the comparisons with pictures leave no doubt about, each thing once and all small letters in one line. Sizes and colours can be another state of the game. */
+export function gameComparisonLines(comparisons: readonly { drawing?: readonly GameDrawingFault[] }[]): string[] {
+  const all = comparisons.flatMap(({ drawing = [] }) => drawing), once = new Map(all.map(fault => [`${fault.kind}/${fault.name}`, fault]));
+  const small = all.flatMap(fault => fault.kind === 'small-text' ? [fault] : []).sort((a, b) => a.size / a.least - b.size / b.least), names = new Set(small.map(({ name }) => name));
+  const letters = small[0] && ownPixels(small[0]);
+  const lines = [...once.values()].filter(({ kind }) => kind === 'missing-picture' || kind === 'font' || kind === 'enlarged' || kind === 'stretched').map(gameDrawingFaultText);
+  return [
+    ...(letters ? [`${names.size === 1 ? 'One text is' : `${names.size} texts are`} too small to read, such as "${small[0]!.name}": letters of ${letters.size} px, where ${letters.least} px is the least. The pictures they were compared with show how large they are meant to be.`] : []),
+    ...lines.slice(0, MAX_COMPARISON_LINES), ...(lines.length > MAX_COMPARISON_LINES ? [`${lines.length - MAX_COMPARISON_LINES} more pictures like these are under playtest.comparisons[].drawing.`] : []),
+  ];
 }
 
 /** Faults that came from an agent's own process, or null when they are not what the rules above produce. */
@@ -283,8 +298,8 @@ export function checkedGameDrawingFaults(value: unknown): GameDrawingFault[] | n
       if (!pair(item.source, 65_536) || !pair(item.shown, 1_000_000_000) || !pair(item.scale, 10_000)) return null;
       faults.push({ kind: item.kind, name: item.name, source: item.source, shown: item.shown, scale: item.scale });
     } else if (item.kind === 'small-text') {
-      if (!number(item.size, 10_000) || !number(item.least, 100)) return null;
-      faults.push({ kind: 'small-text', name: item.name, size: item.size, least: item.least });
+      if (!number(item.size, 10_000) || !number(item.least, 100) || (item.by !== undefined && !number(item.by, 100))) return null;
+      faults.push({ kind: 'small-text', name: item.name, size: item.size, least: item.least, ...(item.by === undefined ? {} : { by: item.by }) });
     } else if (item.kind === 'font') {
       if (!name(item.font)) return null;
       faults.push({ kind: 'font', name: item.name, font: item.font });

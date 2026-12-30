@@ -9,6 +9,10 @@ export interface TrackBeats {
   bpm: number;
   /** Seconds from the start of the file, one for each beat that has music. */
   beats: number[];
+  /** For each beat from 0 to 1: how strongly sound begins on it, against the beats around it. */
+  accents: number[];
+  /** For each beat from 0 to 1: how loud the music is until the next one, against its loudest part. */
+  loudness: number[];
   /** How far beats lie from an even count of the tempo, in milliseconds. Steady music stays under 30, noise is far above 100. */
   driftMs: number;
 }
@@ -89,6 +93,8 @@ export function findBeats(samples: Float32Array, bpm?: number): TrackBeats | nul
   const n = times.length, meanI = (n - 1) / 2, meanT = times.reduce((x, y) => x + y, 0) / n;
   let up = 0, down = 0;
   times.forEach((t, i) => { up += (i - meanI) * (t - meanT); down += (i - meanI) ** 2; });
+  const most = (values: number[]): number => [...values].sort((x, y) => x - y)[Math.floor(values.length * 0.95)]! || 1, part = (values: number[]): number[] => { const top = most(values); return values.map(value => Math.round(Math.min(1, value / top) * 100) / 100); };
+  const loud = times.map((t, i) => { let sum = 0, count = 0; for (let k = Math.floor(t * BEAT_SAMPLE_RATE); k < (times[i + 1] ?? t + step / FPS) * BEAT_SAMPLE_RATE && k < samples.length; k++) { sum += samples[k]! ** 2; count++; } return Math.sqrt(sum / Math.max(1, count)); });
   const period = up / down, off = times.map((t, i) => Math.abs(t - meanT - (i - meanI) * period)).sort((x, y) => x - y);
-  return { bpm: Math.round(6000 / period) / 100, beats: times.map(t => Math.round(t * 1000) / 1000), driftMs: Math.round(off[Math.floor(n * 0.8)]! * 1000) };
+  return { bpm: Math.round(6000 / period) / 100, beats: times.map(t => Math.round(t * 1000) / 1000), accents: part(strong.slice(a, b + 1)), loudness: part(loud), driftMs: Math.round(off[Math.floor(n * 0.8)]! * 1000) };
 }

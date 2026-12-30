@@ -336,7 +336,8 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
       </div> : null}
       {playtest.missingChecks ? <p className={styles.alert}>{t('gamePlaytest.stateReportMissing')}</p> : null}
       <GameplayReport report={report} />
-      {result.status === 'failed' && !report.assertions ? <p>{t('gamePlaytest.failedHint')}</p> : null}
+      {report.walk?.short ? <p className={styles.alert}>{report.walk.short.part === undefined ? t('gamePlaytest.walkStuck') : t('gamePlaytest.walkShort', { part: Math.max(1, Math.round(report.walk.short.part * 100)) })}</p>
+        : result.status === 'failed' && !report.assertions ? <p>{t('gamePlaytest.failedHint')}</p> : null}
       <p>{t('gamePlaytest.consoleSummary', { errors: report.console.filter(message => message.level === 'error').length,
         warnings: report.console.filter(message => message.level === 'warning').length })}</p>
       {report.frames.length ? <>
@@ -353,6 +354,7 @@ export function GamePlaytestSummary({ playtest, disabled, now }: { playtest: Gam
       {report.walk ? <div className={styles.comparison} data-testid="game-playtest-walk">
         <p>{report.walk.hero ? t('gamePlaytest.walk') : t('gamePlaytest.walkNoHero')}</p>
         {report.walk.crossed.length ? <p>{t('gamePlaytest.walkCrossed', { names: report.walk.crossed.map(({ name }) => name).join(t('gamePlaytest.freezeSeparator')) })}</p> : null}
+        {report.walk.hidden?.length ? <p>{t('gamePlaytest.walkHidden', { names: report.walk.hidden.map(({ name }) => name).join(t('gamePlaytest.freezeSeparator')) })}</p> : null}
         {report.walk.image ? <a href={artifactBase + report.walk.image.ref} target="_blank" rel="noreferrer">
           <img src={artifactBase + report.walk.image.ref} alt={t('gamePlaytest.walkImage')} />
         </a> : null}

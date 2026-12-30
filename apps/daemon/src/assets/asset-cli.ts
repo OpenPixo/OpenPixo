@@ -12,7 +12,7 @@ ${PRODUCT_CLI_NAME} asset info <rel-path> [--project <id>] [--json]
 ${PRODUCT_CLI_NAME} asset tag <rel-path...> --add <tag> | --remove <tag> [--project <id>] [--json]
 ${PRODUCT_CLI_NAME} asset provenance <rel-path> [--project <id>] [--json]
 ${PRODUCT_CLI_NAME} asset edit <projectId> <path> [--crop x,y,w,h] [--resize WxH|N%] [--nearest] [--trim] [--pad WxH|pot] [--flip h|v] [--rotate 90] [--out <name>] [--json]
-${PRODUCT_CLI_NAME} asset repaint <pictures...> --part "<the cape>" --as "<deep red wool>" [--redraw] [--list] [--json]   Changes one part in all pictures of a figure
+${PRODUCT_CLI_NAME} asset repaint <pictures...> --part "<the sleeves>" --as "<green canvas>" [--redraw] [--list] [--json]   Changes one part in all pictures of a figure
 ${PRODUCT_CLI_NAME} asset plate <pictures...> [--json]   Finds where words may lie on a painted button, panel or scroll
 
 list shows media assets and sprite/tilemap data by default. Pass --kind all to include project files.`;

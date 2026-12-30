@@ -18,13 +18,13 @@ So each place is **one file**, laid out by hand from its picture. The drawing, t
 What the player sees and what the game counts are the same thing: a figure stands in the middle of its painted tile, water and pillars stop it, and whoever follows a road keeps to the painted one. So the tiles are measured in the painting.
 
 ```sh
-pixo game map bridge --over art/bridge.png --corners "840,82 1348,399 688,763 180,446" --cells 8x10
+pixo game map garden --over art/garden.png --corners "700,90 1180,330 860,490 380,250" --cells 12x8
 ```
 
 1. **Name the four corners of the floor** in pixels of the file itself, not of a smaller view of it, and count the tiles: from the far corner down to the right, then down to the left. On a board it is across and down. Take the picture the game shows, without figures and signs on it. A third of a tile beside the corner is near enough, because the painted joints say the rest.
 2. **Open the drawings it names.** The grid lies on the painting with its numbers at two edges, red is closed, and small tiles come enlarged. Every line has to lie on a painted joint, at all four sides and in the middle. If you cannot see pictures, ask `pixo look <drawing> --question "Do the drawn lines lie on the painted joints? Where not?"` (text-only runs on OpenPixo credits only).
 3. **Believe what it says about itself.** *Lies on the painted tiles*: the grid is measured. *Fits some painted lines* or *only as its points say*: the painting did not decide it, and your eyes do. `Count the tiles again` means what it says.
-4. **Correct the file and run `pixo game map bridge`** until the drawing is right. In `over.points` any corner of a cell can be named, so add one where the grid is off. `"exact": true` beside them switches the measuring off. `ground.rows` begins as a guess from the colours, so go through it tile by tile: give water, walls and raised stone their own kinds. A kind that is painted higher than the floor says how much, in cells: `"up": 1`. Cells that look unlike the rest of their kind are listed. Then add what stands there as `objects`, with the numbers of the drawing as `covers` and `at`.
+4. **Correct the file and run `pixo game map garden`** until the drawing is right. In `over.points` any corner of a cell can be named, so add one where the grid is off. `"exact": true` beside them switches the measuring off. `ground.rows` begins as a guess from the colours, so go through it tile by tile: give water, walls and raised stone their own kinds. A kind that is painted higher than the floor says how much, in cells: `"up": 1`. Cells that look unlike the rest of their kind are listed. Then add what stands there as `objects`, with the numbers of the drawing as `covers` and `at`.
 5. **Put the painting into the game.** Everything else on this page works as for any map, and there is no ground to paint. With `pictures` in the file, the painting keeps to the reader's own tiles: show it at `left`, `top`, `width` and `height`. When the command says that its tiles are not even diamonds, show it at 0,0 in its own size and place things with `over.nodes`, the corners `nodes[z][x]` in its pixels, instead of `to_screen`. Walking, ways and drawing order stay in cells.
 
 ```gdscript
@@ -44,13 +44,13 @@ A click belongs to the tile whose four corners are around it.
 
 ```json
 {
-  "flat": 1, "name": "Mill road", "over": { "file": "public/assets/field.png" },
-  "grids": [{ "id": "field", "cells": [6, 2], "points": [{ "cell": [0, 0], "at": [109, 309] }, { "cell": [6, 2], "at": [633, 447] }], "rows": ["......", "...x.."] }],
-  "ways": [{ "id": "orcs", "width": 56, "points": [[474, 172], [410, 248], [92, 260], [28, 375], [74, 496], [560, 515]] }]
+  "flat": 1, "name": "Ring road", "over": { "file": "public/assets/ring.png" },
+  "grids": [{ "id": "lots", "cells": [5, 3], "points": [{ "cell": [0, 0], "at": [120, 200] }, { "cell": [5, 3], "at": [520, 440] }], "rows": [".....", "...x.", "....."] }],
+  "ways": [{ "id": "bus", "width": 56, "points": [[60, 120], [600, 120], [600, 520], [60, 520]] }]
 }
 ```
 
-The command adds `nodes` to each grid, as above. For a way it draws the band with its numbered points and says where something else is painted under it, such as the side of a bridge or water, and where it leaves the middle of the road. A bridge is another colour than the road, so it is named as well: look whether the way runs along it from end to end. There is no reader for flat files. Load the JSON and take tiles, clicks and the way from it, scaled like the painting.
+The command adds `nodes` to each grid, as above. For a way it draws the band with its numbered points and says where something else is painted under it, such as water or a wall, and where it leaves the middle of the road. Paving of another colour is named as well: look whether the way runs along it from end to end. There is no reader for flat files. Load the JSON and take tiles, clicks and the way from it, scaled like the painting.
 
 Whatever you correct, correct it in the file, and let the game read it from there. Numbers typed into the code a second time drift apart from what is painted. `pixo game verify` tells when no code loads a map.
 
@@ -111,7 +111,7 @@ Everything is measured in floor cells: `x` runs down-right on screen, `z` down-l
 - **`parts`** give the shape in the drawing, in the same parts as the kit's scene. Without them it is a box. A tree is a trunk and a cone: as a box it seems to hide far more than it does. The reader takes from them how far a picture reaches past its foot: without them, somebody under a wide crown or a long lamp arm can be drawn over it.
 - **`group`**: things built into each other, such as pieces of one wall, share a group name.
 - **`walk: false`** ground is what the player sees and never enters: a hillside, water, the strip under the city wall. The player should see why they cannot go on, so something stands on it at the edge: trees, rocks, a fence, houses. Water needs nothing, a view over a plain or an abyss gets `"open": true`, and rock around a room gets its `"wall"`. Give a `color` to all ground the camera ever shows.
-- **`camera`** is what the camera ever shows: the cell in its middle, and its size in pixels, at least one screen of the game. The drawing has a dashed frame around it. Exits and people have to lie inside, and only this much ground is painted and paid for. The town 圣辉城 is 1.6 screens each way and took two paintings with it, ten without. Past the last cell the ground goes on as it is there. Pieces of a wild area have none.
+- **`camera`** is what the camera ever shows: the cell in its middle, and its size in pixels, at least one screen of the game. The drawing has a dashed frame around it. Exits and people have to lie inside, and only this much ground is painted and paid for. A town of 1.6 screens each way took two paintings with it, ten without. Past the last cell the ground goes on as it is there. Pieces of a wild area have none.
 - **`color`** on a kind tints it in the drawing: a red banner is found faster beside the picture when it is red here too.
 - `tile` is the `W` of the style sheet. Keys of your own (`opens`, `enemy`, `count`) are kept and handed to the game. The report lists them, so a slip of the pen shows.
 
@@ -212,7 +212,7 @@ Then run the same command again, until it says `ready`. It joins the sections, w
 | `things`, `find_thing(id)`, `data` | Every thing with all its kind says and your own keys, such as `opens`. `covers` and `use` are cells of the map here. `data` is the whole file: people, spawns, exits, pictures. |
 | `to_screen(cell, up)`, `to_cell(point)` | Between cells and pixels, a point being `Vector2` in Godot and `{ x, y }` in TypeScript. Sprites stand with their anchor on `to_screen(thing.at)`, ground pictures at their `left` and `top`. |
 | `slide(cell, step, radius)` | Where a body gets to. It never enters anything solid, glides along walls, and lets out whoever a closing door caught. |
-| `reaches(from, to, up, radius)` | Whether a blow, a shot or a look gets from one cell to another. A candle stand, a coffin or a low wall stops feet only. In the way is what stands at least `up` cells high, 2 if you leave it out: walls, pillars, closed doors, and of a statue with `parts` the figure, not the plinth. So give each kind its true `height`. Reaching somebody's side is enough (`radius`, 0.25). For an arrow in flight, ask from where it was shot, with a `radius` of 0. |
+| `reaches(from, to, up, radius)` | Whether a blow, a shot or a look gets from one cell to another. A stool, a crate or a low wall stops feet only. In the way is what stands at least `up` cells high, 2 if you leave it out: walls, pillars, closed doors, and of a statue with `parts` the figure, not the plinth. So give each kind its true `height`. Reaching somebody's side is enough (`radius`, 0.25). For an arrow in flight, ask from where it was shot, with a `radius` of 0. |
 | `way(from, to, radius)` | The way around everything, as points to walk to in straight lines. When no way leads there it goes as near as it gets, so compare its last point with where you wanted to go. |
 | `set_solid(id, false)` | A door opens, a barrel breaks. `true` closes it again, or shuts what stood open. |
 | `order(bodies, view)` | Everything from far to near, with whoever moves in between. Call it every frame and set the depth from it. |
