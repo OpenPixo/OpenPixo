@@ -211,6 +211,14 @@ describe('a report of sound from outside', () => {
     expect(checkedGameWatchReport(JSON.parse(JSON.stringify(watch)))).toEqual({ ...watch, heard: heard() });
     expect(gameWatchLines({ ...watch, heard: heard() })).toEqual(gameHeardLines(heard())); expect(gameHeardLines(heard()).length).toBeGreaterThan(3);
   });
+  // Nine builds, 2026-12-30: "loaded but not heard in this round" stood in 109 checks, above what was wrong.
+  it('leaves the plain lists out where only what is wrong is said', () => {
+    const all = gameHeardLines(heard()), wrong = gameHeardLines(heard(), { wrong: true });
+    expect(wrong).toEqual(all.slice(1).filter(line => !line.includes('loaded but not heard'))); expect(wrong.length).toBeGreaterThan(1);
+    expect(gameWatchLines({ looks: 3, touches: [], blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [], heard: heard() }, { wrong: true })).toEqual(wrong);
+    expect(gameHeardLines({ ...heard(), music: [], sounds: [], more: 0, made: undefined }, { wrong: true })).toContain('Sound: nothing was heard in the whole round.');
+    expect(gameHeardLines({ ...heard(), music: [] }, { wrong: true })[0]).toBe('Sound: no music and no sound of the place.');
+  });
   it('is refused when anything in it is wrong', () => {
     for (const change of [{ sounds: [{ name: 'x', times: 0 }] }, { loud: 'x' }, { over: [{}] }, { silent: [{ what: 'hp fell', times: 1, silent: 2, atMs: 0 }] }, { unheard: [1] }, { muted: -1 }, { clips: null }, { hush: { ms: 1 } }, { repeats: Array(9).fill({ name: 'x', times: 9, ms: 9 }) }]) expect(checkedGameHeardReport({ ...heard(), ...change })).toBeNull();
     expect(checkedGameHeardReport(null)).toBeNull();
