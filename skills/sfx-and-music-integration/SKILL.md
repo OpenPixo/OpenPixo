@@ -46,7 +46,7 @@ Use the current audio and settings service. A clip fix does not require a new ma
 2. Reproduce the issue: first gesture, busy encounter, loop boundary, mute or restart.
 3. Choose the relevant branch below; derive new files only when preparation is actually needed.
 4. Wire playback to the accepted gameplay event, preserving user gain separately from ducking and per-clip gain.
-5. Run `pixo game verify --steps check,build,run --json` and inspect loader and runtime logs, then listen to the affected cases when playback can be heard. If listening is unavailable, label it unverified and give a targeted listening check.
+5. Run `pixo game verify --steps check,build,run --json` and inspect loader and runtime logs, then listen to the affected cases when playback can be heard. If listening is unavailable, play a round of a web game with `pixo game playtest --fast --player <file>` and [mix by its `Sound:` notes](#mix-by-the-notes). Label what they do not cover unverified and give a targeted listening check.
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 On Unity the `run` step is skipped, so `check,build` is the useful set and listening happens in the Editor or a player.
@@ -69,7 +69,7 @@ Reserve mix headroom; several individually clean sounds can clip when summed.
 ## Format, mix & preparation rules
 
 - **Never use `.mp3` for looping music or ambience** in any engine (Phaser, Godot, Unity, Web): MP3 encoders pad frame boundaries with silence, causing an audible click/gap every loop! Convert loops to `.ogg` (Vorbis) or `.wav`.
-- **Healthy starting mix & cooldowns:** default BGM `0.35–0.45`, combat/jump SFX `0.70–0.80` with `±4%` pitch jitter and a `60 ms` per-cue cooldown (`performance.now() - lastPlayedMs >= 60`) so simultaneous hits never clip, UI hover/click `0.45`.
+- **Starting mix & cooldowns:** BGM `0.35–0.45`, SFX `0.3–0.6` by how loud the file itself is (library effects differ by more than 10 dB), with `±4%` pitch jitter and a `60 ms` per-cue cooldown (`performance.now() - lastPlayedMs >= 60`) so simultaneous hits never clip, UI hover/click `0.45`.
 - **Where new audio comes from:** the [sound library](#openpixo-sound-library) first. Generate only what it lacks, or what the user asks to have made: the recipes `bgm-loop`, `sound-effect`, `ui-sfx-pack` and `npc-voice-lines` spend credits, on an approved Art Card in ask mode. Workshop asset packs hold images and models, not audio.
 
 ```sh
@@ -80,6 +80,15 @@ pixo asset audio convert derived/ambience-loop/audio/ambience.wav --format ogg -
 ```
 
 `audio normalize`, `audio trim` and `audio loop` emit `.wav` under `<out>/<input-rel-dir>/`—always read `results[].output` from the JSON report and run `audio convert --format ogg` for web/Godot loops. On Godot 4, set `(stream as AudioStreamOggVorbis).loop = true` when loading an OGG loop in code; on Phaser 3, guard `if (this.cache.audio.exists(key))` before `this.sound.play(key)` so an absent optional clip never crashes gameplay!
+
+### Mix by the notes
+
+The `Sound:` notes of a fast playtest measure the files at the volume the game plays them with.
+
+- What sounds all the time (jumps, hits, pickups, clicks) sits 0–10 dB over the music. Far above that the music is gone. Change the files that stand out one by one, not all effects at once.
+- The rare big moment may stand 15 dB over it, best with the music ducked. If it is no louder than the rest, the rest is too loud.
+- Being hurt, winning and losing each deserve a sound of their own that the player can tell from the noise of the fight.
+- A file that comes more than twice a second wears out: rotate takes, let the pitch rise with a chain, or play it only for the first of a group.
 
 ## OpenPixo sound library
 
@@ -249,5 +258,6 @@ public sealed class SfxVoices : MonoBehaviour
 - [ ] First-gesture unlock, frequent cues and overlapping voices behave as intended.
 - [ ] Mute during ducking stays muted; current volume survives pause, restart and New Game as required.
 - [ ] Report what was heard in the target runtime, separately from event and log checks.
+- [ ] Each `Sound:` note of a fast playtest is fixed or meant.
 - [ ] For anything unheard, give a short listening test at the relevant moment (first click, busy mix, loop boundary or pause).
 - [ ] Inspect `pixo game verify --steps check,build,run --json`; report skipped checks and loader errors.

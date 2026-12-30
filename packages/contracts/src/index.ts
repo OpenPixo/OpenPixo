@@ -47,6 +47,8 @@ export * from './api/game-watch.js';
 export * from './api/game-watch-page.js';
 export * from './api/game-look.js';
 export * from './api/game-look-page.js';
+export * from './api/game-heard.js';
+export * from './api/game-heard-page.js';
 export * from './api/game-shipping.js';
 export * from './api/game-picture.js';
 export * from './api/game-map.js';
