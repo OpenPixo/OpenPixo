@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { GAME_MAP_DIR, PRODUCT_CLI_NAME, isGameMapArea, isGameMapName, type EngineProfile } from '@openpixo/contracts';
+import { GAME_MAP_DIR, PRODUCT_CLI_NAME, canWalkGame, isGameMapArea, isGameMapName, type EngineProfile } from '@openpixo/contracts';
 import { isWebProject, webProjectCwd } from '../../publish/web-project.js';
 import { readGameFiles, type GameText } from '../shipping/files.js';
 import { mapFolder, mapNames, readMapFile } from './files.js';
@@ -38,6 +38,14 @@ function namedMaps(texts: readonly GameText[]): Set<string> | 'any' {
     for (const [, name] of text.matchAll(/([\w-]+)\.json\b/gu)) if (isGameMapName(name!)) found.add(name!);
   }
   return found;
+}
+
+/** What nobody has tried of the places a game has maps for: a map its code does not know, and a place no hero was sent through. */
+export async function untriedPlaces(projectDir: string, profile: EngineProfile, walked: readonly string[] = []): Promise<string[]> {
+  if (!canWalkGame(profile.engine)) return [];
+  const names = await mapNames(projectDir, await mapFolder(projectDir, profile)), unused = names.length ? await unusedMaps(projectDir, profile) : [];
+  const left = names.filter(name => !walked.includes(name) && !unused.some(one => one.name === name));
+  return [...(unused.length ? [unusedMapsText(unused)] : []), ...(left.length ? [`Nobody has walked through ${left.slice(0, 6).join(', ')}${left.length > 6 ? ` and ${left.length - 6} more` : ''} yet. A player finds the wall that is none in the first minute: \`${PRODUCT_CLI_NAME} game playtest --walk\` sends the hero everywhere, after a script that brings it there.`] : [])];
 }
 
 export const unusedMapText = (file: string): string => `${file} is not named anywhere in the game's code, so nothing it says counts in the game: what is solid, where one walks and what is drawn come from somewhere else. Load it, or delete it`;

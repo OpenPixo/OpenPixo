@@ -36,10 +36,10 @@ let game: PlanGame, dir: string;
 beforeEach(async () => { game = await openPlanGame({ plan: CAMP, realTime: true }); dir = gameVerifyArtifactDir(game.artifactsRoot, 'game'); await mkdir(dir, { recursive: true }); });
 afterEach(async () => { vi.restoreAllMocks(); process.exitCode = undefined; await game.close(); });
 
-interface Played { labels?: string[]; films?: string[]; compare?: Record<string, string>; moments?: GameMomentClaim[]; query?: string; pressed?: boolean; frozen?: string; failed?: boolean; run?: string }
+interface Played { labels?: string[]; films?: string[]; compare?: Record<string, string>; moments?: GameMomentClaim[]; query?: string; pressed?: boolean; frozen?: string; failed?: boolean; run?: string; walked?: string[] }
 const picture = async () => { const ref = randomUUID(); await writeFile(path.join(dir, `${ref}.png`), PNG); return { ref, width: 1, height: 1 }; };
 /** What the CLI registers after a playtest, as `playtestGame` leaves it. */
-async function played({ labels = [], films = [], compare = {}, moments, query, pressed = true, frozen, failed = false, run = 'run-1' }: Played = {}) {
+async function played({ labels = [], films = [], compare = {}, moments, query, pressed = true, frozen, failed = false, run = 'run-1', walked }: Played = {}) {
   const logRef = randomUUID(); await writeFile(path.join(dir, `${logRef}.log`), 'ready');
   const frames = await Promise.all([undefined, ...labels].map(async (label, i) => ({ ...await picture(), atMs: i * 100, ...(label ? { label } : {}) })));
   return registerGameVerifyResult(dir, {
@@ -48,14 +48,15 @@ async function played({ labels = [], films = [], compare = {}, moments, query, p
     playtest: { completed: !failed, inputSupported: true, inputReplayed: pressed, durationMs: 1000, frames, console: [], pageErrors: failed ? ['boom'] : [], fps: null,
       ...(films.length ? { bursts: await Promise.all(films.map(async name => ({ name, atMs: 100, durationMs: 1200, pictures: 12, image: await picture() }))) } : {}),
       ...(Object.keys(compare).length ? { comparisons: await Promise.all(Object.entries(compare).map(async ([step, target]) => ({ step, target, image: await picture() }))) } : {}),
-      ...(query ? { query } : {}), ...(moments ? { moments } : {}) },
+      ...(query ? { query } : {}), ...(moments ? { moments } : {}),
+      ...(walked ? { fast: true, walk: { way: 'all', ended: 'everywhere', hero: { name: 'fox', size: [40, 60] }, steps: 9, stops: 1, lost: 0, crossed: [], stoppedBy: [], touched: [], lostApart: 0, unseen: 0, places: walked } } : {}) },
   }, run);
 }
 
 const server = { base: '', close: async () => {} };
 beforeEach(async () => {
   const app = express(), listening = app.listen(0, '127.0.0.1');
-  registerGameMomentsRoutes(app, { db: game.db, paths: { ARTIFACTS_DIR: game.artifactsRoot }, planKeeper: game.keeper,
+  registerGameMomentsRoutes(app, { db: game.db, paths: { ARTIFACTS_DIR: game.artifactsRoot, PROJECTS_DIR: game.projectsRoot }, planKeeper: game.keeper,
     authorizeProjectRequest: async () => true, authorizeProjectToolRequest: async () => true,
     http: { requireLocalDaemonRequest: (_req: unknown, _res: unknown, next: () => void) => next(), isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 },
       sendApiError: (res: express.Response, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } }) } } as unknown as RegisterGameMomentsRoutesDeps);
@@ -165,6 +166,39 @@ describe('what a playtest has seen of the plan', () => {
     await once(listening, 'listening');
     expect(await gameMomentNotes({ base: `http://127.0.0.1:${(listening.address() as AddressInfo).port}`, projectId: 'game', headers: {} })).toEqual({ lines: [], json: {} });
     listening.close(); listening.closeAllConnections();
+  });
+});
+
+// escape-run (r2, 2026-12-30): thorns hung over the hero's head, and half of a log hurt while the other did not. Nobody had walked there.
+describe('a place nobody has walked through', () => {
+  const put = async (file: string, text: string) => { const full = path.join(game.folder(), file); await mkdir(path.dirname(full), { recursive: true }); await writeFile(full, text); };
+  const forest = async () => { await put('index.html', '<script src="main.js"></script>'); await put('package.json', '{"dependencies":{"phaser":"4.0.0"}}'); await put('maps/forest.json', '{}'); await put('maps/cave.json', '{}'); await put('main.js', "load('maps/forest.json'); load('maps/cave.json');"); };
+
+  it('is named at the end of a playtest until a walk went through it', async () => {
+    await start();
+    await forest();
+    expect((await moments()).places).toBeUndefined();
+    await played();
+    const line = 'Nobody has walked through cave, forest yet. A player finds the wall that is none in the first minute: `pixo game playtest --walk` sends the hero everywhere, after a script that brings it there.';
+    expect((await moments()).places).toEqual([line]);
+    expect((await gameMomentNotes({ base: server.base, projectId: 'game', headers: {} })).lines.at(-1)).toBe(line);
+    await played({ walked: ['forest'] });
+    expect((await moments()).places).toEqual([expect.stringContaining('through cave yet')]);
+    await played();
+    await played({ walked: ['cave', 'forest'] });
+    expect((await moments()).places).toBeUndefined();
+  });
+  it('counts again once the turn that walked is undone, and a map no code loads is named instead', async () => {
+    await start();
+    await forest();
+    await played();
+    const between = Date.now();
+    await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(between + 5));
+    await played({ walked: ['cave', 'forest'], run: 'run-2' });
+    await game.keeper.restored('game', between);
+    expect((await moments()).places).toEqual([expect.stringContaining('through cave, forest yet')]);
+    await put('main.js', "load('maps/forest.json');");
+    expect((await moments()).places).toEqual([expect.stringContaining('maps/cave.json is not named anywhere'), expect.stringContaining('through forest yet')]);
   });
 });
 

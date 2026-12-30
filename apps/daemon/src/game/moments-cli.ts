@@ -10,8 +10,8 @@ export const GAME_MOMENTS_USAGE = `${PRODUCT_CLI_NAME} game moments [--project <
 const STATE = { todo: 'not started', doing: 'being built', ready: 'built, the user is trying it', done: 'finished' } as const;
 
 /** The list for a reader: each moment with its picture, and the plan's words under it to compare the two. */
-export function gameMomentsText({ moments, tracked, currentStage }: GameMomentsResponse): string {
-  if (!moments.length) return 'The plan of this game names no places or story moments.';
+export function gameMomentsText({ moments, tracked, currentStage, places }: GameMomentsResponse): string {
+  if (!moments.length) return ['The plan of this game names no places or story moments.', ...places ?? []].join('\n');
   const lines = tracked ? [] : ['No playtest has run yet since this list is kept.'];
   let stage = 0;
   for (const moment of moments) {
@@ -19,6 +19,7 @@ export function gameMomentsText({ moments, tracked, currentStage }: GameMomentsR
     if (moment.stage !== stage) lines.push(...(lines.length ? [''] : []), `Stage ${stage = moment.stage} (${STATE[current && moment.state === 'todo' ? 'doing' : moment.state]})`);
     lines.push(...momentText(moment, moment.state === 'todo' && !current));
   }
+  if (places?.length) lines.push('', ...places);
   return lines.join('\n');
 }
 

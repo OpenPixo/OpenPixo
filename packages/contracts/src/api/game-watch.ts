@@ -40,6 +40,8 @@ export interface GameWatchDead { on: string; times: number; dead: number }
 export interface GameWatchNumber { field: string; times: number; wrong: number; shown: number; took: number; atMs: number }
 /** A figure that keeps one picture while it acts. */
 export interface GameWatchStiff { figure: string; times: number; pictures: number; ms: number }
+/** A blow that already lies on the other one, and only later costs it anything. */
+export interface GameWatchLate { figure: string; field: string; times: number; late: number; ms: number }
 export interface GameWatchReport {
   /** How many moments were looked at. Without pictures that can be told apart there are none. */
   looks: number;
@@ -49,6 +51,7 @@ export interface GameWatchReport {
   presses: GameWatchDead[];
   numbers: GameWatchNumber[];
   stiff: GameWatchStiff[];
+  late: GameWatchLate[];
   /** How one of the built-in players got on. */
   round?: GameBlindRound;
 }
@@ -64,7 +67,7 @@ interface Thing {
   id: number; pic: Picture; layer: number; group: number; at: Place; alpha: number; tint: number; look: number; words?: string;
   /** The outermost group that holds only a few things, or itself. */
   figure: number; born: number; gone: number; x: number; y: number; vx: number; vy: number; fast: number;
-  turned: number[]; turnWay: Point; changed: number[]; flashed: number[]; stirred: number; oldKind: string;
+  turned: number[]; turnWay: Point; changed: number[]; flashed: number[]; stirred: number; posed: number; oldKind: string;
   box: [number, number, number, number]; solid?: Solid | undefined; before?: Solid | undefined;
   /** Where it last stood still. */
   rest?: Point;
@@ -76,7 +79,9 @@ interface Told { events: string[]; a: number; elsewhere?: boolean; b: number; st
 /** One picture run of a figure, such as one blow. */
 interface Act { kind: string; picture: string; start: number; end: number; pictures: number; still: number; moved: boolean }
 interface Figure { id: number; names: Set<string>; big: number; act: Act | null; acts: Act[]; stir: number }
-interface Meeting { doing: string; other: string; otherDoing: string; start: number; end: number; falls: Set<string>; sparks: boolean }
+interface Meeting { a: Thing; b: Thing; doing: string; other: string; otherDoing: string; start: number; end: number; falls: Set<string>; sparks: boolean }
+/** A loss while somebody's blow lay on somebody: since when it did, and whether that one felt it. */
+interface Hit { ms: number; field: string; figure: string; act: number; late: number; on: string; b: Thing; felt?: boolean }
 interface Input { ms: number; kind: 'click' | 'press'; on: string; busy: boolean; things: Set<number>; fields: Set<string>; births: Set<string>; answered: boolean }
 
 const N = GAME_WATCH_MASK, KEEP = 4500;
@@ -85,9 +90,12 @@ const [TURNED_A, TURNED_B, GONE_A, GONE_B, CHANGED_A, CHANGED_B, FLASH_A, FLASH_
 /** State fields that sink when something is hurt. A game may call them candles, so what is beside a "max" counts too. */
 const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life|candles|hull|integrity)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
 const BUSY = /(?:^|[._])(?:is_?)?(?:busy|animating|locked|transition(?:ing)?|paused)$/i;
+/** Whole words only: a swing is no win, a soldier does not die and a snap is no nap. Whoever strikes on the run strikes. */
+const does = (words: string): ((name: string) => boolean) => { const word = new RegExp(`(?<![a-z])(?:${words})+(?:s|d|n?ed|n?ing|t?ing)?(?![a-z])`); return name => { const plain = name.replace(/(?<=[a-z])(?=[A-Z])/g, ' ').toLowerCase(); return word.test(plain) && !STRIKES.test(plain); }; };
+const STRIKES = /attack|slash|sw[iu]ng|str[iu]ke|blow(?!n)|punch|kick|sma(?:sh|ck)|slam|stab|shoot|cast|throw|combo|bite|claw|lunge|thrust|sweep/;
 /** Not what a figure does, but what is done to it, or how it waits for the next round. */
-const SUFFERED = /hurt|hit|stun|daz|dead|die|death|down|defeat|victory|win|happy|cheer|sit|talk/i;
-const RESTING = /idle|walk|run|loco|move|stand|float|fly|scuttle|breath|wait|sleep|nap/i;
+const suffered = does('hurt|hit|stun|daze|dead|die|dying|death|down|defeat|victory|win|happy|cheer|sit|talk');
+const resting = does('idle|walk|run|loco|move|stand|float|fly|flies|scuttle|breath|breathe|wait|sleep|nap');
 
 const real = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) < 1e9;
 /** The name of a figure is the first word of its pictures: "knight-attack-2", "knight-walk". */
@@ -110,6 +118,8 @@ export class GameWatcher {
   private pictures = new Map<number, Picture>();
   private layers = new Map<number, { at: [number, number, number, number]; moved: number }>();
   private groups = new Map<number, Group>();
+  /** Groups in which two figures stood apart from one another: a small stage, and nobody's body. */
+  private stages = new Set<number>();
   private things = new Map<number, Thing>();
   private kinds = new Map<string, Kind>();
   private touches = new Map<number, Touch>();
@@ -129,6 +139,7 @@ export class GameWatcher {
   private met: Meeting[] = [];
   private inputs: Input[] = [];
   private judged: Input[] = [];
+  private hits: Hit[] = [];
   private popped: { ms: number; value: number; over: string; thing: Thing; x: number; y: number; minus: boolean }[] = [];
   private numbers: { field: string; over: string; shown: number; took: number; atMs: number }[] = [];
   private shown: { ms: number; value: number }[] = [];
@@ -157,7 +168,7 @@ export class GameWatcher {
   }
   /** The game loaded its page again: everything on the screen is new, and nothing of it is an answer. */
   again(): void {
-    this.touches.clear(); this.things.clear(); this.groups.clear(); this.layers.clear(); this.bounces = []; this.flights = []; this.ends = []; this.solids = []; this.births = []; this.inputs = []; this.popped = []; this.meetings.clear(); this.figures.clear(); this.pictures.clear(); this.fields.clear();
+    this.touches.clear(); this.things.clear(); this.groups.clear(); this.stages.clear(); this.layers.clear(); this.bounces = []; this.flights = []; this.ends = []; this.solids = []; this.births = []; this.inputs = []; this.popped = []; this.meetings.clear(); this.figures.clear(); this.pictures.clear(); this.fields.clear();
   }
 
   // ---- What was drawn and told
@@ -184,7 +195,7 @@ export class GameWatcher {
       if (this.free()) this.fieldAt.set(field, this.now);
       if (typeof before === 'number' && typeof value === 'number' && value < before && this.healthy(field, before)) {
         const fall = { ms: this.now, field, by: before - value, left: value }; this.falls.push(fall);
-        for (const meeting of this.meetings.values()) meeting.falls.add(field);
+        for (const meeting of this.meetings.values()) { meeting.falls.add(field); this.hit(meeting, field); }
       }
     }
   }
@@ -226,7 +237,7 @@ export class GameWatcher {
       const picture = this.pictures.get(pic); if (!picture) continue;
       const at: Place = [a, b, c, d, e, f], x = e + (a + c) / 2, y = f + (b + d) / 2; let thing = this.things.get(id);
       if (!thing) {
-        thing = { id, pic: picture, layer, group, at, alpha, tint, look, figure: 0, born: ms, gone: 0, x, y, vx: 0, vy: 0, fast: -1e9, turned: [], turnWay: [0, 0], changed: [], flashed: [], stirred: ms, oldKind: picture.kind, box: [0, 0, 0, 0] };
+        thing = { id, pic: picture, layer, group, at, alpha, tint, look, figure: 0, born: ms, gone: 0, x, y, vx: 0, vy: 0, fast: -1e9, turned: [], turnWay: [0, 0], changed: [], flashed: [], stirred: ms, posed: ms, oldKind: picture.kind, box: [0, 0, 0, 0] };
         thing.rest = [x, y]; this.things.set(id, thing); this.births.push({ ms, thing, x, y, free: this.free() });
         if (!(picture.flags & GAME_WATCH_FLAGS.sparks)) for (const input of this.inputs) if (!input.births.has(picture.kind)) input.answered = true;
       } else {
@@ -247,6 +258,7 @@ export class GameWatcher {
         const grew = Math.abs(size(at) / (size(thing.at) || 1) - 1), leaned = Math.abs(turn(at) - turn(thing.at));
         if (tint !== thing.tint || Math.abs(alpha - thing.alpha) > 8 || (picture === thing.pic && grew > 0.06)) thing.flashed.push(ms);
         if (picture !== thing.pic) this.kind(picture.kind).animated = this.kind(thing.pic.kind).animated = true;
+        if (picture !== thing.pic || leaned > 0.01 || look !== thing.look) thing.posed = ms;
         if (picture !== thing.pic || grew > 0.004 || leaned > 0.01 || look !== thing.look) thing.stirred = ms;
         Object.assign(thing, { at, pic: picture, layer, group, alpha, tint, look, x, y });
         this.answer(id);
@@ -264,6 +276,8 @@ export class GameWatcher {
     }
     if (this.looks % 10 === 1 || [...moved].some(thing => !thing.figure)) this.group();
     this.contacts(ms); this.act(ms); this.compare(ms); this.settle(ms);
+    // Whoever is hit shows it at once: it flinches, or its colour changes.
+    for (const hit of this.hits) if (hit.felt === undefined && (ms - hit.ms > 150 || hit.b.gone)) hit.felt = hit.b.changed.concat(hit.b.flashed).some(at => Math.abs(at - hit.ms) <= 150) && (suffered(hit.b.pic.kind) || suffered(hit.b.oldKind) || hit.b.flashed.some(at => Math.abs(at - hit.ms) <= 150));
     if (this.looks % 60 === 0) {
       const old = ms - KEEP, fresh = (times: number[]) => { while (times.length && times[0]! < old) times.shift(); };
       this.births = this.births.filter(one => one.ms > old); this.falls = this.falls.filter(one => one.ms > old);
@@ -276,7 +290,11 @@ export class GameWatcher {
     const up = function* (this: GameWatcher, thing: Thing) { for (let id = this.groups.has(thing.id) ? thing.id : thing.group, deep = 0; id && deep < 12; deep++) { const group = this.groups.get(id); if (!group) return; yield [id, group] as const; id = group.inside; } }.bind(this);
     for (const group of this.groups.values()) group.count = 0;
     for (const thing of this.things.values()) for (const [, group] of up(thing)) group.count++;
-    for (const thing of this.things.values()) { thing.figure = thing.id; for (const [id, group] of up(thing)) { if (group.count > 10) break; thing.figure = id; } }
+    const outer = () => { for (const thing of this.things.values()) { thing.figure = thing.id; for (const [id, group] of up(thing)) { if (group.count > 10 || this.stages.has(id)) break; thing.figure = id; } } }; outer();
+    // The parts of a body stay together. Where two of them stand apart, the group is a small stage with everybody on it.
+    const { height } = this.viewport, before = this.stages.size, big = [...this.things.values()].filter(({ figure, id, box, solid }) => figure !== id && solid && box[3] - box[1] >= height * 0.08);
+    for (const [figure, parts] of grouped(big, thing => String(thing.figure))) if (parts.some(a => parts.some(b => a.box[0] > b.box[2] + height * 0.05 || a.box[1] > b.box[3] + height * 0.05))) this.stages.add(Number(figure));
+    if (this.stages.size > before) outer();
   }
 
   // ---- Touches: which painted parts met, and whether anything came of it
@@ -482,7 +500,7 @@ export class GameWatcher {
       const key = `${a.id}|${a.pic.name}|${b.id}`;
       if (this.overlap(a.solid!, b.solid!, [0, 0]) < Math.min(this.thin(a), this.thin(b)) * 0.1) continue;
       on.add(key); let meeting = this.meetings.get(key);
-      if (!meeting) this.meetings.set(key, meeting = { doing: a.pic.name, other: b.pic.kind, otherDoing: b.pic.name, start: ms, end: ms, falls: new Set(this.falls.filter(fall => ms - fall.ms < 60).map(fall => fall.field)), sparks: false });
+      if (!meeting) this.meetings.set(key, meeting = { a, b, doing: a.pic.name, other: b.pic.kind, otherDoing: b.pic.name, start: ms, end: ms, falls: new Set(this.falls.filter(fall => ms - fall.ms < 60).map(fall => fall.field)), sparks: false });
       meeting.end = ms;
       meeting.sparks ||= this.births.some(one => ms - one.ms < 100 && one.thing.pic.mask && one.thing.layer === b.layer && Math.abs(one.x - b.x) < Math.abs(b.at[0]) / 2 && Math.abs(one.y - b.y) < Math.abs(b.at[3]) / 2);
     }
@@ -495,7 +513,7 @@ export class GameWatcher {
       const hurt = (list: Meeting[]) => list.filter(meeting => meeting.falls.has(field)).length;
       // What it does that hurts the other: a kind of blow after which this health falls often enough to belong to it.
       for (const [figure, blows] of grouped(all, meeting => family(meeting.doing))) {
-        if (blows.length < 8 || hurt(blows) / blows.length < 0.35 || RESTING.test(figure)) continue;
+        if (blows.length < 8 || hurt(blows) / blows.length < 0.35 || resting(figure)) continue;
         // The pictures of the other in which it never counted, more than once each, although it nearly always does in the others.
         const poses = [...grouped(blows.filter(blow => blow.end - blow.start >= 30), blow => blow.otherDoing)], never = poses.filter(([, some]) => some.length > 1 && !hurt(some)).sort(([, x], [, y]) => y.length - x.length);
         const some = never.flatMap(([, list]) => list), rest = poses.filter(([, list]) => hurt(list)).flatMap(([, list]) => list);
@@ -505,10 +523,25 @@ export class GameWatcher {
     }
     return found.sort((a, b) => b.times - a.times).slice(0, GAME_WATCH_LIMITS.each);
   }
+  /** The first loss of each blow. Whoever holds a pose for a while may do so, as long as it hurt when it landed. */
+  private hit({ a, b, start }: Meeting, field: string): void {
+    const one = this.figures.get(a.id), act = one?.act; if (!act || one!.acts.length < 2 || this.hits.length >= 2000 || a.gone || a.pic.kind !== act.kind || resting(act.kind) || suffered(act.kind) || this.hits.some(hit => hit.act === act.start && hit.figure === act.kind && hit.field === field)) return;
+    this.hits.push({ ms: this.now, field, figure: act.kind, act: act.start, late: this.now - Math.max(a.posed, start), on: who(b.pic.name), b });
+  }
+  private lateness(): GameWatchLate[] {
+    const found: GameWatchLate[] = [];
+    for (const [field, hits] of grouped(this.hits.filter(hit => hit.felt), hit => hit.field)) {
+      // Whose health it is: the one that mostly feels it.
+      const [, mine] = [...grouped(hits, hit => hit.on)].sort(([, a], [, b]) => b.length - a.length)[0]!;
+      const slow = (hit: Hit) => hit.late >= 200, some = [...grouped(mine, hit => hit.figure)].filter(([, blows]) => blows.filter(slow).length >= blows.length * 0.6), all = some.flatMap(([, blows]) => blows), late = all.filter(slow);
+      if (late.length >= 3) found.push({ figure: some.sort(([, a], [, b]) => b.length - a.length).slice(0, 3).map(([name]) => name).join(', '), field, times: all.length, late: late.length, ms: Math.round(middle(late.map(hit => hit.late))) });
+    }
+    return found.sort((a, b) => b.late * b.ms - a.late * a.ms).slice(0, GAME_WATCH_LIMITS.each);
+  }
   private stiffness(): GameWatchStiff[] {
     // The pictures of one figure share its name. A frame that shows one portrait after another is none, nor a stone that breaks once.
     const byKind = new Map<string, Act[]>(), found: GameWatchStiff[] = [], one = (names: Set<string>) => new Set([...names].map(name => /^[^-_ .]+/u.exec(name)?.[0])).size === 1 && new Set([...names].map(family)).size > 1;
-    for (const { acts, names, big } of this.figures.values()) if (acts.length > 2 && big >= this.viewport.height * 0.08 && one(names)) for (const act of acts) if (!RESTING.test(act.kind) && !SUFFERED.test(act.kind)) byKind.set(act.kind, [...byKind.get(act.kind) ?? [], act]);
+    for (const { acts, names, big } of this.figures.values()) if (acts.length > 2 && big >= this.viewport.height * 0.08 && one(names)) for (const act of acts) if (!resting(act.kind) && !suffered(act.kind)) byKind.set(act.kind, [...byKind.get(act.kind) ?? [], act]);
     for (const [kind, all] of byKind) {
       const short = all.filter(act => act.end - act.start >= 100 && act.end - act.start < 2500); if (short.length < 3) continue;
       const each = short.map(act => (act.end - act.start) / act.pictures), stiff = short.filter((act, i) => !act.moved && each[i]! >= 215 && act.still >= 200);
@@ -591,7 +624,7 @@ export class GameWatcher {
 
   report(): GameWatchReport {
     for (const touch of this.touches.values()) if (!touch.told) { touch.told = true; this.tell(touch); }
-    return { looks: this.looks, touches: this.touched(), blows: this.blows(), clicks: this.dead('click'), presses: this.dead('press'), numbers: this.counted(), stiff: this.stiffness(), ...(this.round ? { round: this.round } : {}) };
+    return { looks: this.looks, touches: this.touched(), blows: this.blows(), clicks: this.dead('click'), presses: this.dead('press'), numbers: this.counted(), stiff: this.stiffness(), late: this.lateness(), ...(this.round ? { round: this.round } : {}) };
   }
 }
 
@@ -615,6 +648,7 @@ export function checkedGameWatchReport(value: unknown): GameWatchReport | null {
     clicks: list('clicks', dead), presses: list('presses', dead),
     numbers: list('numbers', ({ field, times, wrong: off, shown, took, atMs }) => plain(field) && count(times, 1) && count(off, 1) && off <= times && count(shown) && real(took) && took >= 0 && count(atMs) ? { field, times, wrong: off, shown, took, atMs } : null),
     stiff: list('stiff', ({ figure, times, pictures, ms }) => plain(figure) && count(times, 1) && count(pictures, 1) && count(ms) ? { figure, times, pictures, ms } : null),
+    late: list('late', ({ figure, field, times, late, ms }) => plain(figure) && plain(field) && count(times, 1) && count(late, 1) && late <= times && count(ms) ? { figure, field, times, late, ms } : null),
   };
   if (input.round !== undefined) { const round = checkedGameBlindRound(input.round); if (round) report.round = round; else wrong = true; }
   return wrong ? null : report;
@@ -633,6 +667,7 @@ export function gameWatchLines(watch: GameWatchReport): string[] {
   for (const { on, times, dead } of watch.clicks) lines.push(`${dead} of ${times} clicks on ${on} did nothing that could be seen.`);
   for (const { on, times, dead } of watch.presses) lines.push(`${dead} of ${times} presses of ${on} did nothing that could be seen.`);
   for (const { field, times, wrong, shown, took, atMs } of watch.numbers) lines.push(`The number that popped up was not what ${field} lost, ${wrong} of ${times} times: at ${seconds(atMs)} it showed ${shown} and took ${took || 'nothing'}.`);
+  for (const { figure, field, times, late, ms } of watch.late) lines.push(`${figure} lay still on the other one for about ${Math.round(ms / 50) * 50} ms before ${field} fell, ${late} of ${times} times. A player sees it land and feels it later.`);
   for (const { figure, times, pictures, ms } of watch.stiff) lines.push(`${figure}: ${pictures === 1 ? `one unmoving picture for the whole move, ${ms} ms long` : `${pictures} pictures in one go, each unmoving for ${ms} ms`}, ${times} times.`);
   return lines;
 }

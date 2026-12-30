@@ -785,6 +785,7 @@ One small recorder per engine (`GAME_WATCHER` in `packages/contracts/src/api/gam
 | Clicks, presses | Whether anything changed that does not change by itself | Input during a busy state or right before the next one |
 | Numbers | A number that pops up beside a figure and what the state lost | Moments with several losses at once |
 | Stiffness | How long a figure keeps one unmoving picture while it acts | Rest, hurt and defeat |
+| Late blows | How long a strike already lay still on somebody before that one's health fell. A boss's hammer lay on the ground for a third of a second in every sweep | Losses the other one did not show, and what is not a strike by its name |
 
 It reports facts and never fails a check. A round must show a thing several times before it is worth a line, so a short round says less than a long one, and a line is a question to look into and no verdict. A false alarm in every game would teach agents to ignore it: match-three and gear-forge of that round stay silent. Tune it on recorded games before a threshold changes. It does not see 3D games, web games without Phaser, a promise such as the damage a warning sign names before the blow, or a charge that only pushes the hero along: a measure for that never met its case in a recorded round and was taken out.
 
