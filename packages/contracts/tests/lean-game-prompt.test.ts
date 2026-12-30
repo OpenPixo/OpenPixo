@@ -97,7 +97,7 @@ Ready for approval.`);
   it('keeps a character one size in every state and builds interface from its picture', () => {
     const lean = compose({ ...building, lean: true });
     // The rule names the goal, the tool and the skill. The commands are in the skill.
-    expect(lean).toMatch(/A character keeps its size and its footing in every state[^\n]+`--match`[^\n]+asset frames[^\n]+`sprite-animation-pipeline` skill before the first sheet/u);
+    expect(lean).toMatch(/A character keeps its size, its footing and as much of its body in every state[^\n]+`--match`[^\n]+asset frames[^\n]+`sprite-animation-pipeline` skill before the first sheet/u);
     for (const said of ['is built from the pieces in its picture', 'cut them out before you write the scene',
       'Ship a font like the picture\'s']) expect(lean, said).toContain(said);
     expect(compose({ ...planning, lean: true })).toContain('Screens made of interface that have a picture are always built that way');
