@@ -57,6 +57,8 @@ export * from './api/game-heard.js';
 export * from './api/game-heard-measure.js';
 export * from './api/game-heard-page.js';
 export * from './api/game-shipping.js';
+export * from './api/game-enlarged.js';
+export * from './api/game-enlarged-page.js';
 export * from './api/game-picture.js';
 export * from './api/game-map.js';
 export * from './api/game-side-map.js';

@@ -17,6 +17,8 @@ import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from '../
 import { registerGamePlaytestRoutes } from '../../src/game/playtest-routes.js';
 import { sendApiError } from '../../src/http/api-errors.js';
 import { toolTokenRegistry } from '../../src/tool-tokens.js';
+import { gameAgentReport } from '../../src/game/agent-report.js';
+import { withPlayerNotes } from '../../src/game/cli-report.js';
 import { firstScreenLine, runGameCli } from '../../src/game/verify-cli.js';
 import { requireLocalDaemonRequest } from '../../src/http/local-daemon-request.js';
 import { closeDatabase, insertProject, openDatabase } from '../../src/db.js';
@@ -753,6 +755,35 @@ it('fails a screen that is drawn from pieces pulled large beside its picture, an
   await expect(registerGameVerifyResult(artifactDir, { ...pulled, status: 'passed', steps: pulled.steps.map(step => ({ ...step, status: 'passed' as const })) })).rejects.toThrow(/drawing/);
   await expect(registerGameVerifyResult(artifactDir, { ...pulled, drawing: [{ kind: 'other', name: 'x' }] as never })).rejects.toThrow(/drawing/);
   await expect(registerGameVerifyResult(artifactDir, { ...pulled, comparison: { ...pulled.comparison!, closeups: pulled.comparison!.image } })).rejects.toThrow(/close-up/);
+});
+
+// my-game-3, 2026-12-30: jars left the window when the preview was enlarged, and the last check said "passed".
+it('says what a game loses when its window is enlarged while it runs, and never fails for it', async () => {
+  const sharp = (await import('sharp')).default, jpeg = async (colour: string) => (await sharp({ create: { width: 1280, height: 720, channels: 3, background: colour } }).jpeg().toBuffer()).toString('base64');
+  const report = { from: [520, 820] as [number, number], to: [1280, 720] as [number, number], screens: [{ where: 'opening' as const, things: [{ kind: 'gone' as const, name: 'jam-jar', count: 1 }] }] };
+  const enlarged = { report, after: await jpeg('#000'), fresh: await jpeg('#fff') };
+  const captureWeb = vi.fn(async ({ enlarge }: { enlarge?: boolean }) => ({ status: 'passed' as const, pngBase64: png, width: 1, height: 1, ...(enlarge ? { enlarged } : {}) }));
+  const verify = async () => verifyGame({ profile: profile({ run: command('server') }, 'phaser'), projectDir, artifactDir, resolveTool: gameToolResolver(), captureWeb, request: { steps: ['run'], screenshot: true } });
+  const result = await verify();
+  expect(result).toMatchObject({ status: 'passed', enlarged: { ...report, image: { width: 1932, path: expect.stringMatching(/\.jpg$/) } } });
+  // Enlarged on the left, the fresh start on the right.
+  const { data, info } = await sharp(result.enlarged!.image!.path).raw().toBuffer({ resolveWithObject: true }), at = (x: number) => data[(300 * info.width + x) * info.channels]!;
+  expect([at(400) < 30, at(1500) > 220]).toEqual([true, true]);
+  const kept = await registerGameVerifyResult(artifactDir, result, 'agent-run');
+  expect(kept).toMatchObject({ status: 'passed', enlarged: result.enlarged });
+  const told = withPlayerNotes(kept) as GameVerifyResult & { notes: string[] };
+  expect(told.notes[0]).toMatch(/^Enlarged while it runs \(520x820 to 1280x720\), jam-jar is no longer in the window\..*\.jpg$/);
+  expect(Object.keys(told)[0]).toBe('notes');
+  // Inside a run the sentence and its picture are enough.
+  expect(gameAgentReport(told)).not.toHaveProperty('enlarged');
+  expect(gameAgentReport(told)).toMatchObject({ notes: told.notes });
+  // An agent's own process sends the result, so it is read again.
+  for (const wrong of [{ ...result.enlarged!, screens: [] }, { ...result.enlarged!, image: result.screenshots[0]! }]) await expect(registerGameVerifyResult(artifactDir, { ...result, enlarged: wrong })).rejects.toThrow(/enlarged/);
+  // Pictures that cannot be read cost the sentence nothing.
+  enlarged.after = 'bm8=';
+  const blind = await verify();
+  expect(blind).toMatchObject({ status: 'passed', enlarged: report });
+  expect(blind.enlarged).not.toHaveProperty('image');
 });
 
 it('names the parts of a cut picture that a player does not see on its screen', async () => {

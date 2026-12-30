@@ -86,7 +86,7 @@ export const GAME_WATCHER = `(() => {
     return one;
   };
   /** Goes through everything drawn, and writes down what is not as it was. */
-  const see = ms => {
+  const see = (ms, room = 80) => {
     const game = (window.__pixoPhaserGames || []).filter(item => item.scene && item.scale && item.canvas && item.canvas.isConnected).at(-1);
     stamp++; order = []; seenAt = ms;
     if (!game || !game.scale.width) return;
@@ -123,7 +123,7 @@ export const GAME_WATCHER = `(() => {
       }
       if (thing.moved !== layer.moved) { thing.moved = layer.moved; thing.box = null; thing.since = ms; }
       thing.one = one; thing.frame = frame; thing.move = move; thing.mode = it.blendMode; thing.alpha = strength; thing.it = it; thing.group = group || 0;
-      if (outside(boxOf(thing), 80)) { thing.stamp = 0; continue; }
+      if (outside(boxOf(thing), room)) { thing.stamp = 0; continue; }
       order.push(thing);
       const shown = Math.round(strength * 50) * 2, tint = it.isTinted || it.tintFill ? it.tintTopLeft ?? 0xffffff : 0xffffff, version = one.flags & ${GAME_WATCH_FLAGS.shape | GAME_WATCH_FLAGS.sparks} ? look(it) : 0;
       if (!thing.last || thing.shown !== shown || thing.tint !== tint || thing.version !== version || thing.was !== one) {
@@ -213,8 +213,8 @@ export const GAME_WATCHER = `(() => {
     notes() { const said = notes; notes = []; return said; },
     under: (x, y) => under(x, y).map(thing => thing.id),
     every: () => every,
-    /** What is drawn at this moment, for the page part of game-look: the topmost last, with the means to say where. */
-    drawn(ms) { if (seenAt !== ms) see(ms); return { order, boxOf, covers, plain }; },
+    /** What is drawn at this moment, for the page part of game-look: the topmost last, with the means to say where. With beyond, also what lies outside of the window. */
+    drawn(ms, beyond) { if (beyond) { see(ms, Infinity); seenAt = -1; } else if (seenAt !== ms) see(ms); return { order, boxOf, covers, plain }; },
     /** What a player sees now, the topmost first. */
     seen(ms) {
       let all = null; const own = new Map();

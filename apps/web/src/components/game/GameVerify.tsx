@@ -199,7 +199,7 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
     testId="game-verify-summary"
     busy={busy}
     meta={<>
-      <ShippingNotesPill notes={result.shipping} />
+      <ShippingNotesPill notes={result.shipping} enlarged={result.enlarged} />
       {result.steps.map(step => <GameStepPill key={step.logRef} status={stepStatus(step)} label={t(`gameVerify.step.${step.name}`)} />)}
       {result.status === 'passed' && result.visualReview && result.visualReview !== 'reviewed'
         ? <GameStepPill status="skipped" label={t('gameVerify.visual.open')} /> : null}
@@ -213,7 +213,11 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
       {result.visual?.issues.length ? <ul>{result.visual.issues.map((issue, index) =>
         <li key={index}>{issue}</li>)}</ul> : null}
       <DrawingFaults faults={result.drawing} />
-      <ShippingNotes projectId={verify.projectId} notes={result.shipping} />
+      <ShippingNotes projectId={verify.projectId} notes={result.shipping} enlarged={result.enlarged} />
+      {result.enlarged?.image ? <div className={styles.comparison} data-testid="game-verify-enlarged">
+        <p>{t('gameVerify.enlargedImage')}</p>
+        <Screenshot index={0} url={`${base}/${result.enlarged.image.ref}`} headers={headers} alt={t('gameVerify.enlargedImage')} />
+      </div> : null}
       {result.steps.map(step => <StepLog key={step.logRef} step={step} url={`${base}/${step.logRef}`} headers={headers} />)}
       {result.screenshots.length ? <div className={styles.screenshots}>{result.screenshots.map((shot, index) =>
         <Screenshot key={shot.ref} index={index} url={`${base}/${shot.ref}`} headers={headers} />)}</div> : null}

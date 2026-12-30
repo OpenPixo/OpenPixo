@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
-import { checkedGameDrawingFaults, checkedGameShippingNotes, checkedGameWalkReport, GAME_BURST, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
+import { checkedGameDrawingFaults, checkedGameEnlargedReport, checkedGameShippingNotes, checkedGameWalkReport, GAME_BURST, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
   type GameVerifyScreenshot, type GameWalkReport } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
 import { auditVisualScreen, checkedVisualReport } from './visual-check.js';
@@ -88,6 +88,11 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     const notes = checkedGameShippingNotes(value.shipping);
     if (!notes) throw new Error('Invalid shipping notes');
     if (notes.length) result.shipping = notes;
+  }
+  if (value.enlarged !== undefined) {
+    const report = checkedGameEnlargedReport(value.enlarged), ref = value.enlarged?.image?.ref;
+    if (!report || !result.screenshots.length || (ref !== undefined && (typeof ref !== 'string' || value.screenshots.some(shot => shot.ref === ref)))) throw new Error('Invalid report of the enlarged game');
+    result.enlarged = { ...report, ...(ref === undefined ? {} : { image: await gameVerifyImage(dir, ref) }) };
   }
   if (value.playtest) {
     const overviewRef = value.playtest.overview?.ref;

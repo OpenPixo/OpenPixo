@@ -238,9 +238,11 @@ ${GAME_HEARD_HOOK}
     real: native.now,
     /** How far the date of the round is ahead of the real one. */
     ahead: () => date() - native.date(),
+    /** Nothing is on its way any more. */
+    quiet: () => document.readyState === 'complete' && native.now() - quietSince > 600 && !loading(),
     ready() {
-      const age = native.now() - born, quiet = native.now() - quietSince;
-      return document.readyState === 'complete' && quiet > 600 && !loading()
+      const age = native.now() - born;
+      return this.quiet()
         && (typeof w.openpixoState === 'function' || age > (document.querySelector('canvas') ? 6000 : 9000));
     },
     async load(path) {

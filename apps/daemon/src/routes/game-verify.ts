@@ -148,6 +148,7 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
         if (input.playtest !== undefined) throw new Error('A playtest capture cannot also wait for a condition');
         parseGameCaptureCondition(input.waitFor);
       }
+      if (input.enlarge !== undefined && typeof input.enlarge !== 'boolean') throw new Error('Invalid local game capture request');
       res.json(ctx.captureGameWeb ? await ctx.captureGameWeb(input) : GAME_SCREENSHOT_HOST_UNAVAILABLE);
     } catch (caught) { error(res, caught); }
   });

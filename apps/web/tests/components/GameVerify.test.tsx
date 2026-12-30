@@ -492,6 +492,27 @@ it.each([
   for (const line of lines) expect(asked).toContain(`- ${line}`);
 });
 
+// First-time user, 2026-12-30: jam and honey were gone after the preview was enlarged, and the last check said it had passed.
+it.each([
+  ['en', ['Gone when the game is enlarged while it runs, until it is started again: jam-jar, honey, flame (3) and 1 more.', 'In the wrong place or size when the game is enlarged while it runs: "Score", sky.'], '2 things to improve', 'Have the AI fix this'],
+  ['zh-CN', ['游戏运行时放大窗口，这些会消失，重新运行才会回来：jam-jar、honey、flame (3)，另有 1 样。', '游戏运行时放大窗口，这些的位置或大小会不对："Score"、sky。'], '2 处可以改进', '让 AI 改好'],
+] as const)('says what is lost when the running game is enlarged, and shows it (%s)', async (locale, lines, pill, ask) => {
+  const latest: GameVerifyResult = { ...passed, enlarged: { from: [520, 820], to: [1280, 720], image: { ref: 'enlarged-ref', width: 1932, height: 570 }, screens: [
+    { where: 'opening', things: [{ kind: 'gone', name: 'jam-jar', count: 1 }, { kind: 'gone', name: 'honey', count: 1 }, { kind: 'elsewhere', name: 'Score', count: 1, words: true }] },
+    { where: 'inside', things: [{ kind: 'gone', name: 'flame', count: 3 }, { kind: 'gone', name: 'seed', count: 1 }, { kind: 'size', name: 'sky', count: 1 }] }] } };
+  vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest') ? Response.json(latest) : undefined));
+  renderGameView({}, locale);
+  const summary = await screen.findByTestId('game-verify-summary'), row = within(summary).getAllByRole('button', { expanded: false })[0]!;
+  expect(row.textContent).toContain(pill);
+  fireEvent.click(row);
+  const notes = within(await within(summary).findByTestId('game-verify-shipping'));
+  expect(notes.getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
+  expect(within(summary).getByTestId('game-verify-enlarged')).toBeTruthy();
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/game/verify/enlarged-ref'))).toBe(true));
+  fireEvent.click(notes.getByRole('button', { name: ask }));
+  expect(takeProjectComposerPrefill('game')!.text).toContain(`- ${lines[0]}`);
+});
+
 // First-time user, 2026-12-30: "上次验证 失败" stood in red under a game the AI was still building.
 it('holds back the agent’s own failed check while a new game is built for the first time', async () => {
   const failed: GameVerifyResult = { ...passed, status: 'failed', steps: [{ name: 'run', status: 'failed', argv: [], exitCode: 1, durationMs: 1, logRef: 'run', timedOut: false }] };
