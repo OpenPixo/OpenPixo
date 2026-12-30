@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { gameFlatFaults, gameMapCellAt, gameMapFaults, gameMapOwnFields, gameMapPlace, gameMapWalkLines, isGameFlatMap, type GameFlatMap, type GameMap, type GameOverPoint, type GameWalkTrace } from '../src/index.js';
+import { gameFlatFaults, gameMapCellAt, gameMapFaults, gameMapOwnFields, gameMapPlace, gameMapWalkFaults, isGameFlatMap, type GameFlatMap, type GameMap, type GameOverPoint, type GameWalkTrace } from '../src/index.js';
+
+const gameMapWalkLines = (...args: Parameters<typeof gameMapWalkFaults>) => gameMapWalkFaults(...args).map(({ text }) => text);
 
 const pins = [{ cell: [0, 0], at: [500, 40] }, { cell: [8, 0], at: [900, 240] }, { cell: [8, 8], at: [500, 440] }, { cell: [0, 8], at: [100, 240] }];
 /** A square of 8 by 8 cells, with a table on two of them and a pool in one corner. */

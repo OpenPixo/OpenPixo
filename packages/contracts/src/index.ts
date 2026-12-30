@@ -71,6 +71,7 @@ export * from './api/game-plan-file.js';
 export { withoutHostMarkers } from './api/game-plan-reply.js';
 export * from './api/game-plan-record.js';
 export * from './api/game-moments.js';
+export * from './api/game-open-faults.js';
 export * from './api/game-stage.js';
 export * from './api/game-export.js';
 export * from './api/art-budget.js';

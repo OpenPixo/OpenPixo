@@ -209,6 +209,8 @@ export interface GameVerifyResult {
   drawing?: import('./game-drawing.js').GameDrawingFault[];
   /** What players would notice in the finished game though no picture shows it. Absent when there is nothing. It never fails a check. */
   shipping?: import('./game-shipping.js').GameShippingNote[];
+  /** Set by the daemon when it hands the result out, never stored in it: what earlier checks found wrong elsewhere and none has seen repaired. */
+  open?: import('./game-open-faults.js').GameOpenFinding[];
   status: 'passed' | 'failed' | 'unavailable';
   steps: GameVerifyStep[];
   screenshots: GameVerifyScreenshot[];

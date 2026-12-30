@@ -506,6 +506,26 @@ evening never pressed a key of the ritual. So OpenPixo keeps a list of its own.
 - A picture proves that the moment was reached, not that it shows what the plan promises. The app cannot see missing antlers. Whoever opens
   the picture beside the plan's words can.
 
+### What a check found and nobody looked at again
+
+A check says a fault once. In a build of 2026-12-30 a walk found people inside of solid things, the agent changed the map file and
+never walked again, and ten later checks passed because they looked elsewhere. So a finding stays open until the same check looked at the same
+place or screen and no longer finds it.
+
+- Two checks count, because both can find their place again: a walk held against the map of its place, and a screen measured
+  beside a picture (`--compare`, or a capture with `compare` in a Godot playtest). Beside a picture only what leaves no doubt counts: missing parts
+  or pictures, small letters, a font that is not loaded, enlarged or squeezed pictures. A size, a colour or a focus can be another state
+  of the game. What every playtest measures anew, such as sound, is not kept.
+- The daemon keeps the last look of each run at each place and screen beside the project's test results (`game/open-faults-store.ts`). A look that
+  could not see the fault closes nothing: a playtest never closes a missing part, a page with an error closes no screen, and a walk that went
+  less than half as far closes nothing about the hero.
+- A frozen copy counts as the game when the copy was made. Undoing a run takes back its repairs and its findings. A copied project keeps them, and
+  a map or picture that was deleted reminds of nothing.
+- Every later `pixo game playtest` and `pixo game verify` ends its notes with at most two lines (`gameOpenFaultLines`,
+  `packages/contracts/src/api/game-open-faults.ts`): what is wrong, since when and which command looks again. A check in a frozen copy is not reminded.
+  Nothing is held back by it. An agent may leave a finding and tell the user.
+- The user sees the number beside the last check in the game view, and the list with a button that asks the AI when the row is open.
+
 `pixo game freeze --before-turn` answers "is it easier now?". It copies the game and puts back every file this turn changed, from
 the turn's own checkpoint. The same `--player` then plays both, with `--frozen <id>` for the older one. Files in
 `checks/` stay as they are now, so a player written this turn can play the older game. Packages stay the installed ones.

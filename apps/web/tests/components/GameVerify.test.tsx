@@ -492,6 +492,34 @@ it.each([
   for (const line of lines) expect(asked).toContain(`- ${line}`);
 });
 
+// night-shop, 2026-12-30: ten checks passed after a walk had found people inside of the furniture, and nobody said so again.
+it.each([
+  ['en', '2 not seen repaired', ['In garden the hero walks through things that should be solid.', 'In garden others walk through things that should be solid.',
+    'Compared with concept/bag.png, painted things are missing or changed: 9 (jar, lamp, gate).', 'Compared with concept/bag.png, texts are too small to read: 1.']],
+  ['zh-CN', '2 处还没确认修好', ['在 garden，主角会穿过不该穿过的东西。', '在 garden，其他人会穿过不该穿过的东西。',
+    '和 concept/bag.png 对照，有 9 处画好的东西看不到或变了样（jar、lamp、gate）。', '和 concept/bag.png 对照，有 1 处文字太小，看不清。']],
+] as const)('shows what an earlier check found and none has seen repaired (%s)', async (locale, pill, lines) => {
+  const open: GameVerifyResult['open'] = [
+    { place: 'garden', file: 'maps/garden.json', again: '`look`', faults: [{ kind: 'hero-through', count: 1, names: [], since: 1 }, { kind: 'others-through', count: 1, names: [], since: 1 }] },
+    { file: 'concept/bag.png', again: '`look`', faults: [{ kind: 'missing-part', count: 9, names: ['jar', 'lamp', 'gate'], since: 1 }, { kind: 'small-text', count: 1, names: ['Buy'], since: 1 }] }];
+  let latest: GameVerifyResult = passed;
+  vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest') ? Response.json(latest) : undefined));
+  const view = renderGameView({ agentRunning: true }, locale);
+  const summary = await screen.findByTestId('game-verify-summary');
+  const row = within(summary).getAllByRole('button', { expanded: false })[0]!;
+  expect(row.textContent).not.toContain(pill);
+  // A worker's copy of the game adds to the list, and the last check stays the same one.
+  latest = { ...passed, open };
+  await waitFor(() => expect(row.textContent).toContain(pill), { timeout: 4000 });
+  fireEvent.click(row);
+  const notes = within(within(summary).getByTestId('game-verify-open'));
+  expect(notes.getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
+  fireEvent.click(notes.getByRole('button', { name: locale === 'en' ? 'Have the AI look again' : '让 AI 再查一遍' }));
+  const asked = takeProjectComposerPrefill('game')!.text;
+  for (const line of lines) expect(asked).toContain(`- ${line}`);
+  view.unmount();
+});
+
 // First-time user, 2026-12-30: "上次验证 失败" stood in red under a game the AI was still building.
 it('holds back the agent’s own failed check while a new game is built for the first time', async () => {
   const failed: GameVerifyResult = { ...passed, status: 'failed', steps: [{ name: 'run', status: 'failed', argv: [], exitCode: 1, durationMs: 1, logRef: 'run', timedOut: false }] };

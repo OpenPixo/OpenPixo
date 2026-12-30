@@ -1,3 +1,4 @@
+import { GAME_MAP_WALK_FAULTS, type GameMapWalkFaultKind } from './game-map-walk.js';
 import type { GameEngineId, GameVerifyScreenshot } from './game-project.js';
 
 /**
@@ -68,6 +69,8 @@ export interface GameWalkReport extends GameWalkFacts {
   maps?: string[];
   /** The maps the project had when the hero went through it. */
   places?: string[];
+  /** The one it was held against, found by its painting in the pictures of the walk, and in what the two disagree. Absent when none was found there. */
+  place?: { name: string; file: string; wrong: GameMapWalkFaultKind[] };
 }
 
 export const GAME_WALK_LIMITS = { durationMs: 180_000, views: 8, trail: 6000, stops: 800, lost: 40, things: 24, hits: 6, others: 12, through: 8, ways: 40, steps: 200, name: 80, maps: 24, places: 200, sentence: 400, chars: 512 * 1024 } as const;
@@ -113,8 +116,8 @@ export function parseGameWalkTrace(json: unknown): GameWalkTrace | null {
   if (!ways.every(some => list(some, GAME_WALK_LIMITS.ways, (way: unknown) => list(way, GAME_WALK_LIMITS.steps, (at: unknown) => reals(at, 2)))) || ways.flat().length > GAME_WALK_LIMITS.ways) return null;
   return { ...rest, views, trail, stops, lost, hits, ...(others ? { others: others.map((other, index) => ({ ...other, ways: ways[index]! })) } : {}) };
 }
-export function gameWalkReport({ views: _views, trail, stops, lost, hits: _hits, others, ...found }: GameWalkTrace, images: Pick<GameWalkReport, 'image' | 'hits'> = {}, maps: string[] = [], places: string[] = []): GameWalkReport {
-  return { ...found, ...(others ? { others: others.map(({ ways: _ways, ...other }) => other) } : {}), steps: trail.filter(Boolean).length, stops: stops.length, lost: lost.length, ...images, ...mapSentences(maps), ...mapPlaces(places) };
+export function gameWalkReport({ views: _views, trail, stops, lost, hits: _hits, others, ...found }: GameWalkTrace, images: Pick<GameWalkReport, 'image' | 'hits'> = {}, maps: string[] = [], places: string[] = [], place?: GameWalkReport['place']): GameWalkReport {
+  return { ...found, ...(others ? { others: others.map(({ ways: _ways, ...other }) => other) } : {}), steps: trail.filter(Boolean).length, stops: stops.length, lost: lost.length, ...images, ...mapSentences(maps), ...mapPlaces(places), ...(place ? { place } : {}) };
 }
 const mapSentences = (maps: unknown): Pick<GameWalkReport, 'maps'> => {
   const said = Array.isArray(maps) ? maps.filter((line): line is string => typeof line === 'string' && line.length > 0).slice(0, GAME_WALK_LIMITS.maps).map(line => line.slice(0, GAME_WALK_LIMITS.sentence)) : [];
@@ -124,11 +127,15 @@ const mapPlaces = (places: unknown): Pick<GameWalkReport, 'places'> => {
   const names = Array.isArray(places) ? places.filter(text).slice(0, GAME_WALK_LIMITS.places) : [];
   return names.length ? { places: names } : {};
 };
+/** A map file of the project. Whoever reads it later looks whether it is still there. */
+const isMapPlace = (place: NonNullable<GameWalkReport['place']>) => Boolean(place) && text(place.name) && typeof place.file === 'string' && place.file.length <= 400
+  && /^(?![/\\])(?!.*(?:^|[/\\])\.\.(?:[/\\]|$))[^:\0]+\.json$/u.test(place.file) && list(place.wrong, GAME_MAP_WALK_FAULTS.length, (kind: GameMapWalkFaultKind) => GAME_MAP_WALK_FAULTS.includes(kind));
 /** The facts of a report that came from an agent's own process, or null. Its pictures are looked up on disk instead. */
 export function checkedGameWalkReport(value: Omit<GameWalkReport, 'image' | 'hits'>, images: Pick<GameWalkReport, 'image' | 'hits'> = {}): GameWalkReport | null {
-  const found = facts(value);
-  return found && whole(value.steps, GAME_WALK_LIMITS.trail * 2) && whole(value.stops, GAME_WALK_LIMITS.stops) && whole(value.lost, GAME_WALK_LIMITS.lost)
-    ? { ...found, steps: value.steps, stops: value.stops, lost: value.lost, ...images, ...mapSentences(value.maps), ...mapPlaces(value.places) } : null;
+  const found = facts(value), { place } = value ?? {};
+  return found && (place === undefined || isMapPlace(place)) && whole(value.steps, GAME_WALK_LIMITS.trail * 2) && whole(value.stops, GAME_WALK_LIMITS.stops) && whole(value.lost, GAME_WALK_LIMITS.lost)
+    ? { ...found, steps: value.steps, stops: value.stops, lost: value.lost, ...images, ...mapSentences(value.maps), ...mapPlaces(value.places),
+      ...(place ? { place: { name: place.name, file: place.file, wrong: [...new Set(place.wrong)] } } : {}) } : null;
 }
 
 const named = (things: GameWalkThing[]) => things.map(({ name, count }) => count > 1 ? `${name} (${count})` : name).join(', ');

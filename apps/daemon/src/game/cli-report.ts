@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { gameComparisonLines, gameFreezeText, gameLookLines, gameReloadLines, gameShippingNoteText, gameVisualCheckedNote, gameWatchLines, type GameLookReport, type GamePlaytestFreeze, type GamePlaytestComparison, type GamePlaytestReload, type GameShippingNote, type GameVisualReport, type GameWalkReport, type GameWatchReport } from '@openpixo/contracts';
+import { gameComparisonLines, gameFreezeText, gameLookLines, gameOpenFaultLines, gameReloadLines, gameShippingNoteText, gameVisualCheckedNote, gameWatchLines, type GameLookReport, type GameOpenFinding, type GamePlaytestFreeze, type GamePlaytestComparison, type GamePlaytestReload, type GameShippingNote, type GameVisualReport, type GameWalkReport, type GameWatchReport } from '@openpixo/contracts';
 
 /**
  * `--report <file>` on `pixo game verify` and `pixo game playtest`: the command saves the
@@ -28,13 +28,13 @@ async function writeReport(file: string, value: unknown): Promise<string> {
 }
 
 /**
- * A result with what players would notice, and what was not checked, said in words, first in the JSON. Agents ask for JSON, and
+ * A result with what players would notice, what was not checked, and what an earlier check found that nobody has seen repaired, said in words, first in the JSON. Agents ask for JSON, and
  * there a setting or a number alone does not say what is wrong with it or what to do.
  */
-export function withPlayerNotes<Result extends { shipping?: GameShippingNote[]; playtest?: { freezes?: GamePlaytestFreeze[]; reloads?: GamePlaytestReload[]; look?: GameLookReport; watch?: GameWatchReport; walk?: Pick<GameWalkReport, 'maps'>; comparisons?: Pick<GamePlaytestComparison, 'drawing'>[] }; visual?: GameVisualReport }>(result: Result): Result | { notes: string[] } & Result {
+export function withPlayerNotes<Result extends { open?: GameOpenFinding[]; shipping?: GameShippingNote[]; playtest?: { freezes?: GamePlaytestFreeze[]; reloads?: GamePlaytestReload[]; look?: GameLookReport; watch?: GameWatchReport; walk?: Pick<GameWalkReport, 'maps'>; comparisons?: Pick<GamePlaytestComparison, 'drawing'>[] }; visual?: GameVisualReport }>(result: Result): Result | { notes: string[] } & Result {
   const { shipping = [], playtest } = result, freezes = playtest?.freezes ?? [];
   const notes = [...shipping.map(gameShippingNoteText), ...gameReloadLines(playtest?.reloads ?? []), ...(freezes.length ? [gameFreezeText(freezes)] : []), ...(playtest?.look ? gameLookLines(playtest.look) : []), ...gameComparisonLines(playtest?.comparisons ?? []), ...(playtest?.watch ? gameWatchLines(playtest.watch) : []), ...(playtest?.walk?.maps ?? []),
-    ...gameVisualCheckedNote(result.visual)];
+    ...gameVisualCheckedNote(result.visual), ...gameOpenFaultLines(result.open ?? [])];
   return notes.length ? { notes, ...result } : result;
 }
 
