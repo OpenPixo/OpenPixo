@@ -239,6 +239,18 @@ func _painted_frame() -> void:
 	sign.content.text = "Go"
 	await _frames(3)
 	_check(letters.call() == short, "and a short one its own size again")
+	# A label of the game's own stands in the middle too, and on a sign that hangs on ropes it is on the board.
+	var hung := Image.create_empty(120, 120, false, Image.FORMAT_RGBA8)
+	hung.fill_rect(Rect2i(30, 0, 8, 70), Color.YELLOW)
+	hung.fill_rect(Rect2i(82, 0, 8, 70), Color.YELLOW)
+	hung.fill_rect(Rect2i(0, 64, 120, 56), Color.RED)
+	hung.fill_rect(Rect2i(6, 70, 108, 44), Color.BLUE)
+	var own := Label.new()
+	own.text = "Go"
+	var hanging: Container = frame.around(ImageTexture.create_from_image(hung), own, Vector2(240, 120))
+	scene.add_child(hanging)
+	await _frames(3)
+	_check(absf(own.position.x + own.size.x / 2 - 120) < 2 and own.position.y > 60 and own.position.y + own.size.y < 118, "words on a sign that hangs on ropes stand in the middle of its board")
 	# Of one height: a row of things too large for it shrinks as a whole, and the plate is as wide as the row then needs.
 	var row := HBoxContainer.new()
 	for i in 3:

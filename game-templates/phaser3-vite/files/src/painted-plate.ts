@@ -153,9 +153,29 @@ export function measurePaintedPlate({ width, height, data }: PlatePixels): Paint
   const there = (x: number, y: number): boolean => cells[(y * w + x) * 4 + 3]! >= 128;
   let left = w, top = h, right = -1, bottom = -1;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (there(x, y)) { left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
-  const wide = right - left + 1, high = bottom - top + 1;
+  const wide = right - left + 1;
+  // The board itself, without the ropes it hangs on or the post it stands on: there the picture gets much narrower at once. A round plate does so little by little.
+  const filled = Array.from({ length: h }, (_, y) => { let n = 0; for (let x = left; x <= right; x++) if (there(x, y)) n++; return n; }), widest = Math.max(...filled);
+  let tallest = [top, top - 1];
+  for (let y = top, from = top; y <= bottom; y++) { if (filled[y]! < widest * 0.7) from = y + 1; else if (y - from > tallest[1]! - tallest[0]!) tallest = [from, y]; }
+  const edge = (y: number, by: 1 | -1, last: number): number => {
+    const on = y + by * 3; if ((last - on) * by < 0 || filled[on]! > widest * 0.45) return last;
+    while (filled[y + by]! >= widest * 0.5) y += by; return y;
+  };
+  let top0 = edge(tallest[0]!, -1, top), bottom0 = edge(tallest[1]!, 1, bottom);
+  // Several things in one picture are no plate.
+  if (bottom0 - top0 < (bottom - top) * 0.3) { top0 = top; bottom0 = bottom; }
+  const high = bottom0 - top0 + 1;
   if (wide < 12 || high < 8) return null;
-  const cx = (left + right) >> 1, cy = (top + bottom) >> 1;
+  const board = (x: number, y: number): boolean => y >= top0 && y <= bottom0 && there(x, y);
+  // From the middle, but not from the gap between two planks: the line there whose colour is the usual one.
+  const usual = [0, 1, 2].map(c => { const all: number[] = []; for (let y = top0 + (high >> 2); y <= bottom0 - (high >> 2); y++) for (let x = left + (wide >> 2); x <= right - (wide >> 2); x++) all.push(cells[(y * w + x) * 4 + c]!); return median(all); });
+  const calm = (mid: number, reach: number, upright: boolean): number => {
+    const sum = (at: number): number => { let all = 0; const other = upright ? (top0 + bottom0) >> 1 : (left + right) >> 1, span = (upright ? high : wide) >> 2; for (let i = other - span; i <= other + span; i++) for (let c = 0; c < 3; c++) all += Math.abs(cells[((upright ? i * w + at : at * w + i)) * 4 + c]! - usual[c]!); return all; };
+    let best = mid, least = sum(mid) * 0.7; for (let i = 1; i <= reach; i++) for (const at of [mid - i, mid + i]) if (sum(at) < least) { least = sum(at); best = at; }
+    return best;
+  };
+  const cx = calm((left + right) >> 1, Math.min(4, wide >> 4), true), cy = calm((top0 + bottom0) >> 1, Math.min(4, high >> 3), false);
   const off = (a: number, b: number): number => { let most = 0; for (let c = 0; c < 4; c++) most = Math.max(most, Math.abs(cells[a * 4 + c]! - cells[b * 4 + c]!)); return most; };
 
   // How thick the frame is on one side: many rays go from the middle outwards until the colour changes. A gap between two planks is
@@ -163,8 +183,8 @@ export function measurePaintedPlate({ width, height, data }: PlatePixels): Paint
   const frame = (upright: boolean, by: 1 | -1): number => {
     const mid = upright ? cx : cy, span = Math.floor((upright ? wide : high) * 0.22), length = upright ? high : wide, found: number[] = [];
     for (let i = mid - span; i <= mid + span; i++) {
-      const cell = (at: number): number => (upright ? at * w + i : i * w + at), inside = (at: number): boolean => at >= 0 && at < (upright ? h : w) && cells[cell(at) * 4 + 3]! >= 128;
-      let at = upright ? cy : cx, end = upright ? (by > 0 ? h - 1 : 0) : by > 0 ? w - 1 : 0;
+      const cell = (at: number): number => (upright ? at * w + i : i * w + at), inside = (at: number): boolean => at >= 0 && at < w + h && (upright ? board(i, at) : at < w && board(at, i));
+      let at = upright ? cy : cx, end = upright ? (by > 0 ? bottom0 : top0) : by > 0 ? w - 1 : 0;
       while (end !== at && !inside(end)) end -= by;
       for (let free = at; ;) {
         while (at !== end && inside(at + by) && off(cell(free), cell(at + by)) <= STEP) { at += by; free = Math.abs(at - free) > 2 ? free + by : free; }
@@ -183,10 +203,10 @@ export function measurePaintedPlate({ width, height, data }: PlatePixels): Paint
   // Free is what lies further from the outside than the frame is thick, in every direction.
   const far = new Float32Array(w * h), free = new Uint8Array(w * h).fill(1);
   const near = (x: number, y: number): number => (x < 0 || y < 0 || x >= w || y >= h ? 0 : far[y * w + x]!);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) far[y * w + x] = there(x, y) ? Math.min(near(x - 1, y) + 1, near(x, y - 1) + 1, near(x - 1, y - 1) + Math.SQRT2, near(x + 1, y - 1) + Math.SQRT2) : 0;
-  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) if (there(x, y)) far[y * w + x] = Math.min(far[y * w + x]!, near(x + 1, y) + 1, near(x, y + 1) + 1, near(x + 1, y + 1) + Math.SQRT2, near(x - 1, y + 1) + Math.SQRT2);
-  for (let y = 0; y < h; y++) { let a = 0, b = w - 1; while (a < w && !there(a, y)) a++; while (b > a && !there(b, y)) b--; for (let x = 0; x < w; x++) if (far[y * w + x]! <= thin || x < a + thick.left || x > b - thick.right) free[y * w + x] = 0; }
-  for (let x = 0; x < w; x++) { let a = 0, b = h - 1; while (a < h && !there(x, a)) a++; while (b > a && !there(x, b)) b--; for (let y = 0; y < h; y++) if (y < a + thick.top || y > b - thick.bottom) free[y * w + x] = 0; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) far[y * w + x] = board(x, y) ? Math.min(near(x - 1, y) + 1, near(x, y - 1) + 1, near(x - 1, y - 1) + Math.SQRT2, near(x + 1, y - 1) + Math.SQRT2) : 0;
+  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) if (board(x, y)) far[y * w + x] = Math.min(far[y * w + x]!, near(x + 1, y) + 1, near(x, y + 1) + 1, near(x + 1, y + 1) + Math.SQRT2, near(x - 1, y + 1) + Math.SQRT2);
+  for (let y = 0; y < h; y++) { let a = 0, b = w - 1; while (a < w && !board(a, y)) a++; while (b > a && !board(b, y)) b--; for (let x = 0; x < w; x++) if (far[y * w + x]! <= thin || x < a + thick.left || x > b - thick.right) free[y * w + x] = 0; }
+  for (let x = 0; x < w; x++) { let a = 0, b = h - 1; while (a < h && !board(x, a)) a++; while (b > a && !board(x, b)) b--; for (let y = 0; y < h; y++) if (y < a + thick.top || y > b - thick.bottom) free[y * w + x] = 0; }
 
   // The largest box in it: each row in turn is the lowest one, `tall` says how far up a column is free from there.
   const tall = new Int32Array(w); let room = { left: 0, top: 0, right: -1, bottom: -1 }, most = 0;
@@ -211,15 +231,17 @@ export function measurePaintedPlate({ width, height, data }: PlatePixels): Paint
   if (painted > all * 0.12) return null;
 
   // What can grow looks the same all along: from the middle outwards until a column or a row looks different.
-  const other = (at: number, upright: boolean): number => {
-    let sum = 0; const from = upright ? top : left, to = upright ? bottom : right;
-    for (let i = from; i <= to; i++) sum += Math.min(80, upright ? off(i * w + at, i * w + cx) : off(at * w + i, cy * w + i));
-    return sum / (to - from + 1);
+  // A thin curl in a corner changes few cells of a column, but those a lot, so they are counted as well.
+  const other = (at: number, upright: boolean): { all: number; much: number } => {
+    let sum = 0, much = 0; const from = upright ? top : left, to = upright ? bottom : right;
+    for (let i = from; i <= to; i++) { const by = upright ? off(i * w + at, i * w + cx) : off(at * w + i, cy * w + i); sum += Math.min(80, by); if (by > STEP * 2) much++; }
+    return { all: sum / (to - from + 1), much };
   };
   const grows = (upright: boolean): [number, number] => {
     const mid = upright ? cx : cy, span = Math.floor((upright ? wide : high) * 0.1), first = upright ? left : top, last = upright ? right : bottom;
-    let usual = 0; for (let i = -span; i <= span; i++) usual = Math.max(usual, other(mid + i, upright));
-    let a = mid, b = mid; while (a > first && other(a - 1, upright) <= usual * 1.5 + 5) a--; while (b < last && other(b + 1, upright) <= usual * 1.5 + 5) b++;
+    let all = 0, much = 0; for (let i = -span; i <= span; i++) { const one = other(mid + i, upright); all = Math.max(all, one.all); much = Math.max(much, one.much); }
+    const same = (at: number): boolean => { const one = other(at, upright); return one.all <= all * 1.5 + 5 && one.much <= much + 1; };
+    let a = mid, b = mid; while (a > first && same(a - 1)) a--; while (b < last && same(b + 1)) b++;
     return [a, b];
   };
   const across = grows(true), down = grows(false);
