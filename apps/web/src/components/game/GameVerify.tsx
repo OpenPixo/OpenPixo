@@ -179,18 +179,19 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
   const t = useT();
   const { result, busy, completedAt, fresh, base, headers } = verify;
   const [expanded, setExpanded] = useState(false);
-  // A failed or incomplete check run here opens on its details.
+  // A check the user ran opens on its details when something is wrong. The AI's own checks stay one line: opened, they
+  // pushed the game into a strip and told a beginner to replay an input on the first screen (2026-12-30).
   const shown = useRef<GameVerifyResult | null>(null);
   useEffect(() => {
     if (!result || shown.current === result) return;
     shown.current = result;
-    if (result.visual || result.visualReview || (fresh && result.status !== 'passed')) setExpanded(true);
+    if (fresh && (result.status !== 'passed' || result.visual?.issues.length)) setExpanded(true);
   }, [result, fresh]);
   // A game that was only replayed has a picture and no verification to speak of.
   if (!result || (result.status === 'unavailable' && result.picture && !result.steps.length)) return null;
   return <GameSummaryRow
     label={t('panel.game.lastVerify')}
-    status={result.status === 'passed' && result.visualReview && result.visualReview !== 'reviewed' ? 'unavailable' : result.status}
+    status={result.status}
     completedAt={completedAt}
     now={now}
     expanded={expanded}
@@ -200,6 +201,8 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
     meta={<>
       <ShippingNotesPill notes={result.shipping} />
       {result.steps.map(step => <GameStepPill key={step.logRef} status={stepStatus(step)} label={t(`gameVerify.step.${step.name}`)} />)}
+      {result.status === 'passed' && result.visualReview && result.visualReview !== 'reviewed'
+        ? <GameStepPill status="skipped" label={t('gameVerify.visual.open')} /> : null}
     </>}
   >
     <div className={styles.body} aria-busy={busy}>

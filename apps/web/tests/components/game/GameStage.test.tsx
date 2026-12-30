@@ -115,6 +115,34 @@ describe('stage while the plan is still being made', () => {
     expect(screen.getByTestId('panel-game-stage').textContent).toContain('你的游戏会出现在这里');
   });
 
+  // They pressed Run during the build. While packages were installed the panel went white, and then a green square on black
+  // stood there for ten minutes: the starter, which nobody had said was not their game (first-time user, 2026-12-30).
+  it('keeps the approved picture while the game installs, starts, and is still the empty starter', () => {
+    const empty = gameStageContent({ running: false, liveUrl: null, shot: null });
+    const starter = gameStageContent({ running: true, liveUrl: 'http://127.0.0.1:5173/', shot: null, engine: 'phaser', starterOnly: true });
+    const stage = (props: Partial<Parameters<typeof GameStage>[0]>) => <I18nProvider initial="zh-CN"><GameStage content={empty} onRun={() => {}} notYet="building" lookSrc="/look.png" {...props} /></I18nProvider>;
+    const view = render(stage({ startingLabel: '正在安装…' }));
+    expect(screen.getByTestId('panel-game-look')).toBeTruthy();
+    expect(screen.getByTestId('panel-game-stage').textContent).toBe('正在安装…');
+    view.rerender(stage({ content: starter }));
+    expect(screen.getByTestId('panel-game-look')).toBeTruthy();
+    expect(screen.queryByTestId('panel-game-frame')).toBeNull();
+    expect(screen.getByTestId('panel-game-stage').textContent).toMatch(/这是你选的画面.*自动换成你的游戏/u);
+    // Without a picture the words stand alone, never the green square.
+    view.rerender(stage({ content: starter, lookSrc: undefined }));
+    expect(screen.queryByTestId('panel-game-frame')).toBeNull();
+    expect(screen.getByTestId('panel-game-stage').textContent).toMatch(/你的游戏会出现在这里.*自动换成你的游戏/u);
+    view.rerender(stage({ content: gameStageContent({ running: true, liveUrl: 'http://127.0.0.1:5173/', shot: null, engine: 'phaser' }) }));
+    expect(screen.getByTestId('panel-game-frame')).toBeTruthy();
+    expect(screen.queryByTestId('panel-game-look')).toBeNull();
+  });
+
+  it('takes the AI\'s own picture of the starter for no picture of the game, but shows one the user asked for', () => {
+    const shot = (asked: boolean) => gameStageContent({ running: false, liveUrl: null, starterOnly: true, shot: { src: '/shot.png', alt: 'shot', asked } });
+    expect(shot(false).kind).toBe('empty');
+    expect(shot(true).kind).toBe('shot');
+  });
+
   // The first build of 2026-12-30 took about 40 minutes. The game ran from about minute 20, and only the word Run above the panel hinted at it.
   it('says that a half finished game can be tried once the AI\'s own check passed', () => {
     const shot = gameStageContent({ running: false, liveUrl: null, shot: { src: '/shot.png', alt: 'shot' } });

@@ -11,7 +11,8 @@ export type GameStageContent =
   | { kind: 'live'; url: string; fixedPage: boolean }
   | { kind: 'native'; shot: GameStageShot | null }
   | { kind: 'shot'; shot: GameStageShot }
-  | { kind: 'empty' };
+  /** `runsEmpty`: the game runs, and shows nothing but the starter it was made from. */
+  | { kind: 'empty'; runsEmpty?: boolean };
 
 /**
  * A new game that is not there yet. While its plan is being made, all there is to run is the empty starter, and a
@@ -30,9 +31,13 @@ export interface GameStageShot { src: string; alt: string; asked?: boolean }
  * window, so the stage says so over the last screenshot; otherwise the newest
  * screenshot; otherwise the empty state.
  */
-export function gameStageContent({ running, liveUrl, shot, engine }: {
+export function gameStageContent({ running, liveUrl, shot, engine, starterOnly }: {
   running: boolean; liveUrl: string | null; shot: GameStageShot | null; engine?: GameEngineId;
+  /** Nothing of the game exists yet: what runs, and what the AI's own check took a picture of, is the starter's placeholder. */
+  starterOnly?: boolean;
 }): GameStageContent {
+  if (starterOnly && running && liveUrl) return { kind: 'empty', runsEmpty: true };
+  if (starterOnly && !running && !shot?.asked) return { kind: 'empty' };
   if (running && liveUrl) return { kind: 'live', url: liveUrl, fixedPage: engine === 'phaser' || engine === 'threejs' };
   if (running) return { kind: 'native', shot };
   if (shot) return { kind: 'shot', shot };
@@ -68,7 +73,7 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
 }) {
   const t = useT();
   const [lostLook, setLostLook] = useState<string>();
-  const look = content.kind === 'empty' && !startingLabel && notYet && notYet !== 'planning' && lookSrc !== lostLook ? lookSrc : undefined;
+  const look = content.kind === 'empty' && notYet && notYet !== 'planning' && lookSrc !== lostLook ? lookSrc : undefined;
   const dimmed = content.kind === 'shot' && (Boolean(startingLabel) || (Boolean(onRun) && !content.shot.asked));
   return <div className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind}>
     {content.kind === 'live' ? <iframe key={`${content.url}#${reloadKey}`} className={styles.frame} title={t('gameRun.preview')}
@@ -93,15 +98,15 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
       <p className={styles.title}>{t('panel.game.nativeWindow')}</p>
       <p className={styles.body}>{t(content.shot ? 'panel.game.nativeWindowShot' : 'panel.game.nativeWindowNoShot')}</p>
     </div> : null}
-    {content.kind === 'empty' && startingLabel ? <div className={styles.empty} data-starting="true">
+    {look ? <img className={`${styles.shot} ${styles.dimmed}`} src={look} alt="" data-testid="panel-game-look" onError={() => setLostLook(look)} /> : null}
+    {content.kind === 'empty' && startingLabel ? <div className={look ? `${styles.empty} ${styles.overLook}` : styles.empty} data-starting="true">
       <LoaderCircle size={20} aria-hidden="true" className={`${styles.icon} ${styles.spinner}`} />
       <p className={styles.title}>{startingLabel}</p>
     </div> : null}
-    {look ? <img className={`${styles.shot} ${styles.dimmed}`} src={look} alt="" data-testid="panel-game-look" onError={() => setLostLook(look)} /> : null}
     {content.kind === 'empty' && !startingLabel && notYet ? <div className={look ? `${styles.empty} ${styles.overLook}` : styles.empty} data-not-yet={notYet}>
       {look ? null : <Icon name="play" size={20} className={styles.icon} />}
       <p className={styles.title}>{t(look ? 'panel.game.lookTitle' : 'panel.game.notYetTitle')}</p>
-      <p className={styles.body}>{t(notYet === 'planning' ? 'panel.game.planningBody' : 'panel.game.buildingBody')}</p>
+      <p className={styles.body}>{t(notYet === 'planning' ? 'panel.game.planningBody' : content.runsEmpty ? 'panel.game.runsEmptyBody' : 'panel.game.buildingBody')}</p>
       {notYet === 'building-notifies' ? <p className={styles.body}>{t('panel.game.buildingNotice')}</p> : null}
     </div> : null}
     {notYet === 'planning' && (content.kind === 'live' || content.kind === 'shot') ? <p className={styles.starterNote} role="note">{t('panel.game.starterNote')}</p> : null}

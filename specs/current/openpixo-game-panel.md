@@ -120,7 +120,11 @@ toolbar: [▶ 运行 | ■ 停止]  [验证]  [试玩 ▾preset]          status
   desktop) run in their own window; the stage says so and keeps the last
   screenshot. A picture of a game that is not running is dimmed. While a new
   game is built for the first time and there is no picture of it yet, the stage
-  shows the picture approved with the plan and says what it is.
+  shows the picture approved with the plan and says what it is. It stays there
+  while a run installs and starts, and while `GameRunStatus.starterOnly` says that
+  the code is still the untouched starter: its placeholder is not their game.
+- **上次验证** stays one line when the agent checked the game. Only a check the
+  user ran here opens by itself, and only when something is wrong.
 - **One address per game.** A browser keeps saves and best scores for an
   address, port included, so every run of a project opens on the port of its
   last run and no other project gets that port. When another program holds it,

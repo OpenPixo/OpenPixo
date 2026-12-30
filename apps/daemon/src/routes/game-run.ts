@@ -7,6 +7,7 @@ import { GameRunManager, type InstantGame } from '../game/run.js';
 import type { GameInstallDepsResult, GameRunStatus } from '@openpixo/contracts';
 import { installGameDependencies, prepareGameDependencyInstall, resolveGameCommandDirectory } from '../game/install-deps.js';
 import { recordProjectGameRun } from '../project-start/game-run-record.js';
+import { showsOnlyItsStarter } from '../game/starter-only.js';
 import { readInstantPackages } from '../game/templates.js';
 import { gameToolResolver } from '../game/verify.js';
 import { recheckUserApproval } from '../http/user-approval.js';
@@ -121,6 +122,14 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
     return manager.start(id, () => prepare(id));
   }
 
+  /** What a view of the game is told: how it runs, and whether there is anything of the game to see yet. */
+  async function shown(id: string, state: GameRunStatus): Promise<GameRunStatus> {
+    const project = ctx.templatesRoot ? getProject(ctx.db, id) : null;
+    const starterOnly = project && await showsOnlyItsStarter(ctx.templatesRoot!, project.metadata?.templateId,
+      resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata));
+    return starterOnly ? { ...state, starterOnly: true } : state;
+  }
+
   app.get('/api/projects/:id/game/install-deps', requireLocalDaemonRequest, async (req, res) => {
     try {
       if (!await authorize(req, res, false)) return;
@@ -169,7 +178,7 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
   app.get('/api/projects/:id/game/run', requireLocalDaemonRequest, async (req, res) => {
     try {
       if (!await authorize(req, res, false)) return;
-      res.setHeader('Cache-Control', 'no-store'); res.json(manager.status(String(req.params.id)));
+      res.setHeader('Cache-Control', 'no-store'); res.json(await shown(String(req.params.id), manager.status(String(req.params.id))));
     } catch (caught) { error(res, caught); }
   });
 
@@ -179,7 +188,7 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
       if (req.body !== undefined && (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length)) {
         throw new Error('Game run does not accept command arguments');
       }
-      const result = await startGame(String(req.params.id));
+      const result = await shown(String(req.params.id), await startGame(String(req.params.id)));
       res.setHeader('Cache-Control', 'no-store'); res.json(result);
     } catch (caught) { error(res, caught); }
   });
@@ -187,7 +196,7 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
   app.delete('/api/projects/:id/game/run', requireLocalDaemonRequest, async (req, res) => {
     try {
       if (!await authorize(req, res, true) || !recheckUserApproval(req, res)) return;
-      res.setHeader('Cache-Control', 'no-store'); res.json(await manager.stop(String(req.params.id)));
+      res.setHeader('Cache-Control', 'no-store'); res.json(await shown(String(req.params.id), await manager.stop(String(req.params.id))));
     } catch (caught) { error(res, caught); }
   });
 

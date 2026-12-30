@@ -123,6 +123,7 @@ export function GameView({
     liveUrl: run.url,
     shot: newestShot(verify, playtest, t),
     engine: run.run.engine,
+    starterOnly: notYet !== undefined && notYet !== 'planning' && run.run.starterOnly === true,
   });
   // While a new game is built for the first time the agent checks it halfway, and a red "failed" then is no verdict on
   // the game. Its last check stands once the turn ends. A check the user started shows at once.

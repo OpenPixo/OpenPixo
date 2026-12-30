@@ -168,6 +168,8 @@ export interface GameRunStatus {
    * A view showing the game reloads it when this changes.
    */
   refreshedAt?: number;
+  /** The project is still the starter it was made from, so running it shows a placeholder and nothing of the game. */
+  starterOnly?: true;
 }
 
 /** What changed since the first screen's comparison: its `src/visuals.json` entry, the target picture or the pieces' images. */
