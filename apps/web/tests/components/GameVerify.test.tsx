@@ -516,13 +516,13 @@ it.each([
 // night-shop, 2026-12-30: ten checks passed after a walk had found people inside of the furniture, and nobody said so again.
 it.each([
   ['en', '2 not seen repaired', ['In garden the hero walks through things that should be solid.', 'In garden others walk through things that should be solid.',
-    'Compared with concept/bag.png, painted things are missing or changed: 9 (jar, lamp, gate).', 'Compared with concept/bag.png, texts are too small to read: 1.']],
+    'Compared with concept/bag.png, texts are too small to read: 1.']],
   ['zh-CN', '2 处还没确认修好', ['在 garden，主角会穿过不该穿过的东西。', '在 garden，其他人会穿过不该穿过的东西。',
-    '和 concept/bag.png 对照，有 9 处画好的东西看不到或变了样（jar、lamp、gate）。', '和 concept/bag.png 对照，有 1 处文字太小，看不清。']],
+    '和 concept/bag.png 对照，有 1 处文字太小，看不清。']],
 ] as const)('shows what an earlier check found and none has seen repaired (%s)', async (locale, pill, lines) => {
   const open: GameVerifyResult['open'] = [
     { place: 'garden', file: 'maps/garden.json', again: '`look`', faults: [{ kind: 'hero-through', count: 1, names: [], since: 1 }, { kind: 'others-through', count: 1, names: [], since: 1 }] },
-    { file: 'concept/bag.png', again: '`look`', faults: [{ kind: 'missing-part', count: 9, names: ['jar', 'lamp', 'gate'], since: 1 }, { kind: 'small-text', count: 1, names: ['Buy'], since: 1 }] }];
+    { file: 'concept/bag.png', again: '`look`', faults: [{ kind: 'small-text', count: 1, names: ['Buy'], since: 1 }] }];
   let latest: GameVerifyResult = passed;
   vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest') ? Response.json(latest) : undefined));
   const view = renderGameView({ agentRunning: true }, locale);

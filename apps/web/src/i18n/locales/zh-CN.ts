@@ -5291,7 +5291,6 @@ export const zhCN: Dict = {
   'gameVerify.open.others-through': '在 {place}，其他人会穿过不该穿过的东西。',
   'gameVerify.open.stopped': '在 {place}，主角会在本该能走的地方被挡住。',
   'gameVerify.open.off-road': '在 {place}，其他人会走到路外面。',
-  'gameVerify.open.missing-part': '和 {place} 对照，有 {count} 处画好的东西看不到或变了样（{names}）。',
   'gameVerify.open.missing-picture': '和 {place} 对照，有图片缺失。',
   'gameVerify.open.small-text': '和 {place} 对照，有 {count} 处文字太小，看不清。',
   'gameVerify.open.font': '和 {place} 对照，有字体没有随游戏加载：{names}。',

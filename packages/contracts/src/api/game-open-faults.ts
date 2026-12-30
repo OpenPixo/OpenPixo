@@ -6,8 +6,12 @@
 import type { GameDrawingFault } from './game-drawing.js';
 import { GAME_MAP_WALK_FAULTS, type GameMapWalkFaultKind } from './game-map-walk.js';
 
-/** Beside a picture, what leaves no doubt, the worst first. A size, a colour or a focus can be another state of the game. */
-export const GAME_OPEN_SCREEN_FAULTS = ['missing-part', 'missing-picture', 'small-text', 'font', 'enlarged', 'stretched'] as const satisfies readonly GameDrawingFault['kind'][];
+/**
+ * Beside a picture, what leaves no doubt, the worst first. A size, a colour or a focus can be another state of the game, and a part that is
+ * not where it was painted can have walked away: four builds of 2026-12-31 were told 596 times that runners and arrows were "missing or
+ * changed", and an agent then put clean badges back as ragged cuts of the picture.
+ */
+export const GAME_OPEN_SCREEN_FAULTS = ['missing-picture', 'small-text', 'font', 'enlarged', 'stretched'] as const satisfies readonly GameDrawingFault['kind'][];
 export type GameOpenFaultKind = GameMapWalkFaultKind | (typeof GAME_OPEN_SCREEN_FAULTS)[number];
 export const GAME_OPEN_FAULT_LIMITS = { told: 2, names: 3 } as const;
 
@@ -32,7 +36,7 @@ const order = [...GAME_MAP_WALK_FAULTS, ...GAME_OPEN_SCREEN_FAULTS] as readonly 
 const since = ({ faults }: GameOpenFinding) => Math.min(...faults.map(fault => fault.since));
 /** Places first, then the screens that lack something, and of those the oldest. */
 export function sortGameOpenFindings(findings: readonly GameOpenFinding[]): GameOpenFinding[] {
-  const lacks = ({ faults }: GameOpenFinding) => faults.some(({ kind }) => kind === 'missing-part' || kind === 'missing-picture');
+  const lacks = ({ faults }: GameOpenFinding) => faults.some(({ kind }) => kind === 'missing-picture');
   return findings.map(finding => ({ ...finding, faults: [...finding.faults].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)) }))
     .sort((a, b) => Number(!a.place) - Number(!b.place) || Number(lacks(b)) - Number(lacks(a)) || since(a) - since(b));
 }
@@ -51,7 +55,6 @@ function placeText(kinds: readonly GameOpenFaultKind[]): string[] {
 function screenText({ kind, count, names }: GameOpenFault): string {
   const some = names.join(', ') + (count > names.length ? ` and ${count - names.length} more` : ''), one = count === 1;
   switch (kind) {
-    case 'missing-part': return one ? `${some} was painted there and is missing or changed` : `${count} painted parts are missing or changed (${some})`;
     case 'missing-picture': return 'a picture is missing';
     case 'small-text': return one ? `a text is too small to read ("${some}")` : `${count} texts are too small to read`;
     case 'font': return `the game does not load the font ${some}`;

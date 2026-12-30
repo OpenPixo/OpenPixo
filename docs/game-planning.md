@@ -535,11 +535,11 @@ never walked again, and ten later checks passed because they looked elsewhere. S
 place or screen and no longer finds it.
 
 - Two checks count, because both can find their place again: a walk held against the map of its place, and a screen measured
-  beside a picture (`--compare`, or a capture with `compare` in a Godot playtest). Beside a picture only what leaves no doubt counts: missing parts
-  or pictures, small letters, a font that is not loaded, enlarged or squeezed pictures. A size, a colour or a focus can be another state
-  of the game. What every playtest measures anew, such as sound, is not kept.
+  beside a picture (`--compare`, or a capture with `compare` in a Godot playtest). Beside a picture only what leaves no doubt counts: missing
+  pictures, small letters, a font that is not loaded, enlarged or squeezed pictures. A size, a colour or a focus can be another state
+  of the game, and a painted part that is not in its place may have walked away: `--compare` names those once and nobody is reminded. What every playtest measures anew, such as sound, is not kept.
 - The daemon keeps the last look of each run at each place and screen beside the project's test results (`game/open-faults-store.ts`). A look that
-  could not see the fault closes nothing: a playtest never closes a missing part, a page with an error closes no screen, and a walk that went
+  could not see the fault closes nothing: a page with an error closes no screen, and a walk that went
   less than half as far closes nothing about the hero.
 - A frozen copy counts as the game when the copy was made. Undoing a run takes back its repairs and its findings. A copied project keeps them, and
   a map or picture that was deleted reminds of nothing.

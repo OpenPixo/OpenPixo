@@ -1,6 +1,6 @@
 import { copyFile, lstat, mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_OPEN_FAULT_LIMITS, GAME_OPEN_SCREEN_FAULTS, PRODUCT_CLI_NAME, sortGameOpenFindings, type GameCaptureSettings, type GameDrawingFault, type GameOpenFault, type GameOpenFaultKind, type GameOpenFinding, type GameVerifyResult } from '@openpixo/contracts';
+import { GAME_MAP_WALK_FAULTS, GAME_OPEN_FAULT_LIMITS, GAME_OPEN_SCREEN_FAULTS, PRODUCT_CLI_NAME, sortGameOpenFindings, type GameCaptureSettings, type GameDrawingFault, type GameOpenFault, type GameOpenFaultKind, type GameOpenFinding, type GameVerifyResult } from '@openpixo/contracts';
 import { writePrivateFileAtomic } from '../storage/private-file.js';
 import { isBeforeTurnCopy } from './frozen-copy.js';
 import { inOrder } from './moments-store.js';
@@ -11,6 +11,7 @@ import { inOrder } from './moments-store.js';
  */
 const FILE = 'open-faults.json';
 const MOST = { perSubject: 6, looks: 240 } as const;
+const KINDS: ReadonlySet<string> = new Set([...GAME_MAP_WALK_FAULTS, ...GAME_OPEN_SCREEN_FAULTS]);
 
 interface Look extends GameOpenFinding {
   /** How the game was then. For a frozen copy that is when it was made. */
@@ -50,8 +51,7 @@ function seenIn({ status, comparison, drawing, capture, visual, playtest }: Game
     ...(walk && place ? [{ place: place.name, file: place.file, steps: walk.steps, found: place.wrong.map(kind => ({ kind, count: 1, names: [] })),
       again: `\`${PRODUCT_CLI_NAME} game playtest --walk${query ? ` --query ${word(query)}\`` : '`, after a script that brings the hero there'}`,
       sees: (kind: GameOpenFaultKind, before: Look) => whole && (kind === 'others-through' || kind === 'off-road' ? Boolean(folk) : !walk.short && (walk.ended === 'everywhere' || walk.steps * 2 >= (before.steps ?? 0))) }] : []),
-    // Only `game verify` looks for the parts of a cut picture.
-    ...[...screens].map(([file, { step, drawing }]): Seen => ({ file, again: `${JSON.stringify({ capture: step, compare: file })} in the --script of a playtest`, found: screenFaults(drawing), sees: kind => whole && kind !== 'missing-part' })),
+    ...[...screens].map(([file, { step, drawing }]): Seen => ({ file, again: `${JSON.stringify({ capture: step, compare: file })} in the --script of a playtest`, found: screenFaults(drawing), sees: () => whole })),
   ];
 }
 
@@ -60,7 +60,9 @@ const subject = ({ place, file }: Pick<Look, 'place' | 'file'>) => `${place === 
 async function readLooks(dir: string): Promise<Look[]> {
   try {
     const { looks } = JSON.parse(await readFile(path.join(dir, FILE), 'utf8')) as { looks: Look[] };
-    return Array.isArray(looks) ? looks.filter(look => typeof look?.file === 'string' && Number.isFinite(look.at) && Array.isArray(look.faults)) : [];
+    // A file from before a kind went away can still name it.
+    return Array.isArray(looks) ? looks.filter(look => typeof look?.file === 'string' && Number.isFinite(look.at) && Array.isArray(look.faults))
+      .map(look => ({ ...look, faults: look.faults.filter(fault => KINDS.has(fault?.kind)) })) : [];
   } catch { return []; }
 }
 /** Oldest first. */
@@ -83,10 +85,7 @@ export async function keepOpenGameFaults(dir: string, result: GameVerifyResult, 
       const when = copied ?? at, before = same.filter(look => look.at <= when).at(-1), first = new Map(before?.faults.map(fault => [fault.kind, fault.since]));
       const missed = before?.faults.filter(fault => !found.some(({ kind }) => kind === fault.kind) && !sees(fault.kind, before)) ?? [];
       const look: Look = { ...where, at: when, faults: [...found.map(fault => ({ ...fault, since: first.get(fault.kind) ?? when })), ...missed], ...(runId ? { runId } : {}) };
-      if (missed.length && before) {
-        look.steps = Math.max(look.steps ?? 0, before.steps ?? 0);
-        if (missed.some(({ kind }) => kind === 'missing-part')) look.again = before.again;
-      }
+      if (missed.length && before) look.steps = Math.max(look.steps ?? 0, before.steps ?? 0);
       const others = [...same.filter(other => other.runId !== runId || other.at > when), look].sort((a, b) => a.at - b.at).slice(-MOST.perSubject);
       looks = [...looks.filter(other => !same.includes(other)), ...others];
     }

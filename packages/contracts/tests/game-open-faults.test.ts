@@ -12,7 +12,7 @@ describe('what is open from earlier checks', () => {
   it('says what a player would notice, since when, and what looks again', () => {
     expect(line([fault('hero-through')], 'garden')).toBe('Found 5 minutes ago and not seen repaired since: in garden the hero walks through what the map calls solid. Look again with `look`. Tell the user what you leave as it is.');
     expect(line([fault('off-road'), fault('stopped'), fault('others-through')], 'garden')).toContain(': in garden others walk through what the map calls solid, something stops the hero where the map is open, and others leave their road. Look');
-    expect(line([fault('missing-part', 5, ['jar', 'lamp', 'gate']), fault('small-text', 2, ['Buy', 'Sell'])])).toContain(': beside concept/bag.png 5 painted parts are missing or changed (jar, lamp, gate and 2 more), and 2 texts are too small to read. Look');
+    expect(line([fault('missing-picture'), fault('small-text', 2, ['Buy', 'Sell'])])).toContain(': beside concept/bag.png a picture is missing, and 2 texts are too small to read. Look');
     expect(line([fault('font', 2, ['Round', 'Tall'])])).toContain('the game does not load the font Round, Tall.');
     expect(line([fault('enlarged', 2, ['jar', 'lamp'])])).toContain('jar, lamp are enlarged and look blurred.');
     expect(line([fault('stretched', 1, ['jar'])])).toContain('jar is squeezed out of shape.');
@@ -24,14 +24,14 @@ describe('what is open from earlier checks', () => {
   });
 
   it('never says more than two lines, places first, then what a screen lacks', () => {
-    const all = [finding('a.png', [fault('small-text', 1, ['Buy'], minutes(90))]), finding('b.png', [fault('missing-part', 1, ['jar'])]), finding('maps/garden.json', [fault('stopped')], 'garden'),
+    const all = [finding('a.png', [fault('small-text', 1, ['Buy'], minutes(90))]), finding('b.png', [fault('missing-picture')]), finding('maps/garden.json', [fault('stopped')], 'garden'),
       finding('c.png', [fault('enlarged', 1, ['jar'], minutes(40))]), finding('d.png', [fault('font', 1, ['Round'], minutes(30))])];
     expect(sortGameOpenFindings(all).map(({ file }) => file)).toEqual(['maps/garden.json', 'b.png', 'a.png', 'c.png', 'd.png']);
     const lines = gameOpenFaultLines(all, now);
     expect(lines).toHaveLength(2);
     expect(lines[0]).not.toContain('Tell the user');
     expect(lines[1]).toBe('Not seen repaired either: b.png, a.png, c.png, d.png. `--report <file>` writes down what is wrong there and what looks again. Tell the user what you leave as it is.');
-    expect(gameOpenFaultLines(all.slice(0, 2), now)).toEqual([expect.stringContaining(': beside b.png jar'), expect.stringContaining(': beside a.png a text')]);
+    expect(gameOpenFaultLines(all.slice(0, 2), now)).toEqual([expect.stringContaining(': beside b.png a picture is missing'), expect.stringContaining(': beside a.png a text')]);
   });
 });
 

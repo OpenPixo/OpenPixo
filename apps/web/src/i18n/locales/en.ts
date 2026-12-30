@@ -5312,7 +5312,6 @@ export const en = {
   'gameVerify.open.others-through': 'In {place} others walk through things that should be solid.',
   'gameVerify.open.stopped': 'In {place} the hero is stopped where the way should be open.',
   'gameVerify.open.off-road': 'In {place} others leave their road.',
-  'gameVerify.open.missing-part': 'Compared with {place}, painted things are missing or changed: {count} ({names}).',
   'gameVerify.open.missing-picture': 'Compared with {place}, a picture is missing.',
   'gameVerify.open.small-text': 'Compared with {place}, texts are too small to read: {count}.',
   'gameVerify.open.font': 'Compared with {place}, a font is not loaded: {names}.',

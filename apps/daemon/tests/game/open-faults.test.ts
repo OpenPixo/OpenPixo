@@ -54,7 +54,6 @@ const playtest = async (more: object = {}) => { const frame = await picture(); r
 const walk = async ({ place = 'garden', wrong = [], steps = 900, ended = 'time', others = 4, query, frozen, run, errors = [] }: Walked = {}) => register({ ...(frozen ? { frozen } : {}), status: errors.length ? 'failed' : 'passed',
   ...await playtest({ fast: true, pageErrors: errors, ...(query ? { query } : {}), walk: { way: 'all', ended, hero: { name: 'fox', size: [40, 60] }, steps, stops: 1, lost: 0, crossed: [], stoppedBy: [], touched: [], lostApart: 0, unseen: 0, places: ['cave', 'garden'],
     ...(others ? { others: [{ name: 'guest', count: others, through: [] }] } : {}), ...(place ? { place: { name: place, file: `maps/${place}.json`, wrong } } : {}), ...(wrong.length ? { maps: wrong.map(kind => `${place}: ${SAID[kind]}`) } : {}) } }) }, run);
-const part = (...names: string[]): GameDrawingFault[] => names.map(name => ({ kind: 'missing-part', name, share: 0.7 }));
 const small = (...names: string[]): GameDrawingFault[] => names.map(name => ({ kind: 'small-text', name, size: 12, least: 16 }));
 const compare = async (target: string, drawing: GameDrawingFault[] | undefined, more: Partial<GameVerifyResult> = {}, run?: string) =>
   register({ status: drawing?.length ? 'failed' : 'passed', screenshots: [await picture()], comparison: { target, image: await picture() }, ...(drawing ? { drawing } : {}), ...more }, run);
@@ -98,20 +97,20 @@ describe('what a check found wrong at a place', () => {
 
 describe('what a check found wrong on a screen', () => {
   it('stays open until the same check no longer finds it beside the same picture', async () => {
-    expect(open(await compare('concept/play.png', part('jar', 'lamp', 'gate', 'well'), { capture: { query: 'at=play&x=1', waitFor: { path: 'phase', equals: 'day' }, waitMs: 2000 } }))).toEqual([]);
-    const line = 'Found a minute ago and not seen repaired since: beside concept/play.png 4 painted parts are missing or changed (jar, lamp, gate and 1 more). Look again with `pixo game verify --steps run --screenshot --compare concept/play.png --wait-for phase=day --delay 2 --query "at=play&x=1"`. Tell the user what you leave as it is.';
+    expect(open(await compare('concept/play.png', small('Buy', 'Sell'), { capture: { query: 'at=play&x=1', waitFor: { path: 'phase', equals: 'day' }, waitMs: 2000 } }))).toEqual([]);
+    const line = 'Found a minute ago and not seen repaired since: beside concept/play.png 2 texts are too small to read. Look again with `pixo game verify --steps run --screenshot --compare concept/play.png --wait-for phase=day --delay 2 --query "at=play&x=1"`. Tell the user what you leave as it is.';
     expect(await compare('concept/bag.png', [])).toEqual([line]);
-    // A replay does not look for the parts of a cut picture, and one that measured nothing looked at nothing.
-    expect(await play({ 'concept/play.png': [] })).toEqual([line]);
+    // One that measured nothing looked at nothing.
     expect(await play({ 'concept/play.png': undefined })).toEqual([line]);
-    expect(open(await compare('concept/play.png', part('jar')))).toEqual([]);
-    expect(open(await check())).toEqual([expect.stringContaining('beside concept/play.png jar was painted there and is missing or changed.')]);
+    expect(open(await compare('concept/play.png', small('Buy')))).toEqual([]);
+    expect(open(await check())).toEqual([expect.stringContaining('beside concept/play.png a text is too small to read ("Buy").')]);
     expect(await compare('concept/play.png', [])).toEqual([]);
     expect(await check()).toEqual([]);
   });
 
   it('counts only what cannot be another state of the game', async () => {
-    await compare('concept/play.png', [{ kind: 'colour', name: 'hat', shown: '#111111', wanted: '#eeeeee' }, { kind: 'size', name: 'hat', shown: [9, 9], wanted: [20, 20] }]);
+    // The figures of a painted moment stand somewhere else a second later.
+    await compare('concept/play.png', [{ kind: 'missing-part', name: 'arrow', share: 0.9 }, { kind: 'colour', name: 'hat', shown: '#111111', wanted: '#eeeeee' }, { kind: 'size', name: 'hat', shown: [9, 9], wanted: [20, 20] }]);
     expect(await check()).toEqual([]);
   });
 
@@ -170,7 +169,7 @@ describe('what belongs to the game as it is', () => {
     await game.keeper.copied('game', 'copy');
     expect(JSON.parse(await readFile(path.join(gameVerifyArtifactDir(game.artifactsRoot, 'copy'), 'open-faults.json'), 'utf8')).looks).toHaveLength(1);
     await walk({ run: 'run-2' });
-    await compare('concept/play.png', part('jar'), {}, 'run-2');
+    await compare('concept/play.png', small('Buy'), {}, 'run-2');
     expect(open(await play())).toEqual([expect.stringContaining('concept/play.png')]);
     await game.keeper.restored('game', between);
     expect(open(await play())).toEqual([expect.stringContaining('in garden')]);
@@ -178,7 +177,7 @@ describe('what belongs to the game as it is', () => {
 
   it('a map or picture that is gone reminds of nothing', async () => {
     await walk({ wrong: ['hero-through'] });
-    await compare('concept/play.png', part('jar'));
+    await compare('concept/play.png', small('Buy'));
     await rm(path.join(game.folder(), 'maps/garden.json'));
     expect(open(await check())).toEqual([expect.stringContaining('concept/play.png')]);
     await rm(path.join(game.folder(), 'concept/play.png'));
