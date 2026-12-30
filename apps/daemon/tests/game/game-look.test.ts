@@ -158,6 +158,14 @@ func bust(feet := false) -> ImageTexture:
             if absf(x - 100) < half and not (feet and y > 150 + 45 * absf(sin(x / 13.0))):
                 picture.set_pixel(x, y, Color(0.47 + 0.27 * sin(x / 7.0), 0.27 + 0.16 * sin(x / 11.0 + y / 40.0), 0.24 + 0.12 * sin(x / 5.0)))
     return ImageTexture.create_from_image(picture)
+func ring() -> ImageTexture:
+    var picture := Image.create(100, 100, false, Image.FORMAT_RGBA8)
+    for y in 100:
+        for x in 100:
+            var away := Vector2(x - 50, y - 50).length()
+            if away < 44:
+                picture.set_pixel(x, y, Color(0.6, 0.4, 0.2) if away > 37 else Color(0.95, 0.85, 0.65))
+    return ImageTexture.create_from_image(picture)
 func portrait(id: String, texture: Texture2D, at: Vector2) -> void:
     var one := TextureRect.new()
     one.name = id
@@ -251,9 +259,9 @@ describe.runIf(process.env.PIXO_TEST_GODOT)('a Godot game whose background repea
     await rm(path.join(projectDir, '.godot'), { recursive: true, force: true });
     expect(await godot(parts(true), 'layer.position.x = -way')).toBeUndefined();
   });
-  it('tells figures that end at the waist in the open, and none that end where the floor begins or stand on their feet', { timeout: 120_000 }, async () => {
+  it('tells figures that end at the waist in the open, and none that end where the floor begins, stand on their feet or are small on a plain wall', { timeout: 120_000 }, async () => {
     const room = ['wall(0, 720, Color(0.25, 0.25, 0.55))', 'wall(420, 720, Color(0.9, 0.7, 0.45))'];
-    const look = await godot([...room, 'sprite("Fox", bust(), Vector2(300, 260))', 'sprite("Owl", bust(), Vector2(700, 220))', 'sprite("Crab", bust(true), Vector2(1000, 300))', 'for i in 3:', '    portrait("Follower" + str(i + 1), bust(), Vector2(40 + i * 110, 600))'], 'pass');
+    const look = await godot([...room, 'sprite("Fox", bust(), Vector2(300, 260))', 'sprite("Owl", bust(), Vector2(700, 220))', 'sprite("Crab", bust(true), Vector2(1000, 300))', 'for i in 3:', '    sprite("Ring" + str(i + 1), ring(), Vector2(38 + i * 110, 594))', '    portrait("Follower" + str(i + 1), bust(), Vector2(40 + i * 110, 600))', 'portrait("Stamp", bust(), Vector2(700, 580))'], 'pass');
     expect(look?.cuts.map(({ name, side, x, at, others }) => [name, side, x, Math.round(at / 10), others])).toEqual(expect.arrayContaining([['Fox', 'bottom', 400, 46, undefined], ['Follower1', 'bottom', 88, 67, ['Follower2', 'Follower3']]])); expect(look?.cuts).toHaveLength(2);
   });
   it('tells a wave whose back was cut off, and no panel, letterbox or whole background', { timeout: 120_000 }, async () => {

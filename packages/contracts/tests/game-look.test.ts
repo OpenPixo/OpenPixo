@@ -145,7 +145,7 @@ describe('a figure painted only down to a straight line', () => {
     expect(gameLookCutSide(bust, 'bottom')).toBeGreaterThan(0.98); for (const side of ['left', 'right'] as const) expect(gameLookCutSide(bust, side)).toBeNull();
     const but = (change: (x: number, y: number, own: number[]) => number[]) => gameLookCutSide(paint(200, 200, 4, (x, y) => change(x, y, [...bust.data.subarray((y * 200 + x) * 4, (y * 200 + x) * 4 + 4)]) as unknown as Colour), 'bottom');
     expect(but((_x, y, own) => y > 195 && own[3] ? [40, 24, 16, 255] : own)).toBeNull();
-    expect(but((x, y) => [...cloth(x, y), 255])).toBeNull();
+    expect(but((x, y) => [...cloth(x, y), 255] as number[])).toBeNull();
     expect(but((x, y, own) => y > 150 + 45 * Math.abs(Math.sin(x / 13)) ? [0, 0, 0, 0] : own)).toBeNull();
   });
   it('is told when the line lies in the middle of what is behind it', () => {
@@ -160,6 +160,13 @@ describe('a figure painted only down to a straight line', () => {
     // A name plate over her waist that ends where she does.
     expect(told(wall, (x, y) => y >= 290 && y < 320 && x > 208 && x < 392 ? [20, 30, 60] : null)).toEqual([]);
     expect(told(wall, (x, y) => y >= 316 && y < 350 && x > 120 && x < 520 ? [20, 30, 60] : null)).toEqual([]);
+  });
+  it('is told of a small portrait that lies across its ring, and not of one on a plain box', () => {
+    // r3c-camp-day and r1-boss-duel, 2026-12-30: 48 px over a painted ring, 64 px on the dark bar of the HUD.
+    const small = line({ name: 'portrait-aci', at: 247, tile: 48, place: [300, 348, 200, 248], open: [[304, 344]] }), face = (x: number, y: number) => x >= 300 && x < 348 && y >= 200 && y < 248 ? figure(200 + Math.floor((x - 300) * 200 / 48), 120 + Math.floor((y - 200) * 200 / 48)) : null;
+    const look = (behind: (x: number, y: number) => Colour) => told(behind, (x, y) => face(x, y) ?? behind(x, y), [small]);
+    expect(look((x, y) => Math.abs(Math.hypot(x - 324, y - 222) - 28) < 3 ? [150, 100, 50] : Math.hypot(x - 324, y - 222) < 28 ? [30, 26, 30] : [40, 90, 60])).toMatchObject([{ name: 'portrait-aci' }]);
+    expect(look(() => [12, 16, 26])).toEqual([]);
   });
   it('is one line for a whole row of them', () => {
     // r3c-camp-day, 2026-12-30: five followers in five rings, all cut at the chest.

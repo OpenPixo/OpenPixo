@@ -263,6 +263,7 @@ function turned(copy: GameLookPixels): GameLookPixels {
  * upright side: the figure itself right above the line, because a box the game draws itself may hide it and nothing
  * tells of that; a clear change along nearly all of it; and no line that goes on beside the figure at that height, as the
  * edge of a floor or a table does. Other figures of a row are cut at the same height, so where they are says nothing.
+ * A small portrait on a plain box is as usual as a stamp on a letter, so a small one counts only across something painted.
  */
 export function gameLookFoot(pixels: GameLookPixels, copy: GameLookPixels, line: GameLookLine, end: number, scale = 1, others: readonly GameLookLine[] = []): { at: number; seen: boolean; plain: boolean } | null {
   if (!line.place) return null;
@@ -281,7 +282,8 @@ export function gameLookFoot(pixels: GameLookPixels, copy: GameLookPixels, line:
     const step = (y: number) => mean(beside.map(x => jump(y, x))), near = [-2, -1, 0, 1, 2].map(by => best + by).filter(y => y < across - 2), usual: number[] = []; for (let by = -20; by <= 20; by++) if (Math.abs(by) >= 6 && best + by >= 3 && best + by < across - 2) usual.push(step(best + by));
     return Math.max(...near.map(y => share(y, beside))) >= 0.6 && Math.max(...near.map(step)) >= 2.5 * Math.max(4, middle(usual));
   });
-  return { at: best / scale, seen: much >= 0.85 && itself >= 0.85 && !goesOn, plain: much >= 0.9 && itself >= 0.9 };
+  const stamp = () => { const below = columns.map(x => index(Math.min(across - 1, best + 4), x)), usual = [0, 1, 2].map(c => middle(below.map(i => pixels.data[i + c]!))); return Math.abs(bottom - top) * scale < across * 0.15 && below.filter(i => usual.every((value, c) => Math.abs(pixels.data[i + c]! - value) <= 12)).length >= below.length * 0.9; };
+  return { at: best / scale, seen: much >= 0.85 && itself >= 0.85 && !goesOn && !stamp(), plain: much >= 0.9 && itself >= 0.9 };
 }
 
 /**

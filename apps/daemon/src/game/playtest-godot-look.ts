@@ -496,13 +496,26 @@ func _foot(index: int, thing: Dictionary, lines: Array) -> void:
     if row <= 0 or y < ${P.end} or y > window.y - ${P.end}:
         return
     var inner := maxf(row, 4)
+    # Only what lies near the line is asked about each of its points. In a full scene that saves most of the time.
+    var strip := Rect2(minf(first.x, second.x), y - inner * 1.5, absf(second.x - first.x), inner * 3).grow(1)
+    var over := []
+    var under := []
+    for other in watcher.order.size():
+        if other != index and watcher.order[other].box.intersects(strip):
+            if other < index:
+                under.push_front(watcher.order[other])
+            elif watcher.order[other].alpha >= 0.9:
+                over.append(watcher.order[other])
     var free := func(x: float) -> bool:
         var column := floori((x - first.x) / (second.x - first.x) * N)
-        if column < 0 or column >= N or not _bit(one.mask, column, lowest) or _above(index, Vector2(x, y - inner)) or _above(index, Vector2(x, y + inner)):
+        if column < 0 or column >= N or not _bit(one.mask, column, lowest):
             return false
-        for other in range(index - 1, -1, -1):
-            if _there(watcher.order[other], Vector2(x, y - inner * 1.5)):
-                return _there(watcher.order[other], Vector2(x, y + inner * 1.5))
+        for other in over:
+            if _there(other, Vector2(x, y - inner)) or _there(other, Vector2(x, y + inner)):
+                return false
+        for other in under:
+            if _there(other, Vector2(x, y - inner * 1.5)):
+                return _there(other, Vector2(x, y + inner * 1.5))
         return true
     var pieces := _open(maxf(0, minf(first.x, second.x)), minf(window.x, maxf(first.x, second.x)), free)
     if pieces.is_empty():

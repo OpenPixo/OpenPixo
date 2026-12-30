@@ -1,8 +1,8 @@
 /**
  * Says where a line could be seen that should not be there, at the moment a picture of a Phaser game is taken.
  *
- * It names only places: where a painting that repeats starts again, where a cut-out picture has one straight side, and
- * where a picture that the browser repeats has faded out, and where a figure is painted only down to a straight line.
+ * It names only places: where a painting that repeats starts again, where a cut-out picture has one straight side, where
+ * a picture that the browser repeats has faded out, and where a figure is painted only down to a straight line.
  * Whether a player sees a line there is decided on the picture itself, in `game-look.ts`, the same for every engine.
  * The daemon's `playtest-godot-look.ts` says the same for Godot: change both together. Everything is in window pixels.
  */
@@ -12,7 +12,7 @@ import { GAME_LOOK_TEXTS } from './game-look-text-page.js';
 /** Evaluated in the page after `GAME_WATCHER`, whose list of what is drawn it reads. */
 export const GAME_LOOKER = `(() => {
   if (window.__pixoLook || !window.__pixoWatch) return;
-  const N = ${P.mask}, small = new Map(); let news = [];
+  const N = ${P.mask}, small = new Map(), feet = new Map(); let news = [];
   const whole = value => Math.round(value * 10) / 10, upright = thing => Math.abs(thing.at[1]) + Math.abs(thing.at[2]) < 0.5;
   const cell = (mask, x, y) => Boolean(parseInt(mask[(y * N + x) >> 2], 16) & (8 >> (x & 3)));
   /** Where the part of a picture lies that is drawn: a crop leaves the rest out. Null when that cannot be said. */
@@ -46,6 +46,12 @@ export const GAME_LOOKER = `(() => {
     } catch { /* A picture that cannot be read has no known sides. */ }
     small.set(frame, id); return id;
   };
+  /** The lowest painted row of a picture that is wide there and not at its top, else -1. */
+  const lowest = (mask) => {
+    if (feet.has(mask)) return feet.get(mask);
+    const across = new Set(), sums = Array.from({ length: N }, (_, y) => { let sum = 0; for (let x = 0; x < N; x++) if (cell(mask, x, y)) { sum++; across.add(x); } return sum; }), top = sums.findIndex(sum => sum > 1), low = sums.findLastIndex(sum => sum > 1), found = low - top < 3 || sums[low] < across.size / 2 || sums[top] > across.size / 2 ? -1 : low;
+    feet.set(mask, found); return found;
+  };
 ${GAME_LOOK_TEXTS}
   Object.defineProperty(window, '__pixoLook', { configurable: true, value: { see(ms, pictured) {
     const { order, boxOf, covers, plain } = window.__pixoWatch.drawn(ms), lines = [], W = innerWidth, H = innerHeight;
@@ -69,8 +75,7 @@ ${GAME_LOOK_TEXTS}
     // Its lowest painted row is wide and its topmost one is not. Small ones count too: a bust in a ring is 48 px high.
     const foot = (thing, i, box) => {
       const { it, one } = thing, wide = box[2] - box[0]; if (it.isCropped || box[3] - box[1] < H * 0.06 || wide < W * 0.035 || wide > W * 1.5 || lines.length >= ${P.lines}) return;
-      const sums = Array.from({ length: N }, (_, y) => { let sum = 0; for (let x = 0; x < N; x++) sum += cell(one.mask, x, y) ? 1 : 0; return sum; }), top = sums.findIndex(sum => sum > 1), low = sums.findLastIndex(sum => sum > 1); if (low - top < 3) return;
-      const across = Array.from({ length: N }, (_, x) => x).filter(x => sums.some((_, y) => cell(one.mask, x, y))).length; if (sums[low] < across / 2 || sums[top] > across / 2) return;
+      const low = lowest(one.mask); if (low < 0) return;
       const [a, , , d, e, f] = thing.at, [kx, ox, ky, oy] = thing.layer.at, place = [e * kx + ox, (e + a) * kx + ox, f * ky + oy, (f + d) * ky + oy], row = (place[3] - place[2]) / N, y = place[2] + row * (low + 0.5), inner = Math.max(row, 4); if (row <= 0 || y < ${P.end} || y > H - ${P.end}) return;
       const free = x => {
         const u = Math.floor((x - place[0]) / (place[1] - place[0]) * N); if (u < 0 || u >= N || !cell(one.mask, u, low)) return false;
