@@ -2510,6 +2510,7 @@ export const en = {
   'chat.queuedSteerTextOnly': 'Only text fits into a running turn — send this one with its attachments separately',
   /** Under a message that was passed into a running turn: the reply above it already covers it. */
   'chat.steeredInto': 'Added to the turn above',
+  'chat.freshLook': "The app wrote this. Your game can be played now, also while the AI goes over it. That usually takes 30 to 45 minutes, and you can stop it at any time.",
   /**
    * C18: the queue row's leading button while a turn runs that cannot take the
    * message (the agent has no mid-turn input, or the row carries more than

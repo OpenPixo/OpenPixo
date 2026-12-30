@@ -1,4 +1,4 @@
-import { PRODUCT_NAME, finishedGameStage, gamePlanIsPending, nextStageAnswer, offersNextStage, parseGameStageLabel, pendingAgentReconnect } from '@openpixo/contracts';
+import { PRODUCT_NAME, finishedGameStage, gamePlanIsPending, isFreshLookKickoff, nextStageAnswer, offersNextStage, parseGameStageLabel, pendingAgentReconnect } from '@openpixo/contracts';
 import { Button, ConfirmDialog } from '@openpixo/components';
 import { composerDraftKey, hasComposerDraft } from '../runtime/chat/composer-draft';
 import type { QueueHold } from '../runtime/chat/queue-hold';
@@ -6016,7 +6016,7 @@ const UserMessage = memo(UserMessageImpl);
       </div>
       {message.content && !(editing && onEdit) ? (
         <div className="user-actions">
-          {isSteeredMessage(message) ? <SteeredNote t={t} /> : null}
+          {isSteeredMessage(message) ? <SteeredNote t={t} /> : isFreshLookKickoff(message.content) ? <SteeredNote t={t} freshLook /> : null}
           {/* 稿子**渲染出来**是「时间 → 复制 → 重试」(它的说明文字写的是「时间在最右」,
               和自己的 DOM 打架;用户 2026-08-26 指认以渲染为准)。
               时间不是动作,所以不给按钮那套 30px 命中框。 */}

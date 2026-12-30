@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { finishedGameStage, firstGameStageLabel, kickoffStage, nextGameStage, nextStageAnswer, offersNextStage, parseGameStageLabel, renderFreshLookKickoff, renderNextStageKickoff } from '../src/api/game-stage.js';
+import { finishedGameStage, firstGameStageLabel, isFreshLookKickoff, kickoffStage, nextGameStage, nextStageAnswer, offersNextStage, parseGameStageLabel, renderFreshLookKickoff, renderNextStageKickoff } from '../src/api/game-stage.js';
 
 describe('a build reply\'s stage label', () => {
   it('reads the label the agent opens a build reply with, in either language', () => {
@@ -103,6 +103,7 @@ describe('a build reply\'s stage label', () => {
     expect(zh).toMatch(/^在这个新对话里继续：阶段 2 \/ 共 2 已经做好[^\n]+丢了什么[^\n]+都保留/u);
     // The turn it starts works on that stage, whatever its reply calls it.
     expect([kickoffStage(en, 3), kickoffStage(`${zh}\n\n慢慢来。`, 2), kickoffStage(renderNextStageKickoff({ stage: 3, total: 3, locale: 'en' }), 3), kickoffStage('Build it', 3)]).toEqual([1, 2, 3, null]);
+    expect([en, `${zh}\n\n慢慢来。`, renderNextStageKickoff({ stage: 2, total: 3, locale: 'en' }), 'Now look at it with fresh eyes'].map(isFreshLookKickoff)).toEqual([true, true, false, false]);
   });
 });
 

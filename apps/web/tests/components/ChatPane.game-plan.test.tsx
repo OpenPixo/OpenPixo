@@ -3,7 +3,7 @@
 // What the plan puts above the message box, with the chat around it: one question at a time,
 // nothing to decide during a turn, and no offer made from a plan read before the turn ended.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { GamePlanView } from '@openpixo/contracts';
+import { renderFreshLookKickoff, type GamePlanView } from '@openpixo/contracts';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatPane } from '../../src/components/ChatPane';
@@ -489,6 +489,12 @@ describe('the next stage from the plan', () => {
       await settle();
       await settle();
       expect(onStartNextStageConversation).not.toHaveBeenCalled();
+    });
+
+    it('says under the message that the app wrote it and the game can be played', async () => {
+      const [, answer] = building;
+      show({ messages: [{ id: 'ask', role: 'user', content: renderFreshLookKickoff({ stage: 3, total: 4, locale: 'en' }), createdAt: 1 }, answer!], streaming: true });
+      expect(await screen.findByText(en['chat.freshLook'])).toBeInTheDocument();
     });
 
     // Opening a game must not start half an hour of work. What its screens lack is offered, and goes to the fresh agent.

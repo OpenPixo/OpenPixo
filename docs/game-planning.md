@@ -452,8 +452,10 @@ builds in a row, and a rule against it changed nothing. So the app sends the sta
 - It waits for the user where they come first: a question about the plan or its art, a queued message, words in the message
   box, or an answer given to go on. Opening a game never starts it. Then the button for
   [what a screen still lacks](#what-a-screen-still-lacks) opens it.
-- Tried on a finished camp game: 41 minutes, no new picture. Somebody who saw both versions without knowing which was newer took
-  the later one on seven of seven screens.
+- Nobody typed its first message, so a line under it says that the app wrote it, that the game can be played meanwhile, how
+  long it takes and that it can be stopped (`isFreshLookKickoff`).
+- Tried on a finished camp (41 minutes) and a finished card duel (33 minutes), without a new picture. Somebody who saw both
+  versions without knowing which was newer took the later one on 16 of 16 screens.
 
 ### What a screen still lacks
 
