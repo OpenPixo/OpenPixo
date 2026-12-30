@@ -147,7 +147,7 @@ describe('a run the daemon restart interrupted', () => {
         id: 11,
         event: 'end',
         data: {
-          code: 1, signal: null, status: 'failed', terminalAt: 1000, resumable: false, endedWithUnfinishedWork: true, cutShort: null,
+          code: 1, signal: null, status: 'failed', terminalAt: 1000, resumable: false, endedWithUnfinishedWork: true, cutShort: null, askedUser: null,
           failureCategory: null, failureDetail: null, failureAction: null, retryable: null,
         },
         timestamp: 1000,
