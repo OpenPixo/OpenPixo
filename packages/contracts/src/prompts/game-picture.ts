@@ -10,6 +10,9 @@ export const GAME_PICTURE_PLAN_ART = 'In a 2D Phaser or Godot game every screen 
 /** For planning's art step: a picture the user wants the game to look like leaves no look to choose. */
 export const GAME_PICTURE_IS_THE_LOOK = '   This comes before every rule on style samples: when the user gave a picture of a screen of this game and wants the game to look like it, that picture is the look. Make no samples, plan none for stage 1, offer no other looks and do not ask for one. Say in a sentence that the game takes its look from the picture, name its path as the style reference and the gameplay target, and settle only what the picture leaves open, such as how things move or the screens it does not show.';
 
+/** For planning: a picture was made to be looked at. What it covers, leaves out or cannot do shows only once it is played (owner, 2026-12-31). */
+export const GAME_PICTURE_IN_PLAY = '   A picture shows one moment, and not always one that can be played. Look at each picture of a screen the user gave as that screen in play. What moves there, and what does it then cover or hide behind? What is too small to read or to hit? Which numbers, choices and states does play need that it has no room for? What can\'t happen as it is painted? Where it would play badly, decide what changes and keep its look. The plan says so above the notes, one line for each change with its reason, so that the user can object. Everything else stays as painted, and when nothing has to change, say nothing.';
+
 /** For a building turn whose plan was approved without samples. */
 export const GAME_PICTURE_STYLE_REFERENCE = 'When the look is a picture the user gave, make no samples: record that picture as the reference and go on with the stage.';
 

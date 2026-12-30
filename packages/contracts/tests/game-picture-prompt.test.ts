@@ -29,3 +29,9 @@ it('orders no style samples when the user gave the picture the game should look 
   expect(plan.indexOf('that picture is the look')).toBeLessThan(plan.indexOf('**Engine**'));
   expect(block('approved', 'phaser', 'phaser3-vite')).toContain('When the look is a picture the user gave, make no samples');
 });
+
+it('looks at a given picture as a screen in play before the plan, and tells the user what changes', () => {
+  const plan = block('drafting', 'godot', 'godot4-2d');
+  expect(plan).toMatch(/not always one that can be played[^\n]+what does it then cover[^\n]+keep its look[^\n]+above the notes, one line for each change/u);
+  expect(block('approved', 'godot', 'godot4-2d')).not.toContain('not always one that can be played');
+});

@@ -281,6 +281,10 @@ replaces the five confirmed steps of 2026-11-10 ([why](game-planning.md#planning
 - A design document the user brings is read to its end before the first planning reply, and the agent
   says so when it could not (`prompts/game-design-document.ts`, 2026-12-27). The planning tool returns
   [a long file in parts](game-planning.md#reading-a-design-document).
+- A picture of a screen the user gave is the look, and is looked at as that screen in play before the plan: what moves over
+  what, what can't be read or hit, what is missing, what can't happen as painted. The plan names each change with its reason
+  above the notes and keeps the look (`GAME_PICTURE_IN_PLAY`, 2026-12-31: a picture is not always playable, and a build either
+  copied its fault or changed it without a word).
 - The agent works out what the idea asks of the player and why to play again, without asking. The written plan
   gives the engine a line of its own and names the finishing parts, and the last build stage builds
   and checks them and rewrites `README.md` for this game. See

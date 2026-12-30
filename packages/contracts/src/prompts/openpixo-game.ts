@@ -34,7 +34,7 @@ import type {
 import { GAME_PLAN_FILE } from '../api/game-plan-file.js';
 import { gameEngineHasPlaytest } from '../api/game-plan-record.js';
 import { renderDesignDocumentPlanningRule } from './game-design-document.js';
-import { GAME_PICTURE_IS_THE_LOOK, GAME_PICTURE_PLAN_ART, GAME_PICTURE_STYLE_REFERENCE, renderGamePictureBuildRules } from './game-picture.js';
+import { GAME_PICTURE_IN_PLAY, GAME_PICTURE_IS_THE_LOOK, GAME_PICTURE_PLAN_ART, GAME_PICTURE_STYLE_REFERENCE, renderGamePictureBuildRules } from './game-picture.js';
 import { renderGamePlanEditRules, renderGamePlanFileRules } from './game-plan-progress.js';
 import { renderGameFontRule } from './game-fonts.js';
 import { LEAN_PLAN_ART, LEAN_PLAN_SIZE, LEAN_PLAN_WHOLE_GAME, LEAN_SKILL_WRITE_BOUNDARY, renderLeanBaseRules, renderLeanBuildRules, renderLeanShapeBlock, renderLeanVerificationBlock } from './lean-game.js';
@@ -1111,7 +1111,7 @@ export function renderGamePlanBlock(
         ...(styles.length ? ['   Installed styles the user can choose from:', ...styles] : []),
       ];
 
-  art.splice(1, 0, GAME_PICTURE_IS_THE_LOOK);
+  art.splice(1, 0, GAME_PICTURE_IS_THE_LOOK, GAME_PICTURE_IN_PLAY);
 
   // A beginner gets a sentence. Someone who knows engines and left it open has a choice to make.
   const beginner = experience === 'first' ? ' a beginner understands, with no engine jargon' : '';
