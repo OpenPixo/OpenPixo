@@ -52,7 +52,8 @@ export function plate(scene: Phaser.Scene, x: number, y: number, key: string, on
       const free = { x: w - edge.x * shown, y: h - edge.y * shown };
       // A single text goes on in a second line before it is too small to read.
       if (largest * by < LEAST && width && height) {
-        text.setFontSize(LEAST).setWordWrapWidth(free.x, true);
+        // Phaser throws when not even one letter fits the width.
+        text.setFontSize(LEAST).setWordWrapWidth(Math.max(free.x, LEAST * 1.5), true);
         if (text.width > free.x || text.height - LEAST * 0.3 > free.y) text.setWordWrapWidth(null).setFontSize(Math.max(1, Math.floor(largest * by)));
       }
     } else {
