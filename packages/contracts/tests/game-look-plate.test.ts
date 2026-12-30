@@ -126,6 +126,21 @@ describe.each(['phaser', 'godot'] as const)('words on a painted plate in a %s ga
     expect(say(on(card, long))).toEqual([]); expect(say(on(card, 'BUILD', { down: 68 }))).toEqual([]);
   });
 
+  it('over thin curls are told in a small window too, and never sent from the one onto the other', () => {
+    // The same card in a window of 1280 x 720: only 8 and 9 pixels of the letters lay on a curl, the others in the gaps between its lines.
+    const curl = (x: number, y: number): boolean => { const at = Math.hypot(Math.min(x, 299 - x) - 30, Math.min(y, 199 - y) - 30); return at > 11.5 && at < 13; };
+    const card: Plate = { art: framed(300, 200, 12, (x, y) => (curl(x, y) ? GOLD : WOOD)), box: [150, 60, 360, 200] }, at = (size: number, by: number) => say(on(card, 'SOMETHING', { size, by, down: 46 }));
+    expect(at(14, 0)).toEqual([]); for (const by of [-4, -6]) expect(at(14, by)).toMatchObject([{ plate: { off: [{ side: 'left' }] } }]);
+    // Too wide for the place between two curls, wherever it stands.
+    for (const by of [-13, 0, 13]) expect(at(16, by)).toMatchObject([{ plate: { off: [{ side: 'wide' }], fit: expect.any(Number) } }]);
+  });
+
+  it('on the rim of a round end are told how far that rim is, and no more', () => {
+    // 60/100 on the pill of r2-camp-day, 2026-12-30: the rim in its corners passed for curls, so 4 px to the left became 15 and 24 px became 20.
+    const at = (by: number) => say(on(pill(), 'BUILD', { by, down: 9 })), [found] = at(46), { off } = found!.plate!; expect(off).toMatchObject([{ side: 'right' }]);
+    expect(at(Math.floor(46 - off[0]!.by * UNIT))).toEqual([]); expect(off[0]!.by * UNIT).toBeLessThan(10);
+  });
+
   it('that move, whose plate is covered, or that lie on a picture of something are not', () => {
     expect(say(on(pill(), 'BUILDCAMPS', { stood: 40 }))).toEqual([]);
     expect(say(on(pill({ hidden: true }), 'BUILDCAMPS'))).toEqual([]);
