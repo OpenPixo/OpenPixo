@@ -17,7 +17,7 @@ Everything below is a starting point. Drop, change or go beyond it where the gam
 - **Screens:** a panel unfolds, slides or drops in and its rows follow; leaving is quicker than arriving.
 - **Numbers:** they count, bump or fly to where they belong.
 
-Movement of about a tenth of a second for a choice and up to a third for a screen usually feels quick. Input that works from the first frame keeps an opening from getting in the way.
+Movement of about a tenth of a second for a choice and up to a third for a screen usually feels quick. A page the player asked for takes input from its first frame, so its opening never gets in the way. One that comes up on its own takes it once the player has seen it.
 
 A thin rectangle around the choice is what engines and browsers draw when nobody designed one. Use a frame when it is this game's own.
 

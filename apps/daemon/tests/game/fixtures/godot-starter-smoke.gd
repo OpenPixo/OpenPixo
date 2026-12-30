@@ -49,6 +49,7 @@ func _first_pass() -> void:
 	_check(not FileAccess.file_exists("user://save.json"), "no save file on a first run")
 	await _menu_feel()
 	await _painted_frame()
+	await _pages()
 	await _shot("title")
 
 	# Reach the settings with a gamepad alone.
@@ -192,7 +193,8 @@ func _first_pass() -> void:
 
 	# Open the settings from the pause menu: they must work while paused.
 	var pause_menu := get_tree().current_scene.get_node("PauseMenu")
-	_find(pause_menu, "SettingsButton").pressed.emit()
+	(_find(pause_menu, "SettingsButton") as Button).grab_focus()
+	await _joy(JOY_A)
 	await _frames(2)
 	var paused_settings := pause_menu.find_child("SettingsScreen", true, false)
 	_check(paused_settings != null, "the settings open from the pause menu")
@@ -275,6 +277,171 @@ func _painted_frame() -> void:
 	for one in [sign, strip, box]:
 		one.queue_free()
 	await _frames(1)
+
+
+## A page takes only presses made after the player saw it, and play goes on before and after.
+func _pages() -> void:
+	var game := Game.new()
+	get_tree().current_scene.add_child(game)
+	await _pause(0.6)
+	# It comes up on its own, with a direction held and the other hand still striking.
+	Input.parse_input_event(_key_event(W_KEY, true))
+	await _pause(0.6)
+	var page := game.open()
+	await _pause(0.1)
+	await _key(J_KEY)
+	await _joy(JOY_A)
+	_check(page.heard.is_empty(), "a page that comes up on its own hears no key and no button at first, not %s" % [page.heard])
+	_check(Input.is_action_pressed(&"move_up"), "a direction that is held stays held")
+	var again := _key_event(W_KEY, true)
+	again.echo = true
+	Input.parse_input_event(again)
+	await _pause(0.6)
+	again = again.duplicate()
+	Input.parse_input_event(again)
+	await _frames(2)
+	_check(page.heard.is_empty(), "nor the repeats of a key from before, not %s" % [page.heard])
+	Input.parse_input_event(_key_event(W_KEY, false))
+	await _key(J_KEY)
+	_check(page.heard == ["_input J", "_unhandled_input J"], "half a second later it hears a key, not %s" % [page.heard])
+	page.heard.clear()
+	await _joy(JOY_A)
+	_check("pressed" in page.heard, "and a button")
+	game.close()
+	await _key(J_KEY)
+	_check(game.heard == ["W", "J"], "when it is gone the game hears the next press at once, not %s" % [game.heard])
+
+	# The mouse, on a page that is a layer with something dark beside its buttons.
+	await _pause(0.6)
+	var layer := CanvasLayer.new()
+	var dark := ColorRect.new()
+	dark.set_anchors_preset(Control.PRESET_FULL_RECT)
+	page = Page.new()
+	page.set_anchors_preset(Control.PRESET_CENTER)
+	page.size = Vector2(400, 300)
+	layer.add_child(dark)
+	layer.add_child(page)
+	game.add_child(layer)
+	await _mouse(page.button.get_global_rect().get_center())
+	layer.hide()
+	await _pause(0.6)
+	layer.show()
+	await _pause(0.15)
+	await _click(page.button.get_global_rect().get_center())
+	_check(page.heard.is_empty(), "nor a click, not %s" % [page.heard])
+	await _pause(0.5)
+	await _click(page.button.get_global_rect().get_center())
+	_check("pressed" in page.heard, "until it has been seen")
+	page.heard.clear()
+	game.remove_child(layer)
+	await _pause(0.6)
+	game.add_child(layer)
+	await _pause(0.15)
+	await _click(page.button.get_global_rect().get_center())
+	_check(page.heard.is_empty(), "and the same when it is put back later, not %s" % [page.heard])
+	layer.free()
+
+	# What the player asked for answers at once, except in the middle of a run of blows.
+	await _pause(0.6)
+	game.opens_on = 1
+	await _key(J_KEY)
+	await _joy(JOY_A)
+	_check("pressed" in game.page.heard, "a page the player opened hears the next press at once")
+	game.close()
+	await _pause(0.6)
+	game.opens_on = 3
+	for blow in 4:
+		await _key(J_KEY)
+	_check(game.page != null and game.page.heard.is_empty(), "a page that the third blow opened does not hear the fourth")
+	game.close()
+
+	# Not everything that comes up is a page.
+	await _pause(0.6)
+	game.heard.clear()
+	var hud := Control.new()
+	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(Button.new())
+	game.add_child(hud)
+	await _key(J_KEY)
+	await _pause(0.6)
+	var flash := ColorRect.new()
+	flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.add_child(flash)
+	await _key(J_KEY)
+	_check(game.heard == ["J", "J"], "a HUD and a flash keep nothing from the game, not %s" % [game.heard])
+	hud.free()
+	var side := Page.new()
+	side.size = Vector2(300, 300)
+	game.add_child(side)
+	get_node("/root/Pages").opened(side)
+	await _key(J_KEY)
+	_check(side.heard.is_empty(), "a choice at the side is a page when the game says so")
+	game.free()
+	await _pause(0.6)
+	_find_button("NewGame").grab_focus()
+
+
+## A page as games have them: it takes keys itself and has a button.
+class Page extends Control:
+	var heard: Array[String] = []
+	var button := Button.new()
+
+	func _ready() -> void:
+		button.text = "Take"
+		button.size = Vector2(200, 80)
+		button.pressed.connect(func() -> void: heard.append("pressed"))
+		add_child(button)
+		if size.x < 1:
+			set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			button.grab_focus()
+
+	func _input(event: InputEvent) -> void:
+		if event is InputEventKey and event.pressed:
+			heard.append("_input " + OS.get_keycode_string(event.physical_keycode))
+
+	func _unhandled_input(event: InputEvent) -> void:
+		if event is InputEventKey and event.pressed:
+			heard.append("_unhandled_input " + OS.get_keycode_string(event.physical_keycode))
+			get_viewport().set_input_as_handled()
+
+
+class Game extends CanvasLayer:
+	var heard: Array[String] = []
+	var opens_on := 0
+	var page: Page
+
+	func open() -> Page:
+		page = Page.new()
+		add_child(page)
+		return page
+
+	func close() -> void:
+		page.free()
+		page = null
+
+	func _unhandled_input(event: InputEvent) -> void:
+		if event is InputEventKey and event.pressed and not event.echo:
+			heard.append(OS.get_keycode_string(event.physical_keycode))
+			opens_on -= 1
+			if opens_on == 0:
+				open()
+
+
+func _click(at: Vector2) -> void:
+	for pressed: bool in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = pressed
+		event.position = get_viewport().get_screen_transform() * at
+		event.global_position = event.position
+		Input.parse_input_event(event)
+		await _pause(0.05)
+	await _frames(2)
+
+
+func _pause(seconds: float) -> void:
+	await get_tree().create_timer(seconds).timeout
 
 
 ## Buttons answer the mouse and keys alike, and nothing looks chosen before the player does something.
