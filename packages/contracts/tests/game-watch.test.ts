@@ -70,6 +70,28 @@ describe('watching a round from outside', () => {
   });
   it('is silent about things that never answer one another, such as a hero in front of a bush', () => { expect(pinball(39, 14).touches).toEqual([]); });
 
+  // pinball-fight, 2026-12-30: 124 of 302 balls hopped over a closed pocket until a clock removed them.
+  it('says that things which still bounce about are taken away by a clock', () => {
+    /** Each ball hops on a floor. Every `stuck`th goes on until its time is up, the others fall into a pocket. */
+    const hopping = (stuck: number, fades = false, limit = () => 170) => {
+      const stage = new Stage();
+      for (let shot = 0; shot < 12; shot++) for (let i = 0, on = shot % stuck ? 60 + shot * 7 : limit(); i < on + 10; i++) {
+        const y = 600 - Math.abs(Math.sin(i / 6)) * 90;
+        stage.look({ 1: { name: 'floor', x: 640, y: 700, wide: 1200, high: 20 }, ...(i < on ? { [10 + shot]: { name: 'ball-red', x: 200 + shot * 30, y, alpha: fades && i > on - 8 ? (on - i) * 10 : 100 } } : {}) });
+      }
+      return stage.report;
+    };
+    const report = hopping(3);
+    expect(report.clocked).toMatchObject([{ what: 'ball', times: 4, of: 12 }]);
+    expect(report.clocked![0]!.ms).toBeGreaterThan(5000);
+    expect(gameWatchLines(report).join('\n')).toMatch(/^ball still bounced about when it was taken away after 5\.\d s, 4 times, last at 470,\d+; 8 others ended before that\./mu);
+    expect(checkedGameWatchReport(JSON.parse(JSON.stringify(report)))).toEqual(report);
+    // Those that end each in their own time, or that fade away before the player's eyes.
+    let next = 100; expect(hopping(3, false, () => next += 23).clocked).toBeUndefined();
+    expect(hopping(3, true).clocked).toBeUndefined();
+    expect(checkedGameWatchReport({ ...JSON.parse(JSON.stringify(report)), clocked: [{ what: 'ball' }] })).toBeNull();
+  });
+
   // boss-duel, 2026-12-29: 16 of 16 blows during a sweep struck sparks and did no damage.
   it('says in which picture of a boss a blow never counts', () => {
     const report = duel(sweeps => !sweeps);
