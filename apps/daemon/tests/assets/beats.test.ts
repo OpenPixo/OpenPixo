@@ -29,6 +29,17 @@ describe('findBeats', () => {
     expect(worst(truth, found.beats)).toBeLessThan(0.015);
     expect(found.driftMs).toBeGreaterThan(30);
   });
+  it('says which beats are struck hard and where the music gets louder', () => {
+    const { samples, truth } = track(100, 40), half = samples.length / 2;
+    // The third of every four beats is struck four times as softly, and the second half of the song is twice as loud.
+    truth.forEach((at, i) => { if (i % 4 === 2) for (let k = 0; k < 0.12 * BEAT_SAMPLE_RATE; k++) { const n = Math.round(at * BEAT_SAMPLE_RATE) + k; if (n < samples.length) samples[n]! *= 0.25; } });
+    for (let i = half; i < samples.length; i++) samples[i]! *= 2;
+    const found = findBeats(samples, 100)!, mean = (values: number[]): number => values.reduce((a, b) => a + b, 0) / values.length, nth = (at: number): number => truth.findIndex(one => Math.abs(one - at) < 0.05) % 4;
+    expect(found.accents).toHaveLength(found.beats.length); expect(found.loudness).toHaveLength(found.beats.length);
+    expect(mean(found.accents.filter((_, i) => nth(found.beats[i]!) === 2))).toBeLessThan(mean(found.accents.filter((_, i) => nth(found.beats[i]!) === 0)) * 0.8);
+    expect(mean(found.loudness.filter((_, i) => found.beats[i]! < 18))).toBeLessThan(mean(found.loudness.filter((_, i) => found.beats[i]! > 22)) * 0.6);
+    for (const value of [...found.accents, ...found.loudness]) { expect(value).toBeGreaterThanOrEqual(0); expect(value).toBeLessThanOrEqual(1); }
+  });
   it('finds a tempo nobody gave, as it is, half or double', () => {
     const found = findBeats(track(112, 40).samples)!;
     expect([56, 112, 224].some(bpm => Math.abs(found.bpm - bpm) < 1)).toBe(true);
