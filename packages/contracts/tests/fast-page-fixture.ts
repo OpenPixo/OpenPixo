@@ -5,7 +5,7 @@ import { gamePlaytestKey, parseGamePlaytestRequest } from '../src/api/game-proje
 const viewport = { width: 1280, height: 720 };
 
 /** A browser window that is just big enough for the clock. Its own frames, files and decoding take real time. */
-export function page(game: string, frameMs = 16) {
+export function page(game: string, frameMs = 16, extra: Record<string, unknown> = {}) {
   const timers = { setTimeout, setInterval, clearTimeout };
   const later = <T>(ms: number, value: T) => new Promise<T>(done => setTimeout(() => done(value), ms));
   const window: Record<string, unknown> = {
@@ -21,11 +21,11 @@ export function page(game: string, frameMs = 16) {
     },
     requestAnimationFrame: (callback: (time: number) => void) => { setTimeout(() => callback(performance.now()), frameMs); return 0; },
     cancelAnimationFrame: () => {}, reportError: (error: unknown) => { errors.push(String(error)); },
-    setTimeout: timers.setTimeout, setInterval: timers.setInterval, clearTimeout: timers.clearTimeout, clearInterval: timers.clearTimeout,
+    setTimeout: timers.setTimeout, setInterval: timers.setInterval, clearTimeout: timers.clearTimeout, clearInterval: timers.clearTimeout, addEventListener() {},
     MessageChannel: class { port1: { onmessage?: () => void } = {}; port2 = { postMessage: () => { setImmediate(() => this.port1.onmessage?.()); } }; },
   };
   const errors: string[] = [];
-  window.window = window;
+  Object.assign(window, extra); window.window = window;
   const context = createContext(window);
   runInContext(GAME_FAST_CLOCK, context);
   runInContext(game, context);

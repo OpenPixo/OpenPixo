@@ -1,4 +1,5 @@
 import { gameBlindRoundText, checkedGameBlindRound, type GameBlindRound } from './game-blind-players.js';
+import { checkedGameHeardReport, gameHeardLines, type GameHeardReport } from './game-heard.js';
 import { GAME_WATCH_FLAGS, GAME_WATCH_MASK } from './game-watch-page.js';
 
 /**
@@ -51,6 +52,8 @@ export interface GameWatchReport {
   stiff: GameWatchStiff[];
   /** How one of the built-in players got on. */
   round?: GameBlindRound;
+  /** What a player hears (`game-heard.ts`). */
+  heard?: GameHeardReport;
 }
 
 export const GAME_WATCH_LIMITS = { bytes: 24 * 1024 * 1024, each: 5, name: 80, answers: 4 } as const;
@@ -617,6 +620,7 @@ export function checkedGameWatchReport(value: unknown): GameWatchReport | null {
     stiff: list('stiff', ({ figure, times, pictures, ms }) => plain(figure) && count(times, 1) && count(pictures, 1) && count(ms) ? { figure, times, pictures, ms } : null),
   };
   if (input.round !== undefined) { const round = checkedGameBlindRound(input.round); if (round) report.round = round; else wrong = true; }
+  if (input.heard !== undefined) { const heard = checkedGameHeardReport(input.heard); if (heard) report.heard = heard; else wrong = true; }
   return wrong ? null : report;
 }
 
@@ -634,5 +638,5 @@ export function gameWatchLines(watch: GameWatchReport): string[] {
   for (const { on, times, dead } of watch.presses) lines.push(`${dead} of ${times} presses of ${on} did nothing that could be seen.`);
   for (const { field, times, wrong, shown, took, atMs } of watch.numbers) lines.push(`The number that popped up was not what ${field} lost, ${wrong} of ${times} times: at ${seconds(atMs)} it showed ${shown} and took ${took || 'nothing'}.`);
   for (const { figure, times, pictures, ms } of watch.stiff) lines.push(`${figure}: ${pictures === 1 ? `one unmoving picture for the whole move, ${ms} ms long` : `${pictures} pictures in one go, each unmoving for ${ms} ms`}, ${times} times.`);
-  return lines;
+  return [...lines, ...(watch.heard ? gameHeardLines(watch.heard) : [])];
 }

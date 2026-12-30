@@ -175,3 +175,11 @@ func openpixo_state() -> Dictionary:
   expect(watched.watch!.looks).toBeGreaterThan(100); expect(alone).not.toHaveProperty('watch');
   expect(watched.states).toEqual(alone.states); expect(watched.states!.at(-1)!.state.ticks).toBeGreaterThan(200);
 });
+
+it('says what a player heard among the notes, and refuses a report of sound that is wrong', async () => {
+  const heard = { sounds: [{ name: 'gem.mp3', times: 15 }], more: 0, music: [{ name: 'theme.ogg', loud: -30 }], loud: -17, over: [{ name: 'gem.mp3', times: 15, by: 17 }], silent: [{ what: 'hp fell', times: 12, silent: 9, atMs: 4000 }], repeats: [], flat: [], unheard: ['horn.mp3'], muted: 0 };
+  const { result } = await round({ watch: { ...watch, heard } });
+  expect(result.status).toBe('passed'); expect(result.playtest?.watch?.heard).toEqual(heard);
+  const wrong = await round({ watch: { ...watch, heard: { ...heard, loud: 'loud' } } });
+  expect(wrong.result.playtest?.watch).toBeUndefined();
+});
