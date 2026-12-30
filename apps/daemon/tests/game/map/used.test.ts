@@ -9,7 +9,7 @@ import { formatMap } from '../../../src/game/map/files.js';
 import { layOver } from '../../../src/game/map/over/lay.js';
 import { placePainting } from '../../../src/game/map/over/placed.js';
 import { unusedMaps } from '../../../src/game/map/used.js';
-import { mapWalkLines } from '../../../src/game/map/walked.js';
+import { mapWalk } from '../../../src/game/map/walked.js';
 import { paintFloor } from './over/paint.js';
 import { piece, yard } from './places.js';
 
@@ -89,17 +89,18 @@ describe('a painting in a picture of the game', () => {
     const world = (cell: [number, number]): GameOverPoint => { const [x, y] = gameMapPlace(map.over!, cell); return [(x * 1.5 - 90) * 4, (y * 1.5 - 60) * 4]; };
     const at: [number, number, number, number] = [1 / 4800, 0, 1 / 2800, 0], views = [{ picture: 'walk-1.jpg', at }] as never;
     const line = (from: [number, number], to: [number, number]) => Array.from({ length: 60 }, (_, n) => world([from[0] + (to[0] - from[0]) * n / 60, from[1] + (to[1] - from[1]) * n / 60]));
-    const lines = await mapWalkLines(game, profile('godot'), { views, trail: [...line([1.5, 5.5], [4.5, 5.5]), null, ...line([4.5, 4.2], [7.8, 4.2])], stops: [] }, () => picture);
+    const { lines, place } = await mapWalk(game, profile('godot'), { views, trail: [...line([1.5, 5.5], [4.5, 5.5]), null, ...line([4.5, 4.2], [7.8, 4.2])], stops: [] }, () => picture);
+    expect(place).toEqual({ name: 'hall', file: 'maps/hall.json', wrong: ['hero-through'] });
     expect(lines).toHaveLength(2);
     expect(lines[0]).toContain('maps/hall.json is not named anywhere');
     expect(lines[1]).toMatch(/^hall: The hero walked through what the map calls solid: .* at 5,4 6,4 7,4\./u);
     await put('main.gd', 'var map = PixoMap.new("res://maps/hall.json")\n');
-    expect(await mapWalkLines(game, profile('godot'), { views, trail: line([1.5, 5.5], [4.5, 5.5]), stops: [] }, () => picture)).toEqual([]);
+    expect(await mapWalk(game, profile('godot'), { views, trail: line([1.5, 5.5], [4.5, 5.5]), stops: [] }, () => picture)).toEqual({ lines: [], place: { name: 'hall', file: 'maps/hall.json', wrong: [] } });
     // Nobody has to be a hero for this: in a tower defence there is none.
     const guest = { name: 'guest', count: 3, through: [], ways: [line([4.5, 4.2], [7.8, 4.2]) as Array<[number, number]>] };
-    expect(await mapWalkLines(game, profile('godot'), { views, trail: [], stops: [], others: [guest] }, () => picture)).toEqual([expect.stringMatching(/^hall: Others walked through what the map calls solid: guest \(3\) for \d\d% of their way \(.+\)\./u)]);
+    expect((await mapWalk(game, profile('godot'), { views, trail: [], stops: [], others: [guest] }, () => picture)).lines).toEqual([expect.stringMatching(/^hall: Others walked through what the map calls solid: guest \(3\) for \d\d% of their way \(.+\)\./u)]);
     // No picture, nothing to say.
-    expect(await mapWalkLines(game, profile('godot'), { views, trail: line([4.5, 4.2], [7.8, 4.2]), stops: [] }, () => null)).toEqual([]);
+    expect(await mapWalk(game, profile('godot'), { views, trail: line([4.5, 4.2], [7.8, 4.2]), stops: [] }, () => null)).toEqual({ lines: [] });
     expect(JSON.parse(await readFile(path.join(game, 'maps/hall.json'), 'utf8'))).toEqual(map);
   });
 });

@@ -22,7 +22,7 @@ import { checkedFastStates, checkedSnapshots } from './playtest-store.js';
 import { auditVisualScreen } from './visual-check.js';
 import { gameWalkHitsPicture, gameWalkPicture } from './walk-picture.js';
 import { mapFolder, mapNames } from './map/files.js';
-import { mapWalkLines } from './map/walked.js';
+import { mapWalk } from './map/walked.js';
 
 /** A request that names a preset (and seed) must be replayable: its script has to be exactly that
  * preset's output, otherwise the report's provenance would describe a run that never happened. */
@@ -152,8 +152,8 @@ export async function playtestGame(options: {
     const trace = request.walk ? parseGameWalkTrace(capture.walk) : null;
     if (trace) {
       // The maps only add to what the walk says. Without them the walk is as good.
-      const [image, hits, maps, places] = await Promise.all([gameWalkPicture(trace, walked), gameWalkHitsPicture(trace, walked), mapWalkLines(options.projectDir, profile, trace, name => walked.get(name)).catch(() => []), mapFolder(options.projectDir, profile).then(folder => mapNames(options.projectDir, folder)).catch(() => [])]);
-      result.playtest.walk = gameWalkReport(trace, { ...(image ? { image: await saveGameFrame(artifactDir, image) } : {}), ...(hits ? { hits: await saveGameFrame(artifactDir, hits) } : {}) }, maps, places);
+      const [image, hits, maps, places] = await Promise.all([gameWalkPicture(trace, walked), gameWalkHitsPicture(trace, walked), mapWalk(options.projectDir, profile, trace, name => walked.get(name)).catch(() => ({ lines: [], place: undefined })), mapFolder(options.projectDir, profile).then(folder => mapNames(options.projectDir, folder)).catch(() => [])]);
+      result.playtest.walk = gameWalkReport(trace, { ...(image ? { image: await saveGameFrame(artifactDir, image) } : {}), ...(hits ? { hits: await saveGameFrame(artifactDir, hits) } : {}) }, maps.lines, places, maps.place);
     }
     const overview = await saveGamePlaytestOverview(artifactDir, result.playtest.frames, (scriptInput || request.player) && !filmed.size ? farApart(result.playtest.frames) : '');
     if (overview) result.playtest.overview = overview;

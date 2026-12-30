@@ -7,6 +7,7 @@ import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
 import { gamePackagesReady, type RegisterGameVerifyRoutesDeps } from '../routes/game-verify.js';
 import { detectEngineProfile } from './engine-detect.js';
 import { gameToolResolver } from './verify.js';
+import { withOpenGameFaults } from './open-faults-store.js';
 import { gameVerifyArtifactDir, registerGameVerifyResult } from './verify-store.js';
 import { playtestGame } from './playtest.js';
 import { gameVerifiedProperties } from './game-funnel.js';
@@ -34,7 +35,7 @@ export function registerGamePlaytestRoutes(app: Express, ctx: RegisterGameVerify
         resolveTool: gameToolResolver({ ...config.gameEnginePaths }), ...(ctx.captureGameWeb ? { captureWeb: ctx.captureGameWeb } : {}) });
       const registered = await registerGameVerifyResult(artifactDir, result, undefined, firstTarget);
       ctx.gameFunnel?.record(req, 'game_verified', gameVerifiedProperties({ result: registered, engine: profile.engine, actor: 'user', mode: 'playtest' }));
-      res.json(registered);
+      res.json(await withOpenGameFaults(registered, artifactDir, projectDir));
     } catch (error) { sendApiError(res, 400, 'BAD_REQUEST', error instanceof Error ? error.message : String(error)); }
   });
 }

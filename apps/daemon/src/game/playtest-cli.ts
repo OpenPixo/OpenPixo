@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BLIND_PLAYERS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, GAME_RELOAD, gameDrawingFaultText, gameFreezeText, gameReloadLines, gamePlaytestPreset,
+import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BLIND_PLAYERS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, GAME_RELOAD, gameDrawingFaultText, gameFreezeText, gameOpenFaultLines, gameReloadLines, gamePlaytestPreset,
   gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, gameLookLines, gameWalkLines, gameWalkShortLines, gameWatchLines, GAME_WALK_LIMITS, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
   randomGamePlaytestSeed, type GamePlaytestReport, type GameViewport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
@@ -199,7 +199,7 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       for (const error of result.playtest.pageErrors) console.log(error);
       for (const message of result.playtest.console) console.log(message.level + ': ' + message.text);
       for (const step of result.steps) console.log('Log: ' + step.logRef + (step.message ? '\n' + step.message : ''));
-      for (const line of moments?.lines ?? []) console.log(line);
+      for (const line of [...gameOpenFaultLines(result.open ?? []), ...moments?.lines ?? []]) console.log(line);
       if (saved) console.log('Report: ' + saved);
     }
     if (result.status !== 'passed') process.exitCode = result.status === 'unavailable' ? 2 : 1;

@@ -212,6 +212,8 @@ export interface GameVerifyResult {
   shipping?: import('./game-shipping.js').GameShippingNote[];
   /** What a web game loses when its window is enlarged while it runs. Absent when there is nothing, or nothing certain. It never fails a check. */
   enlarged?: import('./game-enlarged.js').GameEnlargedReport;
+  /** Set by the daemon when it hands the result out, never stored in it: what earlier checks found wrong elsewhere and none has seen repaired. */
+  open?: import('./game-open-faults.js').GameOpenFinding[];
   status: 'passed' | 'failed' | 'unavailable';
   steps: GameVerifyStep[];
   screenshots: GameVerifyScreenshot[];
