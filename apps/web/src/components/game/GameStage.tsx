@@ -1,7 +1,7 @@
 import { Button } from '@openpixo/components';
 import type { GameEngineId } from '@openpixo/contracts';
 import { LoaderCircle, Play } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 
 import { useT } from '../../i18n';
 import { Icon } from '../Icon';
@@ -74,7 +74,7 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   /** The walkthrough's class while it points at the stage. */
   ring?: string | undefined;
   /** Set when the user asked for the game: it gets the keys once it is there. */
-  keys?: RefObject<boolean>;
+  keys?: MutableRefObject<boolean>;
 }) {
   const t = useT();
   const ownKeys = useRef(false);
@@ -127,7 +127,7 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
 }
 
 /** One loading of the game. The next one takes its place, and keeps the keys if this one had them. */
-function GameFrame({ url, fixedPage, keys }: { url: string; fixedPage: boolean; keys: RefObject<boolean> }) {
+function GameFrame({ url, fixedPage, keys }: { url: string; fixedPage: boolean; keys: MutableRefObject<boolean> }) {
   const t = useT();
   const frame = useRef<HTMLIFrameElement>(null);
   useLayoutEffect(() => {

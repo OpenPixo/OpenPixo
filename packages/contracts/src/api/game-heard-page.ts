@@ -15,10 +15,14 @@
  * - `["v", voice, ms, gain]` its volume on the way to the speakers, when it changed.
  * - `["z", voice, ms]` it ends earlier than it said.
  * - `["d", ms, "click" | "press", what, [things under it]]` input as the page got it.
+ *
+ * `playtest-godot-heard.ts` in the daemon makes the same notes for a Godot game, and two more:
+ * - `["b", voice, bus]` this bus on its way is muted or turned down to nothing, or without a name its own volume is.
+ * - `["x"]` something plays that cannot be told from outside.
  */
 
-/** Of a start: it plays on until it is stopped, something on its way turns the sum down when it is too loud, it goes on where it was held. */
-export const GAME_HEARD_FLAGS = { loop: 1, limited: 2, again: 4 } as const;
+/** Of a start: it plays on until it is stopped, something on its way turns the sum down when it is too loud, it goes on where it was held, it is one of several takes or pitches and nobody knows which. */
+export const GAME_HEARD_FLAGS = { loop: 1, limited: 2, again: 4, varied: 8 } as const;
 /** Length of one step of the loudness of a sound. */
 export const GAME_HEARD_STEP_MS = 100;
 export const GAME_HEARD_NOTES = { kinds: 400, seconds: 200, measureMs: 5000 } as const;

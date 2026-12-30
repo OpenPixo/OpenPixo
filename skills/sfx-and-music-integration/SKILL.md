@@ -46,7 +46,7 @@ Use the current audio and settings service. A clip fix does not require a new ma
 2. Reproduce the issue: first gesture, busy encounter, loop boundary, mute or restart.
 3. Choose the relevant branch below; derive new files only when preparation is actually needed.
 4. Wire playback to the accepted gameplay event, preserving user gain separately from ducking and per-clip gain.
-5. Run `pixo game verify --steps check,build,run --json` and inspect loader and runtime logs, then listen to the affected cases when playback can be heard. If listening is unavailable, play a round of a web game with `pixo game playtest --fast --player <file>` and [mix by its `Sound:` notes](#mix-by-the-notes). Label what they do not cover unverified and give a targeted listening check.
+5. Run `pixo game verify --steps check,build,run --json` and inspect loader and runtime logs, then listen to the affected cases when playback can be heard. If listening is unavailable, play a round of a web or Godot game with `pixo game playtest --fast --player <file>` and [mix by its `Sound:` notes](#mix-by-the-notes). Label what they do not cover unverified and give a targeted listening check.
 
 Commands assume `PIXO_PROJECT_ID`; otherwise add `--project <id>`.
 On Unity the `run` step is skipped, so `check,build` is the useful set and listening happens in the Editor or a player.
