@@ -53,6 +53,9 @@ describe('where the plan stands, as a turn is told', () => {
     expect(note(doing, { document })).toContain('a `Still missing:` line each, the biggest gap first: stage 2: "Map", "Shop".');
     document.stages[1]!.built = 'Both open.\nStill missing: Map = the lighthouse';
     expect(note(doing, { document })).toContain('a `Still missing:` line each, the biggest gap first: stage 2: "Shop".');
+    // First-time user, 2026-12-30: that line went from turn to turn word for word, long after the game had the lighthouse.
+    for (const states of [doing, { states: { s1: 'done', s2: 'ready' } } as PlanViewFacts]) expect(note(states, { document })).toMatch(/still lacks this beside its pictures: "Map": the lighthouse\. When this turn changes the game, compare these screens again.*take off what is there now/u);
+    expect(note(doing, { document, readOnly: 'none' })).not.toContain('still lacks this');
     const text = note({ ...doing, missing: { s2: ['built-note'] } }, { document });
     expect(text).toContain(`\`${GAME_PLAN_FILE}\` does not say what these screens still lack beside their picture (a \`Still missing:\` line each): "Shop"`);
     expect(text).toContain('write those lines, with each picture open beside its screen, and the completion line again');

@@ -616,11 +616,11 @@ describe('app-config disabled lists', () => {
 
   it('keeps the first-login walkthrough state, refuses what it cannot mean and clears it with null', async () => {
     const guide = { status: 'active', step: 'tune', projectId: 'sample-1' } as const;
-    await writeAppConfig(dataDir, { firstRunGuide: { ...guide, hintsSeen: ['plan', 'unknown'], extra: 1 } } as any);
-    expect((await readAppConfig(dataDir)).firstRunGuide).toEqual({ ...guide, hintsSeen: ['plan'] });
+    await writeAppConfig(dataDir, { firstRunGuide: { ...guide, hintsSeen: ['art', 'plan'], extra: 1 } } as any);
+    expect((await readAppConfig(dataDir)).firstRunGuide).toEqual({ ...guide, hintsSeen: ['art'] });
     // `pixo config set firstRunGuide skipped`: the step, game and hints stay.
     await writeAppConfig(dataDir, { firstRunGuide: 'skipped' } as any);
-    expect((await readAppConfig(dataDir)).firstRunGuide).toEqual({ ...guide, status: 'skipped', hintsSeen: ['plan'] });
+    expect((await readAppConfig(dataDir)).firstRunGuide).toEqual({ ...guide, status: 'skipped', hintsSeen: ['art'] });
     for (const bad of ['later', 3, [], { status: 'active' }, { status: 'active', step: 'fly' }]) {
       await expect(writeAppConfig(dataDir, { firstRunGuide: bad } as any))
         .rejects.toMatchObject({ code: 'INVALID_APP_CONFIG_VALUE', key: 'firstRunGuide' });

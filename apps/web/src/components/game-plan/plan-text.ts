@@ -16,7 +16,7 @@ import {
 } from '@openpixo/contracts';
 import type { useT } from '../../i18n';
 import type { Dict } from '../../i18n/types';
-import { currentGameStage, hasAgreedWork } from '../../runtime/chat/next-stage';
+import { currentGameStage, firstLacks, hasAgreedWork, type currentStageGaps } from '../../runtime/chat/next-stage';
 import { planFileNeedsUser } from '../../runtime/chat/plan-question';
 import { GamePlanRequestError } from '../../state/game-plan';
 
@@ -99,6 +99,18 @@ export function planAfterYesText(t: T, view: GamePlanView, changedStageId: strin
   const next = button ? t('chat.planQuestion.orSay') : planNextStep(t, view, false);
   const now = view.currentStageId === changedStageId ? null : currentStageText(t, view, false);
   return now ? t('gamePlan.nowAndNext', { now, next }) : next;
+}
+
+/** How many moments a line names. Our own message to the agent has them all. */
+const NAMED_MOMENTS = 3;
+
+/** What a finished stage still lacks beside its pictures, the biggest gap first, and what the plan promises that no play test has seen. */
+export function stageLacksText(t: T, gaps: ReturnType<typeof currentStageGaps>, unseen: readonly string[]): string {
+  const biggest = gaps[0], first = biggest ? firstLacks(biggest.lacks) : null, others = gaps.length - 1, rest = unseen.length - NAMED_MOMENTS;
+  const lacking = first ? t(first.more ? 'chat.nextStage.lacksMore' : 'chat.nextStage.lacks', { screen: biggest!.name, list: first.list })
+    + (others > 1 ? t('chat.nextStage.lacksOthers', { n: others }) : others ? t('chat.nextStage.lacksOther') : '') : '';
+  const unplayed = unseen.length ? t(rest > 0 ? 'chat.nextStage.unseenMore' : 'chat.nextStage.unseen', { list: unseen.slice(0, NAMED_MOMENTS).join(t('gameVerify.listSeparator')), n: rest }) : '';
+  return `${lacking}${lacking && unplayed && !lacking.endsWith('。') ? ' ' : ''}${unplayed}`;
 }
 
 /** What a bigger stage asks for. An amount that is not a plain number is quoted as the plan has it. */

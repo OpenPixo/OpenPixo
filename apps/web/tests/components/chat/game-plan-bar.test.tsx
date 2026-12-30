@@ -74,13 +74,12 @@ describe('the plan approval bar', () => {
       + 'x'.repeat(16300) + '\nReady for approval.';
     expect(content.length).toBe(16433);
     render(<I18nProvider initial={locale}><GamePlanBar projectId="p1" plan={planning} latestTurn={{ ...latestTurn, content }} streaming={false}
-      onApproved={vi.fn()} onApprovedInNewConversation={vi.fn()} /></I18nProvider>);
+      onApproved={vi.fn()} opensConversation /></I18nProvider>);
     expect(screen.getByTestId('game-plan-bar').className).toContain('open');
     const problems = screen.getByTestId('game-plan-problems');
     expect(problems.querySelector('p')?.textContent).toBe(lead);
     expect([...problems.querySelectorAll('li')].map(item => item.textContent)).toEqual(reasons);
     expect(button()!.hasAttribute('disabled')).toBe(true);
-    expect(screen.getByTestId('game-plan-approve-new-conversation').hasAttribute('disabled')).toBe(true);
   });
 
   // Magpie Market runs, 2026-12-22: a user who asked for two stages never got the button.
@@ -118,23 +117,17 @@ describe('the plan approval bar', () => {
     expect(screen.getByText('concept/hero.png')).toBeTruthy();
   });
 
-  it('starts stage 1 in a new conversation, or here when the user wants that', async () => {
+  // First-time user, 2026-12-30: "approve and stay in this chat" beside "approve and start building", and no way to tell them apart.
+  it('has one button to approve, and says where stage 1 starts', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ plan: approved.metadata!.gamePlan, project: approved }), { status: 200 })));
-    const onApprovedInNewConversation = vi.fn();
-    const { onApproved } = renderBar({ onApprovedInNewConversation });
-    fireEvent.click(screen.getByTestId('game-plan-approve-new-conversation'));
-    await waitFor(() => expect(onApprovedInNewConversation).toHaveBeenCalledWith(approved));
-    expect(onApproved).not.toHaveBeenCalled();
-    expect(screen.getByTestId('game-plan-approve-new-conversation').textContent).toBe(GAME_PLAN_APPROVE_LABELS.en);
-    await waitFor(() => expect(button()!.hasAttribute('disabled')).toBe(false));
+    const { onApproved, unmount } = renderBar({ opensConversation: true });
+    expect(screen.getAllByRole('button').map((item) => item.textContent)).toEqual([GAME_PLAN_APPROVE_LABELS.en]);
+    expect(button()).toHaveAccessibleDescription(en['chat.nextStage.approveHint']);
     fireEvent.click(button()!);
-    await waitFor(() => expect(onApproved).toHaveBeenCalledWith(approved));
-    expect(onApprovedInNewConversation).toHaveBeenCalledTimes(1);
-  });
-
-  it('offers no new-conversation start where the host cannot open one', () => {
+    await waitFor(() => expect(onApproved.mock.calls).toEqual([[approved]]));
+    unmount();
     renderBar();
-    expect(screen.queryByTestId('game-plan-approve-new-conversation')).toBeNull();
+    expect(screen.queryByText(en['chat.nextStage.approveHint'])).toBeNull();
   });
 
   const refuse = (code: string) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code, message: 'in English' } }), { status: 409 })));
@@ -174,11 +167,10 @@ describe('when the plan on screen cannot be approved', () => {
   it('asks for the up-to-date plan after the chat went on, and approves nothing older', async () => {
     let sent!: () => void;
     const onAsk = vi.fn(() => new Promise<void>((resolve) => { sent = resolve; }));
-    renderBar({ latestTurn: answer, earlierPlan: 'complete', onAsk, onApprovedInNewConversation: vi.fn() });
+    renderBar({ latestTurn: answer, earlierPlan: 'complete', onAsk, opensConversation: true });
     expect(isOpen()).toBe(true);
     expect(screen.getByTestId('game-plan-outdated').textContent).toBe(en['chat.gamePlan.outdated']);
     expect(button()).toBeNull();
-    expect(screen.queryByTestId('game-plan-approve-new-conversation')).toBeNull();
     const ask = screen.getByRole('button', { name: en['chat.gamePlan.askAgain'] });
     fireEvent.click(ask);
     fireEvent.click(ask);

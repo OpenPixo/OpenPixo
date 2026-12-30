@@ -156,6 +156,8 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     const file = path.join(dir, screenProofFile(comparison.target));
     const last = drawing ? null : await readFile(file, 'utf8').then(text => JSON.parse(text) as GameVerifyResult).catch(() => null);
     if (!last?.drawing?.length) await writePrivateFileAtomic(file, JSON.stringify({ ...result, playtest: undefined, comparison, ...(drawing ? { drawing } : {}) }));
+    // It keeps who put the two beside each other last (`picturesComparedBy`).
+    else if (runId) await writePrivateFileAtomic(file, JSON.stringify({ ...last, runId }));
   }
   await writePrivateFileAtomic(path.join(dir, value.playtest ? 'latest-playtest.json' : 'latest.json'), data);
   if (result.screenshots.length) await writePrivateFileAtomic(path.join(dir, 'latest-picture.json'), data);
@@ -200,6 +202,17 @@ export async function gameScreenStates(dir: string, projectDir: string, targets:
     } catch { return { check: 'none', faults: 0 }; }
   };
   return new Map(await Promise.all([...new Set(targets)].map(async target => [target, await state(target)] as const)));
+}
+
+/** The pictures of the plan that this run put the game beside, whatever it found. */
+export async function picturesComparedBy(dir: string, targets: readonly string[], runId: string): Promise<string[]> {
+  const mine = await Promise.all(targets.map(async target => {
+    try {
+      const proof = JSON.parse(await readFile(path.join(dir, screenProofFile(target)), 'utf8')) as GameVerifyResult;
+      return proof.runId === runId && proof.comparison?.target === target;
+    } catch { return false; }
+  }));
+  return targets.filter((_, i) => mine[i]);
 }
 
 /** A screenshot, an empty script, or an older turn cannot prove an interaction. */

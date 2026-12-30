@@ -192,7 +192,7 @@ describe('屏幕上露出来多少空白', () => {
     })).toBe(0);
   });
 
-  it('门槛这个数就是药丸让位 —— 不是拍出来的', () => {
+  it('门槛是 52px', () => {
     expect(TAIL_SPACER_VISIBLE_BLANK_TRIGGER_PX).toBe(52);
   });
 });

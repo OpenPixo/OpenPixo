@@ -1,0 +1,20 @@
+.note {
+  margin: 6px 0 0;
+  padding: 0 12px;
+  font-size: var(--chat-t-mini);
+  line-height: 20px;
+  color: var(--chat-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.see {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--chat-text-strong);
+  font: inherit;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}

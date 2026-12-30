@@ -13,8 +13,12 @@ export type FirstRunGuideStep = (typeof FIRST_RUN_GUIDE_STEPS)[number];
 export const FIRST_RUN_GUIDE_STATUSES = ['active', 'skipped', 'done'] as const;
 export type FirstRunGuideStatus = (typeof FIRST_RUN_GUIDE_STATUSES)[number];
 
-/** Shown once each in the first own game: approving a plan, paying for art, trying a stage, sharing. */
-export const FIRST_RUN_HINTS = ['plan', 'art', 'stage', 'share'] as const;
+/**
+ * Shown once each in the first own game: paying for art, and sharing. Approving a plan and trying a stage had one
+ * up to 1.1.4. The plan bar and the question under a stage already ask for that, so a hint was one more place to look.
+ * What such a version saved as seen is dropped when it is read.
+ */
+export const FIRST_RUN_HINTS = ['art', 'share'] as const;
 export type FirstRunHint = (typeof FIRST_RUN_HINTS)[number];
 
 export interface FirstRunGuidePrefs {

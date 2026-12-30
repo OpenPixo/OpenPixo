@@ -94,6 +94,8 @@ interface End {
   painted?: boolean;
   failed?: boolean;
   unchecked?: PlanRunEnd['unchecked'];
+  /** The pictures it put a screen beside. */
+  compared?: string[];
   /** It deleted the file. */
   deleted?: boolean;
 }
@@ -159,11 +161,11 @@ function openPlan(approved = MOTH) {
       record = { ...record, runs: [...record.runs, { runId, conversationId: 'chat', assistantMessageId: `reply-${count}`, holds: options.holds ?? true, editedOutside: options.editedOutside ?? false, told: toldChanges(record) }] };
       return runId;
     },
-    end(runId: string, { plan: edit, reply = 'Done.', built = false, painted = false, failed = false, unchecked = [], deleted = false }: End = {}) {
+    end(runId: string, { plan: edit, reply = 'Done.', built = false, painted = false, failed = false, unchecked = [], compared = [], deleted = false }: End = {}) {
       if (edit) plan.editFile(edit);
       const read = parse();
       set(settlePlanRun(record, {
-        runId, succeeded: !failed, at: clock += 10, reply, wrote: built || painted, changedGame: built, unchecked,
+        runId, succeeded: !failed, at: clock += 10, reply, wrote: built || painted, changedGame: built, unchecked, compared,
         file: deleted ? { document: null, problem: 'missing' } : read.document ? read : { ...read, hash: 'broken' },
         request: { messageId: `message-${runId}`, conversationId: 'chat', text: messages.get(runId)! },
       }));
@@ -295,6 +297,26 @@ describe('building a stage', () => {
     expect(plan.stage('First flight')).toMatchObject({ state: 'ready', missing: [] });
     expect(plan.stage('First flight').screens.map(screen => screen.lacks)).toEqual(['the lamps, a cat', '']);
     expect(plan.changes()).toEqual(['edit First flight: built']);
+  });
+
+  // First-time user, 2026-12-30: "still missing: the start button" stood in the app for hours after a later turn had added it.
+  it('does not vouch for what a screen lacked before later changes', () => {
+    const plan = openPlan(), complete = 'Stage 1 of 4: First flight\nYou can fly.\nStage complete.';
+    const lacks = () => plan.stage('First flight').screens.map(screen => `${screen.lacks}${screen.lacksOld ? ' (old)' : ''}`);
+    plan.turn('Two pictures', { plan: addTo('First flight', 'Screen target: Street = concept/street.png\nScreen target: Letter = concept/letter.png') });
+    plan.turn('Start building', { built: true, plan: addTo('First flight', 'Built: you fly.\nStill missing: Street = a cat\nStill missing: Letter = the stamp'), reply: complete, compared: ['concept/street.png'] });
+    expect(lacks()).toEqual(['a cat', 'the stamp']);
+    // A question changes nothing, and a picture that was looked at again still lacks what the plan says.
+    plan.turn('How do I land?');
+    plan.turn('Add a cat', { built: true, compared: ['concept/letter.png'] });
+    expect(lacks()).toEqual(['a cat (old)', 'the stamp']);
+    // A turn that was stopped changed the game all the same, and the next one does not know better.
+    plan.turn('Bigger letters', { built: true, failed: true });
+    plan.turn('Is it done?');
+    expect(lacks()).toEqual(['a cat (old)', 'the stamp (old)']);
+    plan.turn('Look again', { compared: ['concept/street.png'], plan: swap('Letter = the stamp', 'Letter = the red stamp') });
+    expect(lacks()).toEqual(['a cat', 'the red stamp']);
+    expect(plan.record).not.toHaveProperty('oldLacks');
   });
 
   it('stays as it was when the user only asks something', () => {
@@ -1283,7 +1305,7 @@ describe('the file', () => {
     const undone = restorePlanRecord({ ...plan.record, fileBehind: true }, before);
     expect(undone).toMatchObject({ undoneEdit: { text: 'Two letters' }, fileBehind: true });
     const told = (runId: string): GamePlanRecord => ({ ...undone, undoneEdit: { text: 'Two letters', runId: 'told' }, runs: [{ runId, conversationId: null, assistantMessageId: null, holds: false, editedOutside: false, told: [] }] });
-    const end = (runId: string) => settlePlanRun(told(runId), { runId, succeeded: true, at: 1, file: { document: null, problem: 'missing' }, reply: '', request: null, wrote: false, changedGame: false, unchecked: [] });
+    const end = (runId: string) => settlePlanRun(told(runId), { runId, succeeded: true, at: 1, file: { document: null, problem: 'missing' }, reply: '', request: null, wrote: false, changedGame: false, unchecked: [], compared: [] });
     expect(end('told')).not.toHaveProperty('undoneEdit');
     expect(end('another')).toHaveProperty('undoneEdit');
   });

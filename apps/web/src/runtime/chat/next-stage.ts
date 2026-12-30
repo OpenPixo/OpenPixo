@@ -1,12 +1,15 @@
 import {
   approvedGameStages,
   finishedGameStage,
+  gameStageGaps,
   nextGameStage,
+  offersNextStage,
   type GamePlanState,
   type GamePlanView,
   type GameStageReview,
   type GameStageView,
   type NextGameStage,
+  type QuestionForm,
 } from '@openpixo/contracts';
 import { planQuestion } from './plan-question';
 
@@ -38,6 +41,20 @@ export function endsLastStage(plan: GamePlanState | null | undefined, latestRepl
   if (plan?.status !== 'approved' || !view || !finishedGameStage(latestReply) || planQuestion(view, false) || hasAgreedWork(view)) return false;
   const current = currentGameStage(view);
   return current?.state === 'ready' && !approvedGameStages(view).some((stage) => stage.state === 'todo');
+}
+
+/**
+ * Whether the open question under the latest reply is where the user goes on from this stage: it has the choice
+ * that goes on to `offer`, or nothing follows the stage (`ends`). The question is then the one place that asks.
+ */
+export function questionGoesOn(form: Pick<QuestionForm, 'questions'> | null, offer: NextGameStage | null, ends: boolean): boolean {
+  return form !== null && (offer ? offersNextStage(form, offer) : ends);
+}
+
+/** What the stage the user is trying lacks beside its pictures. Not what a later turn may have put in since. */
+export function currentStageGaps(view: GamePlanView | null | undefined) {
+  const stage = view ? currentGameStage(view) : null;
+  return stage?.state === 'ready' ? gameStageGaps(stage).filter((screen) => !screen.lacksOld) : [];
 }
 
 /** Something agreed for the stage the user is trying is not in the game yet: “go on” builds that first. */

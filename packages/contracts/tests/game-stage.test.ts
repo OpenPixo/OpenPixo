@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { finishedGameStage, firstGameStageLabel, kickoffStage, nextGameStage, nextStageAnswer, parseGameStageLabel, renderNextStageKickoff } from '../src/api/game-stage.js';
+import { finishedGameStage, firstGameStageLabel, kickoffStage, nextGameStage, nextStageAnswer, offersNextStage, parseGameStageLabel, renderNextStageKickoff } from '../src/api/game-stage.js';
 
 describe('a build reply\'s stage label', () => {
   it('reads the label the agent opens a build reply with, in either language', () => {
@@ -129,5 +129,13 @@ describe('nextStageAnswer', () => {
     for (const label of ['继续做阶段 3', '继续做阶段 5', 'Go on to the next stage']) expect(nextStageAnswer(form(label), { q: 'proceed' }, null)).toEqual({ note: '' });
     expect(nextStageAnswer(form('好，去森林', 'next-stage'), { q: 'next-stage' }, null)).toEqual({ note: '' });
     expect(nextStageAnswer(form('继续做阶段 3'), { q: 'tweak' }, null)).toBeNull();
+  });
+
+  it('knows a question that has such a choice from one that has none', () => {
+    expect(offersNextStage(form('继续做阶段 3'), next)).toBe(true);
+    expect(offersNextStage(form('好，去森林', 'next-stage'), null)).toBe(true);
+    expect(offersNextStage(form('继续做阶段 5'), next)).toBe(false);
+    expect(offersNextStage(form('继续做阶段 5'), null)).toBe(true);
+    expect(offersNextStage({ questions: [{ id: 'q', label: '手感怎么样？', type: 'text' }] }, null)).toBe(false);
   });
 });

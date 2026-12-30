@@ -3,8 +3,10 @@ import { FIRST_RUN_GUIDE_STEPS, nextFirstRunGuideStep, parseFirstRunGuide } from
 
 describe('first-login walkthrough state', () => {
   it('keeps what it knows and drops the rest', () => {
-    expect(parseFirstRunGuide({ status: 'active', step: 'ask', projectId: 'p1', hintsSeen: ['share', 'plan', 'nope', 'plan'], extra: true }))
-      .toEqual({ status: 'active', step: 'ask', projectId: 'p1', hintsSeen: ['plan', 'share'] });
+    expect(parseFirstRunGuide({ status: 'active', step: 'ask', projectId: 'p1', hintsSeen: ['share', 'art', 'nope', 'art'], extra: true }))
+      .toEqual({ status: 'active', step: 'ask', projectId: 'p1', hintsSeen: ['art', 'share'] });
+    // Saved by 1.1.4, which had two more.
+    expect(parseFirstRunGuide({ status: 'done', step: 'make', hintsSeen: ['plan', 'art', 'stage'] })).toEqual({ status: 'done', step: 'make', hintsSeen: ['art'] });
     expect(parseFirstRunGuide({ status: 'done', step: 'make', projectId: '', hintsSeen: 'plan' })).toEqual({ status: 'done', step: 'make' });
     expect(parseFirstRunGuide({ status: 'done', step: 'make', projectId: 'x'.repeat(201) })).toEqual({ status: 'done', step: 'make' });
   });

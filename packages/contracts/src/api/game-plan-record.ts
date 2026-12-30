@@ -74,6 +74,8 @@ export interface GameScreenView extends GameScreenTarget {
   faults: number;
   /** What the agent wrote that it still lacks beside its picture. Empty: nothing. Left out while it has not said. */
   lacks?: string;
+  /** The game changed since that was written, and nobody has put the screen beside its picture again: it may be there by now. */
+  lacksOld?: true;
   /** Where that is something: its place among the stage's gaps as the agent ordered them, the biggest first. */
   gap?: number;
 }

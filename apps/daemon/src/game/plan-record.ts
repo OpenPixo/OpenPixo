@@ -83,6 +83,11 @@ export interface GamePlanRecord {
   half?: string[];
   /** Ids of the changes that left the plan after a turn had worked on them: the game may still have them. */
   leftOver?: string[];
+  /**
+   * What the plan said a screen still lacks, by its picture, when a turn changed the game without putting the two
+   * beside each other again. For as long as the plan says the same, nobody knows whether it is still so.
+   */
+  oldLacks?: Record<string, string>;
   /** Ids of the changes the user took back. Undoing another turn does not bring them back. */
   takenBack?: string[];
 }
@@ -286,6 +291,21 @@ export interface PlanRunEnd {
   changedGame: boolean;
   /** What the app's own checks of this run did not find. */
   unchecked: Array<'playtest' | 'comparison'>;
+  /** The pictures this run put a screen beside. */
+  compared: readonly string[];
+}
+
+/** What the plan says each screen still lacks, by its picture. */
+const lacksByPicture = (document: GamePlanDocument) =>
+  new Map(document.stages.flatMap(stage => gameStageScreenLacks(stage)).flatMap(({ target, lacks }) => lacks ? [[target, lacks] as const] : []));
+
+/** A line that a run left word for word while it changed the game says how the screen was, not how it is. */
+function withOldLacks(before: GamePlanDocument, record: GamePlanRecord, end: PlanRunEnd): GamePlanRecord {
+  if (!end.changedGame && !end.compared.length) return record;
+  const said = lacksByPicture(before), { oldLacks = {}, ...rest } = record;
+  const old = Object.fromEntries([...lacksByPicture(record.document)].filter(([target, lacks]) =>
+    !end.compared.includes(target) && (oldLacks[target] === lacks || (end.changedGame && said.get(target) === lacks))));
+  return Object.keys(old).length ? { ...rest, oldLacks: old } : rest;
 }
 
 /**
@@ -365,7 +385,10 @@ function withoutProof(marks: GamePlanRecord['marks'], end: PlanRunEnd): GamePlan
 /** The end of a run: its edit of the plan, then the stage it built. */
 export function settlePlanRun(record: GamePlanRecord, end: PlanRunEnd): GamePlanRecord {
   const open = record.runs.find(run => run.runId === end.runId);
-  if (!open) return record;
+  return open ? withOldLacks(record.document, settleOpenRun(record, open, end), end) : record;
+}
+
+function settleOpenRun(record: GamePlanRecord, open: OpenPlanRun, end: PlanRunEnd): GamePlanRecord {
   let next: GamePlanRecord = { ...record, runs: record.runs.filter(run => run !== open) };
   if (open.editedOutside) {
     // Its other edits are not this run's.
@@ -672,7 +695,7 @@ export function planView(record: GamePlanRecord, facts: { file: GamePlanFileStat
       const mark = record.marks[stage.id];
       return { id: stage.id, number: approved?.number ?? null, title: shown.title, text: shown.body, pictures: gameStagePictures(shown),
         screens: gameStageScreenLacks({ body: shown.body, ...(stage.built ? { built: stage.built } : {}) }).map(({ lacks, ...screen }) => ({ ...screen, ...(facts.screens?.get(screen.target) ?? { check: 'none' as const, faults: 0 }),
-          ...(lacks === null ? {} : { lacks }) })), built: stage.built ?? null,
+          ...(lacks === null ? {} : { lacks }), ...(lacks && record.oldLacks?.[screen.target] === lacks ? { lacksOld: true as const } : {}) })), built: stage.built ?? null,
         state: mark?.state ?? 'todo', missing: mark?.missing ?? [], ...(mark?.unproven ? { stopped: true as const } : {}),
         waiting: waiting ? { changeId: waiting.id, kind: waiting.kind as 'add' | 'drop' | 'edit' } : null };
     }),

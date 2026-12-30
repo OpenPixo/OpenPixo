@@ -23,7 +23,7 @@
  * 这条判据只钉「祖先链上不许同时有圆角和裁剪」,不钉具体数值。
  *
  * ── 为什么自己算层叠 ────────────────────────────────────────────────────
- * 同 `w95-plan-pill-bottom-reserve.test.tsx`:jsdom 的 `getComputedStyle` 不做
+ * jsdom 的 `getComputedStyle` 不做
  * 优先级,这里只借它做选择器匹配,层叠(优先级 → 源码顺序)自己算。
  * `.pane { overflow: hidden }` 在 shell.css,`border-radius` 在 routines.css 的
  * `.app .split-chat-slot > .pane` —— 两条规则合起来才是那个圆角裁剪,单看任何

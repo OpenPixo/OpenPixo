@@ -49,7 +49,7 @@ export function GuideCard({ step, tone, title, body, actions, onSkip }: {
 }
 
 const HINT_COPY: Record<FirstRunHint, keyof Dict> = {
-  plan: 'guide.hint.plan', art: 'guide.hint.art', stage: 'guide.hint.stage', share: 'guide.hint.share',
+  art: 'guide.hint.art', share: 'guide.hint.share',
 };
 
 /** A one-time hint in the user's first own game: one sentence, closed for good. */

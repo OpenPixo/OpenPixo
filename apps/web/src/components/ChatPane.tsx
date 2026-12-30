@@ -1,4 +1,4 @@
-import { PRODUCT_NAME, gamePlanIsPending, nextStageAnswer, parseGameStageLabel, pendingAgentReconnect } from '@openpixo/contracts';
+import { PRODUCT_NAME, gamePlanIsPending, nextStageAnswer, offersNextStage, parseGameStageLabel, pendingAgentReconnect } from '@openpixo/contracts';
 import { Button, ConfirmDialog } from '@openpixo/components';
 import { composerDraftKey } from '../runtime/chat/composer-draft';
 import type { QueueHold } from '../runtime/chat/queue-hold';
@@ -94,10 +94,10 @@ import type { ProjectComposerPrefill } from '../state/composer-prefill';
 import { useLiquidGlass } from '../hooks/useLiquidGlass';
 import { fetchProjectMediaTasks, projectRawUrl } from '../providers/registry';
 
-import { formAnswersDisplayBody, isFormAnswersMessage } from '../artifacts/question-form';
+import { formAnswersDisplayBody, isFormAnswersMessage, splitOnQuestionForms } from '../artifacts/question-form';
 
 import type { TodoItem } from '../runtime/todos';
-import type { AppliedPluginSnapshot, ChatSessionMode, WorkspaceContextItem } from '@openpixo/contracts';
+import type { AppliedPluginSnapshot, ChatSessionMode, GameStageReview, WorkspaceContextItem } from '@openpixo/contracts';
 import type {
   TrackingProjectKind,
   TrackingRunRecoveryActionType,
@@ -107,7 +107,6 @@ import type { AppConfig, ChatAttachment, ChatMessage, ChatMessageFeedbackChange,
 import { agentDisplayName } from '../utils/agentLabels';
 import { AssistantMessage, type QuestionFormSubmitHandler } from './AssistantMessage';
 import { chatSeam } from './chat/ChatRoot';
-import { PlanPill } from './chat/PlanPill';
 import { RunStatusLine } from './chat/RunStatusLine';
 import { ContextIndicator } from './chat/ContextIndicator';
 import { SkillNamesProvider } from './chat/SkillNames';
@@ -115,6 +114,9 @@ import { latestContextUsage } from '../runtime/chat/context-usage';
 import { GamePlanBar } from './chat/GamePlanBar';
 import { GamePlanChangeLine } from './chat/GamePlanChangeLine';
 import { NextStageLine } from './chat/NextStageLine';
+import { StageCardContext, type StageCard } from './chat/StageCardNote';
+import { useWaitingCardInView } from './chat/useWaitingCardInView';
+import { stageLacksText } from './game-plan/plan-text';
 import { ArtBudgetLine } from './chat/ArtBudgetLine';
 import { useGamePlan } from './game-plan/useGamePlan';
 import { useUnseenMoments } from './game-plan/useUnseenMoments';
@@ -122,7 +124,7 @@ import { PANEL_PLAN_ROOT, PANEL_PLAN_SCREENS } from './panel/panel-nav';
 import { useProjectRunActive } from '../hooks/useProjectRunStatuses';
 import { useRunSilentSince } from '../hooks/useRunSilentSince';
 import { lastArtRequest } from '../runtime/chat/art-request';
-import { nextStageOffer } from '../runtime/chat/next-stage';
+import { currentStageGaps, endsLastStage, nextStageOffer, planStageReview, questionGoesOn } from '../runtime/chat/next-stage';
 import { earlierPlanIn, isSteeredMessage, latestReviewTurn, planApproval } from '../runtime/chat/review-turn';
 import { planQuestion } from '../runtime/chat/plan-question';
 import { conversationWaitsFor, deriveRunStatusLine } from '../runtime/chat/run-status';
@@ -130,7 +132,6 @@ import { onShowWaiting } from '../runtime/run-notices';
 import { RunApprovals } from './chat/CodexApprovals';
 import { QueuedSendStack, type QueuedSendDropEdge } from './chat/QueuedSendStack';
 import { ChatScrollEdge } from './chat/ChatScrollEdge';
-import { planPillState } from '../runtime/chat/plan-pill';
 import {
   assistantMessageNeverHadARun,
   lastAssistantTurnId,
@@ -623,6 +624,11 @@ function latestAssistantRunId(messages: ChatMessage[]): string | undefined {
 
 /** How long an early "go on" waits, after its turn has ended, for the plan to say which stage is next. */
 const EARLY_GO_ON_WAIT_MS = 10_000;
+
+/** What the AI does first when the user goes on from a stage the app does not count as built yet. The plan's own note tells it. */
+const STAGE_CARD_FIRST = {
+  'needs-replay': 'chat.nextStage.cardReplay', 'needs-comparison': 'chat.nextStage.cardCompare', 'needs-record': 'chat.nextStage.cardRecord',
+} as const satisfies Record<Exclude<GameStageReview, 'ready'>, keyof Dict>;
 type QuestionAnswer = NonNullable<Parameters<QuestionFormSubmitHandler>[5]>;
 /** `done(true)`: the answer is dealt with. `false`: it still has to go to this conversation. */
 interface EarlyGoOn { conversationId: string | null; messageId: string | undefined; answered: QuestionAnswer; done: (handled: boolean | Promise<boolean>) => void }
@@ -1331,31 +1337,21 @@ export function ChatPane({
     return isActiveRunStatus(latest?.runStatus) ? pendingAgentReconnect(latest?.events) : null;
   }, [displayMessages]);
   /*
-   * 输入框上方那枚「第 N / M 步」药丸的两个输入。
-   *
-   * 药丸说的是「**这一轮**跑到第几步」,所以它要的是 agent 这一轮自己重发的那份清单
-   * (`todosDeclaredByLatestTurn`)—— 和流水里那张卡同一个判据、同一个 primitive。
-   * agent 这一轮没重发,它就没有话要说:决定接着做 / 重新规划 / 撂下,是 agent 的事,
-   * 不是客户端替它认领上一轮的清单。
-   *
-   * 曾经这里用的是**会话级**的 `latestTodoWriteInputFromMessages`(整个会话里倒着找
-   * 最新一份)。那是钉顶卡时代的取数,比跨轮召回早两个月;召回落地时改的是卡那条路,
-   * 药丸留在了原地。表现出来就是:用户插一句无关的问题,那一轮 agent 一个字的清单都
-   * 没发,输入框上却还挂着上一轮的「第 3 / 4 步」。
-   *
-   * 「还在跑吗」照抄 `shouldBalanceFinishedTranscript` 的那对判据:`streaming` 是本地
-   * 流式旗标,`hasActiveRunMessage` 兜住刷新后 run 仍在跑的那一路(此时没有本地流)。
+   * The list the agent declared in THIS turn (`todosDeclaredByLatestTurn`), the same one its card in the
+   * transcript shows. A turn that declared none has nothing to say: whether to go on, plan again or drop
+   * the old list is the agent's decision, never the client's.
    */
-  const planPillTodos = useMemo(
+  const turnTodos = useMemo(
     () => todosDeclaredByLatestTurn(displayMessages),
     [displayMessages],
   );
-  const planPillRunning = streaming || hasActiveRunMessage;
+  /** `hasActiveRunMessage` covers a run that goes on after a reload, without a local stream. */
+  const turnRunning = streaming || hasActiveRunMessage;
   /*
    * 输入框上方那一行「现在整体在干什么」(`chat/RunStatusLine`,判据在
-   * `runtime/chat/run-status.ts`)。它和药丸各答各的:药丸答「第几步」、只在跑着且贴底时
-   * 出现;这一行永远在,答「此刻在干什么」,当前那一步的名字只当细节带上。
-   * 清单取同一份 `planPillTodos` —— agent 本轮没重发清单,这一行也不认领上一轮的。
+   * `runtime/chat/run-status.ts`)。它永远在,当前那一步的名字只当细节带上,不数第几步:
+   * 「第 3 / 6 步」是 AI 自己的待办,用户却读成游戏做到哪了(2026-12-30 撤掉)。
+   * agent 本轮没重发清单,这一行也不认领上一轮的。
    */
   const [approvalWaitingSince, setApprovalWaitingSince] = useState<number | null>(null);
   const contextUsage = useMemo(
@@ -1379,7 +1375,7 @@ export function ChatPane({
     }
     return latest;
   }, [displayMessages, streaming]);
-  const silentSince = useRunSilentSince(statusTurn?.runId, planPillRunning, statusTurn?.startedAt);
+  const silentSince = useRunSilentSince(statusTurn?.runId, turnRunning, statusTurn?.startedAt);
   const runStatusLine = useMemo(() => deriveRunStatusLine({
     latest: statusTurn,
     streaming,
@@ -1387,47 +1383,24 @@ export function ChatPane({
     planReady: !viewerOnly && gamePlanIsPending(projectMetadata) && planApproval(statusTurn ?? undefined, null)?.kind === 'ready',
     awaitingApproval: approvalWaitingSince !== null,
     reconnecting: reconnect ? !reconnect.exhausted : agentReconnect != null,
-    todos: planPillTodos,
+    todos: turnTodos,
     ...(statusTurn?.runId ? { mediaTasks: mediaTasksByRunId.get(statusTurn.runId) ?? [] } : {}),
     silentSince,
     projectFiles,
-  }), [statusTurn, displayMessages, streaming, viewerOnly, projectMetadata, approvalWaitingSince, reconnect, agentReconnect, planPillTodos, mediaTasksByRunId, silentSince, projectFiles]);
+  }), [statusTurn, displayMessages, streaming, viewerOnly, projectMetadata, approvalWaitingSince, reconnect, agentReconnect, turnTodos, mediaTasksByRunId, silentSince, projectFiles]);
   /*
    * A question form is waiting on the user (owner decision 2026-11-10: it must
    * be impossible to miss). The composer stays usable — a typed reply is a
    * valid answer — but its placeholder says so, and the status line turns into
-   * a "question above ↑" button that brings the form back into view.
+   * a "question above ↑" button that brings the form back into view, for as
+   * long as the form is out of it.
    */
   const questionPending = runStatusLine.activity === 'awaitingAnswer' && !viewerOnly;
   /** The same for a step or art spending that waits for the user's approval. */
   const approvalPending = runStatusLine.activity === 'awaitingApproval' && !viewerOnly;
-  /**
-   * 这一轮**有没有**计划可展示 —— 和「此刻挂不挂得出来」是两件事,别并成一个。
-   *
-   * 底部那块预留空白(`has-plan-pill-reserve`)钉在这一条上,而不是钉在可见性上:
-   * 预留是 `.chat-log` 的 padding-bottom,也就是真实可滚内容的一部分。跟着可见性
-   * 开关,上滚的那一刻 52px 会从内容里抽走,`scrollHeight` 当场缩水、「离底多远」
-   * 跟着变小,有机会被判回「贴底」→ 药丸回来 → 预留回来 —— 一个自己喂自己的抖动环。
-   */
-  const planPillEligible = planPillState(planPillTodos, planPillRunning) !== null;
-  /**
-   * 底部只有一个浮层位,归谁由**滚动位置**说了算。
-   *
-   * 原来这里写的是 `scrolledFromBottom && !planPillVisible` —— Plan 无条件赢。
-   * 而 Plan 在整个有计划的 run 期间都成立,于是「回到最新」在跑任务时**永远出不来**:
-   * 往上滚一屏,唯一的回底入口就被遮死一整轮,只能一路手动滚回去。
-   * (互斥是 #6142 带进来的:那一版只解决了「同一个位置塞不下两个」,
-   * 没有回答「被挤掉的那个正是唯一的出路怎么办」。)
-   *
-   * 按位置分工才对:人在上面时他要的是回到最新 —— 那一刻「跑到第几步了」既不紧急、
-   * 也不是他伸手要够的东西;人贴着底时他已经在最新上,回底按钮无事可做,
-   * 位置该让给进度。两者因此天然不同时出现,不需要谁给谁让一档。
-   *
-   * 队列展开时是第三个例外(K1,参照 #8165):展开的队列叠在 transcript 底部
-   * 同一角上,「回到最新」这时候让位,队列收起后回来。
-   */
+  const waitingCardInView = useWaitingCardInView(logRef, tab === 'chat' && (questionPending || approvalPending));
+  /** 人在上面时才要「回到最新」。队列展开时它叠在同一角上,那时让位,收起后回来(K1,参照 #8165)。 */
   const showJumpToLatest = scrolledFromBottom && !queuedSendExpanded;
-  const planPillVisible = planPillEligible && !scrolledFromBottom;
   // Historical messages remain intact. Only their current recovery surface is
   // replaced, by identity rather than diagnostic text (the next run may fail alike).
   const retryCandidate = retryableAssistantMessage(
@@ -2614,8 +2587,7 @@ export function ChatPane({
     };
 
     /* chat-log 之外、但会改变可用高度的发送队列和输入框占位块随数据出没,
-       所以要跟一份“当前观察的是谁”。PlanPill 已改为滚动区内的绝对定位浮层,
-       不再改变可用高度,因此不得加入这个 observer 契约。 */
+       所以要跟一份“当前观察的是谁”。 */
     const outsideLog = (ref: MutableRefObject<HTMLDivElement | null>) => {
       let observed: Element | null = null;
       return () => {
@@ -3219,7 +3191,7 @@ export function ChatPane({
    * 钉顶松手时占位块是**冻住**的(见 `onScroll` 那段注释:留着当真实可滚区域,
    * 往下滚才不会突然到底)。代价是它整轮不动:实测一轮开始撑到 215px,32 秒后
    * 还是 215px,而这期间回复长了 522px。用户滚回底部看到的就是「内容一小块,
-   * 下面一大片空白,浮动药丸孤零零挂在最底」。
+   * 下面一大片空白」。
    *
    * ## 什么时候收 —— 不是「离底 N 像素」,是「这块空白戳没戳进视口」
    *
@@ -3456,8 +3428,9 @@ export function ChatPane({
   // A whole game built in one conversation ran for five hours and was cut down to a summary four
   // times (长夜, 2026-12-28), because the card's "go on" kept the user in it. The daemon still
   // checks the stage: when it refuses, the answer goes to this conversation as before.
+  // A chat that has built nothing builds the stage itself, as the line above the message box offers there.
   const goOn = (messageId: string | undefined, answered: QuestionAnswer | undefined): Promise<boolean> | null => {
-    if (!stageOffer || !answered || planHeld || !planKnown || messageId !== latestTurn?.id) return null;
+    if (!stageOffer || !chatHasBuilt || !answered || planHeld || !planKnown || messageId !== latestTurn?.id) return null;
     const step = nextStageAnswer(answered.form, answered.answers, stageOffer);
     return step && onStartNextStageConversation ? onStartNextStageConversation(step.note) : null;
   };
@@ -3472,6 +3445,27 @@ export function ChatPane({
     return new Promise((done) => setEarlyGoOn({ conversationId: activeConversationId, messageId, answered, done }));
   };
   const planSettled = !planHeld && planKnown;
+  /*
+   * One place to go on from a finished stage. A first-time user (2026-12-30) had four at once: the question under
+   * the reply, a hint, the line above the message box with two buttons, and "a question is waiting". When that
+   * question has the choice to go on, it is the one: the line stays closed and what it had to say stands at the card.
+   */
+  const openQuestion = useMemo(() => (latestTurn && !nextUserContentByAssistantId.has(latestTurn.id)
+    ? splitOnQuestionForms(latestAssistantText).flatMap((part) => (part.kind === 'form' ? [part.form] : [])).at(-1) ?? null : null),
+  [latestTurn, nextUserContentByAssistantId, latestAssistantText]);
+  const onCard = questionGoesOn(openQuestion, stageOffer, planApproved && endsLastStage(projectMetadata?.gamePlan, latestAssistantText, gamePlan.view));
+  const cardHeld = planAsks?.kind === 'change' && openQuestion !== null && offersNextStage(openQuestion, null);
+  const stageCard = useMemo<StageCard | null>(() => {
+    if (!latestTurn || !gamePlan.view || !(cardHeld || (onCard && planSettled))) return null;
+    if (cardHeld) return { messageId: latestTurn.id, held: true, note: t('chat.nextStage.cardHeld') };
+    const review = planStageReview(gamePlan.view), gaps = currentStageGaps(gamePlan.view);
+    return {
+      messageId: latestTurn.id,
+      held: false,
+      note: review === 'ready' ? stageLacksText(t, gaps, unseenMoments) || null : t(STAGE_CARD_FIRST[review]),
+      ...(review === 'ready' && gaps.length && onRequestOpenFile ? { onSeeLacks: () => onRequestOpenFile(PANEL_PLAN_SCREENS) } : {}),
+    };
+  }, [latestTurn, gamePlan.view, cardHeld, onCard, planSettled, unseenMoments, onRequestOpenFile, t]);
   useEffect(() => {
     if (!earlyGoOn || streaming || earlyGoOn.conversationId !== activeConversationId) return undefined;
     const release = () => {
@@ -3493,8 +3487,8 @@ export function ChatPane({
     {/* 住在输入框插槽里:插槽本来就在滚动跟随的 ResizeObserver 名单上(见 `syncComposerSlot`) */}
     <RunStatusLine
       status={runStatusLine}
-      onJumpToQuestion={questionPending ? jumpToPendingQuestion : undefined}
-      onJumpToApproval={approvalPending ? jumpToPendingApproval : undefined}
+      onJumpToQuestion={questionPending && !waitingCardInView ? jumpToPendingQuestion : undefined}
+      onJumpToApproval={approvalPending && !waitingCardInView ? jumpToPendingApproval : undefined}
       trailing={contextUsage ? <ContextIndicator usage={contextUsage} /> : null}
     />
     {guideSlot}
@@ -3506,17 +3500,12 @@ export function ChatPane({
       streaming={streaming}
       viewerOnly={viewerOnly}
       onAsk={sendDisabled ? undefined : sendForUser}
-      onApproved={(project) => {
+      opensConversation={onStartNextStageConversation !== undefined}
+      onApproved={async (project) => {
         onProjectMetadataChange?.(project);
-        void sendForUser(t('chat.gamePlan.startMessage'));
+        // Planning stays behind; stage 1 starts with only the plan and the notes. Here only when no new conversation opens.
+        if (!await onStartNextStageConversation?.()) void sendForUser(t('chat.gamePlan.startMessage'));
       }}
-      {...(onStartNextStageConversation ? {
-        onApprovedInNewConversation: async (project: Project) => {
-          onProjectMetadataChange?.(project);
-          // Planning stays behind; stage 1 starts with only the plan and the notes.
-          if (!await onStartNextStageConversation()) void sendForUser(t('chat.gamePlan.startMessage'));
-        },
-      } : {})}
     />
     <GamePlanChangeLine
       question={planAsks}
@@ -3536,6 +3525,7 @@ export function ChatPane({
       // The daemon starts no stage while any chat of the game has a turn.
       streaming={planHeld}
       viewerOnly={viewerOnly}
+      onCard={onCard}
       unseen={unseenMoments}
       onStart={onStartNextStageConversation}
       onStartHere={chatHasBuilt || sendDisabled ? undefined : sendForUser}
@@ -3825,9 +3815,6 @@ export function ChatPane({
                   loading ? 'is-loading' : '',
                   'is-scrollable',
                   shouldBalanceFinishedTranscript ? 'is-balanced-transcript' : '',
-                  /* 预留跟着**这一轮有没有计划**走,不跟着药丸此刻挂没挂。
-                     理由见上面 `planPillEligible` 的注释:跟着可见性会抖。 */
-                  planPillEligible ? 'has-plan-pill-reserve' : '',
                 ].filter(Boolean).join(' ')}
                 ref={logRef}
                 data-testid="chat-log"
@@ -3896,6 +3883,7 @@ export function ChatPane({
                   <OlderTurnsFold hiddenTurns={olderTurns.hiddenTurns} onReveal={revealOlderTurns} />
                 ) : null}
                 <SkillNamesProvider skills={skills}>
+                <StageCardContext.Provider value={stageCard}>
                 <AutoCollapseGateContext.Provider value={autoCollapseGate}>
                 <ChatRows
                   items={visibleChatRenderItems}
@@ -3953,6 +3941,7 @@ export function ChatPane({
                   highlightedUserMessageId={chatRailHighlightedMessageId}
                 />
                 </AutoCollapseGateContext.Provider>
+                </StageCardContext.Provider>
                 </SkillNamesProvider>
                 {displayError ? (
                   /*
@@ -4059,8 +4048,7 @@ export function ChatPane({
                 {/*
                   * 升级卡(交付稿第 75 / 76 格)。**流水里的一张卡,不是弹窗** ——
                   * 产品 2026-08-26 裁决「告警可继续的不弹窗,只有卡片;余额不足再弹窗」。
-                  * 不挡发送(D4)。和 `PlanPill` 不同:那枚是钉在 composer 上方的,
-                  * 这张在流水里随内容滚。
+                  * 不挡发送(D4),在流水里随内容滚。
                   *
                   * ⚠️ **这里画的只剩「没有轮次可锚」那一档。** T61 之后,有主的读数
                   * 由锚点那一轮自己画(`ChatRows` 的 `lowBalanceTurnCards`)——
@@ -4117,43 +4105,23 @@ export function ChatPane({
                   onSelectionActivityChange={handleQuoteSelectionActivityChange}
                 />
                 </div>
-                {/* 底部只有这一个浮层位:宿主统一负责水平中线与 bottom,两个胶囊
-                    只负责自己的外观。谁占着由**滚动位置**定(见上面 `planPillVisible`),
-                    所以这里永远只挂一个 —— 二选一是真的二选一,没有「同时出现时谁上移
-                    一档」这种情况可讲。
-
-                    占位的那个直接不挂另一个,而不是只摘 active class:两个胶囊叠在
-                    同一个 flex 位上时,收着的那个仍占宽度,会把占着的那个推离中线。
-
-                    Plan 让开时 Jump 是「已经点亮着挂上来」的,没有入场动画 —— 这是
-                    有意的:它跟着用户的滚动走,立刻出现比补一段 200ms 淡入更跟手。
-                    没有 Plan 那一路 Jump 仍旧常驻,进 / 退场 transition 完整播放。
+                {/* 底部的浮层位:宿主负责水平中线与 bottom,按钮只负责自己的外观。按钮常驻,
+                    收着时只摘 active class,进 / 退场 transition 才播得完整。
                     会话历史打开时也不删它(OPEND-2420),遮挡仍由堆叠层负责。 */}
-                <div
-                  className={`chat-bottom-float-slot${planPillVisible ? ' has-plan-pill' : ''}`}
-                  data-testid="chat-bottom-float-slot"
-                >
-                  {planPillVisible ? (
-                    <PlanPill
-                      todos={planPillTodos}
-                      running={planPillRunning}
-                      waiting={approvalWaitingSince !== null}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      ref={jumpBtnGlassRef}
-                      className={`chat-jump-btn pixo-glass-refract${showJumpToLatest ? ' chat-jump-btn-active' : ''}`}
-                      data-testid="chat-jump-btn"
-                      onClick={jumpToBottom}
-                      title={t('chat.scrollToLatest')}
-                      aria-hidden={!showJumpToLatest}
-                      tabIndex={showJumpToLatest ? 0 : -1}
-                    >
-                      <Icon name="arrow-up" size={14} style={{ transform: 'rotate(180deg)' }} />
-                      <span>{t('chat.jumpToLatest')}</span>
-                    </button>
-                  )}
+                <div className="chat-bottom-float-slot" data-testid="chat-bottom-float-slot">
+                  <button
+                    type="button"
+                    ref={jumpBtnGlassRef}
+                    className={`chat-jump-btn pixo-glass-refract${showJumpToLatest ? ' chat-jump-btn-active' : ''}`}
+                    data-testid="chat-jump-btn"
+                    onClick={jumpToBottom}
+                    title={t('chat.scrollToLatest')}
+                    aria-hidden={!showJumpToLatest}
+                    tabIndex={showJumpToLatest ? 0 : -1}
+                  >
+                    <Icon name="arrow-up" size={14} style={{ transform: 'rotate(180deg)' }} />
+                    <span>{t('chat.jumpToLatest')}</span>
+                  </button>
                 </div>
               </div>
               {chatLogTray}
@@ -5335,11 +5303,7 @@ function includeVirtualRowByKey<T extends { key: string }>(
 }
 
 // NOTE(sync/main): origin/main's `PinnedTodoSlot` is deliberately NOT carried over.
-// This branch retired the pinned-todo slot; the plan pill (`planPillTodos` above,
-// rendered by `chat/PlanPill`) took its place. The pill is NOT the pinned slot in
-// a new shape: the slot spoke for the conversation and pinned the newest snapshot
-// anywhere in it, while the pill speaks for the turn in progress and reads only
-// what that turn declared (`todosDeclaredByLatestTurn`).
+// The list lives in the turn that declared it; the status line names its current step in words.
 // main's fix inside that component (`continuableUnfinishedTodos`, so a settled
 // strategy verdict outranks a stale snapshot) still lands via AssistantMessage.tsx.
 

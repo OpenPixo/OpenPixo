@@ -101,14 +101,14 @@ describe('the walkthrough store', () => {
 
   it('closes each hint once, and gives an experienced user none', () => {
     daemon();
-    closeFirstRunHint('plan');
+    closeFirstRunHint('art');
     expect(hasUnsavedSettings()).toBe(false);
     startFirstRunGuide('sample');
     closeFirstRunHint('share');
-    closeFirstRunHint('plan');
-    closeFirstRunHint('plan');
-    expect(readFirstRunGuide()).toMatchObject({ status: 'active', hintsSeen: ['plan', 'share'] });
+    closeFirstRunHint('art');
+    closeFirstRunHint('art');
+    expect(readFirstRunGuide()).toMatchObject({ status: 'active', hintsSeen: ['art', 'share'] });
     declineFirstRunGuide();
-    expect(readFirstRunGuide()).toEqual({ status: 'skipped', step: 'play', hintsSeen: ['plan', 'art', 'stage', 'share'] });
+    expect(readFirstRunGuide()).toEqual({ status: 'skipped', step: 'play', hintsSeen: ['art', 'share'] });
   });
 });

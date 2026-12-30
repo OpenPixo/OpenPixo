@@ -5,10 +5,10 @@
  * ── 为什么专门给这一条写测试 ───────────────────────────────────────────
  * 底部空间其实是**两块叠起来**的:
  *
- *     底部空间 = `.chat-log` 的 padding-bottom(静态地板,给药丸让位)
+ *     底部空间 = `.chat-log` 的 padding-bottom(静态地板)
  *              + `.chat-log-tail-spacer` 的高度(动态顶补,给 anchor-to-top 用)
  *
- * 用户同一天报了方向相反的两条:滚到底时空白**不够**(药丸压字),
+ * 用户同一天报了方向相反的两条:滚到底时空白**不够**,
  * 和刚发完消息时空白**过多**。所以「抬高地板」必须先证明它不会把顶补也一起抬高,
  * 否则修一条会加重另一条。
  *
@@ -52,7 +52,7 @@ function geometryFor(padBottom: number, spacerHeight: number) {
   };
 }
 
-describe('W95 反向 · 抬高药丸预留不会撑大 anchor-to-top 的空白', () => {
+describe('W95 反向 · 抬高底部地板不会撑大 anchor-to-top 的空白', () => {
   it('占位块把地板的增量正好吃掉:两块之和不变', () => {
     const before = anchorSpacerHeight(geometryFor(OLD_PAD, 0));
     const after = anchorSpacerHeight(geometryFor(NEW_PAD, 0));
@@ -71,7 +71,7 @@ describe('W95 反向 · 抬高药丸预留不会撑大 anchor-to-top 的空白',
     }
   });
 
-  it('内容长满之后两档都收到 0 —— 此时底部只剩地板,正是药丸要的那块', () => {
+  it('内容长满之后两档都收到 0 —— 此时底部只剩地板,没有别的', () => {
     const tall = CLIENT_HEIGHT * 4;
     expect(anchorSpacerHeight({
       clientHeight: CLIENT_HEIGHT,

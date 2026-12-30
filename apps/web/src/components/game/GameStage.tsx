@@ -19,7 +19,8 @@ export type GameStageContent =
  */
 export type GameNotYet = 'planning' | 'building' | 'building-notifies';
 
-export interface GameStageShot { src: string; alt: string; source: 'verify' | 'playtest' }
+/** `asked`: from a check or a replay the user has just started. They look at the picture, so nothing goes over it. */
+export interface GameStageShot { src: string; alt: string; asked?: boolean }
 
 /**
  * What the 游戏 stage shows (specs/current/openpixo-game-panel.md §4), in
@@ -47,8 +48,8 @@ export function gameStageContent({ running, liveUrl, shot, engine }: {
 export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, playable, ring }: {
   content: GameStageContent;
   /**
-   * Set while the game is installing or starting. The empty stage then says so
-   * instead of 「还没有运行」 and a second Run button next to the toolbar's Stop.
+   * Set while the game is installing or starting. The stage then says so, also over
+   * the last picture, instead of offering a second Run button next to the toolbar's Stop.
    */
   startingLabel?: string | undefined;
   notYet?: GameNotYet | undefined;
@@ -63,17 +64,25 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   ring?: string | undefined;
 }) {
   const t = useT();
+  const dimmed = content.kind === 'shot' && (Boolean(startingLabel) || (Boolean(onRun) && !content.shot.asked));
   return <div className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind}>
     {content.kind === 'live' ? <iframe key={`${content.url}#${reloadKey}`} className={styles.frame} title={t('gameRun.preview')}
       sandbox="allow-scripts allow-same-origin allow-pointer-lock" referrerPolicy="no-referrer"
       allow="fullscreen; gamepad; camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'"
       scrolling={content.fixedPage ? 'no' : undefined} data-testid="panel-game-frame" src={content.url} /> : null}
     {content.kind === 'shot' || (content.kind === 'native' && content.shot) ? (
-      <img className={styles.shot} src={content.kind === 'shot' ? content.shot.src : content.shot!.src}
+      <img className={dimmed ? `${styles.shot} ${styles.dimmed}` : styles.shot} src={content.kind === 'shot' ? content.shot.src : content.shot!.src}
         alt={content.kind === 'shot' ? content.shot.alt : content.shot!.alt} data-testid="panel-game-shot" />
     ) : null}
-    {content.kind === 'shot' && onRun && !startingLabel ? <Button size="sm" variant="primary" className={styles.playShot}
-      disabled={runDisabled} onClick={onRun}><Play size={13} aria-hidden="true" />{t('gameRun.run')}</Button> : null}
+    {/* A picture of the game looks exactly like the game. Until it runs, the middle of it says what it is. */}
+    {content.kind === 'shot' && startingLabel ? <div className={styles.overShot} data-starting="true">
+      <p className={styles.startingShot}><LoaderCircle size={16} aria-hidden="true" className={styles.spinner} />{startingLabel}</p>
+    </div> : null}
+    {content.kind === 'shot' && onRun && !startingLabel ? (content.shot.asked
+      ? <Button size="sm" variant="primary" className={styles.runBeside} disabled={runDisabled} onClick={onRun}><Play size={13} aria-hidden="true" />{t('gameRun.run')}</Button>
+      : <div className={styles.overShot}>
+        <Button variant="primary" className={styles.playShot} disabled={runDisabled} onClick={onRun}><Play size={16} aria-hidden="true" />{t('gameRun.run')}</Button>
+      </div>) : null}
     {content.kind === 'native' ? <div className={styles.native} data-has-shot={content.shot ? true : undefined} role="status">
       <Icon name="external-link" size={16} className={styles.icon} />
       <p className={styles.title}>{t('panel.game.nativeWindow')}</p>

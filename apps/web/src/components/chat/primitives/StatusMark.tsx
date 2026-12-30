@@ -24,7 +24,7 @@ export function StatusMark({ status, index }: StatusMarkProps): ReactElement {
   if (index != null) {
     if (status === 'pending') {
       // 此刻它唯一的身份就是「第几条」。序号由 CSS 从 `data-index` 画出来,不进文字:
-      // 行的 textContent 仍只是步骤本身(药丸浮层、步骤抽屉头都按文字认行)
+      // 行的 textContent 仍只是步骤本身(步骤抽屉头按文字认行)
       return <span className={styles.step} role="img" aria-label={t('chat.record.pending')} data-index={index} />;
     }
     if (status === 'ok' || status === 'skip') {
