@@ -212,7 +212,7 @@ const RESET_TIME_RE = /(?:try again|resets?) ((?:at (?:[A-Z][a-z]{2,8} \d{1,2}(?
 /** What one piece of Codex output says went wrong, or null when it names nothing known. */
 function knownFailure(text: string): CodexImageError | null {
   if (SAFETY_BLOCK_RE.test(text)) {
-    return new CodexImageError('CODEX_IMAGE_CONTENT_BLOCKED', 'The image request was blocked by the safety system. Reword it and try again.', 400, false);
+    return new CodexImageError('CODEX_IMAGE_CONTENT_BLOCKED', "OpenAI's safety filter refused this picture, not OpenPixo. Often one word is enough for that: describe the same picture in other words and try again.", 400, false);
   }
   if (MODEL_UNSUPPORTED_RE.test(text)) {
     return new CodexImageError('CODEX_IMAGE_MODEL_UNSUPPORTED',
