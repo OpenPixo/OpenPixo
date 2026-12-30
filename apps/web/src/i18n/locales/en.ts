@@ -3950,7 +3950,7 @@ export const en = {
   'assistant.hostedCreditsDetail': '{requests} model requests · input {input} tokens ({cached} cached) · output {output} tokens',
   /** Run title while the last turn's question form is still unanswered (OPEND-2744). */
   'assistant.canceledLabel': 'Task stopped',
-  'assistant.canceledDetail': 'This run was stopped at your request.',
+  'assistant.canceledDetail': 'What is done so far is kept. If the game runs, you can try it now.',
   /** C18: footer of a turn the user stopped to send a queued message (`cancelOrigin: 'queued_send'`). */
   'assistant.interruptedForQueuedLabel': 'Interrupted',
   'assistant.interruptedForQueuedDetail': 'This turn was interrupted to send your new message.',

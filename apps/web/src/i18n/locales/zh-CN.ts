@@ -3925,7 +3925,7 @@ export const zhCN: Dict = {
   "assistant.hostedCreditsUsed": "已用 OpenPixo 积分：{credits}",
   "assistant.hostedCreditsDetail": "{requests} 次模型请求 · 输入 {input} token（缓存 {cached}）· 输出 {output} token",
   "assistant.canceledLabel": "任务已停止",
-  "assistant.canceledDetail": "本次运行已按你的操作停止。",
+  "assistant.canceledDetail": "已经做好的都留着。游戏能运行的话，可以先玩玩看。",
   "assistant.interruptedForQueuedLabel": "已中断",
   "assistant.interruptedForQueuedDetail": "为了发送你的新消息，这一轮已中断。",
   "assistant.filesChanged": "AI 做完了，但没有写总结。改动的文件：{files}。",

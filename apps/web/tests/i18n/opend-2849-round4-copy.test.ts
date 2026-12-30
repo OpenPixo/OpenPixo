@@ -25,7 +25,8 @@ const PRODUCT_ZH: Record<string, string> = {
   'assistant.unfinishedLabel': '任务尚未完成',
   'assistant.unfinishedDetail': '本次任务仍有 {n} 项内容未完成。',
   'assistant.canceledLabel': '任务已停止',
-  'assistant.canceledDetail': '本次运行已按你的操作停止。',
+  // 2026-12-30 改：标题已经说了停止，第一次用的人想知道的是游戏还在不在、能不能玩。
+  'assistant.canceledDetail': '已经做好的都留着。游戏能运行的话，可以先玩玩看。',
   'home.daemonRecovering': '本地连接已断开\n暂时无法连接这台电脑上的 OpenPixo 服务，请重启客户端。',
   // S31c 下载更新失败
   'updater.dialogDownloadFailed': '更新下载未完成\n请确认网络连接正常后再试。',
