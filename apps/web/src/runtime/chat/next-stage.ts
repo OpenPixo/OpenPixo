@@ -1,6 +1,7 @@
 import {
   approvedGameStages,
   finishedGameStage,
+  firstGameStageLabel,
   gameStageGaps,
   nextGameStage,
   offersNextStage,
@@ -28,7 +29,12 @@ export function currentGameStage(view: GamePlanView): GameStageView | null {
  */
 export function nextStageOffer(plan: GamePlanState | null | undefined, latestReply: string | null | undefined, view: GamePlanView | null = null): NextGameStage | null {
   if (plan?.status !== 'approved') return null;
-  if (view) return latestReply?.trim() ? nextPlanStage(view) : null;
+  if (view) {
+    const next = latestReply?.trim() ? nextPlanStage(view) : null;
+    // The reply is about that stage already: this is its conversation, and what it asks comes first. The first-time user of
+    // 2026-12-30 had "go on with stage 2 in a new conversation" under stage 2's own question.
+    return next && firstGameStageLabel(latestReply)?.stage === next.stage ? null : next;
+  }
   const label = finishedGameStage(latestReply);
   return label && (!plan.stageCount || label.total === plan.stageCount) ? nextGameStage(label, label.locale) : null;
 }

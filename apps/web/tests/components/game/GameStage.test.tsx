@@ -86,7 +86,7 @@ describe('stage while the plan is still being made', () => {
     const view = render(<I18nProvider initial="zh-CN"><GameStage content={empty} onRun={() => {}} notYet={notYet} /></I18nProvider>);
     const stage = screen.getByTestId('panel-game-stage');
     expect(stage.textContent).toContain('半小时到一个半小时');
-    expect(stage.textContent!.includes('做好了会提醒你')).toBe(promised);
+    expect(stage.textContent!.includes('都会提醒你')).toBe(promised);
     expect(screen.queryByRole('button')).toBeNull();
     // The first picture of the game takes its place, without a word over it.
     const shot = gameStageContent({ running: false, liveUrl: null, shot: { src: '/shot.png', alt: 'shot' } });
@@ -94,6 +94,20 @@ describe('stage while the plan is still being made', () => {
     expect(screen.getByTestId('panel-game-shot')).toBeTruthy();
     expect(stage.textContent).not.toContain('你的游戏会出现在这里');
     expect(screen.queryByRole('note')).toBeNull();
+  });
+
+  // They were sent away, and two minutes later the work stood still over the question which pictures to make (2026-12-30).
+  it('asks the user to stay while a question is about to come, and says so when the AI waits for the answer', () => {
+    const empty = gameStageContent({ running: false, liveUrl: null, shot: null });
+    const at = (notYet: 'building-asks-soon' | 'asks') => <I18nProvider initial="zh-CN"><GameStage content={empty} onRun={() => {}} notYet={notYet} lookSrc="/look.png" /></I18nProvider>;
+    const view = render(at('building-asks-soon'));
+    const stage = screen.getByTestId('panel-game-stage');
+    expect(stage.textContent).toContain('先别走远');
+    expect(stage.textContent).not.toContain('先去做别的');
+    view.rerender(at('asks'));
+    expect(stage.textContent).toContain('你回答以后它才会接着做');
+    expect(stage.textContent).not.toMatch(/AI 正在做|先别走远/u);
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
   // Half an hour to an hour and a half in front of an empty panel, while the picture they had approved lay in the project (2026-12-30).

@@ -259,7 +259,7 @@ export function useGameRunController({ projectId, enabled = true, startRequest =
 }
 
 /** The toolbar's one Run / Stop control. */
-export function GameRunButton({ controller, disabled }: { controller: GameRunController; disabled?: boolean }) {
+export function GameRunButton({ controller, disabled, onStart }: { controller: GameRunController; disabled?: boolean; onStart?: () => void }) {
   const t = useT();
   const { active, busy, installing } = controller;
   if (active) {
@@ -269,7 +269,7 @@ export function GameRunButton({ controller, disabled }: { controller: GameRunCon
     </Button>;
   }
   return <Button size="sm" variant="secondary" className={styles.button} disabled={disabled || installing || !!busy} data-testid="game-run-start"
-    onClick={controller.start}>
+    onClick={onStart ?? controller.start}>
     <Play size={13} aria-hidden="true" />{t('gameRun.run')}
   </Button>;
 }

@@ -8671,6 +8671,11 @@ export function ProjectView({
   // empty folder) gets it now. Its first message waits so planning starts from the answers.
   const [setupGateClosedFor, setSetupGateClosedFor] = useState<string | null>(null);
   const setupGatePending = setupGateClosedFor !== project.id && !setupGateClosed(project.id) && newGameNeedsSetup(project.metadata);
+  // Once a turn has ended with a question, the next message is its answer: read again only when a message is added.
+  const planApprovedAt = project.metadata?.gamePlan?.approvedAt;
+  const askedSinceApproval = useMemo(() => planApprovedAt !== undefined && messages.some(({ role, content, createdAt }) =>
+    role === 'assistant' && (createdAt ?? 0) >= planApprovedAt && turnAskedUserFor(content) !== null),
+  [messages.length, planApprovedAt]);
   const finishSetupGate = useCallback(() => {
     closeSetupGate(project.id);
     setSetupGateClosedFor(project.id);
@@ -9230,6 +9235,8 @@ export function ProjectView({
             planning: gamePlanIsPending(currentProject.metadata),
             look: currentProject.metadata.gamePlan.visualTarget,
             notifies: (config.notifications ?? DEFAULT_NOTIFICATIONS).soundEnabled || (config.notifications ?? DEFAULT_NOTIFICATIONS).desktopEnabled,
+            asks: conversationWaitsFor(messages) !== null,
+            asked: askedSinceApproval,
           } : undefined}
           onOpenEngineSettings={() => onOpenSettings('gameEngines', { modal: true })}
           onOpenAccount={() => onOpenSettings('account', { modal: true })}

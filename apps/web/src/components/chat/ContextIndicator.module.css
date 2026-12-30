@@ -12,6 +12,8 @@
   color: var(--chat-text-muted);
   cursor: default;
   outline: none;
+  /* The layer around the message box takes no mouse, so without this the explanation never opened. */
+  pointer-events: auto;
 }
 
 .root:focus-visible {

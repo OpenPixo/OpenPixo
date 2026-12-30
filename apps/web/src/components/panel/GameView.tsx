@@ -9,6 +9,7 @@ import { GameRunButton, GameRunNotice, useGameRunController } from '../game/Game
 import { GameMapsSummary, useGameMaps } from '../game/GameMaps';
 import { GameVerifyNotice, GameVerifySummary, useGameVerify } from '../game/GameVerify';
 import { GamePlaytestEditor, GamePlaytestNotice, GamePlaytestSummary, useGamePlaytest } from '../game/GamePlaytest';
+import { giveKeysAfterClick, giveKeysToGame } from '../game/game-keys';
 import { GameViewportSelect } from '../game/GameViewportSelect';
 import { GameStage, gameStageContent, type GameNotYet, type GameStageShot } from '../game/GameStage';
 import { ShareButton, ShareDialog, useShareAvailable } from '../game/ShareDialog';
@@ -93,6 +94,12 @@ export function GameView({
   const verifyEnabled = Boolean(controls?.verifyAvailable) && !held;
   const start = controls?.startRequest ?? null;
   const run = useGameRunController({ projectId, hidden, enabled: runEnabled, startRequest: start?.kind === 'run-game' ? start.nonce : 0, agentRunning: agentRunning === true });
+  // The game gets the keys when the user asks for it. The walkthrough waits for their own click into it, as a sign that they play.
+  const keys = useRef(false);
+  const guided = Boolean(controls?.guide);
+  const play = () => { keys.current = !guided; run.start(); };
+  const playRequest = start?.kind === 'run-game' ? start.nonce : 0;
+  useEffect(() => { if (playRequest && !guided && !giveKeysToGame()) keys.current = true; }, [playRequest, guided]);
   // Playtests own the chosen screen size; Run + screenshot uses the same one.
   const playtest = useGamePlaytest({ projectId, enabled: verifyEnabled });
   const verify = useGameVerify({ projectId, replayAt: playtest.completedAt, watch: !!agentRunning && !hidden, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
@@ -148,7 +155,7 @@ export function GameView({
   return (
     <div className={toolbar.view} hidden={hidden} data-testid="panel-game-view" aria-busy={held || undefined}>
       <div className={toolbar.toolbar} role="toolbar" aria-label={t('panel.game.toolbar')}>
-        {showRun ? <GameRunButton controller={run} disabled={held} /> : null}
+        {showRun ? <GameRunButton controller={run} disabled={held} onStart={play} /> : null}
         {controls?.verifyAvailable ? (
           <>
             <Button size="sm" variant="secondary" disabled={!verifyEnabled || verify.busy} data-testid="game-verify"
@@ -178,7 +185,7 @@ export function GameView({
           {runEnabled ? <GameRunNotice controller={run} onOpenSettings={onOpenEngineSettings} /> : null}
           {verifyEnabled ? <GameVerifyNotice verify={verify} onOpenSettings={onOpenEngineSettings} /> : null}
           {verifyEnabled ? <GamePlaytestNotice playtest={playtest} onOpenSettings={onOpenEngineSettings} /> : null}
-          <GameStage content={stage} onRun={showRun ? run.start : undefined} runDisabled={!runEnabled || run.installing || !!run.busy}
+          <GameStage content={stage} keys={keys} onRun={showRun ? play : undefined} runDisabled={!runEnabled || run.installing || !!run.busy}
             reloadKey={`${stageReload}:${run.run.refreshedAt ?? ''}`}
             startingLabel={runEnabled && (run.installing || run.run.status === 'starting') ? run.statusLabel : undefined}
             notYet={notYet} lookSrc={look ? projectRawUrl(projectId, look) : undefined} playable={verify.result?.status === 'passed'}
@@ -352,7 +359,7 @@ function Disclosure({ label, testId, open, disabled, onToggle, children }: {
         aria-expanded={open}
         aria-controls={id}
         data-testid={testId}
-        onClick={onToggle}
+        onClick={(event) => { onToggle(); giveKeysAfterClick(event); }}
       >
         <Icon name="chevron-right" size={14} className={styles.chevron} />
         {label}

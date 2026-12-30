@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { ContextIndicator } from '../../../src/components/chat/ContextIndicator';
@@ -14,4 +16,11 @@ it.each([['zh-CN', 'AI 记忆'], ['en', 'AI memory']] as const)('names the memor
   expect(within(tooltip).getByText(/161k .*258k/)).toBeTruthy();
   tooltip.remove();
   expect(indicator.textContent).toBe(`${name}62%`);
+});
+
+// A first-time user (2026-12-30) held the mouse on "AI 记忆 92%", clicked it, and never saw a word about it: the layer around
+// the message box takes no mouse, and what stands in it has to ask for it.
+it('opens its explanation under the mouse', () => {
+  const css = readFileSync(resolve(import.meta.dirname, '../../../src/components/chat/ContextIndicator.module.css'), 'utf8');
+  expect(/\.root \{[^}]*\}/u.exec(css)![0]).toContain('pointer-events: auto');
 });
