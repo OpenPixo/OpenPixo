@@ -45,6 +45,8 @@ export * from './api/game-freeze.js';
 export * from './api/game-mark.js';
 export * from './api/game-reload.js';
 export * from './api/game-walk.js';
+export * from './api/game-hidden.js';
+export * from './api/game-hidden-page.js';
 export * from './api/game-blind-players.js';
 export * from './api/game-watch.js';
 export * from './api/game-watch-page.js';

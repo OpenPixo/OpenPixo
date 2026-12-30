@@ -1,3 +1,4 @@
+import { GAME_HIDDEN, gameHiddenLines, gameHiddenOf, isGameHidden, isGameHiddenMoment, type GameHidden, type GameHiddenMoment } from './game-hidden.js';
 import type { GameEngineId, GameVerifyScreenshot } from './game-project.js';
 
 /**
@@ -56,13 +57,17 @@ export interface GameWalkTrace extends GameWalkFacts {
   hits: GameWalkHit[];
   /** With the longest ways of each, their feet in the world. */
   others?: (GameWalkOther & { ways: [number, number][][] })[];
+  /** When something in front covered most of the hero, and a picture of the first moments. Absent in what was written before 2026-12-31. */
+  hidden?: { moments: GameHiddenMoment[]; shots: { picture: string; name: string; box: [number, number, number, number] }[] };
 }
 export interface GameWalkReport extends GameWalkFacts {
   /** How many places of each kind are marked in the picture. */
   steps: number; stops: number; lost: number;
+  /** What a player could not see the hero behind, the worst first. */
+  hidden?: GameHidden[];
   /** The game's own picture with the feet, the stops and the losses drawn into it. */
   image?: GameVerifyScreenshot;
-  /** The moments in which health went down, side by side. */
+  /** The moments in which health went down or nobody could see the hero, side by side. */
   hits?: GameVerifyScreenshot;
   /** Where the walk and the maps of the project disagree, one sentence each. */
   maps?: string[];
@@ -74,7 +79,7 @@ export const GAME_WALK_LIMITS = { durationMs: 180_000, views: 8, trail: 6000, st
 /** The engines whose pictures on the screen can be told apart, and so a hero among them. */
 export const canWalkGame = (engine: GameEngineId): boolean => engine === 'phaser' || engine === 'godot';
 /** Named as the pictures of a film are, so a capture host keeps them apart from the frames of the report. */
-export const isGameWalkPicture = (label: unknown): label is string => typeof label === 'string' && /^pixo-(?:walk|hit)#\d$/u.test(label);
+export const isGameWalkPicture = (label: unknown): label is string => typeof label === 'string' && /^pixo-(?:walk|hit|hidden)#\d$/u.test(label);
 
 const real = (value: unknown, max = 1e7): value is number => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= max;
 const reals = (value: unknown, length: number): boolean => Array.isArray(value) && value.length === length && value.every(item => real(item));
@@ -104,17 +109,19 @@ export function parseGameWalkTrace(json: unknown): GameWalkTrace | null {
   if (typeof json !== 'string' || json.length > GAME_WALK_LIMITS.chars) return null;
   let value: GameWalkTrace;
   try { value = JSON.parse(json) as GameWalkTrace; } catch { return null; }
-  const found = facts(value), { views, trail, stops, lost, hits } = value ?? {};
+  const found = facts(value), { views, trail, stops, lost, hits, hidden } = value ?? {};
   if (!found || !list(views, GAME_WALK_LIMITS.views, (view: GameWalkView) => Boolean(view) && isGameWalkPicture(view.picture) && reals(view.at, 4))
     || !list(trail, GAME_WALK_LIMITS.trail * 2, (at: unknown) => at === null || reals(at, 2)) || !list(stops, GAME_WALK_LIMITS.stops, (stop: unknown) => reals(stop, 4))
     || !list(lost, GAME_WALK_LIMITS.lost, (at: unknown) => reals(at, 2))
-    || !list(hits, GAME_WALK_LIMITS.hits, (hit: GameWalkHit) => Boolean(hit) && isGameWalkPicture(hit.picture) && reals(hit.box, 4) && real(hit.lost) && list(hit.by, 8, (name: unknown) => text(name)))) return null;
+    || !list(hits, GAME_WALK_LIMITS.hits, (hit: GameWalkHit) => Boolean(hit) && isGameWalkPicture(hit.picture) && reals(hit.box, 4) && real(hit.lost) && list(hit.by, 8, (name: unknown) => text(name)))
+    || (hidden !== undefined && (!hidden || !list(hidden.moments, GAME_HIDDEN.moments, isGameHiddenMoment) || !list(hidden.shots, GAME_HIDDEN.shots, (shot: { picture: string; name: string; box: unknown }) => Boolean(shot) && isGameWalkPicture(shot.picture) && text(shot.name) && reals(shot.box, 4))))) return null;
   const { others, ...rest } = found, ways = others?.map((_, index) => value.others![index]!.ways) ?? [];
   if (!ways.every(some => list(some, GAME_WALK_LIMITS.ways, (way: unknown) => list(way, GAME_WALK_LIMITS.steps, (at: unknown) => reals(at, 2)))) || ways.flat().length > GAME_WALK_LIMITS.ways) return null;
-  return { ...rest, views, trail, stops, lost, hits, ...(others ? { others: others.map((other, index) => ({ ...other, ways: ways[index]! })) } : {}) };
+  return { ...rest, views, trail, stops, lost, hits, ...(others ? { others: others.map((other, index) => ({ ...other, ways: ways[index]! })) } : {}), ...(hidden ? { hidden: { moments: hidden.moments, shots: hidden.shots.map(({ picture, name, box }) => ({ picture, name, box })) } } : {}) };
 }
-export function gameWalkReport({ views: _views, trail, stops, lost, hits: _hits, others, ...found }: GameWalkTrace, images: Pick<GameWalkReport, 'image' | 'hits'> = {}, maps: string[] = [], places: string[] = []): GameWalkReport {
-  return { ...found, ...(others ? { others: others.map(({ ways: _ways, ...other }) => other) } : {}), steps: trail.filter(Boolean).length, stops: stops.length, lost: lost.length, ...images, ...mapSentences(maps), ...mapPlaces(places) };
+export function gameWalkReport({ views: _views, trail, stops, lost, hits: _hits, others, hidden, ...found }: GameWalkTrace, images: Pick<GameWalkReport, 'image' | 'hits'> = {}, maps: string[] = [], places: string[] = []): GameWalkReport {
+  const unseen = hidden ? gameHiddenOf(hidden.moments) : [];
+  return { ...found, ...(unseen.length ? { hidden: unseen } : {}), ...(others ? { others: others.map(({ ways: _ways, ...other }) => other) } : {}), steps: trail.filter(Boolean).length, stops: stops.length, lost: lost.length, ...images, ...mapSentences(maps), ...mapPlaces(places) };
 }
 const mapSentences = (maps: unknown): Pick<GameWalkReport, 'maps'> => {
   const said = Array.isArray(maps) ? maps.filter((line): line is string => typeof line === 'string' && line.length > 0).slice(0, GAME_WALK_LIMITS.maps).map(line => line.slice(0, GAME_WALK_LIMITS.sentence)) : [];
@@ -126,9 +133,9 @@ const mapPlaces = (places: unknown): Pick<GameWalkReport, 'places'> => {
 };
 /** The facts of a report that came from an agent's own process, or null. Its pictures are looked up on disk instead. */
 export function checkedGameWalkReport(value: Omit<GameWalkReport, 'image' | 'hits'>, images: Pick<GameWalkReport, 'image' | 'hits'> = {}): GameWalkReport | null {
-  const found = facts(value);
-  return found && whole(value.steps, GAME_WALK_LIMITS.trail * 2) && whole(value.stops, GAME_WALK_LIMITS.stops) && whole(value.lost, GAME_WALK_LIMITS.lost)
-    ? { ...found, steps: value.steps, stops: value.stops, lost: value.lost, ...images, ...mapSentences(value.maps), ...mapPlaces(value.places) } : null;
+  const found = facts(value), { hidden } = value ?? {};
+  return found && (hidden === undefined || list(hidden, GAME_HIDDEN.things, isGameHidden)) && whole(value.steps, GAME_WALK_LIMITS.trail * 2) && whole(value.stops, GAME_WALK_LIMITS.stops) && whole(value.lost, GAME_WALK_LIMITS.lost)
+    ? { ...found, ...(hidden?.length ? { hidden: hidden.map(({ name, seconds, times, at }) => ({ name, seconds, times, at })) } : {}), steps: value.steps, stops: value.stops, lost: value.lost, ...images, ...mapSentences(value.maps), ...mapPlaces(value.places) } : null;
 }
 
 const named = (things: GameWalkThing[]) => things.map(({ name, count }) => count > 1 ? `${name} (${count})` : name).join(', ');
@@ -147,6 +154,7 @@ export function gameWalkLines(walk: GameWalkReport): string[] {
   if (walk.crossed.length) lines.push(`Its feet went through: ${named(walk.crossed)}. Right for a rug or a shadow, wrong for anything a player takes for solid.`);
   if (walk.stoppedBy.length) lines.push(`Stopped it: ${named(walk.stoppedBy)}.`);
   lines.push(...othersLines(walk));
+  lines.push(...gameHiddenLines(walk.hidden ?? [], 'walk'));
   if (walk.lost) lines.push(`It was lost ${walk.lost} ${walk.lost === 1 ? 'time' : 'times'}, marked in the picture.`);
   if (walk.health && walk.touched.length) lines.push(`Touched it: ${walk.touched.map(({ name, seconds, lost, pushed }) => `${name} ${seconds} s, ${lost ? `${lost} health lost` : 'no health lost'}${pushed > walk.hero!.size[1] ? `, once pushed it ${Math.round(pushed)} without costing health` : ''}`).join('; ')}.`);
   if (walk.lostApart) lines.push(`Lost ${walk.lostApart} health while no moving picture touched it.`);
@@ -239,6 +247,7 @@ export const GAME_WALKER = `(() => {
   function* step(hold) {
     yield* view();
     yield { hold };
+    if (gone && !waiting && now - gone.from >= 250 && (stood.get(gone.name) || 0) < 2 && !(yield* waitUnseen(gone.name))) return null;
     const all = places(), thing = all.get(hero); if (!thing) return null;
     const at = [thing.at[0] + foot[0], thing.at[1] + foot[1]]; learnWay(hold, at);
     if (size(less(at, moved)) > 3) { moved = at; movedAt = now; stopsThen = trace.stops.length; }
@@ -284,6 +293,49 @@ export const GAME_WALKER = `(() => {
     trace.hits.push({ picture, lost: int(lost), by: by.slice(0, 8), box: [(at[0] - wide / 2) * k[0] + k[1], (at[1] - tall) * k[2] + k[3], (at[0] + wide / 2) * k[0] + k[1], at[1] * k[2] + k[3]].map(value => Math.round(value * 1e4) / 1e4) });
     yield { hold, view: picture };
   }
+  // ---- Whether a player can see the hero, see game-hidden-page.ts. Something that turns see-through needs a moment, so the hero stops where it is gone.
+  const stood = new Map(); let gone = null, waiting = false;
+  const lookFor = () => {
+    const seen = window.__pixoHidden ? window.__pixoHidden.see(now, group) : null, place = seen && hero && now - movedAt < 2500 && feet();
+    if (!place || seen.part < ${GAME_HIDDEN.back}) { gone = null; return; }
+    trace.hidden ||= { moments: [], shots: [] }; if (trace.hidden.moments.length < ${GAME_HIDDEN.moments}) trace.hidden.moments.push([Math.round(now), seen.part, seen.name, int(place.at[0]), int(place.at[1])]);
+    gone = !gone && seen.part < ${GAME_HIDDEN.gone} ? null : { name: seen.name, from: gone && gone.name === seen.name ? gone.from : now, box: seen.box };
+  };
+  function* waitUnseen(name) {
+    stood.set(name, (stood.get(name) || 0) + 1); waiting = true; let here = true;
+    for (const until = gone.from + ${GAME_HIDDEN.leastMs}; here && gone && now < until;) here = yield* step([]);
+    if (here && gone && trace.hidden.shots.length < ${GAME_HIDDEN.shots} && !trace.hidden.shots.some(shot => shot.name === name)) {
+      const picture = 'pixo-hidden#' + trace.hidden.shots.length, [l, t, r, b] = gone.box; trace.hidden.shots.push({ picture, name, box: [l / innerWidth, t / innerHeight, r / innerWidth, b / innerHeight].map(value => Math.round(value * 1e4) / 1e4) });
+      yield { hold: [], view: picture };
+    }
+    // Whoever counts how long a key moves it nowhere begins anew, as after a menu.
+    waiting = false; helped++; return here;
+  }
+  /** Goes behind the things that are big enough to hide the hero: on the way from here to there it mostly passes in front of them. */
+  const went = new Map();
+  function* behind(most) {
+    const near = [Math.max(6, size(way.across) * 0.05), Math.max(6, size(way.down) * 0.05)];
+    for (let turn = 0; turn < most && window.__pixoHidden; turn++) {
+      const place = feet(); if (!place) return 'hero-gone';
+      const k = lens(place.thing); let goal = null, best = Infinity;
+      for (const thing of places().values()) {
+        if (group.has(thing.it) || went.has(thing.it) || !thing.picture || thing.by[0] !== place.thing.by[0] || thing.camera !== place.thing.camera || known.get(thing.it)?.moved || !solid(thing, k) || thing.box[3] - thing.box[1] < tall * 0.8) continue;
+        const far = size(less([(thing.box[0] + thing.box[2]) / 2, thing.box[3]], place.at)); if (far >= best) continue;
+        const spots = window.__pixoHidden.behind(now, group, thing.it); if (!spots || (went.get(spots.name) || 0) >= 3 || (stood.get(spots.name) || 0) >= 2) { went.set(thing.it, 1); continue; }
+        best = far; goal = { thing, ...spots };
+      }
+      if (!goal) return null;
+      const { thing: { it, box }, name, by } = goal; went.set(it, 1); went.set(name, (went.get(name) || 0) + 1);
+      for (const spot of by) {
+        const to = plus(place.at, spot, 1), side = [Math.abs(place.at[0] - box[0]) < Math.abs(place.at[0] - box[2]) ? box[0] - wide * 0.6 : box[2] + wide * 0.6, to[1]], before = stood.get(name);
+        for (const goes of [side, to]) { const got = yield* go(goes, near, 1200 + best / Math.min(size(way.across), size(way.down)) * 1500); if (ENDS[got]) return ENDS[got]; }
+        for (const until = now + 400; now < until || gone && now < until + ${GAME_HIDDEN.leastMs};) if (!(yield* step([]))) return 'hero-gone';
+        if (stood.get(name) !== before) break;
+      }
+    }
+    return null;
+  }
+
   // The way the hero went beyond what the held keys do. In a side view a jump and a fall are its own.
   let was = null;
   const pushed = (hold, at, took) => {
@@ -543,7 +595,7 @@ export const GAME_WALKER = `(() => {
 
   /** A side view: runs to both ends, and jumps where it is stopped or where it was lost before. */
   function* sideways() {
-    const v = size(way.across || way.down), begin = feet(); let went = 0;
+    const v = size(way.across || way.down), begin = feet(); let went = 0, helps = helped;
     for (const side of ['right', 'left']) {
       let last = feet(), since = now, tries = 0; const sign = side === 'right' ? 1 : -1; if (!last) return 'hero-gone';
       while (tries < 4) {
@@ -551,6 +603,7 @@ export const GAME_WALKER = `(() => {
         const at = yield* step(risky ? [keys[side], jump || 'Space'] : [keys[side]]); if (!at) return 'hero-gone';
         const ahead = (at[0] - last.at[0]) * sign; went = Math.max(went, Math.abs(at[0] - begin.at[0]));
         if (ahead > 8 || ahead < -tall) { last = { at }; since = now; if (ahead > tall) tries = 0; continue; }
+        if (helped !== helps) { helps = helped; since = now; }
         if (now - since < 500) continue;
         if (frozen()) return 'keys-stopped';
         stop(at, [sign, 0]);
@@ -572,7 +625,7 @@ export const GAME_WALKER = `(() => {
     for (let round = 0, ready = false, all = false; round < 12; round++) {
       if (!ready && !(yield* learn())) { if (!trace.hero) { trace.ended = 'no-hero'; yield* lookOn(); if (!trace.views.length) yield { hold: [], view: 'pixo-walk#0' }; } return; }
       trace.ended = all ? 'everywhere' : 'time';
-      const ended = trace.way === 'all' ? (yield* meet()) || (yield* everywhere()) : yield* sideways();
+      const ended = trace.way === 'all' ? (yield* behind(2)) || (yield* meet()) || (yield* behind(6)) || (yield* everywhere()) : yield* sideways();
       ready = ended === 'everywhere'; all ||= ready || been; trace.ended = all ? 'everywhere' : ended;
       if (ready) { if (!trace.health || !touches.size) return; continue; }
       const last = trace.trail.findLast(Boolean); if (last && ended === 'hero-gone' && trace.lost.length < ${GAME_WALK_LIMITS.lost}) trace.lost.push(last);
@@ -587,7 +640,8 @@ export const GAME_WALKER = `(() => {
     /** The project's own player answers its menus. Where to go is decided here. */
     with(player) { helper = player; return this.play; },
     play(fields, ms, sight) {
-      now = ms; state = fields; if (!over) watch(); const help = helper && !over ? helper(fields, ms, sight) : null;
+      // A hair under two tenths of a second would be waited for a third time, and the hero would seem half as fast again.
+      now = Math.round(ms); state = fields; if (!over) { watch(); lookFor(); } const help = helper && !over ? helper(fields, ms, sight) : null;
       if (help && typeof help === 'object' && (help.press != null || help.click != null)) { helped++; return { hold: [], press: help.press, click: help.click, button: help.button }; }
       if (over) return { hold: [], done: true };
       const next = run.next(); over = next.done; return next.done ? { hold: [], done: true } : next.value;

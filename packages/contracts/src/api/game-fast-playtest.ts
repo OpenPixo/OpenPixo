@@ -7,6 +7,7 @@ import type { GameViewport } from './game-viewport.js';
 import { GAME_WALKER, GAME_WALK_LIMITS, isGameWalkPicture } from './game-walk.js';
 import { GAME_DRAWING_HOOK } from './game-drawing.js';
 import { GAME_BLIND_PLAYERS, checkedGameBlindRound, gameBlindPlayer, isGameBlindPlayer } from './game-blind-players.js';
+import { GAME_HIDER } from './game-hidden-page.js';
 import { GAME_WATCHER } from './game-watch-page.js';
 import { GameWatcher, type GameWatchReport } from './game-watch.js';
 import { GAME_LOOKER } from './game-look-page.js';
@@ -283,8 +284,9 @@ ${GAME_HEARD_HOOK}
           if (spent >= ${GAME_FREEZE_MS} && stalls.length < 200) stalls.push([now - zero, spent]);
           spent = 0;
           // It looks while the clock stands still, and what goes wrong in it is not the game's concern.
-          let state = null; if (watched && w.__pixoWatch) try { state = w.__pixoWatch.look(now - zero + base, peek); } catch { /* This moment is not in the report. */ }
-          if (playing && player && now >= think) {
+          let state = null; if (watched && w.__pixoWatch) try { state = w.__pixoWatch.look(now - zero + base, peek); if (w.__pixoHidden) w.__pixoHidden.follow(now - zero + base, hands.hold); } catch { /* This moment is not in the report. */ }
+          // Frames add up to a hair more or less than a tenth of a second. Rounding must not decide whether it is asked now or a frame later.
+          if (playing && player && now >= think - 0.5) {
             think = now + ${THINK_MS};
             let wish; try { wish = ask(hands, base, state); } catch (error) { return finish({ error: say(error) }); }
             if (wish) return finish({ wish });
@@ -394,7 +396,8 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
       if (waited >= until) throw new Error('The game did not finish loading in time for a fast playtest');
       await host.delay(100);
     }
-    if (watcher || request.player) await evaluate(GAME_WATCHER);
+    if (watcher || request.player || request.walk) await evaluate(GAME_WATCHER);
+    if (watcher || request.walk) await evaluate(GAME_HIDER);
     if (looker) await evaluate(GAME_LOOKER);
     if (request.walk) await evaluate(`${GAME_WALKER}; window.__pixoWalk.health = ${JSON.stringify(request.health ?? '')}; window.__openpixoClock.play(window.__pixoWalk.play)`);
     if (isGameBlindPlayer(request.player)) {

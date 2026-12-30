@@ -50,6 +50,13 @@ describe('a walk over everything a hero can reach', { timeout: 60_000 }, () => {
     expect(trace.stops.some(([x, y, , dy]) => x > 820 && x < 980 && y >= 419 && y < 430 && dy === -1)).toBe(true);
   });
 
+  it('is the same walk however long the page took to open', async () => {
+    // The clock counts on from the real one, so six frames could be a hair under a tenth of a second: the hero then seemed half as fast again, and half of the room was never tried.
+    const opened = async (ms: number) => { const world = page(`${ROOM} every(move);`, 0, { performance: { now: () => performance.now() + ms } }), result = await run({ walk: true }, host(world.evaluate).value); return parseGameWalkTrace(result.walk)!; };
+    const walks = await Promise.all([0, 1300, 5001, 9000, 17_500, 70_001].map(opened));
+    expect(new Set(walks.map(({ trail: went }) => went.length)).size).toBe(1);
+  });
+
   it('finds an invisible wall in the open', async () => {
     const { trace } = await walk(`${ROOM} SOLID.push([500, 480, 780, 520]); every(move);`);
     expect(trace.stops.some(([x, y]) => x > 500 && x < 780 && y > 515 && y < 530)).toBe(true);

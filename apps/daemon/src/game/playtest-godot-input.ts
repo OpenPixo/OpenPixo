@@ -195,7 +195,7 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
   }
   await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, ownScript: (request.script.length > 0 || request.player !== undefined || request.walk === true) && !request.preset, ...fast, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
   if (captures.some(({ look }) => look !== undefined)) await addGodotEye(copy, name);
-  if (request.walk) await addGodotWalker(copy, name);
+  if (request.walk || fast && watchesGodotRound(request)) await addGodotWalker(copy, name);
   if (fast) await addGodotListener(copy, name);
   if (fast && (request.player || watchesGodotRound(request))) await addGodotWatcher(copy, name);
   if (fast && watchesGodotRound(request)) await addGodotLooker(copy, name);

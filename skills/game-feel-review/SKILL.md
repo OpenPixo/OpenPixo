@@ -87,6 +87,8 @@ A game's own checks know only what its code calls solid or a hit. The player kno
 
 `playtest.walk.hits` shows the moments that cost health or pushed the hero, with what touched it. Health lost to nothing that moves needs something to see. A blow that lands and costs nothing is not a blow. Name the health with `--health` when the state calls it something else, such as `--health player.candles`.
 
+"Nobody could see the hero" names what hid them, and the same picture shows the worst moments. Wherever the hero can go, the player should find them at a glance: what stands in front turns see-through, their outline shows, or that spot is closed. Where hiding is the game, the player still knows where they are.
+
 ## 3. Watch it in order
 
 Read the sheet as a film, first picture to last, before judging any one. Look the way someone does who has never seen the code.
