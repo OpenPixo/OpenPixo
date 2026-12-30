@@ -1,5 +1,8 @@
 node_modules/
 dist/
+# Finished builds, such as a Windows version for a friend.
+dist-desktop/
+release/
 
 # Caches and logs a package manager or a game run can leave here, and OpenPixo's
 # version history of edited files. None of it is part of the game.

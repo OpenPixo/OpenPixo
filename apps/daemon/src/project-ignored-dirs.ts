@@ -23,6 +23,7 @@ export const IGNORED_PROJECT_DIR_NAMES = new Set([
   '.pixo',
   'debug',
   'dist',
+  'dist-desktop',
   'build',
   '.build',
   'deriveddata',

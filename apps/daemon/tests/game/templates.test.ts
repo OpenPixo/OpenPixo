@@ -381,13 +381,14 @@ it('starts every Vite starter with the native config loader', async () => {
  * install, and a `logs/` folder, and its .gitignore named only node_modules/ and dist/,
  * so both would have been committed and shared with the game. Every starter ignores the
  * caches a package manager or a run can leave, and OpenPixo's own version history.
+ * The Windows version for a friend put 394 files under "Changes" (r2 of the test games, 2026-12-30).
  */
 it('ignores package stores, logs and OpenPixo bookkeeping in every starter', async () => {
   const templates = await listGameTemplates(templatesRoot);
   expect(templates.length).toBeGreaterThan(0);
   for (const { id } of templates) {
     const ignored = (await readFile(path.join(templatesRoot, id, 'files', '.gitignore'), 'utf8')).split(/\r?\n/u).map(line => line.trim());
-    for (const entry of ['.pnpm-store/', 'logs/', '.file-versions/']) expect(ignored, `${id} ${entry}`).toContain(entry);
+    for (const entry of ['.pnpm-store/', 'logs/', '.file-versions/', ...(ignored.includes('dist/') ? ['dist-desktop/', 'release/'] : [])]) expect(ignored, `${id} ${entry}`).toContain(entry);
   }
 });
 

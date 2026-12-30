@@ -61,6 +61,16 @@ describe('run-end artifact manifest reconciliation (#2893)', () => {
     expect(manifest.metadata?.reconciled).toBe(true);
   });
 
+  // The Windows version for a friend held a note of ours beside Electron's licences (r2 of the test games, 2026-12-30).
+  it('writes nothing into a finished build', async () => {
+    setup();
+    for (const name of ['release/Game-win32-x64/LICENSES.chromium.html', 'dist-desktop/index.html']) {
+      await writeProjectFile(projectsRoot, PROJECT_ID, name, '<h1>Hello</h1>');
+      expect(await reconcileHtmlArtifactManifest(projectsRoot, PROJECT_ID, name)).toBeNull();
+      expect(fs.existsSync(path.join(projectsRoot, PROJECT_ID, `${name}.artifact.json`))).toBe(false);
+    }
+  });
+
   it('does not overwrite an existing manifest sidecar', async () => {
     setup();
 
