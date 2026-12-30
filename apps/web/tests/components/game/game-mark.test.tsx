@@ -14,7 +14,7 @@ vi.mock('../../../src/providers/publish', () => ({ fetchProjectEngine: vi.fn(asy
 const PAGE = 'data:image/png;base64,page', CUT = 'data:image/png;base64,cut';
 const WEB = { status: 'running', engine: 'phaser', url: 'http://127.0.0.1:5173/' };
 const CHECKED = { status: 'passed', steps: [], missingTools: [], screenshots: [{ ref: 'shots/last.png' }], picture: { ref: 'shots/last.png' } };
-let run: object, checked: object | null, uploads: File[], uploadFails: boolean;
+let run: object, checked: object | null, uploads: File[], folders: string[], uploadFails: boolean;
 let page: ReturnType<typeof vi.fn>, drawn: unknown[][], restoreHost: () => void;
 
 const flush = async () => { for (let turn = 0; turn < 4; turn++) await act(async () => { await new Promise((done) => setTimeout(done, 20)); }); };
@@ -41,7 +41,7 @@ async function show(props: Partial<GameViewProps> = {}, locale: 'en' | 'zh-CN' =
 }
 
 beforeEach(() => {
-  run = WEB; checked = null; uploads = []; uploadFails = false; drawn = [];
+  run = WEB; checked = null; uploads = []; folders = []; uploadFails = false; drawn = [];
   page = vi.fn(async () => ({ ok: true, dataUrl: PAGE, w: 1536, h: 1152 }));
   restoreHost = installMockOpenPixoHost({ host: { capture: { page } } as never });
   vi.stubGlobal('Image', class {
@@ -61,7 +61,7 @@ beforeEach(() => {
     if (path.endsWith('/game/verify/latest')) return Response.json(checked);
     if (!path.endsWith('/upload') || method !== 'POST') return undefined;
     const file = (init!.body as FormData).get('files') as File;
-    uploads.push(file);
+    uploads.push(file); folders.push(String((init?.body as FormData).get('dir')));
     if (uploadFails) return Response.json({ error: 'disk full' }, { status: 500 });
     return Response.json({ files: [{ name: file.name, path: file.name, size: 3, originalName: file.name }] });
   }));
@@ -167,6 +167,8 @@ describe('drawing and sending', () => {
     fireEvent.click(send);
     await flush();
     expect(uploads.map((file) => [file.name.replace(/\d/gu, '0'), file.type])).toEqual([['marked-game-00000000-000000.png', 'image/png']]);
+    // Beside the game's files, not between them.
+    expect(folders).toEqual(['screenshots']);
     // The rim first, the red line on top of it.
     const line = ['line', 'M90 75Q180 75 180 112.5L180 150'];
     expect(drawn.slice(-3)).toEqual([[0, 0, 900, 750], line, line]);
