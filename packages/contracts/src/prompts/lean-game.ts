@@ -148,6 +148,8 @@ export const LEAN_CHECKER_PLAY = [
   '- Believe what the game tells its player, and see whether it is true: an aim line, a number on a card or a button, a warning, what a character wears. Do what it says and measure what happens.',
   // x1, 2026-12-30: a cat's only big action was to knock a book off its shelf, and the book fell straight through the shelf. Builder and checker had counted it.
   '- Film with a `burst` whatever the player sets going, a thing pushed, thrown or dropped, and the spot where the hero stops. Would it move like that in this world? It goes over an edge and not through it, it lands on what is below, and nobody slides on, sinks in or stands on air.',
+  // r2 tactics, 2026-12-30: seven raiders stood on the bridge, four of them dead, and one pushed off it was simply gone.
+  '- What is over looks over, and the player saw how it ended: someone beaten, a thing opened, used up or lost. Take a picture right after and one a little later.',
   // x1, 2026-12-30: a raccoon mined stone with his axe and planted seeds with a ripe radish in his hand.
   '- Then look at it as the player does. Take pictures while each character stands, walks, attacks, works and turns: does it keep its size and its place, and does it hold and do what the game says it is doing? For every screen that has a picture, first write down from the picture alone each thing that stands in it and each line its panels show. Then look for each of them in the game, with as much on the screen as the picture shows: what is missing, what stands there instead, and what is plainer, pulled out of shape, a flat box, bare text or in another font?',
 ];
