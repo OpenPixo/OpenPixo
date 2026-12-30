@@ -68,14 +68,6 @@ describe('the free middle of a painted plate', () => {
     for (const side of [corners.top, corners.bottom]) { expect(side).toBeGreaterThanOrEqual(38); expect(side).toBeLessThan(58); }
   });
 
-  it('says how far the curls in its corners reach, and nothing of plain corners, of planks or of a knot in the wood', () => {
-    const wooden = (extra: (a: number, b: number, x: number, y: number) => boolean) => measurePaintedPlate(paint(256, 200, (x, y) => { const in_ = depth(x, y, 256, 200, 14); return in_ < 0 ? null : in_ < 8 || extra(Math.min(x, 255 - x), Math.min(y, 199 - y), x, y) ? GOLD : y % 50 < 3 ? DARK : grain(x, y); }))!;
-    const { room, curls } = wooden((a, b) => { const at = Math.hypot(a - 40, b - 28); return at > 10 && at < 13; });
-    expect(room.left).toBeLessThan(16); expect(room.left + curls.x).toBeGreaterThanOrEqual(50); expect(room.left + curls.x).toBeLessThan(60); expect(room.top + curls.y).toBeGreaterThanOrEqual(38); expect(room.top + curls.y).toBeLessThan(48);
-    expect(wooden(() => false).curls).toEqual({ x: 0, y: 0 });
-    expect(wooden((_a, _b, x, y) => Math.hypot(x - 40, y - 30) < 9).curls).toEqual({ x: 0, y: 0 });
-  });
-
   it('says nothing of a picture that is no plate', () => {
     expect(measurePaintedPlate(paint(120, 120, (x, y) => { const in_ = depth(x, y, 120, 120, 60); return in_ < 0 ? null : in_ < 8 ? GOLD : Math.abs(x - 60) > 10 && Math.abs(x - 60) < 26 && Math.abs(y - 60) < 30 ? [255, 255, 255] : WOOD; }))).toBeNull();
     expect(measurePaintedPlate(paint(120, 120, (x, y) => ((x >> 3) + (y >> 3)) % 2 ? GOLD : DARK))).toBeNull();

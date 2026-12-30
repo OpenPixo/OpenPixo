@@ -12,8 +12,6 @@ export interface PlateSides { left: number; top: number; right: number; bottom: 
 export interface PaintedPlate {
   /** What to keep free for the frame. */
   room: PlateSides;
-  /** How far curls, nails or leaves in the corners reach into the room, across and down. 0 without any. Words beside or between them are fine. */
-  curls: { x: number; y: number };
   /** What may not be stretched when the plate gets another size: its corners and what is painted beside them. */
   corners: PlateSides;
 }
@@ -116,17 +114,6 @@ export function measurePaintedPlate({ width, height, data }: PlatePixels): Paint
   for (let y = room.top; y <= room.bottom; y++) for (let x = room.left; x <= room.right; x++) { all++; if ([0, 1, 2].some(c => Math.abs(cells[(y * w + x) * 4 + c]! - middle[c]!) > 64)) painted++; }
   if (painted > all * 0.12) return null;
 
-  // What is painted in the corners of the room. A plank or a gap goes on to the middle of its row or column, a curl does not.
-  const short = Math.min(wide, high) * 0.4, strange = (x: number, y: number): boolean => off(y * w + x, y * w + cx) > STEP * 2 && off(y * w + x, cy * w + x) > STEP * 2 && off(y * w + x, cy * w + cx) > STEP * 2;
-  const reach = [[1, 1], [-1, 1], [1, -1], [-1, -1]].map(([across, down]) => {
-    const corner = { x: 0, y: 0 }; let n = 0;
-    for (let v = 0; v < short; v++) for (let u = 0; u < short; u++) if (strange(across! > 0 ? room.left + u : room.right - u, down! > 0 ? room.top + v : room.bottom - v)) { n++; corner.x = Math.max(corner.x, u + 1); corner.y = Math.max(corner.y, v + 1); }
-    return n > 1 ? corner : { x: 0, y: 0 };
-  });
-  // A stain or a knot in the wood is in one corner only, and what is painted all over is no curl.
-  let curls = { x: 0, y: 0 }; for (const [a, b] of [[0, 1], [2, 3], [0, 2], [1, 3]]) for (const axis of ['x', 'y'] as const) if (reach[a!]!.x && reach[b!]!.x) curls[axis] = Math.max(curls[axis], Math.min(reach[a!]![axis], reach[b!]![axis]));
-  if (Math.min(curls.x, curls.y) < 3 || Math.max(curls.x, curls.y) > short - 1) curls = { x: 0, y: 0 };
-
   // What can grow looks the same all along: from the middle outwards until a column or a row looks different.
   // A thin curl in a corner changes few cells of a column, but those a lot, so they are counted as well.
   const other = (at: number, upright: boolean): { all: number; much: number } => {
@@ -143,5 +130,5 @@ export function measurePaintedPlate({ width, height, data }: PlatePixels): Paint
   };
   const across = grows(true), down = grows(false);
   const sides = (l: number, t: number, r: number, b: number): PlateSides => ({ left: Math.ceil(l * width / w), top: Math.ceil(t * height / h), right: Math.ceil((w - 1 - r) * width / w), bottom: Math.ceil((h - 1 - b) * height / h) });
-  return { room: sides(room.left, room.top, room.right, room.bottom), curls: { x: Math.ceil(curls.x * width / w), y: Math.ceil(curls.y * height / h) }, corners: sides(across[0], down[0], across[1], down[1]) };
+  return { room: sides(room.left, room.top, room.right, room.bottom), corners: sides(across[0], down[0], across[1], down[1]) };
 }

@@ -117,15 +117,6 @@ describe.each(['phaser', 'godot'] as const)('words on a painted plate in a %s ga
     expect(say(on({ art: curls, box: [150, 100, 450, 220] }, 'MOOD', { down: 34 }))).toEqual([]);
   });
 
-  it('over the painted curls in the corners are told, although they lie inside of the frame', () => {
-    // The last line of a card in r3d-camp-day, 2026-12-30.
-    const curl = (x: number, y: number): boolean => { const at = Math.hypot(Math.min(x, 299 - x) - 30, Math.min(y, 199 - y) - 30); return at > 9 && at < 14; };
-    const card: Plate = { art: framed(300, 200, 12, (x, y) => (curl(x, y) ? GOLD : WOOD)), box: [150, 60, 450, 260] }, long = 'BUILDSOMEMORE';
-    const [found, ...more] = say(on(card, long, { down: 68 })); expect(more).toEqual([]); expect(found).toMatchObject({ words: long, plate: { off: [{ side: 'wide' }] } });
-    expect(say(on(card, long, { down: 68, size: Math.floor(found!.plate!.fit! * UNIT / 1.25) }))).toEqual([]);
-    expect(say(on(card, long))).toEqual([]); expect(say(on(card, 'BUILD', { down: 68 }))).toEqual([]);
-  });
-
   it('that move, whose plate is covered, or that lie on a picture of something are not', () => {
     expect(say(on(pill(), 'BUILDCAMPS', { stood: 40 }))).toEqual([]);
     expect(say(on(pill({ hidden: true }), 'BUILDCAMPS'))).toEqual([]);

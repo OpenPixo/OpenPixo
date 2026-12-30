@@ -9,8 +9,7 @@ import { measurePaintedPlate, type PlateSides } from './painted-plate.js';
  * plate a text lies on and how its picture is drawn there (`game-look-text-page.ts`, the daemon's
  * `playtest-godot-look.ts`). The picture of the plate says where its frame is (`painted-plate.ts`), and the picture of
  * the moment whether a player sees it. Only letters that lie on paint of the frame count: the free middle is a box, and
- * beside a curl or in a round end there is room outside of it too. Curls in its corners belong to the frame: the last line of
- * two cards lay on them, and nothing said so (r3d-camp-day).
+ * beside a curl or in a round end there is room outside of it too.
  */
 
 type Four = [number, number, number, number];
@@ -121,16 +120,13 @@ export const isPlateLine = ({ off }: GameLookPlateFault, axis: 'x' | 'y' | undef
 /** The picture of a plate: where its middle is free, and which colours are found there. */
 export class PlatePicture {
   readonly room: PlateSides | null;
-  /** What is painted in the corners of the room, across and down. */
-  readonly curls: { readonly x: number; readonly y: number };
   private readonly colours = new Uint32Array(4096);
   private all = 0;
   /** The colour of the free middle. */
   private middle = [0, 0, 0];
   constructor(readonly pixels: GameLookPixels) {
-    const { width, height, data } = pixels, plate = pixels.channels === 4 ? measurePaintedPlate({ width, height, data }) : null; this.room = plate?.room ?? null; this.curls = plate?.curls ?? { x: 0, y: 0 }; if (!this.room) return;
-    const { left, top, right, bottom } = this.room, { x: across, y: down } = this.curls;
-    for (let y = top; y < height - bottom; y++) for (let x = left; x < width - right; x++) { if ((x < left + across || x >= width - right - across) && (y < top + down || y >= height - bottom - down)) continue; this.all++; const i = (y * width + x) * 4; this.colours[(data[i]! >> 4) << 8 | (data[i + 1]! >> 4) << 4 | data[i + 2]! >> 4]!++; for (let c = 0; c < 3; c++) this.middle[c]! += data[i + c]!; }
+    const { width, height, data } = pixels; this.room = pixels.channels === 4 ? measurePaintedPlate({ width, height, data })?.room ?? null : null; if (!this.room) return;
+    for (let y = this.room.top; y < height - this.room.bottom; y++) for (let x = this.room.left; x < width - this.room.right; x++, this.all++) { const i = (y * width + x) * 4; this.colours[(data[i]! >> 4) << 8 | (data[i + 1]! >> 4) << 4 | data[i + 2]! >> 4]!++; for (let c = 0; c < 3; c++) this.middle[c]! += data[i + c]!; }
     this.middle = this.middle.map(sum => sum / Math.max(1, this.all));
   }
   /** The colour at a place, both ways as a share of the picture. Null where nothing is painted. */
@@ -177,9 +173,7 @@ export function plateFault(text: Lettered, size: number, plate: GameLookPlate, p
   // A painting that fills the window is no plate.
   if (!room || size < 6 || Math.abs(px[3] - px[0]) >= page.wide * 0.85 && Math.abs(py[3] - py[0]) >= page.high * 0.85) return null;
   const [l, r] = [drawnAt(px, u0, u1, room.left / width), drawnAt(px, u0, u1, 1 - room.right / width)].sort((a, b) => a - b) as [number, number], [t, b] = [drawnAt(py, v0, v1, room.top / height), drawnAt(py, v0, v1, 1 - room.bottom / height)].sort((a, b) => a - b) as [number, number];
-  // Where the curls in the corners end.
-  const [cl, cr] = [drawnAt(px, u0, u1, (room.left + picture.curls.x) / width), drawnAt(px, u0, u1, 1 - (room.right + picture.curls.x) / width)].sort((a, b) => a - b) as [number, number], [ct, cb] = [drawnAt(py, v0, v1, (room.top + picture.curls.y) / height), drawnAt(py, v0, v1, 1 - (room.bottom + picture.curls.y) / height)].sort((a, b) => a - b) as [number, number];
-  if (left >= l && right <= r && top >= t && bottom <= b && (left >= cl && right <= cr || top >= ct && bottom <= cb)) return null;
+  if (left >= l && right <= r && top >= t && bottom <= b) return null;
 
   // Words that reach far beyond a picture were not put on it: a peg of the board lay under the middle of a sentence.
   const within = (from: number, to: number, [a, , , d]: Four) => Math.max(0, Math.min(to, Math.max(a, d)) - Math.max(from, Math.min(a, d))) / Math.max(1, to - from);
@@ -191,18 +185,17 @@ export function plateFault(text: Lettered, size: number, plate: GameLookPlate, p
   /** The innermost pixel of the letters on the frame at each side, in each of their rows or columns. */
   const reach = [new Map<number, number>(), new Map<number, number>(), new Map<number, number>(), new Map<number, number>()] as const;
   for (let v = 0; v < text.high; v++) for (let u = 0; u < text.wide; u++) {
-    const x = text.x + u, y = text.y + v; if (text.cells[v * text.wide + u] !== 2) continue;
-    const curl = x + 0.5 >= l && x + 0.5 <= r && y + 0.5 >= t && y + 0.5 <= b; if (curl && (x + 0.5 >= cl && x + 0.5 <= cr || y + 0.5 >= ct && y + 0.5 <= cb)) continue;
+    const x = text.x + u, y = text.y + v; if (text.cells[v * text.wide + u] !== 2 || x + 0.5 >= l && x + 0.5 <= r && y + 0.5 >= t && y + 0.5 <= b) continue;
     const paint = at(x, y); if (paint && picture.usual(paint)) continue; hits.push([x, y]);
-    // In a corner the shorter way out counts. A line on a curl is too wide for the place between two of them.
+    // In a corner the shorter way out counts.
     const across = Math.max(l - x - 0.5, x + 0.5 - r, 0), down = Math.max(t - y - 0.5, y + 0.5 - b, 0);
-    const flat = curl || across > 0 && (!down || across <= down), side = flat ? x < (curl ? cl : l) ? 0 : 2 : y < t ? 1 : 3, [line, place] = flat ? [y, x] : [x, y], before = reach[side].get(line);
+    const flat = across > 0 && (!down || across <= down), side = flat ? x < l ? 0 : 2 : y < t ? 1 : 3, [line, place] = flat ? [y, x] : [x, y], before = reach[side].get(line);
     if (before === undefined || (side < 2 ? place > before : place < before)) reach[side].set(line, place);
   }
   if (hits.length < size * size * SEEN) return null;
   // How far in the frame reaches there: left, top, right, bottom. It may go on where no letter is, between two of them.
   const edge = reach.map((lines, side) => {
-    const flat = side % 2 === 0, way = side < 2 ? 1 : -1, end = [cl, ct, cr, cb][side]!; let most = [left, top, right, bottom][side]!;
+    const flat = side % 2 === 0, way = side < 2 ? 1 : -1, end = [l, t, r, b][side]!; let most = [left, top, right, bottom][side]!;
     for (const [line, place] of lines) {
       let on = place; for (let next = on + way; (end - next - 0.5) * way > 0; next += way) { const paint = flat ? at(next, line) : at(line, next); if (paint && picture.usual(paint)) break; on = next; }
       most = way > 0 ? Math.max(most, on + 1) : Math.min(most, on);
