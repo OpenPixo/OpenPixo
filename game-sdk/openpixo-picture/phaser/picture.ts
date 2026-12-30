@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Play a cut picture in the coordinate system of the original painting. The other files each do one part of the work. */
 import Phaser from 'phaser';
+import { standBehind } from './behind.js';
 import { Builder, type Row } from './build.js';
 import { Hud } from './hud.js';
 import { Light } from './light.js';
@@ -101,6 +102,15 @@ export class Picture extends Phaser.Events.EventEmitter {
       .setScale(k).setDepth(1300 + p.z / 100).setVisible(false)]));
     this.screens.push({ name: cut.name ?? key, images });
     return Object.fromEntries(images);
+  }
+
+  /**
+   * Keep a figure behind what it stood behind in the picture, such as a counter: `behind(sprite, 'keeper')` for pictures of the
+   * game's own that take the place of the painted `keeper`. Its edge is found in the backdrop, or given as `row`.
+   */
+  behind(target: string | Image, painted = typeof target === 'string' ? target : '', row?: number): this {
+    standBehind(this, typeof target === 'string' ? this.image(target) : target, this.part(painted), row);
+    return this;
   }
 
   /** A loose sprite for a projectile, reward, particle or menu. */

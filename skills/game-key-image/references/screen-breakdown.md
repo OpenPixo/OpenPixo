@@ -29,6 +29,7 @@ Choose the route by what the element does in play:
 
 - The target shows one case. Ask of each thing in it what stands there after another choice: another car on the podium, another flag on the mast, a lost round. Whatever differs is a sprite with art for every case, never part of the backdrop: a victory page with the red car painted in is wrong for the player who drove the blue one.
 - The surround of a play area is backdrop while it stays still. Repeated pieces fit only a structure the game changes one part at a time.
+- Somebody behind a counter, a window sill or a frame stays behind it in every pose. What is in front of them is a sprite of its own, drawn above them, and every pose is painted a little longer than what shows. Otherwise players see the straight line where the figure was cut off.
 - Screens share a layer where their targets show the same thing. A phase with its own target (a report, a battle, a tally) gets its own backdrop, frames and ornaments.
 - Each look of a frame in the target gets its own piece. A shared piece covers the elements that look alike. A silver rim and a gold rim are two pieces: tinting one into the other muddies the metal.
 - Light and display words are what players notice first, so they are painted like the characters. Drawing calls are for masks, bar fills and hit areas.
