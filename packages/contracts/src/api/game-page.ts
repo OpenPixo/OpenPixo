@@ -1,0 +1,13 @@
+/**
+ * What the page of a running web game and the view that shows it say to each other, as `{ openpixo: … }` over `postMessage`.
+ *
+ * A game that is played must not start again because the AI saved a file. The page of a game that OpenPixo's own Vite settings
+ * run (`apps/daemon/src/game/live-page.ts`) hears of every change to a module it loaded and of every key, so it judges this
+ * itself: it takes a newer version when nobody plays, and otherwise says that one waits. Any other page never answers.
+ */
+
+/** `waiting`: a newer version is there and somebody plays this one, said again for as long as that is so. `taking`: nobody plays, so the page loads itself again. */
+export type GamePageNews = 'waiting' | 'taking';
+/** `changed`: an agent run was taken in, which `news` answers at once. `take`: the user has just saved a value and wants to see it now, whoever plays. */
+export type GamePageWord = 'changed' | 'take';
+export interface GamePageMessage { openpixo: GamePageNews | GamePageWord }

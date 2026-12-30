@@ -160,6 +160,26 @@ it('reloads the view when an undo changes or removes files', async () => {
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); closeDatabase(); }
 }, 60_000);
 
+// Somebody who pressed Run in the middle of a build plays the newest version when the build ends. Vite reports every touched
+// file as changed, so the game said that there was a newer one.
+it('touches only what was written while the server ran, and says when that was', async () => {
+  const scene = path.join(projectDir, 'src', 'scene.ts'), early = path.join(projectDir, 'src', 'early.ts');
+  await writeFile(early, 'export {};\n');
+  await sleep(50);
+  const { runs } = await runningPreview();
+  const before = (await stat(early)).mtimeMs;
+  await writeFile(scene, 'export const pour = "cup";\n');
+  const written = (await stat(scene)).ctimeMs;
+  await sleep(300);
+  expect(await runs.refresh('game', ['src/early.ts', 'src/scene.ts'])).toBe(true);
+  expect((await stat(early)).mtimeMs).toBe(before);
+  expect((await stat(scene)).mtimeMs).toBeGreaterThan(written + 200);
+  expect(runs.status('game').filesChangedAt).toBe(written);
+  // Nobody can tell any more when a file went.
+  await runs.refresh('game', ['src/gone.ts', 'src/early.ts']);
+  expect(runs.status('game').filesChangedAt).toBeGreaterThan(written + 200);
+}, 30_000);
+
 it('leaves the preview alone after a run that changed nothing', async () => {
   await new ProjectCheckpoints(projectDir).enable();
   const { runs } = await runningPreview();
@@ -179,9 +199,9 @@ it('touches only existing files inside the running game’s folder', async () =>
   await writeFile(outside, 'not the game\n');
   const old = new Date(Date.now() - 60_000);
   const { utimes } = await import('node:fs/promises');
+  const { runs } = await runningPreview();
   await utimes(outside, old, old);
   await utimes(path.join(projectDir, 'src', 'scene.ts'), old, old);
-  const { runs } = await runningPreview();
   await runs.refresh('game', ['../outside.txt', outside, 'src/gone.ts', 'src/scene.ts']);
   expect((await stat(outside)).mtimeMs).toBe(old.getTime());
   expect((await stat(path.join(projectDir, 'src', 'scene.ts'))).mtimeMs).toBeGreaterThan(old.getTime());

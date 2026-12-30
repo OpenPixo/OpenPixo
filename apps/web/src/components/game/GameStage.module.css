@@ -82,6 +82,9 @@
   text-align: center;
   pointer-events: none;
 }
+/* Over a game that is played: only its button takes a click. */
+.newVersion { display: flex; align-items: center; gap: 10px; text-align: start; }
+.newVersion button { flex: none; pointer-events: auto; }
 
 .native {
   position: absolute;

@@ -3571,6 +3571,9 @@ export const en = {
   'panel.game.planningBody': "First agree in the chat on what to make. The AI starts building once you approve the plan, so there is nothing to play yet.",
   'panel.game.starterNote': "This is only the empty starting point, not your game yet.",
   'panel.game.halfDoneNote': "Half finished, but you can already try it. The AI goes on building meanwhile.",
+  // While somebody plays, beside the game. The button starts the game anew.
+  'panel.game.newVersionNote': "The AI changed the game. You are still playing the version from before.",
+  'panel.game.newVersionTake': "Start the new one",
   'panel.changes.emptyTitle': "No changes yet",
   'panel.changes.emptyBody': "When the agent changes files, they show up here with the exact lines.",
   'panel.changes.scope': "Show changes from",

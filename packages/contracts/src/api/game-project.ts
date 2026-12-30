@@ -166,9 +166,11 @@ export interface GameRunStatus {
   logTail?: string;
   /**
    * When the daemon last made the running web game serve an agent run's changed files.
-   * A view showing the game reloads it when this changes.
+   * A view showing the game loads it again when this changes, or offers to while somebody plays.
    */
   refreshedAt?: number;
+  /** Set with it: when the newest of those files was written. A page loaded after that already shows them. */
+  filesChangedAt?: number;
   /** The project is still the starter it was made from, so running it shows a placeholder and nothing of the game. */
   starterOnly?: true;
 }

@@ -1,0 +1,77 @@
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import type { GamePageMessage, GamePageWord } from '@openpixo/contracts';
+
+import { gameFrame, gameHasKeys, gamepadActive } from './game-keys';
+
+/** A page of ours answers at once. One that does not belongs to another dev server, or hangs. */
+const ANSWER_MS = 1_000;
+const LOOK_MS = 250;
+/** How long the daemon waits between making the dev server see an agent run's changes and saying so (`GAME_RUN_REFRESH_SETTLE_MS`). */
+const DAEMON_SETTLE_MS = 500;
+/** A page is loaded a moment after it asked for its files. */
+const LOADING_MS = 1_000;
+
+export interface NewVersion {
+  /** Another version of the game is there, and somebody plays the one on screen. */
+  waiting: boolean;
+  /** The user asks for it: the game is loaded again and gets the keys. */
+  take: () => void;
+  /** Every loading of the frame, also one the page did by itself. */
+  onLoaded: () => void;
+}
+
+export function tellGamePage(openpixo: GamePageWord): void {
+  gameFrame()?.contentWindow?.postMessage({ openpixo } satisfies GamePageMessage, '*');
+}
+
+/**
+ * When the live game is loaded again after its files changed: at once while nobody plays, and only on request under the hands
+ * of somebody who does. A page of ours decides that itself (`GamePageMessage`). For any other the view does it after an agent
+ * run, and the page's own dev server between, as it always did.
+ */
+export function useNewVersion({ url, refreshedAt, filesChangedAt, keys }: {
+  url: string | null; refreshedAt: number | undefined; filesChangedAt: number | undefined; keys: MutableRefObject<boolean>;
+}): NewVersion & { reloadKey: number; load: () => void } {
+  const [reloadKey, setReloadKey] = useState(0);
+  const [waiting, setWaiting] = useState(false);
+  const loadedAt = useRef(0);
+  const answeredAt = useRef(0);
+  const onLoaded = useCallback(() => { loadedAt.current = Date.now(); setWaiting(false); }, []);
+  const load = useCallback(() => { onLoaded(); setReloadKey(value => value + 1); }, [onLoaded]);
+  const take = useCallback(() => { keys.current = true; load(); }, [keys, load]);
+
+  useEffect(() => {
+    const onMessage = ({ source, data }: MessageEvent<Partial<GamePageMessage> | null>) => {
+      const frame = gameFrame();
+      if (!frame || source !== frame.contentWindow) return;
+      const news = data?.openpixo;
+      if (news !== 'waiting' && news !== 'taking') return;
+      answeredAt.current = Date.now();
+      setWaiting(news === 'waiting');
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  const shown = useRef({ url, refreshedAt });
+  useEffect(() => {
+    const before = shown.current;
+    shown.current = { url, refreshedAt };
+    // A game that has just come on screen was loaded with everything there is.
+    if (before.url !== url) { setWaiting(false); return; }
+    if (!url || !refreshedAt || before.refreshedAt === refreshedAt) return;
+    // Most of a build's last minutes are checks: the game on screen has long been what the run made.
+    if (filesChangedAt !== undefined && loadedAt.current > filesChangedAt + LOADING_MS) return;
+    tellGamePage('changed');
+    const toldAt = Date.now();
+    const timer = window.setInterval(() => {
+      if (answeredAt.current >= toldAt || loadedAt.current >= refreshedAt - DAEMON_SETTLE_MS) window.clearInterval(timer);
+      else if (Date.now() - toldAt < ANSWER_MS) return;
+      else if ((gameHasKeys() && document.hasFocus()) || gamepadActive()) setWaiting(true);
+      else load();
+    }, LOOK_MS);
+    return () => window.clearInterval(timer);
+  }, [url, refreshedAt, filesChangedAt, load]);
+
+  return { waiting, take, onLoaded, reloadKey, load };
+}

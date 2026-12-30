@@ -396,7 +396,10 @@ it('reloads the live game once when the daemon has refreshed it after an agent r
   const first = screen.getByTestId('panel-game-frame');
   await act(async () => vi.advanceTimersByTimeAsync(1_500));
   expect(screen.getByTestId('panel-game-frame')).toBe(first);
-  refreshedAt = 1_797_450_000_000;
+  await act(async () => vi.advanceTimersByTimeAsync(3_000));
+  refreshedAt = Date.now();
+  await act(async () => vi.advanceTimersByTimeAsync(1_500));
+  // The page is asked first whether somebody plays. A page of another server does not answer.
   await act(async () => vi.advanceTimersByTimeAsync(1_500));
   const reloaded = screen.getByTestId('panel-game-frame');
   expect(reloaded).not.toBe(first);
