@@ -50,10 +50,10 @@ export class PictureWorkshop implements PictureSource {
     }
     await allPainted(ready.values());
     // An edit of an earlier version is never asked for again by itself. What is wrong with it is said once, and the agent decides.
-    for (const { from, key, map, prompt, former } of edits) {
+    for (const { from, key, map, prompt, known = prompt, former = known } of edits) {
       const record = this.#edits.records[key];
       if (!map || !record || record.flaws) continue;
-      const before = await this.read(from === 'clean' && record.from !== await this.#made('clean', prompt) && record.from !== await this.#made('clean', former ?? prompt) ? 'plate0' : from);
+      const before = await this.read(from === 'clean' && record.from !== await this.#made('clean', known) && record.from !== await this.#made('clean', former) ? 'plate0' : from);
       record.flaws = (await this.#look(key, map, before, resample(await this.read(key), before, 'lanczos'))).flaws;
       await this.#edits.save();
     }
@@ -85,12 +85,12 @@ export class PictureWorkshop implements PictureSource {
   /** An edit is known by what it was asked for and the picture it started from. */
   async #made(from: string, prompt: string): Promise<string> { return createHash('sha256').update(prompt).update(await readFile(this.file(`${from}.png`))).digest('hex').slice(0, 12); }
 
-  async #edit({ from, key, prompt, former, map, steady }: PictureEdit, seen: Promise<unknown> = Promise.resolve()): Promise<void> {
-    const input = this.file(`${from}.png`), out = this.file(`${key}.png`), earlier = former ?? prompt;
+  async #edit({ from, key, prompt, known = prompt, former: earlier = known, map, steady }: PictureEdit, seen: Promise<unknown> = Promise.resolve()): Promise<void> {
+    const input = this.file(`${from}.png`), out = this.file(`${key}.png`);
     let record: EditRecord | undefined = this.#edits.records[key];
     // Up to 1.1.4 the first plate was painted from the picture itself. One that is there and paid for still serves.
     if (from === 'clean' && record?.done && record.from === await this.#made('plate0', earlier) && await exists(out)) return;
-    const asked = record?.from === await this.#made(from, earlier) ? earlier : prompt, made = await this.#made(from, asked);
+    const old = earlier !== known && record?.from === await this.#made(from, earlier), asked = old ? earlier : prompt, made = await this.#made(from, old ? earlier : known);
     if (record?.from !== made) record = this.#edits.records[key] = { from: made };
     if (record.done && await exists(out)) return;
     delete record.done;

@@ -14,6 +14,8 @@ export interface PictureEdit {
   from: string;
   key: string;
   prompt: string;
+  /** What it is known by, when the prompt says more. A new word for what stays is no reason to paint it again. */
+  known?: string;
   /** What versions up to 1.1.4 asked with. An edit they paid for still serves. */
   former?: string;
   /** The map of what this edit takes away, named before it, to look afterwards whether it did. */
@@ -41,9 +43,12 @@ export const mapPrompt = (parts: ReadonlyArray<Pick<GamePicturePart, 'what' | 'c
   `Edit image 1 into a colour map of its objects, for cutting them out. ${SAME} Fill each object listed here with one single flat colour right up to its outer edge, outline included: `
   + 'no shading, no texture, no glow, no lines inside, no text, no blur, hard edges. '
   + parts.map((part, i) => `${capital(told(part))}: ${MAP_COLOURS[i]![0]} #${MAP_COLOURS[i]![1]}.`).join(' ') + ' Everything else: black #000000.';
-/** `whole` is for things that become parts. Without these words the model took the filling out of a card and left its frame (tower-path, 2026-12-30). */
-export const platePrompt = (things: string, note = '', whole = false): string =>
-  `Edit image 1. Remove only these things${whole ? ', each of them whole with its own rim and frame' : ''}, together with the shadows they cast, and paint what was behind them so that nothing looks missing: ${things}. ${note} Keep everything else exactly as it is. ${SAME}`;
+/**
+ * `whole` is for things that become parts. Without these words the model took the filling out of a card and left its frame (tower-path, 2026-12-30).
+ * `stays` is what the list takes away later. Without it the ring around a bowl went with the bowl, and two plates became one (camp-day, 2026-12-31).
+ */
+export const platePrompt = (things: string, note = '', whole = false, stays = ''): string =>
+  `Edit image 1. Remove only these things${whole ? ', each of them whole with its own rim and frame' : ''}, together with the shadows they cast, and paint what was behind them so that nothing looks missing: ${things}. ${note} ${stays && `These stay, complete with every ring, frame and empty socket: ${stays}. `}Keep everything else exactly as it is. ${SAME}`;
 const percent = (part: number, whole: number) => Math.round(100 * part / whole);
 /** Another one of a kind that nobody listed. What it is called in the list says where the listed one stands, not this one. */
 export const alikePrompt = (what: string, { x, y, w, h }: Box, all: Size): string =>
@@ -69,9 +74,9 @@ export function pictureEdits(list: GamePictureList): PictureEdit[] {
       { from: 'plate0', key: 'writing', prompt: platePrompt(words), map: 'writing-map', steady: true });
   }
   layers.forEach((layer, i) => {
-    const things = layer.remove || layer.parts!.map(told).join('; ');
+    const things = layer.remove || layer.parts!.map(told).join('; '), stays = layers.slice(i + 1).flatMap(later => later.parts!.map(told)).join('; ');
     edits.push({ from: `plate${i}`, key: `map${i + 1}`, prompt: mapPrompt(layer.parts!), steady: false },
-      { from: words && !i ? 'clean' : `plate${i}`, key: `plate${i + 1}`, prompt: platePrompt(things, layer.note, true), former: platePrompt(things, layer.note), map: `map${i + 1}`, steady: true });
+      { from: words && !i ? 'clean' : `plate${i}`, key: `plate${i + 1}`, prompt: platePrompt(things, layer.note, true, stays), known: platePrompt(things, layer.note, true), former: platePrompt(things, layer.note), map: `map${i + 1}`, steady: true });
   });
   if (lights.length) {
     edits.push({ from: `plate${layers.length}`, key: 'unlit', steady: true, prompt: `Edit image 1. Take away only this light, its reflections and the shadows inside it: ${lights.join('; ')}. `

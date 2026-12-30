@@ -53,6 +53,15 @@ describe('the folder where a picture is taken apart', { timeout: 60_000 }, () =>
     expect(pictureEdits({ ...list, layers: list.layers.slice(1) }).find(edit => edit.key === 'plate1')!.from).toBe('plate0');
   });
 
+  it('says what stays, so that the ring around a sign does not go with the sign', async () => {
+    const asked = fakePainter();
+    await (await open(asked.painter)).paint();
+    const [, near, far] = list.layers, prompt = (key: string) => asked.orders.find(order => order.output.includes(`/${key}-`))!.prompt;
+    for (const { what } of far!.parts!) expect(prompt('plate1')).toMatch(new RegExp(`These stay, [^.]*${what}`, 'u'));
+    for (const { what } of near!.parts!) expect(prompt('plate1').split('These stay')[1]).not.toContain(what);
+    expect(prompt('plate2')).not.toContain('These stay');
+  });
+
   it('keeps a plate that an earlier version painted from the picture itself', async () => {
     await (await open(fakePainter().painter)).paint();
     const file = path.join(root, 'art/picture/level/edits.json'), records = JSON.parse(await readFile(file, 'utf8')) as Record<string, { from: string }>;
