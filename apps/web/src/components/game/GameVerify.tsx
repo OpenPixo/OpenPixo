@@ -189,8 +189,10 @@ export function GameVerifyNotice({ verify, onOpenSettings }: { verify: GameVerif
  */
 export function onlyLooksDiffer({ status, steps, drawing }: Pick<GameVerifyResult, 'status' | 'steps' | 'drawing'>): boolean {
   const failed = steps.filter(step => stepStatus(step) === 'failed');
+  // Of a long list of differences the stored message holds only the beginning.
+  const told = drawing?.map(gameDrawingFaultText).join('\n') ?? '';
   return status === 'failed' && Boolean(drawing?.length) && !drawing!.some(({ kind }) => kind === 'missing-picture') && failed.length > 0
-    && failed.every(step => step.exitCode === 0 && !step.timedOut && step.message === drawing!.map(gameDrawingFaultText).join('\n'));
+    && failed.every(step => step.exitCode === 0 && !step.timedOut && Boolean(step.message) && told.startsWith(step.message!));
 }
 
 /** 上次验证: step pills and time; expands to the step logs and screenshots. */

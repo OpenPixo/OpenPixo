@@ -48,6 +48,10 @@ it('draws both rounds below the pictures', async () => {
   const held = courseStrip({ ...easy, holds: [[10_000, 24_000]], same: { atMs: 12_000, ms: 11_000 } }, [0], 1280).svg;
   expect(held).toContain('11.0 s the same keys held');
   expect(strip.svg).not.toContain('same keys');
+  // Where the stretch is too narrow for the words, its length alone.
+  const narrow = courseStrip({ ...easy, same: { atMs: 12_000, ms: 5000 } }, [0], 1280).svg;
+  expect(narrow).toContain('>5.0 s<');
+  expect(narrow).not.toContain('same keys');
   const alone = courseStrip(easy, [0], 1280).svg;
   expect(alone).not.toContain('before');
   // Four of seventy lost look like four of seventy: the line stays in the uppermost tenth of its row.

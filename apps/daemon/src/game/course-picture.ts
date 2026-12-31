@@ -42,7 +42,7 @@ export function courseStrip(course: GameCourse, frames: readonly number[], width
     }
     parts.push(one.holds.length ? `<path d="${one.holds.map(([from, to]) => `M${x(from).toFixed(1)} ${y + PRESSES / 2 - 1}H${Math.max(x(to), x(from) + 1).toFixed(1)}`).join('')}" stroke="${colour}" stroke-opacity=".45" stroke-width="6"/>` : '');
     if (one.same && one.same.ms > GAME_COURSE.pause) {
-      const from = x(one.same.atMs), to = x(one.same.atMs + one.same.ms), words = `${(one.same.ms / 1000).toFixed(1)} s the same keys held`;
+      const from = x(one.same.atMs), to = x(one.same.atMs + one.same.ms), long = `${(one.same.ms / 1000).toFixed(1)} s`, all = `${long} the same keys held`, words = fitting(all, to - from - 8, 12) === all ? all : long;
       parts.push(`<rect x="${from.toFixed(1)}" y="${y + 2}" width="${(to - from).toFixed(1)}" height="${PRESSES - 6}" fill="${colour}" fill-opacity=".45"/>`, fitting(words, to - from - 8, 12) === words ? text((from + to) / 2, y + 14, words, { size: 12, fill: INK, anchor: 'middle' }) : '');
     }
     parts.push(`<path d="${one.presses.map(at => `M${x(at).toFixed(1)} ${y + 2}v${PRESSES - 6}`).join('')}" stroke="${colour}" stroke-width="1.5"/>`, text(width - 8, y + 15, `${one.presses.length}`, { anchor: 'end' }));

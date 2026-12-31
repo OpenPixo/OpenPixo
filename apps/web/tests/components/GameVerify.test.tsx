@@ -102,6 +102,11 @@ it('says that a game runs when only its picture still differs, and calls broken 
   expect(runs.text).toContain('Still differs from its picture');
   expect(runs.text).not.toContain('Failed');
   // It crashed, waited too long, reported something itself, or shows the engine's placeholder.
+  // The store keeps the beginning of a long message, and a castle differed in too many parts for it (2026-12-31).
+  const many = Array.from({ length: 20 }, (_, i): GameDrawingFault => ({ ...differs, name: `lamp${i}` })), told = many.map(gameDrawingFaultText).join('\n');
+  expect(told.length).toBeGreaterThan(2000);
+  expect((await shown(result(many, { message: told.slice(0, 2000) }))).status).toBe('passed');
+  expect((await shown(result([differs], { message: '' }))).status).toBe('failed');
   expect((await shown(result([differs], { exitCode: 1 }))).status).toBe('failed');
   expect((await shown(result([differs], { timedOut: true }))).status).toBe('failed');
   expect((await shown(result([differs], { message: 'The page threw an error.' }))).status).toBe('failed');
