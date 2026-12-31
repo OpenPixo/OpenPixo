@@ -229,7 +229,7 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
       const project = getProject(ctx.db, projectId);
       if (!project || manager.status(projectId).status !== 'running') return false;
       return touchWithCheck(path.join(gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, projectId), 'latest.json'),
-        resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, project.metadata), files, () => manager.refresh(projectId, files));
+        resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, project.metadata), at => manager.refresh(projectId, files, at));
     },
     installPackages,
   } });
