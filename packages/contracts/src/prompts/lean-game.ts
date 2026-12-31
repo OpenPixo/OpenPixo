@@ -118,7 +118,7 @@ export function renderLeanBuildRules({ cli, canRunTools, cuts, planFile, shared 
       `- Then play whole rounds at their planned length, in the game itself and never in a simulation you wrote (\`game playtest --fast --player\` for a web or Godot game; elsewhere a rules-only simulation or a replay each). One player never looks (\`--player masher\`, \`still\`, \`circles\` or \`onward\`) and has to lose. One plays well by what is on the screen, three times when runs differ, and can win. ${shared.choices} Something new has to arrive until close to the end. Where nobody can lose, different choices lead somewhere different.`,
       shared.length,
       shared.seed,
-      '- Then look at the finished game as a stranger would: what moves while the player does nothing; how long a round makes them only watch; which big moment is small or silent. Improve the weak ones before you finish.',
+      '- Then look at the finished game as a stranger would: what moves while the player does nothing; how long a round makes them only watch; what a late minute or level asks that the first did not; which big moment is small or silent. Improve the weak ones.',
     ] : [shared.untested]),
     shared.change,
     shared.after,
@@ -133,7 +133,7 @@ Build a game, not a webpage about a game. A browser game (Phaser, Three.js, plai
 - Menus sit over the game's own scene and look like this game. No landing page, hero section, cards, page header or footer, and no game in a box on a page, unless the user asks for a website. Do not follow frontend or web-design skills for a game.
 - Use the chosen engine${canRunTools ? ' and its starter' : ''}, not a hand-rolled canvas loop. Godot, Unity and other desktop engines follow their own scene and UI conventions.
 - Show the player what they need to decide, from live state, and answer every action where they look.
-- Render at the size it is shown: a canvas of 1280x720 or more with Phaser \`Scale.FIT\`, or \`Scale.RESIZE\` with a layout that follows; in Godot, stretch mode \`canvas_items\`. Never let the browser blow up a small canvas.
+- Render at the size it is shown: a canvas of 1280x720 or more with Phaser \`Scale.FIT\`, or \`Scale.RESIZE\` with a layout that follows; in Godot, stretch mode \`canvas_items\`.
 - Pixel art gets chunky by zooming the world camera by a whole number (\`setZoom(n)\` with \`roundPixels: true\`; Godot \`Camera2D.zoom\`), with nearest-neighbor filtering per sprite. Never set Phaser \`pixelArt: true\` or \`antialias: false\` on the whole game: they roughen the text too.
 - Text, HUD and menus are drawn at screen scale, outside the world zoom. In a 1280x720 window text is at least 16 px tall, body text 20 px or more, Chinese, Japanese and Korean text 18 px or more, with an outline or a panel behind it on a busy background. Every string must be readable in the playtest screenshot without zooming in.`;
 }
