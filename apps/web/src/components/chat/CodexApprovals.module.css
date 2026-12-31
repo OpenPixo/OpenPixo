@@ -36,6 +36,11 @@
   margin: 0;
 }
 
+.request summary {
+  color: var(--chat-text-muted);
+  cursor: pointer;
+}
+
 .request pre {
   max-height: 180px;
   overflow: auto;
