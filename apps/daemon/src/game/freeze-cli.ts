@@ -5,7 +5,7 @@ import { freezeGame, type TurnChanges } from './frozen-copy.js';
 
 export const GAME_FREEZE_USAGE = `${PRODUCT_CLI_NAME} game freeze [--before-turn] [--project <id>] [--json]
     Copies the game as it is now, so \`game verify --frozen <id>\` and \`game playtest --frozen <id>\` check that version while the game goes on changing. Web games and Godot. The last two copies of a run are kept until it ends.
-    --before-turn copies the game as it was before this turn, with the files in checks/ as they are now. Play it and the game with the same --player when something should get easier, harder, faster or longer: the two results are the old number and the new one.`;
+    --before-turn copies the game as it was before this turn, with the files in checks/ as they are now. Play it and the game with the same --player when something about how it plays should change: easier, longer, less dull. The two rounds show what there was to do before and what there is now.`;
 
 /** So many files are a game built from nothing, and nobody compares that with its starter. */
 const MOST_CHANGED = 500;
