@@ -91,7 +91,9 @@ What lies on the ground (`lies`) is painted from straight above: the player squa
 Then cut the whole sheet with `pixo game effect cut art/effects/<name>-solid.png --grid 4x3 --names dust1,dust2,-,chunk1,...`. It writes the
 parts to `effects/art/`, trimmed and as large as they are needed: the pieces the generator cut are not trimmed, and would be shown too
 small. Add `--light` for the sheet on black. `glow`, a soft round light, comes with the command. In a pixel-art game the parts
-need the game's pixels: run `pixo asset pixelate` on the sheet before you cut it.
+need the game's pixels: run `pixo asset pixelate` on the sheet before you cut it. A part is stretched up to the `size` it is shown at, so one that
+crosses the screen, such as a wide shockwave, needs a sheet of its own: from a small cell it turns blurred, or its pixels grow far
+larger than the game's.
 
 ## In the game
 
