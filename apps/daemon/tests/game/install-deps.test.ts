@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { chmod, mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -91,6 +92,27 @@ it('still installs when the log cannot be saved under the data root', async () =
   expect(execute).toHaveBeenCalledOnce();
   expect(result).toMatchObject({ status: 'installed', exitCode: 0, logTail: 'added 12 packages\n' });
   expect(result).not.toHaveProperty('logRef');
+});
+
+/*
+ * 2026-12-31, a first-time user on Codex: the tour's sample game had run, so the folder for notes about running
+ * games was there and "can it be made?" said yes. The sandbox then refused the note itself, the install stopped with
+ * "could not record agent process", and the user was asked to allow a line of PowerShell. They chose Deny.
+ */
+it.skipIf(process.platform !== 'win32' && process.getuid?.() === 0)('still installs when a sandbox may read the notes about running games but not write them', async () => {
+  const data = path.join(root, 'data'), active = path.join(data, 'game-processes', 'active');
+  await mkdir(active, { recursive: true });
+  const project = path.join(root, 'game'); await mkdir(project);
+  const npm = await fakePackageManager('npm');
+  const windows = process.platform === 'win32';
+  if (windows) execFileSync('icacls', [active, '/deny', `${process.env.USERNAME}:(OI)(CI)(W)`], { windowsHide: true, stdio: 'ignore' });
+  else await chmod(active, 0o500);
+  try {
+    expect(await installGameDependencies(project, data, id => id === 'node' ? process.execPath : npm)).toMatchObject({ status: 'installed', exitCode: 0 });
+  } finally {
+    if (windows) execFileSync('icacls', [active, '/reset'], { windowsHide: true, stdio: 'ignore' });
+    else await chmod(active, 0o700);
+  }
 });
 
 it('reads the declared package manager from a package.json with a byte-order mark', async () => {

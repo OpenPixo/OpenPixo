@@ -116,8 +116,8 @@ function isInside(parent: string, child: string): boolean {
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
-/** A sandbox can refuse writes to a folder that already exists, so try one. */
-async function assertWritableDirectory(dir: string): Promise<void> {
+/** A folder that can be made, or is there, may still refuse every file: a sandbox lets an agent look, not write. */
+export async function assertWritableDirectory(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true });
   const probe = path.join(dir, `.write-test-${randomUUID()}`);
   await writeFile(probe, '');
