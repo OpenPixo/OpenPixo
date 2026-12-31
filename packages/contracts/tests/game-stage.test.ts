@@ -104,6 +104,9 @@ describe('a build reply\'s stage label', () => {
     // How a round plays is on the same table: a round that wins itself was put off as polish (2026-12-31).
     expect(en).toMatch(/^[^\n]+`pixo game playtest --fast`[^\n]+Repair it now, not in a later stage[^\n]+tell me at the end what plays differently/u);
     expect(zh).toMatch(/^[^\n]+`pixo game playtest --fast`[^\n]+现在就修，不要留到后面的阶段[^\n]+玩起来哪里不一样/u);
+    // The plan's promise is the measure, so a game about resting is not given a danger nobody asked for.
+    expect(en).toMatch(/feeling the plan promises, up to its last moment\?[^\n]+as big a loss as a broken screen[^\n]+where it promises calm, it stays calm/u);
+    expect(zh).toMatch(/计划答应的感觉吗？[^\n]+和画面坏了一样严重[^\n]+计划要轻松的，就一直轻松/u);
     // Conversations opened with an earlier wording are still about that stage.
     expect(kickoffStage('Continuing in this new conversation: Stage 2 of 3 is built and can be played. Now look at it with fresh eyes. Play up to every screen.', 3)).toBe(2);
     // The turn it starts works on that stage, whatever its reply calls it.
