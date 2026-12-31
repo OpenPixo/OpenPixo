@@ -462,9 +462,14 @@ builds in a row, and a rule against it changed nothing. So the app sends the sta
   window opens a conversation and sends `renderFreshLookKickoff`. Its agent has not built the game. It plays up to every screen
   that has a picture, lays the whole screen beside it, and repairs what the game lost, the biggest first. It keeps what plays
   better than the picture, and what the plan changed on purpose ([a picture is not always playable](prompt-composition.md#new-game-plan)).
-- It also plays the stage from its start to its end and looks at the picture of that whole round. Where that round does not
-  give the feeling the plan promises, that counts as a loss like a broken screen. A plan that promises calm keeps its calm. On 2026-12-31 a builder saw in that picture that everything was won in 33 seconds
-  and wrote it down for a later stage, while it repaired every broken picture at once.
+- It leaves how the game plays alone. For a day it also played a whole round by itself and changed what it found too easy or
+  dull. In one game that moved the treasures and made digging slower, before the user had played it once. Three of four AI players would
+  rather have gone on with that version, three of four would have shown a friend the other one (2026-12-31).
+- So that round is the user's to ask for: “Let the AI play a round and improve it” on the same message (`PlayRoundContext`). It
+  says first that the game may play differently. The click sends `chat.freshLook.playMessage` in this conversation, as the
+  other buttons of the app do (`runtime/chat/app-ask.ts`), so it waits in the queue while the look still works, and it has no
+  API or command of its own. It asks whether a whole round gives the feeling the plan promises. A plan that promises calm keeps its
+  calm. It is offered once, while the user is trying that stage and no other conversation works on the game.
 - It uses `POST /api/projects/:id/game-plan/next-stage-conversation` with `look: true`, or `pixo game plan next-stage --look`.
   The daemon keeps `looks` in the plan's record: `due` when the stage is ready for the first time, `done` once the
   conversation is open. `GameStageView.look` says `due`. A game built before 2026-12-31 has none, and neither does an engine

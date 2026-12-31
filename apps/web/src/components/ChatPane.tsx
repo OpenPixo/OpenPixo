@@ -87,7 +87,7 @@ import {
 import type { Dict } from '../i18n/types';
 import { copyToClipboard } from '../lib/copy-to-clipboard';
 import { AppAskMessage } from './chat/AppAskMessage';
-import { FreshLookMessage, StageEndContext, openAtAnswer, takeOpenAtAnswer } from './chat/FreshLookMessage';
+import { FreshLookMessage, PlayRoundContext, StageEndContext, openAtAnswer, takeOpenAtAnswer } from './chat/FreshLookMessage';
 import { SteeredNote } from './chat/SteeredNote';
 import { UserMessageEditor } from './chat/UserMessageEditor';
 import type { ComposerSlashAction } from './ChatComposer';
@@ -127,7 +127,7 @@ import { useProjectRunActive } from '../hooks/useProjectRunStatuses';
 import { useRunSilentSince } from '../hooks/useRunSilentSince';
 import { lastArtRequest } from '../runtime/chat/art-request';
 import { currentGameStage, currentStageGaps, endsLastStage, nextStageOffer, planStageReview, questionGoesOn, turnToGoOnFrom } from '../runtime/chat/next-stage';
-import { appAsk, translateForAsk, userMessageTitle } from '../runtime/chat/app-ask';
+import { appAsk, asksForRound, translateForAsk, userMessageTitle } from '../runtime/chat/app-ask';
 import { earlierPlanIn, isSteeredMessage, latestReviewTurn, planApproval } from '../runtime/chat/review-turn';
 import { planQuestion } from '../runtime/chat/plan-question';
 import { conversationWaitsFor, deriveRunStatusLine } from '../runtime/chat/run-status';
@@ -3485,16 +3485,26 @@ export function ChatPane({
   const lookConversationId = useMemo(() => (builtStage === null ? null
     : conversations.find(({ title }) => STAGE_LOCALES.some((locale) => title === freshLookConversationTitle({ stage: builtStage, total: null, locale })))?.id ?? null),
   [conversations, builtStage]);
+  const looksAt = useMemo(() => freshLookStage(messages.find((message) => message.role === 'user')?.content), [messages]);
   /** Where the stage this conversation looks at was built: under its own title, or else in the chat before this one. */
   const stageEndConversationId = useMemo(() => {
-    const looksAt = freshLookStage(messages.find((message) => message.role === 'user')?.content);
     if (!looksAt) return null;
     const others = conversations.filter(({ id }) => id !== activeConversationId);
     const own = others.find(({ title }) => STAGE_LOCALES.some((locale) => title === nextStageConversationTitle({ ...looksAt, locale })));
     const opened = conversations.find(({ id }) => id === activeConversationId)?.createdAt ?? Infinity;
     return (own ?? others.filter(({ createdAt }) => createdAt < opened).sort((a, b) => b.createdAt - a.createdAt)[0])?.id ?? null;
-  }, [messages, conversations, activeConversationId]);
+  }, [looksAt, conversations, activeConversationId]);
   const openStageEnd = useMemo(() => (stageEndConversationId ? () => { openAtAnswer(stageEndConversationId); onSelectConversation(stageEndConversationId); } : null), [stageEndConversationId, onSelectConversation]);
+  // Once, for the stage the user is trying. A turn in another conversation has the files, one in this conversation is waited for.
+  const roundAsked = useMemo(
+    () => messages.some((message) => message.role === 'user' && asksForRound(message.content, t)) || queuedItems.some((item) => asksForRound(item.prompt, t)),
+    [messages, queuedItems, t],
+  );
+  const mayAskForRound = looksAt !== null && !roundAsked && !viewerOnly && !sendDisabled && (streaming || !projectRunActive)
+    && gamePlan.view !== null && currentGameStage(gamePlan.view)?.number === looksAt.stage;
+  const sendForUserRef = useRef(sendForUser);
+  sendForUserRef.current = sendForUser;
+  const playRound = useMemo(() => (mayAskForRound ? (message: string) => { void sendForUserRef.current(message); } : null), [mayAskForRound]);
   const stageCard = useMemo<StageCard | null>(() => {
     if (!latestTurn || !gamePlan.view || !(cardBusy || cardHeld || (onCard && planSettled))) return null;
     if (cardBusy) return { messageId: latestTurn.id, held: true, note: t('chat.nextStage.cardBusy'), ...(lookConversationId ? { onWatch: () => onSelectConversation(lookConversationId) } : {}) };
@@ -3945,6 +3955,7 @@ export function ChatPane({
                 <SkillNamesProvider skills={skills}>
                 <StageCardContext.Provider value={stageCard}>
                 <StageEndContext.Provider value={openStageEnd}>
+                <PlayRoundContext.Provider value={playRound}>
                 <AutoCollapseGateContext.Provider value={autoCollapseGate}>
                 <ChatRows
                   items={visibleChatRenderItems}
@@ -4002,6 +4013,7 @@ export function ChatPane({
                   highlightedUserMessageId={chatRailHighlightedMessageId}
                 />
                 </AutoCollapseGateContext.Provider>
+                </PlayRoundContext.Provider>
                 </StageEndContext.Provider>
                 </StageCardContext.Provider>
                 </SkillNamesProvider>
@@ -5715,7 +5727,7 @@ function reorderQueuedSendIds(
    * 人就认不出要取消 / 调序的是哪一条(稿子给了两行,用 CSS 的 line-clamp 收)。
    */
   function summarizeQueuedPrompt(item: QueuedSendItem, t: TranslateFn): string {
-  return item.prompt.replace(/\s+/g, ' ').trim() || t('chat.queuedFollowUpFallback');
+  return userMessageTitle(item.prompt, t).replace(/\s+/g, ' ').trim() || t('chat.queuedFollowUpFallback');
   }
 
 

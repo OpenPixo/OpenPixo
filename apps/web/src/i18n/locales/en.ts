@@ -2522,8 +2522,12 @@ export const en = {
   'chat.freshLook.ready': "Your game is ready to play!",
   'chat.freshLook.stageReady': "Stage {stage} is ready to play!",
   'chat.freshLook.howToPlay': "How to play, and what was built",
-  'chat.freshLook.goesOn': "Play it now. Meanwhile the AI lays every screen beside its picture, plays a whole round itself and repairs what falls short. That usually takes 30 to 45 minutes, and you can stop it at any time.",
+  'chat.freshLook.goesOn': "Play it now. Meanwhile the AI lays every screen beside its picture and repairs what was lost. That usually takes 15 to 40 minutes, and you can stop it at any time.",
   'chat.freshLook.thenNext': "Stage {stage} comes after that. If you don't want to wait for it, stop the AI, and the button to go on appears.",
+  'chat.freshLook.play': "Let the AI play a round and improve it",
+  'chat.freshLook.playHint': "It may change how the game plays, for example how hard it is. That can take up to half an hour. If the AI is still busy, it does this next.",
+  // Sent to the AI on that click, and shown in the chat as the button. Its start tells it apart from what people type.
+  'chat.freshLook.playMessage': "Play stage {stage} once from its start to its end, as somebody who knows the game and wants to get the most out of it, and look at the picture of that whole round (`pixo game playtest --fast`). Does the round give the feeling the plan promises, up to its last moment? Where it does not, that is as big a loss as a broken screen: a danger that never comes near, a choice that changes nothing, a stretch with nothing to do and nothing to look forward to. Repair it now, not in a later stage. Where the plan promises a challenge, a good player still wins but has to earn it; where it promises calm, it stays calm. Play the same round again, and tell me at the end what plays differently. Work with the art that is there. If something really needs new images, tell me at the end which ones.",
   'chat.freshLook.words': "What the app asked the AI to do",
   /**
    * C18: the queue row's leading button while a turn runs that cannot take the
