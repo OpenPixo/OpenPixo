@@ -16,13 +16,15 @@ export interface ProjectCheckpoint {
   /**
    * Frozen at run completion; null while completion has not been recorded. The files the run
    * changed: those it reported writing, those the daemon wrote for it, and those that changed while
-   * it ran and that one of its steps names. Older checkpoints (no `unknownChanges`) list every file
+   * it ran and that one of its steps names. In a game that OpenPixo began also those that no step
+   * names (`unknownChanges`). Older checkpoints (no `unknownChanges`) list every file
    * that changed meanwhile, or with `overlap` every one that did while it was the only run.
    */
   runChanges: CheckpointFileChange[] | null;
   /**
    * Files that changed while the run ran and that none of its steps names: perhaps the user's own
-   * work in another program, perhaps what a script of the run wrote. Absent from older checkpoints.
+   * work in another program, perhaps what a script of the run wrote. In a game that OpenPixo began
+   * they count as the run's and are in `runChanges` too. Absent from older checkpoints.
    */
   unknownChanges?: CheckpointFileChange[];
   completedAt: string | null;
@@ -68,7 +70,7 @@ export type CheckpointRestoreScope = 'project' | 'run';
 /**
  * A file that undoing a run leaves alone, and why.
  * - `user`: it changed while no run was going, so the user did it.
- * - `unknown`: it changed while a run was going and no step of the run names it. `includeUnknown` puts it back too.
+ * - `unknown`: it changed while a run was going and no step of the run names it (see `includeUnknown`).
  * - `other_run`: only a run that overlapped the undone one changed it.
  */
 export interface CheckpointKeptFile extends CheckpointFileChange {
@@ -107,6 +109,8 @@ export interface GetProjectCheckpointResponse {
   overlapFiles?: (CheckpointOverlapFile & { kind: 'shared' | 'unattributed' })[];
   /** `run` scope: files that differ from before the run and stay as they are. */
   keptFiles?: CheckpointKeptFile[];
+  /** `run` scope: files in `currentChanges` that no step of a run names. `includeUnknown: false` leaves them alone. */
+  unknownFiles?: string[];
   /** `run` scope: files in `currentChanges` that changed again while no run was going. Those later edits go too. */
   editedFiles?: string[];
   /** `run` scope: how many later runs have changes in `currentChanges`. */
@@ -127,7 +131,10 @@ export interface RestoreProjectCheckpointRequest {
   confirmed: true;
   /** Default `project`. */
   scope?: CheckpointRestoreScope;
-  /** `run` scope: put the kept files whose reason is `unknown` back too. */
+  /**
+   * `run` scope: whether files go back that changed while a run was going and that no step of it
+   * names. Default: those that count as the run's (`unknownChanges` in `runChanges`) do, others stay.
+   */
   includeUnknown?: boolean;
 }
 

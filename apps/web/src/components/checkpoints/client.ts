@@ -76,11 +76,11 @@ export function checkpointsChanged(projectId: string, restored = false) {
   if (restored) window.dispatchEvent(new CustomEvent(CHECKPOINT_RESTORED, { detail: { projectId } }));
 }
 
-/** `includeUnknown`, for the `run` scope: also put back the files that none of the run's steps names. */
-export async function restoreProjectCheckpoint(projectId: string, id: string, scope: CheckpointRestoreScope = 'project', includeUnknown = false) {
+/** `includeUnknown`, for the `run` scope: whether files go back that none of the run's steps names. */
+export async function restoreProjectCheckpoint(projectId: string, id: string, scope: CheckpointRestoreScope = 'project', includeUnknown?: boolean) {
   const result = await request<RestoreProjectCheckpointResponse>(`${base(projectId)}/${encodeURIComponent(id)}/restore`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ confirmed: true, ...scope === 'run' ? { scope } : {}, ...includeUnknown ? { includeUnknown } : {} }),
+    body: JSON.stringify({ confirmed: true, ...scope === 'run' ? { scope } : {}, ...includeUnknown === undefined ? {} : { includeUnknown } }),
   });
   checkpointsChanged(projectId, true);
   return result;

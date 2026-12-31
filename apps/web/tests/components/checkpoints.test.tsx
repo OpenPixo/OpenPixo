@@ -105,7 +105,7 @@ describe('project snapshot UI', () => {
       expect(within(within(popover).getByTestId('undo-kept')).getByText('notes.txt')).toBeTruthy();
       fireEvent.click(within(popover).getByRole('button', { name: 'Undo changes' }));
       expect(await screen.findByRole('status')).toHaveTextContent('Undone. Files put back: 1. Left as they are: 2.');
-      expect(api.bodies).toEqual([{ confirmed: true, scope: 'run' }]);
+      expect(api.bodies).toEqual([{ confirmed: true, scope: 'run', includeUnknown: false }]);
     });
 
     it('puts back the files nobody can place only when the user asks for it', async () => {
@@ -118,6 +118,33 @@ describe('project snapshot UI', () => {
       expect(within(popover).getByText('Files that go back: 1')).toBeTruthy();
       fireEvent.click(within(popover).getByRole('button', { name: 'Undo changes' }));
       await waitFor(() => expect(api.bodies).toEqual([{ confirmed: true, scope: 'run', includeUnknown: true }]));
+    });
+
+    it('takes a game that OpenPixo began back as a whole, and can leave out what no step names', async () => {
+      const hud = { path: 'src/hud.ts', status: 'modified' };
+      const api = mixedApi({ currentChanges: [...checkpoint.runChanges!, hud], unknownFiles: [hud.path], keptFiles: [] });
+      render(<RunCheckpointUndo projectId={projectId} runId="run-1" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo this run’s changes' }));
+      const popover = await screen.findByRole('dialog');
+      expect(await within(popover).findByText('Files that go back: 2')).toBeTruthy();
+      // Nobody is told that they did something, and there is nothing to decide.
+      expect(popover).not.toHaveTextContent('your own changes');
+      const unnamed = within(popover).getByTestId('undo-unnamed');
+      expect(unnamed).not.toHaveAttribute('open');
+      expect(unnamed).toHaveTextContent('Not mentioned in the AI’s steps: 1');
+      const goesBack = within(popover).getByRole('switch', { name: 'Put these back too', hidden: true });
+      expect(goesBack).toBeChecked();
+      fireEvent.click(goesBack);
+      expect(within(popover).getByText('Files that go back: 1')).toBeTruthy();
+      fireEvent.click(within(popover).getByRole('button', { name: 'Undo changes' }));
+      await waitFor(() => expect(api.bodies).toEqual([{ confirmed: true, scope: 'run', includeUnknown: false }]));
+    });
+
+    it('opens what no step names when the user works on the files too', async () => {
+      mixedApi({ currentChanges: checkpoint.runChanges, unknownFiles: [checkpoint.runChanges![0]!.path], keptFiles: [notes] });
+      render(<RunCheckpointUndo projectId={projectId} runId="run-1" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo this run’s changes' }));
+      expect(await within(await screen.findByRole('dialog')).findByTestId('undo-unnamed')).toHaveAttribute('open');
     });
 
     it('says so when it was not yet noted whose a change was', async () => {

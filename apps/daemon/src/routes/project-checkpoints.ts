@@ -93,7 +93,7 @@ export function registerProjectCheckpointRoutes(app: Express, ctx: RegisterProje
       else if (action === 'file') await sendCheckpointFile(res, checkpoints, String(req.params.checkpointId), req.query.path, req.query.side);
       else if (action === 'restore') {
         const scope = restoreScope(req.body?.scope);
-        const restored = await checkpoints.restore(String(req.params.checkpointId), { scope, starters: project.metadata?.gamePlan?.starters, includeUnknown: req.body?.includeUnknown === true });
+        const restored = await checkpoints.restore(String(req.params.checkpointId), { scope, starters: project.metadata?.gamePlan?.starters, includeUnknown: typeof req.body?.includeUnknown === 'boolean' ? req.body.includeUnknown : undefined });
         await recordRestoredVersions(ctx.paths.PROJECTS_DIR, projectId, project.metadata, folder, restored.restoredFiles);
         await restoreGameStateWith(ctx, projectId, restored, scope);
         ctx.onListChanged?.(projectId);

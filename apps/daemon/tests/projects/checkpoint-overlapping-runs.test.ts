@@ -238,7 +238,7 @@ describe('a user who works in the game beside the agent', () => {
   const reasons = (kept: readonly { path: string; reason?: string }[] | undefined) => Object.fromEntries((kept ?? []).map(item => [item.path, item.reason]));
 
   /** A run whose tool calls arrive as events, as the daemon folds them into the run's ledger. */
-  async function agentRun(id: string) {
+  async function agentRun(id: string, begunHere = false) {
     const run: CheckpointRun & { sideEffectLedger: RunSideEffectLedger } = { id, projectId: 'project-1', conversationId: 'conversation-1', status: 'running', sideEffectLedger: createRunSideEffectLedger() };
     const [terminal, started] = [deferred(), deferred()];
     const finished = createRunCheckpointHook({
@@ -246,6 +246,7 @@ describe('a user who works in the game beside the agent', () => {
       runs: { wait: () => terminal.promise, isTerminal: status => status === 'succeeded' },
       reportedWrites: () => reportedRunFileWrites(run),
       steps: () => run.sideEffectLedger.steps,
+      begunHere: () => begunHere,
     })(run, { body: { message: id }, requestAnalyticsContext: null }, async () => { started.resolve(); });
     await started.promise;
     let calls = 0;
@@ -299,6 +300,45 @@ describe('a user who works in the game beside the agent', () => {
     await undo('build-player', { includeUnknown: true });
     expect.soft([await read('src/menu.ts'), await read('src/hand-made.ts'), await read('art/tiles/tile-07.png')]).toEqual(['menu 1\n', null, null]);
     expect(await readdir(file('stray')).catch(() => [])).toHaveLength(39);
+  }, 60_000);
+
+  it('puts back what no step names in a game that OpenPixo began, and leaves it alone when asked to', async () => {
+    await save({ 'src/art.ts': 'art 1\n', 'src/hud.ts': 'hud 1\n', 'src/pick.ts': 'pick 1\n' });
+    const run = await agentRun('look', true);
+    await run.write('src/art.ts', 'art 2\n');
+    // The agent's script puts the names together itself: no text says "src/hud.ts".
+    await run.command(`node -e "const w=(f,s)=>fs.writeFileSync('src/'+f+'.ts',s); w('hud',x); w('pick',y)"`, { 'src/hud.ts': 'hud 2\n', 'src/pick.ts': 'pick 2\n' });
+    await run.end();
+    await save({ 'notes.txt': 'mine, afterwards\n' });
+
+    const checkpoint = await checkpointFor('look');
+    expect.soft(paths(checkpoint.runChanges)).toEqual(['src/art.ts', 'src/hud.ts', 'src/pick.ts']);
+    expect.soft(paths(checkpoint.unknownChanges)).toEqual(['src/hud.ts', 'src/pick.ts']);
+    const shown = await preview('look');
+    expect.soft(paths(shown.currentChanges)).toEqual(['src/art.ts', 'src/hud.ts', 'src/pick.ts']);
+    expect.soft(shown.unknownFiles).toEqual(['src/hud.ts', 'src/pick.ts']);
+    expect.soft(reasons(shown.keptFiles)).toEqual({ 'notes.txt': 'user' });
+
+    const partly = await undo('look', { includeUnknown: false });
+    expect.soft(paths(partly.restoredFiles)).toEqual(['src/art.ts']);
+    expect.soft(reasons(partly.keptFiles)).toEqual({ 'notes.txt': 'user', 'src/hud.ts': 'unknown', 'src/pick.ts': 'unknown' });
+    await undo('look');
+    expect([await read('src/art.ts'), await read('src/hud.ts'), await read('src/pick.ts'), await read('notes.txt')]).toEqual(['art 1\n', 'hud 1\n', 'pick 1\n', 'mine, afterwards\n']);
+  }, 60_000);
+
+  it('puts back what nobody claims of two runs that overlapped in a game that OpenPixo began, and says so', async () => {
+    const first = await agentRun('first', true);
+    const second = await agentRun('second', true);
+    await first.write('src/first.ts', 'first\n');
+    await second.write('src/second.ts', 'second\n');
+    await save({ 'art/drawn.png': 'nobody says who\n' });
+    await first.end();
+    await second.end();
+
+    const shown = await preview('first');
+    expect.soft(paths(shown.currentChanges)).toEqual(['art/drawn.png', 'src/first.ts']);
+    expect.soft(shown.overlapFiles).toEqual([{ path: 'art/drawn.png', runIds: ['second'], kind: 'unattributed' }]);
+    expect(reasons(shown.keptFiles)).toEqual({ 'src/second.ts': 'other_run' });
   }, 60_000);
 
   it('keeps what changed while no run was going, deletions included', async () => {

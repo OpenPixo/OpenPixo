@@ -44,7 +44,11 @@ function FileList({ files }: { files: readonly { path: string }[] }) {
   return <ul className={styles.files}>{files.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul>;
 }
 
-/** What undoing a run puts back and what it leaves alone. A file nobody can place goes back only with the switch. */
+/**
+ * What undoing a run puts back and what it leaves alone. The switch is for the files that no step of
+ * the AI mentions. In a game that OpenPixo began they go back with the rest, and only a closed line
+ * tells of them: most people never touch a file, and could not say of one whose it is.
+ */
 function RunUndoFiles({ preview, includeUnknown, onIncludeUnknown }: {
   preview: GetProjectCheckpointResponse; includeUnknown: boolean; onIncludeUnknown: (value: boolean) => void;
 }) {
@@ -53,7 +57,12 @@ function RunUndoFiles({ preview, includeUnknown, onIncludeUnknown }: {
   const unknown = kept('unknown');
   const own = kept('user');
   const edited = (preview.editedFiles ?? []).map(path => ({ path }));
-  const back = includeUnknown ? [...preview.currentChanges, ...unknown] : preview.currentChanges;
+  const unnamed = preview.currentChanges.filter(file => preview.unknownFiles?.includes(file.path));
+  const back = includeUnknown ? [...preview.currentChanges, ...unknown] : preview.currentChanges.filter(file => !unnamed.includes(file));
+  const goesBackToo = <label className={styles.switchRow}>
+    <span>{t('checkpoint.undoUnknownSwitch')}</span>
+    <input type="checkbox" role="switch" className={styles.switch} checked={includeUnknown} onChange={event => onIncludeUnknown(event.target.checked)} />
+  </label>;
   return <>
     {back.length ? <div>
       <p>{t('checkpoint.undoFiles', { count: back.length })}</p>
@@ -68,11 +77,13 @@ function RunUndoFiles({ preview, includeUnknown, onIncludeUnknown }: {
     {unknown.length ? <div data-testid="undo-unknown">
       <p>{t('checkpoint.undoUnknown')}</p>
       <FileList files={unknown} />
-      <label className={styles.switchRow}>
-        <span>{t('checkpoint.undoUnknownSwitch')}</span>
-        <input type="checkbox" role="switch" className={styles.switch} checked={includeUnknown} onChange={event => onIncludeUnknown(event.target.checked)} />
-      </label>
-    </div> : null}
+      {goesBackToo}
+    </div> : unnamed.length ? <details className={styles.unnamed} open={own.length > 0 || edited.length > 0} data-testid="undo-unnamed">
+      <summary>{t('checkpoint.undoUnnamed', { count: unnamed.length })}</summary>
+      <p>{t('checkpoint.undoUnnamedBody')}</p>
+      <FileList files={unnamed} />
+      {goesBackToo}
+    </details> : null}
     {own.length ? <div data-testid="undo-kept">
       <p>{t('checkpoint.undoKept')}</p>
       <FileList files={own} />
@@ -113,14 +124,15 @@ export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose,
   const [saving, setSaving] = useState(false);
   const [includeUnknown, setIncludeUnknown] = useState(false);
   const ofRun = scope === 'run';
-  const nothing = !preview?.currentChanges.length && !includeUnknown;
+  const asked = Boolean(preview?.unknownFiles?.length || preview?.keptFiles?.some(file => file.reason === 'unknown'));
+  const nothing = !includeUnknown && (preview?.currentChanges.length ?? 0) <= (preview?.unknownFiles?.length ?? 0);
   const [position, setPosition] = useState({ left: 12, top: 12 });
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
     setPreview(null); setError(null); setIncludeUnknown(false);
     void getProjectCheckpoint(projectId, checkpoint.id, controller.signal, scope).then(
-      result => { if (!controller.signal.aborted) setPreview(result); },
+      result => { if (!controller.signal.aborted) { setPreview(result); setIncludeUnknown(Boolean(result.unknownFiles?.length)); } },
       failure => { if (!controller.signal.aborted) setError(checkpointErrorKey(failure)); },
     );
     return () => controller.abort();
@@ -155,7 +167,7 @@ export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose,
     if (!preview || preview.busy || saving) return;
     setSaving(true); setError(null);
     try {
-      const result = await restoreProjectCheckpoint(projectId, checkpoint.id, scope, includeUnknown);
+      const result = await restoreProjectCheckpoint(projectId, checkpoint.id, scope, asked ? includeUnknown : undefined);
       onRestored?.(result); onClose(); anchor?.current?.focus();
     }
     catch (failure) { setError(checkpointErrorKey(failure)); }

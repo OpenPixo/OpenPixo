@@ -267,7 +267,7 @@ interface RestoreOptions {
   scope?: CheckpointRestoreScope;
   /** Where the game's files came from (`metadata.gamePlan.starters`). Only `run` scope reads it. */
   starters?: readonly GamePlanStarter[] | undefined;
-  /** `run` scope: also put back what changed while a run was going and none of its steps names. */
+  /** `run` scope: what becomes of files that changed while a run was going and none of its steps names (see `RestoreProjectCheckpointRequest`). */
   includeUnknown?: boolean | undefined;
 }
 
@@ -276,6 +276,8 @@ interface RunUndoPlan {
   restore: CheckpointFileChange[];
   kept: CheckpointKeptFile[];
   overlapFiles: NonNullable<GetProjectCheckpointResponse['overlapFiles']>;
+  /** Files of `restore` that no step names. */
+  unknownFiles: string[];
   editedFiles: string[];
   laterRunCount: number;
   /** Files of `restore` that go back to a later tree than the run's own start, by that tree. */
@@ -1042,9 +1044,11 @@ export class ProjectCheckpoints {
   /**
    * Freezes what the run changed. `reportedWrites` are the paths the run says it wrote and `steps`
    * what else it did (see run-file-writes.ts). Without `steps` nobody can tell its changes from the
-   * user's, and every file that changed counts as the run's.
+   * user's, and every file that changed counts as the run's. So does one that no step names in a game
+   * that OpenPixo began (`begunHere`): a script may put a file's name together itself, and to leave
+   * such a file behind in an undo breaks the game of somebody who never touched one.
    */
-  async finish(id: string, options: { reportedWrites?: Iterable<string>; steps?: RunSteps | undefined } = {}): Promise<ProjectCheckpoint> {
+  async finish(id: string, options: { reportedWrites?: Iterable<string>; steps?: RunSteps | undefined; begunHere?: boolean } = {}): Promise<ProjectCheckpoint> {
     return this.exclusive(async () => {
       const { entry, records } = await this.record(id);
       if (entry.checkpoint.completedAt) return entry.checkpoint;
@@ -1052,7 +1056,7 @@ export class ProjectCheckpoints {
         const tree = await this.workingTree(index);
         const endMs = Date.now();
         const [window, written] = await Promise.all([this.changes(entry.tree, tree, this.hidesPlan(entry)), this.withFilesAsWritten(tree, index)]);
-        const attributed = await this.attributeRunChanges(entry, records, tree, endMs, window, options.reportedWrites ?? [], options.steps);
+        const attributed = await this.attributeRunChanges(entry, records, tree, endMs, window, options.reportedWrites ?? [], options.steps, options.begunHere ?? false);
         const checkpoint: ProjectCheckpoint = { ...entry.checkpoint, ...attributed, completedAt: new Date(endMs).toISOString() };
         await this.writeCheckpoint({ ...entry, checkpoint, asWritten: entry.asWritten && (written.complete ? 'both' : 'start') }, entry.oid, written.tree);
         return checkpoint;
@@ -1062,7 +1066,8 @@ export class ProjectCheckpoints {
 
   /**
    * Which of the files that changed while a run ran are its own: those it reported writing and those
-   * its `steps` name. The rest is `unknownChanges`, since the user may work in the game too.
+   * its `steps` name. The rest is `unknownChanges`, since the user may work in the game too. With
+   * `begunHere` it is in `runChanges` as well.
    * With other runs of the project going at the same time, a file is another run's when only that one
    * reported it, or when this one merely names it. A file that no run claims and that changed while
    * several ran is `unattributed`. One that this run and another reported is in `runChanges` and `shared`.
@@ -1071,7 +1076,7 @@ export class ProjectCheckpoints {
    * checkpoint (its start) and recorded end split this run's time into spans in which the same
    * runs were going. A span with an unknown boundary (a run that took no checkpoint) counts as shared.
    */
-  private async attributeRunChanges(entry: RecordEntry, records: readonly RecordEntry[], endTree: string, endMs: number, window: CheckpointFileChange[], reported: Iterable<string>, steps: RunSteps | undefined):
+  private async attributeRunChanges(entry: RecordEntry, records: readonly RecordEntry[], endTree: string, endMs: number, window: CheckpointFileChange[], reported: Iterable<string>, steps: RunSteps | undefined, begunHere: boolean):
     Promise<Pick<ProjectCheckpoint, 'unknownChanges' | 'overlap'> & { runChanges: CheckpointFileChange[] }> {
     const startMs = Date.parse(entry.checkpoint.createdAt);
     const others = await this.overlappingRuns(entry, records, startMs, endMs);
@@ -1081,7 +1086,7 @@ export class ProjectCheckpoints {
     const named = steps && await filesNamedInSteps(folders, window, own, steps);
     if (!others.length) {
       const isOwn = ({ path: file }: CheckpointFileChange): boolean => own.has(writePathKey(file)) || named!.has(writePathKey(file));
-      return { runChanges: window.filter(isOwn), unknownChanges: window.filter(change => !isOwn(change)) };
+      return { runChanges: begunHere ? window : window.filter(isOwn), unknownChanges: window.filter(change => !isOwn(change)) };
     }
 
     const boundaries: { ms: number; tree: string }[] = [{ ms: startMs, tree: entry.tree }];
@@ -1127,6 +1132,7 @@ export class ProjectCheckpoints {
         if (claimedBy.length) shared.push({ path: change.path, runIds: claimedBy });
       } else if (!claimedBy.length) {
         unknownChanges.push(change);
+        if (named && begunHere) runChanges.push(change);
         if (runningWith.has(key) || !alone.has(key)) unattributed.push({ ...change, runIds: [...(runningWith.get(key) ?? others.map(other => other.runId))] });
       }
     }
@@ -1157,7 +1163,7 @@ export class ProjectCheckpoints {
       if (otherEnd === undefined || otherStart >= endMs || (otherEnd !== null && otherEnd <= startMs)) continue;
       const claims = otherEnd === null && running
         ? reportedWriteKeys(folders, running.reportedWrites())
-        : new Set((checkpoint.runChanges ?? []).map(change => writePathKey(change.path)));
+        : new Set(namedRunChanges(checkpoint).map(change => writePathKey(change.path)));
       others.set(checkpoint.runId, {
         runId: checkpoint.runId, conversationId: checkpoint.conversationId, summary: checkpoint.summary,
         startMs: otherStart, startTree: record.tree, endMs: otherEnd, ...(otherEnd !== null && record.endTree ? { endTree: record.endTree } : {}), claims,
@@ -1181,7 +1187,7 @@ export class ProjectCheckpoints {
    * all go back or are all kept (`starterSwapsSince`), whoever changed them.
    */
   private async runUndoPlan(entry: RecordEntry, records: readonly RecordEntry[], current: string, options: RestoreOptions): Promise<RunUndoPlan> {
-    const plan: RunUndoPlan = { restore: [], kept: [], overlapFiles: [], editedFiles: [], laterRunCount: 0, versions: new Map() };
+    const plan: RunUndoPlan = { restore: [], kept: [], overlapFiles: [], unknownFiles: [], editedFiles: [], laterRunCount: 0, versions: new Map() };
     const candidates = await this.changes(entry.tree, current, this.hidesPlan(entry));
     if (!candidates.length) return plan;
     const spans = undoSpans(entry, records, current);
@@ -1189,10 +1195,10 @@ export class ProjectCheckpoints {
     const overlap = entry.checkpoint.overlap;
     const overlapping = new Set(overlap?.runs.map(run => run.runId));
     const runOrder = (ids: ReadonlySet<string>): string[] => [...overlapping].filter(id => ids.has(id));
-    const changedBy = new Map<RecordEntry, { own: Set<string>; unknown: Set<string> }>();
+    const changedBy = new Map<RecordEntry, { own: Set<string>; unknown: Set<string>; counted: Set<string> }>();
     for (const run of new Set([entry, ...spans.flatMap(span => span.running)])) {
       const keys = (changes: readonly CheckpointFileChange[] | null | undefined) => new Set(changes?.map(change => writePathKey(change.path)));
-      changedBy.set(run, { own: keys(run.checkpoint.runChanges), unknown: keys(run.checkpoint.unknownChanges) });
+      changedBy.set(run, { own: keys(namedRunChanges(run.checkpoint)), unknown: keys(run.checkpoint.unknownChanges), counted: keys(run.checkpoint.runChanges) });
     }
     const shared = new Map(overlap?.shared.map(file => [writePathKey(file.path), file.runIds]));
     const unattributed = new Map(overlap?.unattributed.map(file => [writePathKey(file.path), new Set(file.runIds)]));
@@ -1214,7 +1220,12 @@ export class ProjectCheckpoints {
         if (others.length) return 'other_run';
         for (const run of owners) laterRuns.add(run);
         if (owners.length || unsure) return 'taken_back';
-        if (running.some(run => changedBy.get(run)!.unknown.has(key))) return options.includeUnknown ? 'taken_back' : 'unknown';
+        const unsaid = running.filter(run => changedBy.get(run)!.unknown.has(key));
+        if (unsaid.length) {
+          if (!(options.includeUnknown ?? unsaid.some(run => changedBy.get(run)!.counted.has(key)))) return 'unknown';
+          for (const run of unsaid) if (run !== entry && !overlapping.has(run.checkpoint.runId ?? '')) laterRuns.add(run);
+          return 'taken_back';
+        }
         // An older checkpoint of runs that overlapped says of some files only that nobody claimed them.
         return running.some(run => run.checkpoint.unknownChanges) ? 'other_run' : 'taken_back';
       };
@@ -1234,6 +1245,8 @@ export class ProjectCheckpoints {
         plan.versions.set(tree, [...plan.versions.get(tree) ?? [], change.path]);
       }
       plan.restore.push(!before ? change : { path: change.path, status: before.from === ABSENT ? 'added' : last === ABSENT ? 'deleted' : 'modified' });
+      const opening = swapped.has(key) ? undefined : spans[steps[first]!.span]!;
+      if (opening && !opening.unsure && !opening.running.some(run => changedBy.get(run)!.own.has(key)) && opening.running.some(run => changedBy.get(run)!.unknown.has(key))) plan.unknownFiles.push(change.path);
       if (steps.slice(first).some(step => step.whose === 'user')) plan.editedFiles.push(change.path);
       const nobody = unattributed.get(key);
       if (claimedBy.size) plan.overlapFiles.push({ path: change.path, runIds: runOrder(claimedBy), kind: 'shared' });
@@ -1288,7 +1301,7 @@ export class ProjectCheckpoints {
         if (scope === 'project') return { checkpoint: entry.checkpoint, currentChanges: await live.changes(entry.tree, current, this.hidesPlan(entry)), busy: await this.busy(), scope };
         const plan = await live.runUndoPlan(entry, records, current, options);
         return { checkpoint: entry.checkpoint, currentChanges: plan.restore, busy: await this.busy(), scope,
-          overlapFiles: plan.overlapFiles, keptFiles: plan.kept, editedFiles: plan.editedFiles, laterRunCount: plan.laterRunCount };
+          overlapFiles: plan.overlapFiles, keptFiles: plan.kept, unknownFiles: plan.unknownFiles, editedFiles: plan.editedFiles, laterRunCount: plan.laterRunCount };
       });
     });
   }
@@ -1455,6 +1468,12 @@ export class ProjectCheckpoints {
 
 /** What a file is where it does not exist (see `versionsAcross`). */
 const ABSENT = '';
+
+/** The run's own changes without those that only count as its own (`begunHere`). */
+function namedRunChanges({ runChanges, unknownChanges }: ProjectCheckpoint): readonly CheckpointFileChange[] {
+  const unsaid = new Set(unknownChanges?.map(change => change.path));
+  return (runChanges ?? []).filter(change => !unsaid.has(change.path));
+}
 
 /**
  * The time from the start of `entry`'s run to now, cut at every known start and end of a run. A run

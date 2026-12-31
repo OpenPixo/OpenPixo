@@ -114,6 +114,13 @@ describe('pixo project checkpoint --run (undo one run of several at once)', () =
     expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ confirmed: true, scope: 'run' }) });
     await runProjectCheckpointCli(['restore', 'game', 'snapshot-1', '--run', '--include-unknown', '--yes', '--json', '--daemon-url', 'http://127.0.0.1:19342']);
     expect(fetcher.mock.calls[1]?.[1]).toMatchObject({ body: JSON.stringify({ confirmed: true, scope: 'run', includeUnknown: true }) });
+    await runProjectCheckpointCli(['restore', 'game', 'snapshot-1', '--run', '--keep-unknown', '--yes', '--json', '--daemon-url', 'http://127.0.0.1:19342']);
+    expect(fetcher.mock.calls[2]?.[1]).toMatchObject({ body: JSON.stringify({ confirmed: true, scope: 'run', includeUnknown: false }) });
+
+    notes.mockClear();
+    fetcher.mockImplementation(async () => Response.json({ ...shown, keptFiles: [], unknownFiles: ['src/clash.ts'] }));
+    await runProjectCheckpointCli(['show', 'game', 'snapshot-1', '--run', '--daemon-url', 'http://127.0.0.1:19342']);
+    expect(notes.mock.calls.map(call => String(call[0])).join('')).toMatch(/none of its steps names them; undoing puts them back too unless restore --run --keep-unknown.*: src\/clash\.ts/u);
   });
 
   it('refuses --run where it means nothing', async () => {

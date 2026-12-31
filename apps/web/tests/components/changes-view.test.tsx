@@ -172,6 +172,15 @@ describe('改动 view lists', () => {
     expect(within(screen.getByRole('region', { name: 'Perhaps your own changes: 2' })).getAllByRole('button').map((row) => row.getAttribute('title')))
       .toEqual(['art/cloud.png', 'notes.txt']);
   });
+
+  it('lists a file once, as the AI’s, that counts as the AI’s though none of its steps mentions it', async () => {
+    // A game that OpenPixo began: nobody else works in most of those.
+    const run: ProjectCheckpoint = { ...RUN_2, unknownChanges: [RUN_2.runChanges![0]!] };
+    mockApi({ list: { status: 'available', busy: false, checkpoints: [run] } });
+    render(<ChangesView projectId={`changes-${sequence++}`} hidden={false} conversationId="conv-1" messages={[assistant('run-2')]} />);
+    await waitFor(() => expect(rowPaths()).toEqual(run.runChanges!.map((change) => change.path)));
+    expect(screen.queryByText(/Perhaps your own changes/u)).toBeNull();
+  });
 });
 
 describe('改动 badge', () => {

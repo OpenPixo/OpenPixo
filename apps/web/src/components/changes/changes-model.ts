@@ -45,9 +45,10 @@ export function runRows(checkpoint: ProjectCheckpoint | null, live: readonly Che
   return (runChangeList(checkpoint, live) ?? []).map((change) => ({ ...change, checkpointId: checkpoint.id }));
 }
 
-/** Files that changed during the run and that none of its steps names: listed apart, never counted as the AI's. */
+/** Files that changed during the run and that none of its steps names, listed apart unless they count as the AI's. */
 export function runUnknownRows(checkpoint: ProjectCheckpoint | null): ChangeRow[] {
-  return (checkpoint?.unknownChanges ?? []).map((change) => ({ ...change, checkpointId: checkpoint!.id }));
+  const known = new Set(checkpoint?.runChanges?.map((change) => change.path));
+  return (checkpoint?.unknownChanges ?? []).filter((change) => !known.has(change.path)).map((change) => ({ ...change, checkpointId: checkpoint!.id }));
 }
 
 /**

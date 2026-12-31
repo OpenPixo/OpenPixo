@@ -27,6 +27,18 @@ export function checkpointProjectDirectoryResolver(ctx: { db: Parameters<typeof 
   };
 }
 
+/**
+ * Whether OpenPixo began this game, so that in most of them nobody but the AI works on the files.
+ * Not so in a folder that already held a game when the user opened it: only that one gets neither a
+ * plan nor a starter (see folder-import.ts).
+ */
+export function checkpointGameBegunHere(ctx: { db: Parameters<typeof getProject>[0] }) {
+  return (projectId: string): boolean => {
+    const metadata = getProject(ctx.db, projectId)?.metadata;
+    return metadata?.importedFrom !== 'folder' || Boolean(metadata.gamePlan || metadata.gameSetup || metadata.templateId);
+  };
+}
+
 /** The registry remains authoritative even if snapshot preparation failed. */
 export function checkpointProjectBusyReader(runs: { list: (filter: { projectId: string; status: string }) => unknown[] }) {
   return (projectId: string): boolean => runs.list({ projectId, status: 'active' }).length > 0;
@@ -51,6 +63,8 @@ interface RunCheckpointDependencies {
    */
   reportedWrites?: (run: CheckpointRun) => Iterable<string>;
   steps?: (run: CheckpointRun) => RunSteps | undefined;
+  /** See `checkpointGameBegunHere`. */
+  begunHere?: (projectId: string) => boolean;
   /** The project's list of checkpoints, or whether it is busy, has changed: a page that shows either reads it again. */
   onListChanged?: (projectId: string) => void;
   /** Whether the app keeps the plan of this game, whose file is then no part of a checkpoint. */
@@ -102,6 +116,9 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
     const reportedWrites = (): Iterable<string> => {
       try { return deps.reportedWrites?.(run) ?? []; } catch { return []; }
     };
+    const begunHere = (): boolean => {
+      try { return deps.begunHere?.(run.projectId!) ?? false; } catch { return false; }
+    };
     const listChanged = (): void => {
       try { if (run.projectId) deps.onListChanged?.(run.projectId); }
       catch (error) { warn('[checkpoints] a list observer failed', { runId: run.id, error }); }
@@ -135,7 +152,7 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
     // What Git stored until then stays, so a second go has only the rest to do.
     const recordEnd = async (into: string, id: string, goes = 2): Promise<ProjectCheckpoint> => {
       const clock = AbortSignal.timeout(20_000);
-      try { return await new ProjectCheckpoints(into, clock, store, planKept).finish(id, { reportedWrites: reportedWrites(), steps: deps.steps?.(run) }); }
+      try { return await new ProjectCheckpoints(into, clock, store, planKept).finish(id, { reportedWrites: reportedWrites(), steps: deps.steps?.(run), begunHere: begunHere() }); }
       catch (error) {
         if (!clock.aborted || goes === 1) throw error;
         return recordEnd(into, id, goes - 1);
@@ -148,7 +165,8 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
         try {
           if (folder && checkpointId) {
             const checkpoint = await recordEnd(folder, checkpointId);
-            const changes = [...checkpoint.runChanges ?? [], ...checkpoint.unknownChanges ?? []];
+            const own = new Set(checkpoint.runChanges?.map(change => change.path));
+            const changes = [...checkpoint.runChanges ?? [], ...(checkpoint.unknownChanges ?? []).filter(change => !own.has(change.path))];
             if (changes.length) notifyChanges(changes);
             paths = [...new Set([...changes, ...checkpoint.overlap?.unattributed ?? []].map(change => change.path))];
           }

@@ -270,7 +270,7 @@ import { inventoryRunJournals } from './storage/run-journal-retention.js';
 import { reapLeftoverAgentProcesses, spawnAgentProcess } from './runtimes/agent-process.js';
 
 import { createInternalRunCreationService } from './services/internal-run-service.js';
-import { createRunCheckpointHook, checkpointProjectDirectoryResolver, checkpointProjectBusyReader } from './projects/checkpoint-run.js';
+import { checkpointGameBegunHere, createRunCheckpointHook, checkpointProjectDirectoryResolver, checkpointProjectBusyReader } from './projects/checkpoint-run.js';
 import { noteRunStep, reportedRunFileWrites } from './projects/run-file-writes.js';
 import { checkpointStore } from './projects/checkpoint-store.js';
 import { createRunAnalyticsLifecycle } from './services/run-analytics-lifecycle.js';
@@ -2517,6 +2517,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     checkpointRun: createRunCheckpointHook({ projectDirectory: checkpointProjectDirectoryResolver({ db, PROJECTS_DIR }), store: (projectId) => checkpointStore(RUNTIME_DATA_DIR, projectId), runs: design.runs,
       reportedWrites: (run) => reportedRunFileWrites(run),
       steps: (run) => (run.sideEffectLedger ??= createRunSideEffectLedger()).steps,
+      begunHere: checkpointGameBegunHere({ db }),
       onRunChanges: ({ projectId, changes }) => refreshGamePreview?.(projectId, changes.map(change => change.path)),
       planKept: (projectId) => gamePlanKeeper.keeps(projectId),
       onListChanged: emitCheckpointsChanged,
