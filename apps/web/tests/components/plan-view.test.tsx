@@ -3,7 +3,7 @@
 // 计划 view: the approved plan as a page. What it says, what the user can decide there,
 // and when it lets them.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { GamePlanView } from '@openpixo/contracts';
+import { renderFreshLookKickoff, renderNextStageKickoff, type GamePlanView } from '@openpixo/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PlanView, type PlanViewProps } from '../../src/components/panel/PlanView';
 import type { GamePlanStore } from '../../src/components/game-plan/useGamePlan';
@@ -442,6 +442,23 @@ describe('the list of changes', () => {
     expect(rows()[4]).toContain('Built');
     fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }));
     expect(rows()).toHaveLength(3);
+  });
+
+  it.each([
+    ['en', 'The AI changed this while working on “Stage 2: beside its pictures”.', 'The AI changed this while working on “Build stage 2 of 4”.'],
+    ['zh-CN', '这是 AI 在“阶段 2：和图片对一遍”时改的。', '这是 AI 在“开始做阶段 2 / 共 4”时改的。'],
+  ] as const)('never puts words of the app into the user\'s mouth: %s', (locale, look, build) => {
+    const asked = (text: string) => ({ request: { messageId: 'm', conversationId: 'c', text } });
+    show(planView({ changes: [
+      // Older plans kept only the start of a long message.
+      planChange('c3', asked(`${renderFreshLookKickoff({ stage: 2, total: 4, locale: 'en' }).slice(0, 400)}…`)),
+      planChange('c2', asked(renderNextStageKickoff({ stage: 2, total: 4, locale: 'en' }))),
+      planChange('c1', asked(`${renderNextStageKickoff({ stage: 2, total: 4, locale: 'en' })}\n\nThe owl is braver.`)),
+    ] }), { locale });
+    expect(rows()[0]).toContain(look);
+    expect(rows()[1]).toContain(build);
+    expect(rows()[2]).toContain(locale === 'en' ? 'You said: “The owl is braver.”' : '你说：“The owl is braver.”');
+    expect(rows().join()).not.toMatch(/Continuing|fresh eyes|approved plan/u);
   });
 
   it('offers Take back only where the plan still can', () => {

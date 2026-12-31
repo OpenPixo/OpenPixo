@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import { GAME_PLAN_FILE, renderNextStageKickoff, type GamePlanView } from '@openpixo/contracts';
+import { GAME_PLAN_FILE, renderFreshLookKickoff, renderNextStageKickoff, type GamePlanView } from '@openpixo/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordConversationCompaction } from '../../src/conversation-compaction.js';
 import { appendMessageAgentEvents, deleteProject, insertProject, upsertMessage } from '../../src/db.js';
@@ -195,6 +195,21 @@ describe('a turn that changes the plan', () => {
     expect(game.project().metadata?.gamePlan?.stageCount).toBe(4);
     expect(await game.readPlan()).toContain('## Stage 4: Harbour <!-- s4 -->');
     expect(game.events).toHaveLength(1);
+  });
+
+  // 2026-12-31: a change made during the look beside the pictures stood in the plan as "You said: Continuing in
+  // this new conversation: Stage 2 of 2 is built…", words of the app that fill the quote before the user's own.
+  it('keeps the user\'s own words of a turn that a button of the app started', async () => {
+    await open();
+    const look = renderFreshLookKickoff({ stage: 1, total: 3, locale: 'en' });
+    const harder = (from: string, to: string) => (text: string) => text.replace(from, to);
+    await game.turn(`${look}\n\nAnd make the wind louder.`, { plan: harder('Wind pushes every jump.', 'Loud wind pushes every jump.') });
+    await game.turn(`${renderNextStageKickoff({ stage: 2, total: 3, locale: 'en' })}\n\nThe wind pushes the lamp too.`, { plan: harder('Loud wind pushes every jump.', 'Loud wind pushes every jump and the lamp.') });
+    await game.turn(look, { plan: harder('and the lamp.', 'and the old lamp.') });
+    const { changes } = await game.view();
+    expect(changes.map(change => change.request?.text).slice(1)).toEqual(['The wind pushes the lamp too.', 'And make the wind louder.']);
+    // Nobody typed a word in the last one: the app's own start stays, and the window says what it was.
+    expect(changes[0]!.request?.text).toMatch(/^Continuing in this new conversation: Stage 1 of 3 is built/u);
   });
 
   it('keeps a dropped stage in a Chinese plan until the user says yes', async () => {

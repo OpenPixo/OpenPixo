@@ -1,7 +1,7 @@
 import type { GamePlanDifference, GameStageView } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { PlanDisclosure } from './PlanDisclosure';
-import { planChangeText } from './plan-text';
+import { planChangeText, planChangeWords } from './plan-text';
 import { PlanText, type PlanTextScope } from './PlanText';
 import styles from './GamePlan.module.css';
 
@@ -41,5 +41,6 @@ export function PlanDifference({ change, stages, scope }: { change: GamePlanDiff
 export function PlanQuote({ text }: { text: string | undefined }) {
   const t = useT();
   // Long messages are cut after a few lines; all of it is the hover title.
-  return text?.trim() ? <p className={styles.quote} title={text.trim()}>{t('gamePlan.youSaid', { text: text.trim() })}</p> : null;
+  const words = planChangeWords(t, text);
+  return words ? <p className={styles.quote} title={words}>{words}</p> : null;
 }

@@ -20,7 +20,7 @@ import { useT } from '../../i18n';
 import type { Dict } from '../../i18n/types';
 import type { PlanQuestion } from '../../runtime/chat/plan-question';
 import { currentGameStage, hasAgreedWork } from '../../runtime/chat/next-stage';
-import { planAfterYesText, planCanGoOn, planChangeText, planPicturesText } from '../game-plan/plan-text';
+import { planAfterYesText, planCanGoOn, planChangeText, planChangeWords, planPicturesText } from '../game-plan/plan-text';
 import type { GamePlanStore } from '../game-plan/useGamePlan';
 import { usePlanActions } from '../game-plan/usePlanActions';
 import styles from './GamePlanChangeLine.module.css';
@@ -86,7 +86,7 @@ export function GamePlanChangeLine({ question, plan, quiet = false, onSeePlan, o
   const change = shown?.kind === 'change' ? shown.change : null;
   const calm = change !== null || (shown?.kind === 'file' && shown.byAgent);
   const answers = change ? ANSWER_KEYS[change.kind] : null;
-  const words = change?.request?.text.trim();
+  const words = planChangeWords(t, change?.request?.text);
   const stage = shown?.kind === 'agreed' ? shown.stage : null;
   const [sending, setSending] = useState(false);
 
@@ -119,7 +119,7 @@ export function GamePlanChangeLine({ question, plan, quiet = false, onSeePlan, o
                 ) : null}
               </p>
               {failed ? <p className={styles.failed} role="alert">{t(failed)}</p>
-                : words ? <p className={styles.quote} title={words}>{t('gamePlan.youSaid', { text: words })}</p>
+                : words ? <p className={styles.quote} title={words}>{words}</p>
                   : shown?.kind === 'agreed' ? <p className={styles.next}>{planAfterYesText(t, shown.view, shown.change.stageId, stage !== null)}</p> : null}
             </div>
             {shown?.kind === 'agreed' ? stage && (

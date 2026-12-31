@@ -2,6 +2,7 @@
 // strip above the composer. Pure, so both say the same thing about the same plan.
 import {
   approvedGameStages,
+  freshLookStage,
   GAME_STAGE_MAX,
   type ApiErrorCode,
   type GamePlanChangeState,
@@ -16,11 +17,22 @@ import {
 } from '@openpixo/contracts';
 import type { useT } from '../../i18n';
 import type { Dict } from '../../i18n/types';
+import { appAsk } from '../../runtime/chat/app-ask';
 import { currentGameStage, firstLacks, hasAgreedWork, type currentStageGaps } from '../../runtime/chat/next-stage';
 import { planFileNeedsUser } from '../../runtime/chat/plan-question';
 import { GamePlanRequestError } from '../../state/game-plan';
 
 type T = ReturnType<typeof useT>;
+
+/** Who asked for a change: the user's own words, or what the AI was doing when the app had written the message. */
+export function planChangeWords(t: T, text: string | undefined): string | null {
+  const said = text?.trim();
+  if (!said) return null;
+  const look = freshLookStage(said), ask = look ? null : appAsk(said, t);
+  if (look) return t('gamePlan.duringWork', { work: t('gamePlan.lookAtStage', { stage: look.stage }) });
+  if (ask && !ask.note) return t('gamePlan.duringWork', { work: ask.title });
+  return t('gamePlan.youSaid', { text: ask?.note ?? said });
+}
 
 export const STAGE_STATE_KEYS: Record<GameStageState, keyof Dict> = {
   todo: 'gamePlan.state.todo', doing: 'gamePlan.state.doing', ready: 'gamePlan.state.ready', done: 'gamePlan.state.done',

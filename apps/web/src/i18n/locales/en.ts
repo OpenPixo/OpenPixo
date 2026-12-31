@@ -4752,6 +4752,8 @@ export const en = {
   'gamePlan.before': "Before",
   'gamePlan.nothing': "Nothing",
   'gamePlan.youSaid': "You said: “{text}”",
+  'gamePlan.duringWork': "The AI changed this while working on “{work}”.",
+  'gamePlan.lookAtStage': "Stage {stage}: beside its pictures",
   'gamePlan.about': "About this game",
   'gamePlan.builderNotes': "Notes for the builder",
   'gamePlan.rest': "The rest of the plan",

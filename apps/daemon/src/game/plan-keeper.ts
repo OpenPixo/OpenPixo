@@ -8,7 +8,7 @@
 import { realpath } from 'node:fs/promises';
 import type Database from 'better-sqlite3';
 import {
-  GAME_PLAN_FILE, GAME_STAGE_MAX, gameEngineHasPlaytest, gamePlanFileNotes, gamePlanInForce, gameStageScreens, parseFormAnswersHeader, readGamePlanFile, renderGamePlanFile, renderGamePlanProgressNote, renderGamePlanText, sameGamePlanText,
+  GAME_PLAN_FILE, GAME_STAGE_MAX, gameEngineHasPlaytest, gamePlanFileNotes, gamePlanInForce, gameStageScreens, isFreshLookKickoff, nextStageKickoffIn, parseFormAnswersHeader, readGamePlanFile, renderGamePlanFile, renderGamePlanProgressNote, renderGamePlanText, sameGamePlanText,
   type EditGamePlanRequest, type GameEngineId, type GamePlanChange, type GamePlanChangedSsePayload, type GamePlanChangeRequest, type GamePlanDocument, type GamePlanFileProblem,
   type GamePlanFileState, type GamePlanView, type GameStageMissing, type Project, type ProjectMetadata,
 } from '@openpixo/contracts';
@@ -41,8 +41,10 @@ const isBesideGame = (name: string) => NOTES.test(name) || LOOKS.test(name);
 /** The pictures its screens are matched with. */
 const pictures = (document: GamePlanDocument) => document.stages.flatMap(stage => gameStageScreens(stage)).map(screen => screen.target);
 
-/** What the user said, as the app quotes it. The one answer to a single question needs neither the question nor the option's own name. */
+/** What the user said, as the app quotes it. Below a message the app wrote for a button only their own words count. The one answer to a single question needs neither the question nor the option's own name. */
 function ownWords(content: string): string {
+  const beside = (nextStageKickoffIn(content)?.note ?? (isFreshLookKickoff(content) ? content.split('\n').slice(1).join('\n') : '')).trim();
+  if (beside) return beside;
   const answers = parseFormAnswersHeader(content)?.body.trim();
   if (answers === undefined) return content.trim();
   const readable = answers.replace(/\s*\[value: [^\]\n]*\]/gu, ''), rows = readable.match(/^- [^:\n]+: /gmu) ?? [];
@@ -454,7 +456,9 @@ export class GamePlanKeeper {
     const added = this.deps.db.prepare(`SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND position > ? AND created_at <= ? ORDER BY position`)
       .all(open.conversationId, position, at) as Array<{ content: string }>;
     if (!asked && !added.length) return null;
-    const text = [asked?.content ?? '', ...added.map(row => row.content)].map(ownWords).filter(Boolean).join('\n');
+    const said = [asked?.content ?? '', ...added.map(row => row.content)].map(ownWords).filter(Boolean);
+    const typed = said.filter(words => !isFreshLookKickoff(words) && !nextStageKickoffIn(words));
+    const text = (typed.length ? typed : said).join('\n');
     return { messageId: asked?.id ?? null, conversationId: open.conversationId, text: text.length > REQUEST_MAX_CHARS ? `${text.slice(0, REQUEST_MAX_CHARS).trimEnd()}…` : text };
   }
 

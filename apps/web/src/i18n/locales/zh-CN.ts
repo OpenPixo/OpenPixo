@@ -4741,6 +4741,8 @@ export const zhCN: Dict = {
   'gamePlan.before': "改前",
   'gamePlan.nothing': "没有内容",
   'gamePlan.youSaid': "你说：“{text}”",
+  'gamePlan.duringWork': "这是 AI 在“{work}”时改的。",
+  'gamePlan.lookAtStage': "阶段 {stage}：和图片对一遍",
   'gamePlan.about': "游戏介绍",
   'gamePlan.builderNotes': "制作备注",
   'gamePlan.rest': "计划的其他内容",
