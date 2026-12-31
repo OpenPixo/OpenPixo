@@ -452,8 +452,9 @@ builds in a row, and a rule against it changed nothing. So the app sends the sta
 - The window leaves the conversation in which the stage was reported, so the new one opens with the news: the stage is ready to
   play, a button leads to how to play it, and the words for the agent are folded (`FreshLookMessage`). Two makers had missed the
   moment their game was done (2026-12-31).
-- While it works, the question at the end of the stage is held and says where the AI is. An answer there would have put a second
-  agent to work on the same files.
+- While it works, or the next stage is built, the question at the end of the stage is held and says where the AI is. A message
+  written there waits in the queue and goes out when the other conversation is done, or at once with "Send now" (`reportsStage`).
+  Sent straight away, both would have put a second agent to work on the same files.
 - It waits for the user where they come first: a question about the plan or its art, a queued message, words in the message
   box, or an answer given to go on. Opening a game never starts it. Then the button for
   [what a screen still lacks](#what-a-screen-still-lacks) opens it.

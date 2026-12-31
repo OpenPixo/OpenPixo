@@ -3472,8 +3472,7 @@ export function ChatPane({
   const onCard = questionGoesOn(openQuestion, stageOffer, planApproved && endsLastStage(projectMetadata?.gamePlan, latestAssistantText, gamePlan.view));
   const cardHeld = planAsks?.kind === 'change' && openQuestion !== null && offersNextStage(openQuestion, null);
   const builtStage = parseGameStageLabel(latestAssistantText)?.stage ?? null;
-  // An answer given meanwhile would put a second agent to work on the same files.
-  const cardBusy = openQuestion !== null && builtStage !== null && planApproved && projectRunActive && !streaming;
+  const cardBusy = openQuestion !== null && queueHold === 'elsewhere';
   const lookConversationId = useMemo(() => (builtStage === null ? null
     : conversations.find(({ title }) => STAGE_LOCALES.some((locale) => title === freshLookConversationTitle({ stage: builtStage, total: null, locale })))?.id ?? null),
   [conversations, builtStage]);
@@ -5543,7 +5542,7 @@ function queuedTipPlacement(
       containerRef={containerRef}
       onExpandedChange={onExpandedChange}
       label={`${t('chat.queuedHeader')} · ${items.length}`}
-      hint={t(hold === 'asked' ? 'chat.queuedHeldAsked' : hold === 'plan' ? 'chat.queuedHeldPlan' : hold ? 'chat.queuedHeld' : 'chat.queuedWhileOpen')}
+      hint={t(hold === 'asked' ? 'chat.queuedHeldAsked' : hold === 'plan' ? 'chat.queuedHeldPlan' : hold === 'elsewhere' ? 'chat.queuedHeldElsewhere' : hold ? 'chat.queuedHeld' : 'chat.queuedWhileOpen')}
       dragging={Boolean(dragState)}
       onDragLeave={(event) => {
         const related = event.relatedTarget;

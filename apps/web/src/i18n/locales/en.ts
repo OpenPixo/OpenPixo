@@ -2497,6 +2497,7 @@ export const en = {
   'chat.queuedHeldAsked': 'The AI is waiting for your answer, so these wait. Answer it, or press “Send now”.',
   /** The same while the approved plan asks the user something, above the message box or in the Plan view. */
   'chat.queuedHeldPlan': 'The plan has a question for you, so these wait. Answer it, or press “Send now”.',
+  'chat.queuedHeldElsewhere': "The AI is still working on this game in another conversation, so these wait. They go out when it is done, or press “Send now”.",
   /** Sidebar mark on a conversation that still holds queued messages. */
   'chat.queuedWaiting': 'Queued messages are waiting here',
   /** B11: visible label on the queue row's third button. */

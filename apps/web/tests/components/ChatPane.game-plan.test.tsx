@@ -520,10 +520,9 @@ describe('the next stage from the plan', () => {
       ['what to change in a game that is whole', card.replace('Go on to stage 4: The ending', 'Go over the rain').replace('next-stage', 'rain'), /Go over the rain/],
     ])('holds the question of the stage, %s, while another conversation works on the game', async (_name, asked, choice) => {
       plan = ready();
-      runs = [{ id: 'run-look', projectId: 'rain-busy', status: 'running', createdAt: 30, updatedAt: 30 }];
       const next = { stage: 3, total: 4, locale: 'en' as const }, onSelectConversation = vi.fn(), onSubmitQuestionForm = vi.fn();
       show({
-        projectId: 'rain-busy', messages: reply(asked), onSubmitQuestionForm, onSelectConversation, activeConversationId: 'stage',
+        queueHold: 'elsewhere', messages: reply(asked), onSubmitQuestionForm, onSelectConversation, activeConversationId: 'stage',
         conversations: [{ id: 'look', projectId: 'p1', title: freshLookConversationTitle(next), createdAt: 30, updatedAt: 30 }],
       } as never);
       expect(await screen.findByTestId('stage-card-note')).toHaveTextContent(en['chat.nextStage.cardBusy']);

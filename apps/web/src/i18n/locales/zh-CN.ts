@@ -2518,6 +2518,7 @@ export const zhCN: Dict = {
   "chat.queuedHeld": "上一轮没有完成，先不自动发送。点“立即发送”继续。",
   "chat.queuedHeldAsked": "上一轮在等你回答，先不自动发送。回答后会继续，或点“立即发送”。",
   "chat.queuedHeldPlan": "计划里有一处要你决定，先不自动发送。决定后会继续，或点“立即发送”。",
+  "chat.queuedHeldElsewhere": "AI 还在另一个对话里改这个游戏，先不发送。它做完后会自动发出，或点“立即发送”。",
   "chat.queuedWaiting": "这里有消息在排队",
   "chat.queuedSteer": "引导对话",
   "chat.queuedSteerInterrupts": "引导对话:会中断当前运行",

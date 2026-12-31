@@ -54,6 +54,7 @@ vi.mock('../../src/i18n', () => ({
 
 vi.mock('../../src/hooks/useProjectRunStatuses', () => ({
   acknowledgeProjectCompletion: vi.fn(),
+  useProjectRunActive: () => false,
 }));
 
 vi.mock('../../src/providers/daemon', () => ({
