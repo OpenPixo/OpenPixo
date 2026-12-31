@@ -16,7 +16,7 @@ function written(value: string, { ascent, descent, lines = 1, top = 0, bottom = 
   return text;
 }
 
-// 带上双龙同归 stood visibly above the middle of its painted button (last-light, 2026-12-31). In 13 fonts the letters were up to 11 percent off.
+// A line of Chinese stood visibly above the middle of its painted button (2026-12-31). In 13 fonts the letters were up to 11 percent off.
 describe.each(FILES)('words on something painted, %s', file => {
   const load = async () => (await import(pathToFileURL(path.resolve(import.meta.dirname, '../../..', file)).href) as { onLetters(text: unknown): ReturnType<typeof written> }).onLetters;
 

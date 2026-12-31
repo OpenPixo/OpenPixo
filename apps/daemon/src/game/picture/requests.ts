@@ -45,7 +45,7 @@ export const mapPrompt = (parts: ReadonlyArray<Pick<GamePicturePart, 'what' | 'c
   + parts.map((part, i) => `${capital(told(part))}: ${MAP_COLOURS[i]![0]} #${MAP_COLOURS[i]![1]}.`).join(' ') + ' Everything else: black #000000.';
 /**
  * The map of what goes for good. 55 of 121 lists also named what the game draws itself, such as a dotted path, a flash or a pointer. Asked for the
- * letters alone, the map left a dotted path out, and it came back into the sky for the whole game (potion-sling, 2026-12-31). When it did mark
+ * letters alone, the map left a dotted path out, and it came back into the sky for the whole game (a slingshot game, 2026-12-31). When it did mark
  * such a thing, that became a line of words. So it has a colour of its own.
  */
 export const writingMapPrompt = (words: string): string =>

@@ -48,7 +48,7 @@ describe('taking out what the game draws itself', () => {
     expect(unlike(clean, draw([PLATE, icon(0)]), 60, 100)).toBe(0);
   });
 
-  // potion-sling, 2026-12-31: the painter took the dotted path of a bottle out of the sky. The map had marked letters only, so it came back
+  // A slingshot game, 2026-12-31: the painter took the dotted path of a bottle out of the sky. The map had marked letters only, so it came back
   // and stood there for the whole game, beside the path the game draws.
   describe('what is named besides the words', () => {
     const arc = Array.from({ length: 14 }, (_, i) => disc(120 + i * 18, 120 - Math.sin(i / 13 * Math.PI) * 50, 2.5, [255, 255, 255])), score = word(40, 20, 4, [250, 240, 205]);
