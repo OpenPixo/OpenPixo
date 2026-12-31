@@ -24,7 +24,7 @@
 .lede { max-width: 480px; margin: 12px 0 0; color: var(--muted); font-size: 15px; line-height: 1.65; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .lede + .actions { margin-top: 24px; }
-.importError { margin: -20px 0 0; color: var(--danger); font-size: var(--font-size-13); }
+.importError { margin: 12px 0 0; max-width: 640px; line-height: 1.6; color: var(--danger); font-size: var(--font-size-13); }
 /* Start paths sit under the composer on a first visit. */
 .paths { margin-top: 20px; }
 

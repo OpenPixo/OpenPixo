@@ -41,3 +41,10 @@ it('keeps the generic message for other import failures', async () => {
   await act(async () => { await result.current.openFolder(); });
   expect(result.current.error?.message).toBe(en['home.openFolderFailed']);
 });
+
+it('says why a hidden or system folder is refused and what to do', async () => {
+  vi.mocked(pickAndImportHostProject).mockResolvedValue({ ok: false, reason: 'import failed', details: { error: { code: 'PROTECTED_FOLDER', message: 'cannot use a system or credential directory as a project root' } } });
+  const { result } = renderHook(() => useOpenFolderImport({ onImportFolderResponse: vi.fn() }));
+  await act(async () => { await result.current.openFolder(); });
+  expect(result.current.error?.message).toBe(en['home.openFolderProtected']);
+});

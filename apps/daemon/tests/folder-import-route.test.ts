@@ -824,6 +824,15 @@ describe('POST /api/import/folder', () => {
     expect(body.error?.message).toMatch(/filesystem root/i);
   });
 
+  it('says that a hidden folder is the reason, so the app can tell the user', async () => {
+    const hidden = path.join(makeFolder(), '.drafts', 'my-game');
+    await mkdir(hidden, { recursive: true });
+    const resp = await importFolder({ baseDir: hidden });
+    expect(resp.status).toBe(400);
+    const body = (await resp.json()) as { error?: { code?: string } };
+    expect(body.error?.code).toBe('PROTECTED_FOLDER');
+  });
+
   // Security: a user-controlled symlink at baseDir would let writeProjectFile
   // escape the project sandbox at every later call (resolveSafe checks the
   // *literal* baseDir, but the OS follows symlinks at open() time). The

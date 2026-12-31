@@ -204,14 +204,14 @@ export function registerImportRoutes(app: Express, ctx: RegisterImportRoutesDeps
         return sendApiError(res, 400, 'BAD_REQUEST', 'path must be a directory');
       }
       if (path.parse(normalizedPath).root === normalizedPath) {
-        return sendApiError(res, 400, 'BAD_REQUEST', 'cannot point at the filesystem root');
+        return sendApiError(res, 400, 'PROTECTED_FOLDER', 'cannot point at the filesystem root');
       }
       if (pathsOverlap(normalizedPath, RUNTIME_DATA_DIR_CANONICAL)) {
-        return sendApiError(res, 400, 'BAD_REQUEST', 'cannot point at the data directory');
+        return sendApiError(res, 400, 'PROTECTED_FOLDER', 'cannot point at the data directory');
       }
       const workingDirBlockReason = await blockedProjectRootReason(normalizedPath);
       if (workingDirBlockReason) {
-        return sendApiError(res, 400, 'BAD_REQUEST', workingDirBlockReason);
+        return sendApiError(res, 400, 'PROTECTED_FOLDER', workingDirBlockReason);
       }
       const sandboxReason = normalizedOrchestratorWorkspace && trustedPickerImport
         ? null

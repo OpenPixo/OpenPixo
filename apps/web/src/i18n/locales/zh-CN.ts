@@ -5653,6 +5653,7 @@ export const zhCN: Dict = {
   'home.error.missingInputs': "运行前请先填写这些必填项：{fields}。",
   'home.error.missingInputsGeneric': "运行前请先填写必填项。",
   'home.openFolderFailed': "无法打开这个文件夹。",
+  'home.openFolderProtected': "OpenPixo 不能在这个文件夹里工作：它是系统文件夹，或者路径里有隐藏文件夹（名字以点开头）。请把游戏移到普通文件夹，比如「文档」里，再打开。",
   'home.openFolderEngineInstall': "这是 Godot 程序所在的文件夹，不是游戏工程。想用这个 Godot，请把这个文件夹填到 设置 → 游戏引擎；想做新游戏，请点「新建游戏」。",
   'game.wizard.stylesFailed': "无法加载美术风格。",
   'game.wizard.stylesRetry': "重试",

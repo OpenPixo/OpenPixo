@@ -5673,6 +5673,7 @@ export const en = {
   'home.error.missingInputs': "Fill in these required settings before running: {fields}.",
   'home.error.missingInputsGeneric': "Fill in the required settings before running.",
   'home.openFolderFailed': "Couldn't open that folder.",
+  'home.openFolderProtected': "OpenPixo can't work in that folder: it is a system folder, or its path has a hidden folder in it (a name that begins with a dot). Move the game to an ordinary folder, such as one in Documents, and open it there.",
   'home.openFolderEngineInstall': "That's the folder the Godot program is in, not a game. To use this Godot, paste this folder in Settings → Game engines; to make a game, choose New game.",
   'game.wizard.stylesFailed': "Couldn't load the art styles.",
   'game.wizard.stylesRetry': "Try again",
