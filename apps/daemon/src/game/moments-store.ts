@@ -18,12 +18,11 @@ const MOST = { named: 60, labelled: 24 } as const;
 const REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 interface Kept extends Omit<GameMomentSighting, 'image'> { ref: string; ext: 'jpg' | 'png'; runId?: string }
-interface Walked { place: string; at: number; runId?: string }
-interface Stored { version: 1; at: number; sightings: Kept[]; walked?: Walked[] }
+interface Stored { version: 1; at: number; sightings: Kept[] }
 
 const work = new Map<string, Promise<unknown>>();
 /** Workers register playtests at the same time, and each reads the list before it writes it. */
-export function inOrder<T>(dir: string, task: () => Promise<T>): Promise<T> {
+function inOrder<T>(dir: string, task: () => Promise<T>): Promise<T> {
   const next = (work.get(dir) ?? Promise.resolve()).catch(() => {}).then(task);
   work.set(dir, next);
   void next.catch(() => {}).finally(() => { if (work.get(dir) === next) work.delete(dir); });
@@ -37,8 +36,7 @@ const keyOf = ({ moment, compared, picture }: Pick<Kept, 'moment' | 'compared' |
 async function readStored(dir: string): Promise<Stored | null> {
   try {
     const stored = JSON.parse(await readFile(path.join(dir, FILE), 'utf8')) as Stored;
-    return Number.isFinite(stored?.at) && Array.isArray(stored.sightings) ? { version: 1, at: stored.at, sightings: stored.sightings.filter(item => REF.test(item?.ref)),
-      ...(Array.isArray(stored.walked) ? { walked: stored.walked.filter(item => typeof item?.place === 'string') } : {}) } : null;
+    return Number.isFinite(stored?.at) && Array.isArray(stored.sightings) ? { version: 1, at: stored.at, sightings: stored.sightings.filter(item => REF.test(item?.ref)) } : null;
   } catch { return null; }
 }
 
@@ -70,9 +68,6 @@ export function keepGameMoments(dir: string, result: GameVerifyResult, claimed: 
   ];
   return inOrder(dir, async () => {
     const before = await readStored(dir), all = [...before?.sightings ?? []];
-    // The first time a hero went through a place counts, so an undone turn takes back only its own.
-    const known = before?.walked ?? [], places = playtest.walk?.hero && !playtest.walk.short ? (playtest.walk.places ?? []).filter(place => !known.some(item => item.place === place)) : [];
-    const walked = [...known, ...places.map((place): Walked => ({ place, at, ...(runId ? { runId } : {}) }))];
     if (pictures.length) await mkdir(path.join(dir, FOLDER), { recursive: true });
     for (const { picture, file, compared } of pictures) {
       if (!file) continue;
@@ -84,7 +79,7 @@ export function keepGameMoments(dir: string, result: GameVerifyResult, claimed: 
         all.push(item);
       }
     }
-    await replaceStored(dir, all, { at, sightings: newest(all), ...(walked.length ? { walked } : {}) });
+    await replaceStored(dir, all, { at, sightings: newest(all) });
   });
 }
 
@@ -96,7 +91,7 @@ export async function readGameMoments(dir: string): Promise<GameMomentSightings 
     const file = pictureFile(dir, { ref, ext: ext === 'png' ? 'png' : 'jpg' }), size = await readFile(file).then(gameFrameSize).catch(() => null);
     return size ? [{ ...sighting, image: { ref, ...size, path: file } }] : [];
   }));
-  return { at: stored.at, sightings: sightings.flat(), ...(stored.walked ? { walked: stored.walked.map(({ place }) => place) } : {}) };
+  return { at: stored.at, sightings: sightings.flat() };
 }
 
 /** The game went back to how it was at `at`: nobody has seen what was built since. The runs in `keepRunIds` stayed. */
@@ -104,8 +99,8 @@ export function forgetGameMoments(dir: string, at: number, keepRunIds: readonly 
   return inOrder(dir, async () => {
     const before = await readStored(dir);
     if (!before) return;
-    const stays = (item: { at: number; runId?: string }) => item.at <= at || (item.runId !== undefined && keepRunIds.includes(item.runId)), sightings = before.sightings.filter(stays), walked = before.walked?.filter(stays);
-    if (sightings.length < before.sightings.length || (walked?.length ?? 0) < (before.walked?.length ?? 0)) await replaceStored(dir, before.sightings, { at: before.at, sightings, ...(walked ? { walked } : {}) });
+    const stays = (item: { at: number; runId?: string }) => item.at <= at || (item.runId !== undefined && keepRunIds.includes(item.runId)), sightings = before.sightings.filter(stays);
+    if (sightings.length < before.sightings.length) await replaceStored(dir, before.sightings, { at: before.at, sightings });
   });
 }
 

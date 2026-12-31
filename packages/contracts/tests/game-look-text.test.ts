@@ -128,7 +128,7 @@ const page = () => {
   const document = { createElement: () => { const canvas = { width: 1, height: 1, getContext: () => ({ clearRect() {}, fillRect() {}, drawImage() {}, getImageData: (_x: number, _y: number, wide: number, high: number) => ({ data: wide === 1 ? new Uint8ClampedArray([...CREAM, 255]) : paint(wide, high) }) }) }; return canvas; } };
   let order: object[] = [], now = 0; const window: Record<string, unknown> = { innerWidth: W, innerHeight: H, document, btoa, __pixoWatch: { drawn: () => ({ order, boxOf: (thing: { box: number[] }) => thing.box, covers: () => true, plain: (name: string) => name }) } };
   window.window = window; const context = createContext(window); runInContext(GAME_LOOKER, context);
-  return (things: object[], ms = now += 1000, pictured = true) => { order = things; return JSON.parse(String(runInContext(`window.__pixoLook.see(${ms}, ${pictured})`, context))) as { texts?: GameLookWords[]; inks?: unknown[] }; };
+  return (things: object[]) => { order = things; return JSON.parse(String(runInContext(`window.__pixoLook.see(${now += 1000})`, context))) as { texts: GameLookWords[]; inks?: unknown[] }; };
 };
 const text = (more: object = {}, thing: object = {}) => ({ it: { type: 'Text', text: 'HP', canvas: { width: 50, height: 26 }, style: { color: '#f5ebd2', stroke: '#000', strokeThickness: 1, _font: '18px a' }, ...more }, words: 'HP', alpha: 1, since: 0, group: 0, layer: { id: 1, at: [1, 0, 1, 0], moved: 1 }, at: [50, 0, 0, 26, 100, 100], box: [100, 100, 150, 126], one: { name: 'text', kind: 'text', mask: '', flags: 2 }, ...thing });
 
@@ -138,7 +138,6 @@ describe('what a page says about its words', () => {
     expect(parseGameLookWords(first.texts)).toEqual([{ words: 'HP', ink: 1, at: [100, 100], stood: 1000, fixed: true, open: true }]);
     const { id, wide, high, colour, letters, own } = printed({ words: 'HP', x: 0, y: 0, rim: 1 }, 1); expect(parseGameLookInks(first.inks)).toEqual([{ id, wide, high, colour, letters, own }]);
     const shared = text(); see([shared]); expect(see([shared])).toMatchObject({ texts: [{ ink: 2 }], inks: [] });
-    expect(see([text()], 5000, false)).not.toHaveProperty('texts');
   });
   it('leaves out what fades, is cut by a mask, or is turned, and marks what is covered', () => {
     const see = page();
@@ -149,10 +148,10 @@ describe('what a page says about its words', () => {
     const phaser: GameLookWords = { words: 'HP', ink: 1, at: [1, 2], stood: 3, fixed: true, open: false }, godot: GameLookWords = { words: 'HP', rows: [[0, 0, 9, 9]], colour: [1, 2, 3], rim: 0, stood: 3, fixed: false, open: true };
     expect(parseGameLookWords([{ ...phaser, more: 1 }, godot, null, { ...phaser, words: 'a\nb' }, { ...phaser, at: [1] }, { ...phaser, stood: -1 }, { ...godot, rows: [[9, 0, 0, 9], 'all'] }, { ...godot, colour: [1, 2, 300] }])).toEqual([phaser, godot]);
     expect(parseGameLookInks([[1, 8, 2, [1, 2, 3], 'AAA=', 'AAA='], [2, 8, 2, [1, 2, 3], 'AAAAAAAA', 'AAA='], [3, 9999, 2, [1, 2, 3], '', ''], 'ink'])).toEqual([{ id: 1, wide: 8, high: 2, colour: [1, 2, 3], letters: 'AAA=', own: 'AAA=' }]);
-    expect(parseGameLookNote({ lines: [], texts: [phaser] }, 7).note).toEqual({ atMs: 7, lines: [], texts: [phaser] });
+    expect(parseGameLookNote({ texts: [phaser] }, 7).note).toEqual({ atMs: 7, texts: [phaser] });
   });
   it('is kept apart for a game that was loaded again', () => {
-    const looker = new GameLooker(), say = (atMs: number) => looker.add({ texts: [{ words: 'HP', ink: 1, at: [1, 2], stood: 500 }], inks: [[1, 8, 2, [1, 2, 3], 'AAA=', 'AAA=']] }, atMs, true);
+    const looker = new GameLooker(), say = (atMs: number) => looker.add({ texts: [{ words: 'HP', ink: 1, at: [1, 2], stood: 500 }], inks: [[1, 8, 2, [1, 2, 3], 'AAA=', 'AAA=']] }, atMs);
     say(0); looker.again(); say(1000);
     expect(looker.seen()).toMatchObject({ notes: [{ texts: [{ ink: 1 }] }, { texts: [{ ink: 1001 }] }], inks: [{ id: 1 }, { id: 1001 }] });
   });
@@ -163,7 +162,7 @@ describe('the report', () => {
     { kind: 'edge', words: '断筋 造成 4 点伤害', side: 'lower', at: [470, 691], atMs: 12_300, seen: 4, of: 5, more: 1 }, { kind: 'over', words: '40/40', other: '18/18', at: [1055, 42], atMs: 45_000, seen: 1, of: 3 },
     { kind: 'line', words: '套装凑两件就算齐', axis: 'y', at: [463, 619], atMs: 1767, seen: 2, of: 2, more: 2 }, { kind: 'lost', words: '阿刺的愿望：想要一份礼物（按 G 包好，再靠近按 E 送）', at: [1131, 167], atMs: 47_500, seen: 1, of: 1 },
   ];
-  const report: GameLookReport = { seams: [], cuts: [], unplaced: [], still: [], texts };
+  const report: GameLookReport = { still: [], texts };
   it('says what a player sees, where and when', () => {
     expect(texts.map(gameLookTextLine)).toEqual([
       '"断筋 造成 4 点伤害" is cut by the lower edge of the screen (12.3 s, in 4 of 5 looks). The same happens to 1 more text.',
@@ -175,7 +174,7 @@ describe('the report', () => {
   });
   it('is copied field by field from a file, and an older one without words is still read', () => {
     expect(checkedGameLookReport({ ...report, texts: texts.map(one => ({ ...one, secret: 1 })) })).toEqual(report);
-    expect(checkedGameLookReport({ seams: [], cuts: [], unplaced: [], still: [] })).toEqual({ seams: [], cuts: [], unplaced: [], still: [] });
+    expect(checkedGameLookReport({ still: [] })).toEqual({ still: [] });
     for (const lie of ['all', [{ ...texts[0], side: 'under' }], [{ ...texts[1], other: undefined }], [{ ...texts[2], seen: 3 }], [{ ...texts[3], words: 'a\nb' }], Array(9).fill(texts[0])]) expect(checkedGameLookReport({ ...report, texts: lie })).toBeNull();
   });
 });

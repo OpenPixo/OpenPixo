@@ -8,7 +8,6 @@ import { notifyStarterFactsChanged } from '../project-start/events';
 import styles from './GameVerify.module.css';
 import { DrawingFaults } from './DrawingFaults';
 import { GameFailure } from './GameFailure';
-import { OpenFaults, OpenFaultsPill } from './OpenFaults';
 import { ShippingNotes, ShippingNotesPill } from './ShippingNotes';
 import { gameRequestError, readGameResponse } from './GameRun.errors';
 import { GameStepPill, GameSummaryRow, stepStatus } from './GameSummaryRow';
@@ -102,10 +101,9 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
           // A replay stores its picture without a verification: only the stage changes, not 上次验证.
           const pictured = old && latest.picture?.ref !== old.result.picture?.ref ? { pictureAt: Date.now() } : {};
           if (old && sameVerification(old.result, latest)) {
-            // The proof can go stale without a new screenshot; keep its reason with it. A check of a worker's copy only changes what is open.
-            const facts = ({ visualReview, firstScreen, open }: GameVerifyResult) => JSON.stringify([visualReview, firstScreen, open]);
-            return !('pictureAt' in pictured) && facts(old.result) === facts(latest) ? old :
-              { ...old, ...pictured, result: { ...old.result, visualReview: latest.visualReview, firstScreen: latest.firstScreen, picture: latest.picture, open: latest.open } };
+            // The proof can go stale without a new screenshot; keep its reason with it.
+            return !('pictureAt' in pictured) && old.result.visualReview === latest.visualReview && JSON.stringify(old.result.firstScreen) === JSON.stringify(latest.firstScreen) ? old :
+              { ...old, ...pictured, result: { ...old.result, visualReview: latest.visualReview, firstScreen: latest.firstScreen, picture: latest.picture } };
           }
           // Another verification was stored since this view loaded one: it has just finished.
           return { result: { ...latest, screenshots: latest.screenshots ?? [], missingTools: latest.missingTools ?? [] },
@@ -201,7 +199,6 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
     testId="game-verify-summary"
     busy={busy}
     meta={<>
-      <OpenFaultsPill findings={result.open} />
       <ShippingNotesPill notes={result.shipping} enlarged={result.enlarged} />
       {result.steps.map(step => <GameStepPill key={step.logRef} status={stepStatus(step)} label={t(`gameVerify.step.${step.name}`)} />)}
       {result.status === 'passed' && result.visualReview && result.visualReview !== 'reviewed'
@@ -216,7 +213,6 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
       {result.visual?.issues.length ? <ul>{result.visual.issues.map((issue, index) =>
         <li key={index}>{issue}</li>)}</ul> : null}
       <DrawingFaults faults={result.drawing} />
-      <OpenFaults projectId={verify.projectId} findings={result.open} />
       <ShippingNotes projectId={verify.projectId} notes={result.shipping} enlarged={result.enlarged} />
       {result.enlarged?.image ? <div className={styles.comparison} data-testid="game-verify-enlarged">
         <p>{t('gameVerify.enlargedImage')}</p>

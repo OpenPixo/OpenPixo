@@ -276,15 +276,17 @@ export function gameDrawingFaultText(fault: GameDrawingFault): string {
 
 const ownPixels = ({ size, least, by = 1 }: { size: number; least: number; by?: number }) => ({ size: Math.round(size * by), least: Math.ceil(least * by) });
 const MAX_COMPARISON_LINES = 5;
+/** What was measured at one picture, for the agent. That art is drawn larger than it was painted stays in the report alone. */
+export const gameDrawingFaultLines = (faults: readonly GameDrawingFault[]): string[] => faults.filter(({ kind }) => kind !== 'enlarged').map(gameDrawingFaultText);
 /** What the comparisons with pictures leave no doubt about, each thing once and all small letters in one line. Sizes and colours can be another state of the game. */
 export function gameComparisonLines(comparisons: readonly { drawing?: readonly GameDrawingFault[] }[]): string[] {
   const all = comparisons.flatMap(({ drawing = [] }) => drawing), once = new Map(all.map(fault => [`${fault.kind}/${fault.name}`, fault]));
   const small = all.flatMap(fault => fault.kind === 'small-text' ? [fault] : []).sort((a, b) => a.size / a.least - b.size / b.least), names = new Set(small.map(({ name }) => name));
   const letters = small[0] && ownPixels(small[0]);
-  const lines = [...once.values()].filter(({ kind }) => kind === 'missing-picture' || kind === 'font' || kind === 'enlarged' || kind === 'stretched').map(gameDrawingFaultText);
+  const lines = [...once.values()].filter(({ kind }) => kind === 'missing-picture' || kind === 'font' || kind === 'stretched').map(gameDrawingFaultText);
   return [
     ...(letters ? [`${names.size === 1 ? 'One text is' : `${names.size} texts are`} too small to read, such as "${small[0]!.name}": letters of ${letters.size} px, where ${letters.least} px is the least. The pictures they were compared with show how large they are meant to be.`] : []),
-    ...lines.slice(0, MAX_COMPARISON_LINES), ...(lines.length > MAX_COMPARISON_LINES ? [`${lines.length - MAX_COMPARISON_LINES} more pictures like these are under playtest.comparisons[].drawing.`] : []),
+    ...lines.slice(0, MAX_COMPARISON_LINES),
   ];
 }
 

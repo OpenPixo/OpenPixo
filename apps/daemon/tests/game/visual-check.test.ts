@@ -135,14 +135,16 @@ it('puts what the comparisons with pictures measured among the notes', () => {
 });
 
 // pinball-fight, 2026-12-30: "0 drawing issues" while two scraps of the picture and a face behind its own bar were on the screen.
-it('says that only the cut parts were looked for on a screen built from its picture', async () => {
+it('keeps in the report that only the cut parts were looked for on a screen built from its picture', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'visual-cut-'));
   try {
     await mkdir(path.join(dir, 'src'));
     await writeFile(path.join(dir, 'src/visuals.json'), JSON.stringify({ version: 1, width: 320, height: 240, screens: [{ id: 'fight', target: 'concept.png', picture: 'play' }] }));
     const report = (await auditVisualScreen(dir, JSON.stringify({ screen: 'fight', visible: [], issues: [] }), undefined, undefined, { width: 320, height: 240, items: [] }))!;
     expect(report).toMatchObject({ measured: true, partsOnly: true });
-    expect(withPlayerNotes({ visual: checkedVisualReport(JSON.parse(JSON.stringify(report))) })).toMatchObject({ notes: [expect.stringMatching(/Only the parts cut.*scraps of the picture/su)] });
+    const visual = checkedVisualReport(JSON.parse(JSON.stringify(report)));
+    expect(visual).toMatchObject({ partsOnly: true });
+    expect(withPlayerNotes({ visual })).not.toHaveProperty('notes');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

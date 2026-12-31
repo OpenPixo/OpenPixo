@@ -353,7 +353,7 @@ const placeOf = (text: GameLookWords): string => { const [x, y] = 'ink' in text 
 
 const far = ({ off }: GameLookPlateFault): number => off.reduce((sum, { by }) => sum + by, 0);
 
-/** Goes through the pictures one at a time, as `GameLookJudge` does, and says each fault once. */
+/** Goes through the pictures one at a time, so a host never holds them all, and says each fault once. */
 export class GameLookTextJudge {
   private readonly at = new Map<number, GameLookWords[]>();
   private readonly inks: ReadonlyMap<number, GameLookInk>;
@@ -362,16 +362,16 @@ export class GameLookTextJudge {
   private readonly found = new Map<string, GameLookText & { copy?: number }>();
   private readonly plates = new Map<number, PlatePicture | null>();
   /** `copies` are the pictures of the plates, by number. */
-  constructor(notes: Pick<GameLookNotes, 'inks'> & { notes: readonly { atMs: number; texts?: GameLookWords[] }[] }, private readonly copies: ReadonlyMap<number, GameLookPixels> = new Map()) {
+  constructor(notes: Pick<GameLookNotes, 'inks' | 'notes'>, private readonly copies: ReadonlyMap<number, GameLookPixels> = new Map()) {
     this.inks = new Map((notes.inks ?? []).map(ink => [ink.id, ink]));
     const looked = new Map<string, number>(), due = notes.notes.filter(({ texts }) => {
-      const places = new Set((texts ?? []).map(placeOf)), fresh = [...places].some(place => (looked.get(place) ?? 0) < GAME_LOOK_TEXT_LIMITS.looks);
+      const places = new Set(texts.map(placeOf)), fresh = [...places].some(place => (looked.get(place) ?? 0) < GAME_LOOK_TEXT_LIMITS.looks);
       if (fresh) for (const place of places) looked.set(place, (looked.get(place) ?? 0) + 1);
       return fresh;
     });
     // Of too many, some from the whole round.
     const part = Math.min(1, GAME_LOOK_TEXT_LIMITS.pictures / due.length);
-    due.forEach(({ atMs, texts }, i) => { if (Math.floor((i + 1) * part) > Math.floor(i * part)) this.at.set(atMs, texts!); });
+    due.forEach(({ atMs, texts }, i) => { if (Math.floor((i + 1) * part) > Math.floor(i * part)) this.at.set(atMs, texts); });
   }
   /** Whether a picture of that moment is worth opening. */
   asks(atMs: number): boolean { return this.at.has(atMs); }

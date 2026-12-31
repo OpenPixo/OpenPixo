@@ -18,7 +18,7 @@ afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGl
 
 const profile = (argv: string[], engine: EngineProfile['engine'], timeoutMs = 5000): EngineProfile => ({ detectorVersion: 1, engine, confidence: 'certain', evidence: [], languages: [], assetRoots: [],
   importMetadata: 'none', commands: { run: { argv, cwd: '.', timeoutMs } }, tools: [], detectedAt: 0 });
-const watch: GameWatchReport = { looks: 900, touches: [{ mover: 'ball', other: 'bomb', times: 12, unanswered: 5, answers: ['the other changed its picture'], bounces: 5, inside: 17, size: 40 }], blows: [],
+const watch: GameWatchReport = { looks: 900, blows: [],
   clicks: [{ on: 'raider', times: 15, dead: 13 }], presses: [], numbers: [], stiff: [{ figure: 'knight', times: 7, pictures: 1, ms: 320 }], late: [], round: { player: 'still', menus: 2, playedMs: 4000, over: true, screen: 'defeat', atMs: 6000 } };
 
 const round = async (playtest: object, request: object = { fast: true, player: 'still' }) => {
@@ -35,7 +35,7 @@ it('keeps what was seen from outside through registration, and refuses what no w
   expect(asked).toMatchObject({ playtest: { fast: true, player: 'still' } });
   expect(result).toMatchObject({ status: 'passed', playtest: { player: 'still', watch } });
   expect((await registerGameVerifyResult(artifactDir, result, 'agent')).playtest).toEqual(result.playtest);
-  for (const lie of ['fine', { ...watch, clicks: [{ on: 'raider', times: 3, dead: 13 }] }, { ...watch, touches: Array(50).fill(watch.touches[0]) }, { ...watch, round: { player: 'me' } }]) {
+  for (const lie of ['fine', { ...watch, clicks: [{ on: 'raider', times: 3, dead: 13 }] }, { ...watch, stiff: Array(50).fill(watch.stiff[0]) }, { ...watch, round: { player: 'me' } }]) {
     await expect(registerGameVerifyResult(artifactDir, { ...result, playtest: { ...result.playtest, watch: lie as GameWatchReport } }, 'agent')).rejects.toThrow(/Invalid playtest/);
   }
   const { fast: _fast, player: _player, states: _states, ...slow } = result.playtest;

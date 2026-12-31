@@ -42,7 +42,7 @@ export interface GameMomentSighting {
 }
 
 /** What the daemon kept of a game's playtests. `at` is the newest one, also when it showed no moment. */
-export interface GameMomentSightings { at: number; sightings: GameMomentSighting[]; /** The maps a hero was sent through. */ walked?: string[] }
+export interface GameMomentSightings { at: number; sightings: GameMomentSighting[] }
 
 export interface GameMomentView extends GameMoment {
   /** Its stage's place among the approved ones, and how far that is. */
@@ -64,7 +64,7 @@ export interface GameMomentsResponse {
   unseen: string[];
   /** Names the newest playtest gave that the plan does not have. */
   unknown: string[];
-  /** What nobody has tried of the places the game has maps for, one sentence each. */
+  /** The maps no code of the game names, one sentence. */
   places?: string[];
 }
 

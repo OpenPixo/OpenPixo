@@ -1,11 +1,10 @@
-import { GAME_BURST, GAME_FREEZE_MS, GAME_FREEZE_START_MS, GAME_LOOK_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, GameListener, GameWatcher, gameBurstTimes, gameFastStateFields, gamePlaytestFreezes, isGameBlindPlayer, parseGameBurst, type GameFastState, type GameLookNotes,
+import { GAME_BURST, GAME_FREEZE_MS, GAME_FREEZE_START_MS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, GameListener, GameWatcher, gameBurstTimes, gameFastStateFields, gamePlaytestFreezes, isGameBlindPlayer, parseGameBurst, type GameFastState, type GameLookNotes,
   type GameHeardReport, type GamePlaytestBurst, type GamePlaytestFreeze, type GamePlaytestPoint, type GameWatchReport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { readGodotBlindRound } from './playtest-godot-blind.js';
 import { godotFrameSamples, readPlaybackBytes, scriptsWith } from './playtest-godot-input.js';
 import { readGodotHeard } from './playtest-godot-heard.js';
 import { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
 import { readGodotLook } from './playtest-godot-look.js';
-import { readGodotWalk } from './playtest-godot-walk.js';
 import { readGodotWatch } from './playtest-godot-watch.js';
 
 /**
@@ -36,18 +35,16 @@ export interface GodotFastRound {
   bursts: GamePlaytestBurst[];
   /** When one frame took so much real time that a player sees the game hang. */
   freezes: GamePlaytestFreeze[];
-  /** What a walk wrote down. Its pictures are among the frames. */
-  walk?: string;
   /** What the round looked like beside what counted in it. */
   watch?: GameWatchReport;
   /** Measures what the round sounded like. It takes a second or two, so the pictures are saved meanwhile. Never fails. */
   hear?: () => Promise<GameHeardReport | undefined>;
-  /** Where its pictures could show a line that nobody means. */
+  /** Which words stood where in its pictures. */
   look?: GameLookNotes;
 }
 
-/** A round nobody plays has nothing to compare, and a walk makes its own notes. */
-export const watchesGodotRound = (request: ParsedGamePlaytestRequest): boolean => !request.walk && (request.player !== undefined || request.script.length > 0);
+/** A round nobody plays has nothing to compare. */
+export const watchesGodotRound = (request: ParsedGamePlaytestRequest): boolean => request.player !== undefined || request.script.length > 0;
 
 const lastFrame = (request: ParsedGamePlaytestRequest) => Math.ceil(request.durationMs * GODOT_MOVIE_FPS / 1000);
 
@@ -59,7 +56,7 @@ export function godotFastSchedule(request: ParsedGamePlaytestRequest, scriptEnd:
     // When the pictures of a player's burst are due, in thousandths of its length.
     film: { shares: gameBurstTimes({ seconds: 1 }), seconds: GAME_BURST.seconds, shortest: GAME_BURST.minSeconds, longest: GAME_BURST.maxSeconds, zoom: GAME_BURST.maxZoom,
       scripted, most: GAME_BURST.perPlaytest - scripted.length },
-    seen: SEEN_FRAMES, think: THINK_FRAMES, scriptEnd, realMs, player: request.player ?? '', walk: request.walk === true, health: request.health ?? '', watch: watchesGodotRound(request),
+    seen: SEEN_FRAMES, think: THINK_FRAMES, scriptEnd, realMs, player: request.player ?? '', watch: watchesGodotRound(request),
     // One that sees nothing presses in vain by design.
     aims: !isGameBlindPlayer(request.player),
     sample: Math.round(Math.max(1000, request.durationMs / 12) * GODOT_MOVIE_FPS / 1000),
@@ -99,8 +96,6 @@ export async function readGodotFastRound(copy: string, name: string, request: Pa
   const point = (at: unknown): GamePlaytestPoint => Array.isArray(at) && at.length === 2 && at.every(Number.isFinite) ? [Number(at[0]), Number(at[1])] : wrong('a burst has no place');
   const bursts = Array.isArray(value.bursts) ? value.bursts.slice(0, GAME_BURST.perPlaytest).map(item => parseGameBurst(item as Record<string, unknown>, point, wrong)) : [];
   const stalls = Array.isArray(value.stalls) ? (value.stalls as unknown[]).filter((item): item is [number, number] => Array.isArray(item) && item.length === 2 && item.every(Number.isFinite)) : [];
-  const walked = request.walk ? await readGodotWalk(copy, name, PICTURE_BYTES) : null;
-  frames.push(...(walked?.pictures ?? []).map(({ label, picture }) => ({ atMs: 0, label, picture })));
   const watcher = watchesGodotRound(request) ? new GameWatcher(request.viewport ?? GAME_VIEWPORT_DEFAULT) : null;
   const notes = watcher ? await readGodotWatch(copy, name) : [];
   watcher?.add(notes);
@@ -112,7 +107,7 @@ export async function readGodotFastRound(copy: string, name: string, request: Pa
     return readGodotHeard(copy, name, listener, atMs(value.frame));
   };
   return {
-    ...(walked ? { walk: walked.walk } : {}), ...(watcher ? { watch: watcher.report(), hear } : {}), ...(look ? { look } : {}),
+    ...(watcher ? { watch: watcher.report(), hear } : {}), ...(look ? { look } : {}),
     durationMs: atMs(value.frame), completed: value.done === true, played: value.played === true, frames, bursts,
     freezes: gamePlaytestFreezes(stalls.map(([frame, ms]) => ({ atMs: atMs(frame), ms })), GAME_FREEZE_START_MS.fast),
     ...(typeof value.problem === 'string' && value.problem ? { problem: value.problem.slice(0, GAME_PLAYTEST_LIMITS.messageLength) } : {}),
@@ -131,7 +126,6 @@ var rested := 0
 var releases := []
 var wanted := {}
 var player: Object
-var walker: Object
 var watcher: Object
 var looker: Object
 var listener: Object
@@ -172,7 +166,7 @@ func _drive() -> void:
     if schedule.watch or schedule.player != "":
         _watch()
     if schedule.watch:
-        _look_for_lines()
+        _look_at_words()
     if tick > 0 and tick % int(schedule.sample) == 0:
         _note_state(tick)
     played = played or (cursor < schedule.events.size() and schedule.events[cursor].frame <= tick and not schedule.events[cursor].has("snapshot"))
@@ -180,7 +174,7 @@ func _drive() -> void:
         _note_script()
     _follow_script()
     _release_due()
-    if (schedule.player != "" or schedule.walk) and tick >= schedule.scriptEnd and (tick - int(schedule.scriptEnd)) % int(schedule.think) == 0:
+    if schedule.player != "" and tick >= schedule.scriptEnd and (tick - int(schedule.scriptEnd)) % int(schedule.think) == 0:
         _ask_player()
     if not finished:
         tick += 1
@@ -209,37 +203,28 @@ func _watch() -> void:
         if tick % int(schedule.think) == 0:
             _look_for_hero()
 
-# The walker knows what is drawn, and nobody asks it to walk.
-var seer: Object
+var drawn: Object
+var hider: Object
 func _look_for_hero() -> void:
-    if seer == null:
-        seer = load(stem + "_walk.gd").new()
-        seer.root = get_tree().root
-        seer.fine = 32
-        seer.hider = load(stem + "_hidden.gd").new()
-        seer.hider.root = seer.root
-    seer.now = _ms()
-    var lost: Variant = seer.hider.follow(seer._places(), _ms())
+    if hider == null:
+        drawn = load(stem + "_drawn.gd").new()
+        drawn.root = get_tree().root
+        hider = load(stem + "_hidden.gd").new()
+        hider.root = drawn.root
+    var lost: Variant = hider.follow(drawn.places(), _ms())
     if lost != null:
         watcher._say(["h"] + lost)
 
 # Nothing has moved since the last frame was drawn, so what stands where now is what its picture shows.
-func _look_for_lines() -> void:
-    var asks := tick > 0 and tick % ${GAME_LOOK_LIMITS.everyMs * GODOT_MOVIE_FPS / 1000} == 0
-    if pictured < 0 and not asks:
+func _look_at_words() -> void:
+    if pictured < 0:
         return
     if looker == null:
         looker = load(stem + "_look.gd").new()
         looker.watcher = watcher
     if watcher.seen_at != _ms():
         watcher.see(_ms())
-    if pictured >= 0:
-        looker.see(pictured, true)
-    elif looker.wants(tick - 1) != "":
-        RenderingServer.force_draw(false, 1.0 / ${GODOT_MOVIE_FPS})
-        schedule.shots.insert(shots.size(), {"frame": tick - 1})
-        _picture(tick - 1, "pixo-look#" + str(looker.asked))
-        looker.see(tick - 1, true)
+    looker.see(pictured)
     pictured = -1
 
 # What the script is about to do. A key held for longer is a way to walk, not a wish of its own.
@@ -338,11 +323,11 @@ func _finish(done: bool) -> void:
     _note_state(tick)
     _let_go()
     _write(done)
-    _write_walk()
+    _write_blind()
     if watcher:
         watcher.output = null
-    if schedule.watch and watcher and pictured >= 0:
-        _look_for_lines()
+    if schedule.watch and watcher:
+        _look_at_words()
     if looker:
         looker.write(stem + ".look.json")
     if listener:
@@ -355,20 +340,16 @@ func _exit_tree() -> void:
     if not finished:
         problem = "The game closed itself at " + _clock(tick) + "."
         _write(false)
-        _write_walk()
+        _write_blind()
         if listener:
             listener.write(stem)
 
-func _write_walk() -> void:
+func _write_blind() -> void:
     if player and not schedule.aims:
         var told := FileAccess.open(stem + ".blind.json", FileAccess.WRITE)
         if told:
             told.store_string(JSON.stringify(player.report()))
             told.close()
-    var output := FileAccess.open(stem + ".walk.json", FileAccess.WRITE) if walker else null
-    if output:
-        output.store_string(JSON.stringify(walker.written()))
-        output.close()
 
 func _stop(why: String) -> void:
     problem = "The player " + str(schedule.player) + " stopped at " + _clock(tick) + ": " + why + "."
@@ -402,7 +383,7 @@ func _place(value: Variant) -> Variant:
     return at * Vector2(get_window().size) / Vector2(schedule.viewport.width, schedule.viewport.height)
 
 func _ask_player() -> void:
-    if player == null and schedule.player != "":
+    if player == null:
         var script: Variant = load("res://" + str(schedule.player))
         if not script is GDScript or not script.can_instantiate():
             return _stop("it has an error and could not be loaded")
@@ -415,28 +396,13 @@ func _ask_player() -> void:
         # What the script left down is the player's now, to keep or to let go.
         for id in held:
             wanted[id] = true
-    if schedule.walk and walker == null:
-        walker = load(stem + "_walk.gd").new()
-        walker.root = get_tree().root
-        walker.hider = load(stem + "_hidden.gd").new()
-        walker.hider.root = walker.root
-        walker.helper = player
-        walker.seen_by_helper = watcher if takes > 2 else null
-        walker.health = schedule.health
-        for id in held:
-            wanted[id] = true
-    var wish: Variant = (walker if walker else player).callv("play", [_state(), _ms()] + ([watcher] if takes > 2 and not walker else []))
+    var wish: Variant = player.callv("play", [_state(), _ms()] + ([watcher] if takes > 2 else []))
     if wish == null:
         wish = {}
     if not wish is Dictionary:
         return _stop("play() has to return a Dictionary such as {\\"hold\\": [\\"D\\"], \\"click\\": [640, 360]}")
     if wish.get("reload") == true:
         return _stop("it asked for a reload, which only web games take. End this playtest there and play on in a second one with --keep-saves")
-    if walker and wish.get("view") != null:
-        RenderingServer.force_draw(false, 1.0 / ${GODOT_MOVIE_FPS})
-        var image := get_viewport().get_texture().get_image()
-        if image:
-            image.save_jpg(stem + "." + str(wish.view).replace("#", "-") + ".jpg", 0.9)
     if wish.get("burst") != null:
         _film(wish)
         if finished:

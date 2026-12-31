@@ -14,7 +14,7 @@ export const GAME_HIDDEN = {
   leastMs: 1000, gapMs: 250,
   /** Behind something that stands there it only counts with room to stay unseen, in widths of the figure: half a step shows who is behind a pillar. */
   room: 0.6,
-  moments: 2000, things: 8, shots: 3, name: 60,
+  moments: 2000, things: 8, name: 60,
 } as const;
 
 /** One moment in which most of the hero was covered: game time, the covered part, by what, and the hero's place in the world. */
@@ -56,5 +56,5 @@ export function gameHiddenOf(moments: readonly GameHiddenMoment[]): GameHidden[]
 }
 
 /** One line for each thing that hid the hero. What to do about it is said once. */
-export const gameHiddenLines = (hidden: readonly GameHidden[], where: 'walk' | 'round'): string[] => hidden.map(({ name, seconds, times, at }, index) =>
-  `Nobody could see the hero for ${seconds} s behind ${name} (at ${at.join(', ')})${times > 1 ? `, ${times} times in this ${where}` : ''}.${index ? '' : ' Unless hiding is the game, let the player still find them there: what covers them turns see-through, or their outline shows.'}`);
+export const gameHiddenLines = (hidden: readonly GameHidden[]): string[] => hidden.map(({ name, seconds, times, at }, index) =>
+  `Nobody could see the hero for ${seconds} s behind ${name} (at ${at.join(', ')})${times > 1 ? `, ${times} times in this round` : ''}.${index ? '' : ' Unless hiding is the game, let the player still find them there: what covers them turns see-through, or their outline shows.'}`);

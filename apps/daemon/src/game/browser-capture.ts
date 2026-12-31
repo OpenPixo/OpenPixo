@@ -160,7 +160,6 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
   const elapsed = () => script.fast ? gameTime : (closedAt ?? Date.now()) - start;
   const { console: messages, pageErrors } = await watchPage(page, elapsed);
   if (!script.fast) await page.addInitScript(GAME_FREEZE_PROBE);
-  if (script.walk) await page.addInitScript(GAME_DRAWING_HOOK);
   await page.addInitScript(script.fast ? GAME_FAST_CLOCK
     : 'window.__pixoTimes=[]; requestAnimationFrame(function tick(t){if(window.__pixoTimes.length<10000)window.__pixoTimes.push(t);requestAnimationFrame(tick)})');
   await page.goto(url);
@@ -190,7 +189,7 @@ async function replay(page: Page, url: string, script: ParsedGamePlaytestRequest
       frame: (atMs, label) => { gameTime = atMs; return frame(label); },
     }, { viewport: page.viewportSize()!, keyName: gamePlaytestKey });
     return { completed: run.completed, frames, durationMs: run.durationMs, fps: null, console: messages, pageErrors, states: run.states, freezes: run.freezes,
-      ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.reloads ? { reloads: run.reloads } : {}), ...(run.walk ? { walk: run.walk } : {}), ...(run.watch ? { watch: run.watch } : {}), ...(run.look ? { look: run.look } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
+      ...(run.bursts.length ? { bursts: run.bursts } : {}), ...(run.reloads ? { reloads: run.reloads } : {}), ...(run.watch ? { watch: run.watch } : {}), ...(run.look ? { look: run.look } : {}), ...(run.played ? { played: true } : {}), ...(run.problem === undefined ? {} : { problem: run.problem }), ...(run.snapshots.length ? { snapshots: run.snapshots } : {}) };
   }
   let next = script.captureIntervalMs;
   const wait = async (ms: number) => {

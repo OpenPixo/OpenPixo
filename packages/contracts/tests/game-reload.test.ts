@@ -176,10 +176,10 @@ describe('what is seen from outside over it', () => {
   });
 
   it('keeps the pictures of both pages apart', () => {
-    const looker = new GameLooker(), cut = { kind: 'cut', name: 'wave', axis: 'x', at: 500, tile: 300, open: [[0, 700]], copy: 1, side: 'left', place: [0, 10, 0, 10] };
-    looker.add({ lines: [cut], copies: [[1, 'QUFB']] }, 1000, true); looker.again();
-    looker.add({ lines: [{ ...cut, name: 'rock' }], copies: [[1, 'QkJC']] }, 5000, true);
-    const { notes, copies } = looker.seen()!, copyOf = (name: string) => copies.find(([id]) => id === notes.flatMap(note => note.lines).find(line => line.name === name)!.copy)![1];
-    expect([copyOf('wave'), copyOf('rock')]).toEqual(['QUFB', 'QkJC']);
+    const looker = new GameLooker(), on = (name: string) => ({ words: 'HP', ink: 1, at: [1, 2], stood: 500, plate: { name, copy: 1, x: [0, 1, 2, 3], y: [0, 1, 2, 3], slice: [0, 1, 0, 1], unit: 1, grows: [false, false], font: [28, 1], pin: [0, 1], wraps: false } });
+    looker.add({ texts: [on('scroll')], copies: [[1, 'QUFB']] }, 1000); looker.again();
+    looker.add({ texts: [on('banner')], copies: [[1, 'QkJC']] }, 5000);
+    const { notes, copies } = looker.seen()!, copyOf = (name: string) => copies.find(([id]) => id === notes.flatMap(note => note.texts).find(({ plate }) => plate!.name === name)!.plate!.copy)![1];
+    expect([copyOf('scroll'), copyOf('banner')]).toEqual(['QUFB', 'QkJC']);
   });
 });

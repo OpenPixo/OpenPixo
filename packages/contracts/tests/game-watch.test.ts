@@ -24,22 +24,6 @@ class Stage {
   get report(): GameWatchReport { return this.watcher.report(); }
 }
 
-/** Balls that fall on bombs. `counts` is how far apart their middles are when they touch as the game counts it: 40 is what is painted. */
-function pinball(counts: number, ghosts = 0) {
-  const stage = new Stage(); let id = 10;
-  for (let shot = 0; shot < 14; shot++) {
-    const bomb = id++, ball = id++, still: Record<number, Look> = { 1: { name: 'floor', x: 640, y: 700, wide: 1200, high: 20 }, [bomb]: { name: 'peg-bomb', x: 300 + shot * 40, y: 400 } };
-    for (let i = 0; i < 40; i++) stage.look(still);
-    let y = 200, speed = 15, hit = false;
-    for (let i = 0; i < 34; i++) {
-      y += speed;
-      if (!hit && shot >= ghosts && speed > 0 && y >= 400 - counts) { hit = true; y = 2 * (400 - counts) - y; speed = -15; }
-      stage.look({ ...still, [bomb]: { ...still[bomb]!, ...(hit ? { name: 'peg-spent' } : {}) }, [ball]: { name: 'ball', x: 260 + shot * 40 + i * 3, y } });
-    }
-  }
-  return stage.report;
-}
-
 /** A knight who strikes a boss again and again. Every third time the boss sweeps, and then it does not count. */
 function duel(counts: (sweeps: boolean) => boolean, frames = 1) {
   const stage = new Stage(); let hp = 1000, spark = 100;
@@ -55,43 +39,6 @@ function duel(counts: (sweeps: boolean) => boolean, frames = 1) {
 }
 
 describe('watching a round from outside', () => {
-  // pinball-fight, 2026-12-29: a bomb was drawn twice as big as it counted.
-  it('says how deep a ball lies in the picture of a bomb when it bounces', () => {
-    const { touches } = pinball(20);
-    expect(touches).toMatchObject([{ mover: 'ball', other: 'peg-bomb', bounces: 14, unanswered: 0, size: 40 }]);
-    expect(touches[0]!.inside).toBeGreaterThanOrEqual(17); expect(touches[0]!.inside).toBeLessThanOrEqual(24);
-    expect(gameWatchLines(pinball(20))[0]).toMatch(/^ball x peg-bomb: turned 14 times, on average \d+ px inside its picture \(40 px thick\)\./);
-  });
-  it('has nothing to say about a ball that bounces off what is painted', () => { expect(pinball(39)).toMatchObject({ touches: [], blows: [], clicks: [], numbers: [], stiff: [], late: [] }); });
-  it('counts how often it flew through one that answers otherwise', () => {
-    const { touches } = pinball(39, 5);
-    expect(touches).toMatchObject([{ mover: 'ball', other: 'peg-bomb', times: 14, unanswered: 5, bounces: 0 }]);
-    expect(touches[0]!.answers).toContain('the other changed its picture');
-  });
-  it('is silent about things that never answer one another, such as a hero in front of a bush', () => { expect(pinball(39, 14).touches).toEqual([]); });
-
-  // pinball-fight, 2026-12-30: 124 of 302 balls hopped over a closed pocket until a clock removed them.
-  it('says that things which still bounce about are taken away by a clock', () => {
-    /** Each ball hops on a floor. Every `stuck`th goes on until its time is up, the others fall into a pocket. */
-    const hopping = (stuck: number, fades = false, limit = () => 170) => {
-      const stage = new Stage();
-      for (let shot = 0; shot < 12; shot++) for (let i = 0, on = shot % stuck ? 60 + shot * 7 : limit(); i < on + 10; i++) {
-        const y = 600 - Math.abs(Math.sin(i / 6)) * 90;
-        stage.look({ 1: { name: 'floor', x: 640, y: 700, wide: 1200, high: 20 }, ...(i < on ? { [10 + shot]: { name: 'ball-red', x: 200 + shot * 30, y, alpha: fades && i > on - 8 ? (on - i) * 10 : 100 } } : {}) });
-      }
-      return stage.report;
-    };
-    const report = hopping(3);
-    expect(report.clocked).toMatchObject([{ what: 'ball', times: 4, of: 12 }]);
-    expect(report.clocked![0]!.ms).toBeGreaterThan(5000);
-    expect(gameWatchLines(report).join('\n')).toMatch(/^ball was still moving when it was taken away after 5\.\d s, 4 times, last at 470,\d+; 8 others ended before that\./mu);
-    expect(checkedGameWatchReport(JSON.parse(JSON.stringify(report)))).toEqual(report);
-    // Those that end each in their own time, or that fade away before the player's eyes.
-    let next = 100; expect(hopping(3, false, () => next += 23).clocked).toBeUndefined();
-    expect(hopping(3, true).clocked).toBeUndefined();
-    expect(checkedGameWatchReport({ ...JSON.parse(JSON.stringify(report)), clocked: [{ what: 'ball' }] })).toBeNull();
-  });
-
   // boss-duel, 2026-12-29: 16 of 16 blows during a sweep struck sparks and did no damage.
   it('says in which picture of a boss a blow never counts', () => {
     const report = duel(sweeps => !sweeps);
@@ -120,7 +67,7 @@ describe('watching a round from outside', () => {
   };
   it('says that a blow lies on somebody before it costs anything', () => {
     expect(swings(12)).toEqual([{ figure: 'ogre-swing', field: 'hero_hp', times: 5, late: 5, ms: 396 }]);
-    expect(gameWatchLines({ ...pinball(39), late: swings(12) })).toEqual(['ogre-swing lay still on the other one for about 400 ms before hero_hp fell, 5 of 5 times. A player sees it land and feels it later.']);
+    expect(gameWatchLines({ ...new Stage().report, late: swings(12) })).toEqual(['ogre-swing lay still on the other one for about 400 ms before hero_hp fell, 5 of 5 times. A player sees it land and feels it later.']);
   });
   it('is silent about a blow that hurts when it lands, a loss nobody felt and a body one runs into', () => {
     expect(swings(1)).toEqual([]);
@@ -167,18 +114,21 @@ describe('watching a round from outside', () => {
     const watcher = new GameWatcher({ width: 1280, height: 720 });
     watcher.add(null); watcher.add([null, 1, [], ['s'], ['s', 'x', [], []], ['s', 1, [[1]], ['a']], ['s', 2, [[1, 99, 1, 0, 1, 0, 0, 1, 0, 0, 100, 0, 0]], []], ['p', 1, 5, {}, 1, 1, 'zz', 'q'], ['g', 7, 7, 'loop'],
       ['s', 3, [[7, 1, 1, 7, Infinity, 0, 0, 1, 0, 0, 100, 0, 0], [7, 1, 1, 7, 9, 0, 0, 9, 0, 0, 100, 0, 0]], []], ['f', { hp: { a: 1 } }], ['f', null], ['t', 3, 4], ['i', 1, 'click', null, 'x'], ['i', 1, 'steal']]);
-    expect(watcher.report()).toEqual({ looks: 3, touches: [], blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [] });
+    expect(watcher.report()).toEqual({ looks: 3, blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [] });
   });
 });
 
 describe('a watch report from an agent\'s own process', () => {
-  const report: GameWatchReport = { ...pinball(39, 5), blows: duel(sweeps => !sweeps).blows, clicks: [{ on: 'raider', times: 15, dead: 13 }], presses: [], numbers: [{ field: 'hp', times: 4, wrong: 2, shown: 15, took: 10.5, atMs: 1200 }], stiff: [{ figure: 'knight', times: 3, pictures: 1, ms: 320 }], late: [{ figure: 'gom-sweep', field: 'candles', times: 7, late: 6, ms: 334 }],
+  const report: GameWatchReport = { ...duel(sweeps => !sweeps), clicks: [{ on: 'raider', times: 15, dead: 13 }], presses: [], numbers: [{ field: 'hp', times: 4, wrong: 2, shown: 15, took: 10.5, atMs: 1200 }], stiff: [{ figure: 'knight', times: 3, pictures: 1, ms: 320 }], late: [{ figure: 'gom-sweep', field: 'candles', times: 7, late: 6, ms: 334 }],
     round: { player: 'still', menus: 2, playedMs: 4000, over: true, screen: 'victory', atMs: 6000 } };
   it('is copied field by field', () => {
     expect(checkedGameWatchReport(JSON.parse(JSON.stringify(report)))).toEqual(report);
     expect(checkedGameWatchReport({ ...report, extra: 1, clicks: [{ on: 'raider', times: 15, dead: 13, html: '<b>' }] })).toEqual(report);
   });
-  it.each([null, 'x', {}, { ...report, looks: -1 }, { ...report, touches: 'x' }, { ...report, clicks: [{ on: 'raider', times: 2, dead: 3 }] }, { ...report, clicks: Array(9).fill(report.clicks[0]) }, { ...report, clicks: [{ on: 'a\nb', times: 3, dead: 3 }] },
-    { ...report, touches: [{ ...report.touches[0], answers: ['rm -rf'] }] }, { ...report, stiff: [null] }, { ...report, late: [{ ...report.late[0], late: 9 }] }, { ...report, blows: [{ ...report.blows[0], elsewhere: [1] }] }, { ...report, round: { player: 'root' } }])('is refused when it lies (%#)', lie => { expect(checkedGameWatchReport(lie)).toBeNull(); });
+  it('opens one that was stored with findings of an older build', () => {
+    expect(checkedGameWatchReport({ ...report, touches: [{ mover: 'ball', other: 'wall', times: 9, unanswered: 4, answers: ['the first one turned'], bounces: 0, inside: 0, size: 40 }], clocked: [{ what: 'ball', times: 4, of: 12, ms: 5000, x: 470, y: 600 }] })).toEqual(report);
+  });
+  it.each([null, 'x', {}, { ...report, looks: -1 }, { ...report, clicks: [{ on: 'raider', times: 2, dead: 3 }] }, { ...report, clicks: Array(9).fill(report.clicks[0]) }, { ...report, clicks: [{ on: 'a\nb', times: 3, dead: 3 }] },
+    { ...report, stiff: [null] }, { ...report, late: [{ ...report.late[0], late: 9 }] }, { ...report, blows: [{ ...report.blows[0], elsewhere: [1] }] }, { ...report, round: { player: 'root' } }])('is refused when it lies (%#)', lie => { expect(checkedGameWatchReport(lie)).toBeNull(); });
   it('says that somebody won who never looks', () => { expect(gameWatchLines(report)[0]).toBe('still (does nothing) got through 2 menus and played for 4.0 s. The round ended at "victory", won by somebody who never looks.'); });
 });

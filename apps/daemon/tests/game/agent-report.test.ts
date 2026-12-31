@@ -12,7 +12,7 @@ const result = {
     console: [{ level: 'warning', text: '%cElectron Security Warning (Insecure …', atMs: 0 }, { level: 'debug', text: '[vite] connecting...', atMs: 0 },
       { level: 'log', text: '%c %c %c Phaser v3.90.0 (WebGL | Web Audio)', atMs: 0 }, { level: 'error', text: 'Texture "cat" is missing', atMs: 40 }],
     states: Array.from({ length: 12 }, (_, index) => ({ atMs: index * 500, state: { phase: 'play', score: index, targets: ['book', 'tin', 'yarn'], near: null } })),
-    watch: { looks: 300, touches: [] },
+    watch: { looks: 300, blows: [] },
   },
 };
 

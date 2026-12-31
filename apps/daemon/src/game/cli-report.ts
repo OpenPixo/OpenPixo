@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { gameComparisonLines, gameEnlargedLines, gameFreezeText, gameHiddenLines, gameLookLines, gameOpenFaultLines, gameReloadLines, gameShippingNoteText, gameVisualCheckedNote, gameWalkShortLines, gameWatchLines, type GameEnlargedReport, type GameLookReport, type GameOpenFinding, type GamePlaytestFreeze, type GamePlaytestComparison, type GamePlaytestReload, type GameShippingNote, type GameVisualReport, type GameWalkReport, type GameWatchReport } from '@openpixo/contracts';
+import { parseArgs, type ParseArgsConfig } from 'node:util';
+import { PRODUCT_CLI_NAME, gameComparisonLines, gameEnlargedLines, gameFreezeText, gameLookLines, gameReloadLines, gameShippingNoteText, gameVisualCheckedNote, gameWatchLines, type GameEnlargedReport, type GameLookReport, type GamePlaytestFreeze, type GamePlaytestComparison, type GamePlaytestReload, type GameShippingNote, type GameVisualReport, type GameWatchReport } from '@openpixo/contracts';
 
 /**
  * `--report <file>` on `pixo game verify` and `pixo game playtest`: the command saves the
@@ -20,6 +21,17 @@ export function gameReportPathFromArgs(args: string[]): string | null {
   return null;
 }
 
+/**
+ * The options of `pixo game verify` or `pixo game playtest`. One that the command does not have, such as an old one from an agent's
+ * notes, is named with what to do about it: Node itself only says that it is unknown.
+ */
+export function gameCheckOptions<const Options extends NonNullable<ParseArgsConfig['options']>>(command: 'verify' | 'playtest', args: string[], options: Options): ReturnType<typeof parseArgs<{ args: string[]; options: Options }>>['values'] {
+  const { tokens } = parseArgs({ args, options, strict: false, tokens: true });
+  const unknown = [...new Set(tokens.flatMap(token => token.kind === 'option' && !Object.hasOwn(options, token.name) ? [token.rawName] : []))];
+  if (unknown.length) throw new Error(`Nothing was ${command === 'verify' ? 'checked' : 'played'}: \`${PRODUCT_CLI_NAME} game ${command}\` has no option ${unknown.join(' or ')}. Leave ${unknown.length > 1 ? 'them' : 'it'} out and run the command again, or see all its options with --help.`);
+  return parseArgs({ args, options }).values;
+}
+
 async function writeReport(file: string, value: unknown): Promise<string> {
   const target = path.resolve(file);
   await mkdir(path.dirname(target), { recursive: true });
@@ -28,13 +40,13 @@ async function writeReport(file: string, value: unknown): Promise<string> {
 }
 
 /**
- * A result with what players would notice, what was not checked, and what an earlier check found that nobody has seen repaired, said in words, first in the JSON. Agents ask for JSON, and
+ * A result with what players would notice, and what was not checked, said in words, first in the JSON. Agents ask for JSON, and
  * there a setting or a number alone does not say what is wrong with it or what to do.
  */
-export function withPlayerNotes<Result extends { open?: GameOpenFinding[]; shipping?: GameShippingNote[]; enlarged?: GameEnlargedReport; playtest?: { freezes?: GamePlaytestFreeze[]; reloads?: GamePlaytestReload[]; look?: GameLookReport; watch?: GameWatchReport; walk?: Pick<GameWalkReport, 'ended' | 'short' | 'hidden' | 'maps'>; comparisons?: Pick<GamePlaytestComparison, 'drawing'>[] }; visual?: GameVisualReport }>(result: Result): Result | { notes: string[] } & Result {
+export function withPlayerNotes<Result extends { shipping?: GameShippingNote[]; enlarged?: GameEnlargedReport; playtest?: { freezes?: GamePlaytestFreeze[]; reloads?: GamePlaytestReload[]; look?: GameLookReport; watch?: GameWatchReport; comparisons?: Pick<GamePlaytestComparison, 'drawing'>[] }; visual?: GameVisualReport }>(result: Result): Result | { notes: string[] } & Result {
   const { shipping = [], playtest } = result, freezes = playtest?.freezes ?? [];
-  const notes = [...(result.enlarged ? gameEnlargedLines(result.enlarged) : []), ...(playtest?.walk ? gameWalkShortLines(playtest.walk) : []), ...shipping.map(gameShippingNoteText), ...gameReloadLines(playtest?.reloads ?? []), ...(freezes.length ? [gameFreezeText(freezes)] : []), ...(playtest?.look ? gameLookLines(playtest.look) : []), ...gameComparisonLines(playtest?.comparisons ?? []), ...(playtest?.watch ? gameWatchLines(playtest.watch, { wrong: true }) : []), ...gameHiddenLines(playtest?.walk?.hidden ?? [], 'walk'), ...(playtest?.walk?.maps ?? []),
-    ...gameVisualCheckedNote(result.visual), ...gameOpenFaultLines(result.open ?? [])];
+  const notes = [...(result.enlarged ? gameEnlargedLines(result.enlarged) : []), ...shipping.map(gameShippingNoteText), ...gameReloadLines(playtest?.reloads ?? []), ...(freezes.length ? [gameFreezeText(freezes)] : []), ...(playtest?.look ? gameLookLines(playtest.look) : []), ...gameComparisonLines(playtest?.comparisons ?? []), ...(playtest?.watch ? gameWatchLines(playtest.watch, { wrong: true }) : []),
+    ...gameVisualCheckedNote(result.visual)];
   return notes.length ? { notes, ...result } : result;
 }
 

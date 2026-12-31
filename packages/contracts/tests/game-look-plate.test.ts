@@ -165,7 +165,7 @@ describe('a frame that is squeezed', () => {
     const [found, ...more] = say(on(strip(40), 'HP', { size: 8 }), on(strip(40, { box: [100, 200, 400, 240] }), 'MP', { size: 8 })); expect(more).toEqual([]);
     expect(found).toMatchObject({ kind: 'squeezed', words: 'HP', squeeze: { name: 'hud_pill', axis: 'y', painted: 120, drawn: 80 }, seen: 1, of: 1 });
     expect(gameLookTextLine(found!)).toBe('The frame of the plate under "HP" (hud_pill) is painted for a plate 120 px high and squeezed to 80 at x 251, y 120 (0.0 s, in 1 of 1 looks): its corners run into each other, so its ends get pointed and its rim fat. Show the whole picture smaller instead (PaintedFrame.around and plate() do it).');
-    const report = { seams: [], cuts: [], unplaced: [], still: [], texts: [found!] }; expect(checkedGameLookReport({ ...report, texts: [{ ...found, squeeze: { ...found!.squeeze, more: 1 } }] })).toEqual(report);
+    const report = { still: [], texts: [found!] }; expect(checkedGameLookReport({ ...report, texts: [{ ...found, squeeze: { ...found!.squeeze, more: 1 } }] })).toEqual(report);
     for (const lie of [undefined, 'y', { ...found!.squeeze, axis: 'z' }, { ...found!.squeeze, painted: 0 }]) expect(checkedGameLookReport({ ...report, texts: [{ ...found, squeeze: lie }] })).toBeNull();
   });
   it('is none as long as its corners have room, when the whole picture is drawn smaller, or on a picture that is no plate', () => {
@@ -181,7 +181,7 @@ describe('what a page says about the plate under its words', () => {
     let order: object[] = [], now = 0;
     const window: Record<string, unknown> = { innerWidth: W, innerHeight: H, document, btoa, __pixoWatch: { drawn: () => ({ order, boxOf: (thing: { box: number[] }) => thing.box, covers: ({ box }: { box: Four }, x: number, y: number) => x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3], plain: (name: string) => name }) } };
     window.window = window; const context = createContext(window); runInContext(GAME_LOOKER, context);
-    return (...things: object[]) => { order = things; return JSON.parse(String(runInContext(`window.__pixoLook.see(${now += 1000}, true)`, context))) as { texts: GameLookWords[]; copies: unknown[] }; };
+    return (...things: object[]) => { order = things; return JSON.parse(String(runInContext(`window.__pixoLook.see(${now += 1000})`, context))) as { texts: GameLookWords[]; copies: unknown[] }; };
   };
   const layer = { id: 1, at: [0.5, 10, 0.5, 20], moved: 1 };
   const text = { it: { type: 'Text', text: 'HP', width: 100, height: 52, originX: 0.5, originY: 0.5, canvas: { width: 100, height: 52 }, style: { color: '#fff', fontSize: '28px', _font: '28px a' } }, words: 'HP', alpha: 1, since: 0, layer, at: [100, 0, 0, 52, 200, 200], box: [110, 120, 160, 146], one: { name: 'text', mask: '', flags: 2 } };
@@ -215,7 +215,7 @@ describe('what a page says about the plate under its words', () => {
     for (const lie of ['pill', { ...plate, copy: 0 }, { ...plate, x: [0, 1, 2] }, { ...plate, slice: [0, 1, 0, 7] }, { ...plate, unit: 0 }, { ...plate, font: ['28px', 1] }, { ...plate, grows: true }, { ...plate, name: 'a\nb' }]) expect(parseGameLookWords([{ ...text, plate: lie }])).toEqual([text]);
     // A picture made while the game runs has no name.
     expect(parseGameLookWords([{ ...text, plate: { ...plate, name: '' } }])[0]!.plate!.name).toBe('');
-    const looker = new GameLooker(), add = (atMs: number) => looker.add({ texts: [{ ...text, plate }], copies: [[1, 'AAAA']] }, atMs, true);
+    const looker = new GameLooker(), add = (atMs: number) => looker.add({ texts: [{ ...text, plate }], copies: [[1, 'AAAA']] }, atMs);
     add(0); looker.again(); add(1000); expect(looker.seen()).toMatchObject({ copies: [[1, 'AAAA'], [1001, 'AAAA']], notes: [{ texts: [{ plate: { copy: 1 } }] }, { texts: [{ plate: { copy: 1001 } }] }] });
   });
 });
@@ -244,7 +244,7 @@ describe('the sentence', () => {
     ]);
   });
   it('is copied field by field from a file', () => {
-    const report: GameLookReport = { seams: [], cuts: [], unplaced: [], still: [], texts: texts.slice(0, 5) }, first = texts[0]!, off = first.plate!.off;
+    const report: GameLookReport = { still: [], texts: texts.slice(0, 5) }, first = texts[0]!, off = first.plate!.off;
     expect(checkedGameLookReport({ ...report, texts: texts.slice(0, 5).map(one => ({ ...one, secret: 1, plate: { ...one.plate, secret: 1 } })) })).toEqual(report);
     for (const lie of [undefined, 'pill', { ...first.plate, off: [] }, { ...first.plate, off: [...off, ...off, ...off] }, { ...first.plate, off: [{ side: 'under', by: 1 }] }, { ...first.plate, off: [{ side: 'wide', by: 0 }] }, { ...first.plate, name: 'a\nb' }, { ...first.plate, fit: -1 }, { ...first.plate, small: 'much' }, { ...first.plate, others: [{ words: '' }] }]) expect(checkedGameLookReport({ ...report, texts: [{ ...first, plate: lie }] })).toBeNull();
   });

@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
-import { checkedGameDrawingFaults, checkedGameEnlargedReport, checkedGameShippingNotes, checkedGameWalkReport, GAME_BURST, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
-  type GameVerifyScreenshot, type GameWalkReport } from '@openpixo/contracts';
+import { checkedGameDrawingFaults, checkedGameEnlargedReport, checkedGameShippingNotes, GAME_BURST, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
+  type GameVerifyScreenshot } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
 import { auditVisualScreen, checkedVisualReport } from './visual-check.js';
 import { missingGameToolGuidance } from './verify-tools.js';
@@ -12,7 +12,6 @@ import { gameFrameSize, pruneGameVerifyArtifacts } from './frame-store.js';
 import type { GameScreenState } from './plan-record.js';
 import { FROZEN_GAME_ID } from './frozen-copy.js';
 import { keepGameMoments } from './moments-store.js';
-import { keepOpenGameFaults } from './open-faults-store.js';
 
 const REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -48,8 +47,8 @@ async function storedComparison(dir: string, value: GameVerifyResult, pair: Game
     ...(closeups === undefined ? {} : { closeups: await gameVerifyImage(dir, closeups) }) };
 }
 
-/** Register locally-produced artifacts; supplied filesystem paths are never trusted. `frozenDir` is where the project's frozen copies lie. */
-export async function registerGameVerifyResult(dir: string, input: unknown, runId?: string, firstTarget?: string, frozenDir?: string): Promise<GameVerifyResult> {
+/** Register locally-produced artifacts; supplied filesystem paths are never trusted. */
+export async function registerGameVerifyResult(dir: string, input: unknown, runId?: string, firstTarget?: string): Promise<GameVerifyResult> {
   const value = input as GameVerifyResult | undefined;
   if (!value || !['passed', 'failed', 'unavailable'].includes(value.status)
     || !Array.isArray(value.steps) || value.steps.length > 3 || !Array.isArray(value.screenshots) || value.screenshots.length > (value.playtest ? 24 : 3)
@@ -105,18 +104,6 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
       if (typeof burst?.image?.ref !== 'string' || value.screenshots.some(shot => shot.ref === burst.image.ref)) throw new Error('Invalid playtest burst');
       films.push(await gameVerifyImage(dir, burst.image.ref));
     }
-    let walk: GameWalkReport | undefined;
-    if (value.playtest.walk !== undefined) {
-      const images: Pick<GameWalkReport, 'image' | 'hits'> = {};
-      for (const kind of ['image', 'hits'] as const) {
-        const ref = value.playtest.walk?.[kind]?.ref;
-        if (ref === undefined) continue;
-        if (typeof ref !== 'string' || value.screenshots.some(shot => shot.ref === ref)) throw new Error('Invalid playtest walk');
-        images[kind] = await gameVerifyImage(dir, ref);
-      }
-      walk = checkedGameWalkReport(value.playtest.walk, images) ?? undefined;
-      if (!walk) throw new Error('Invalid playtest walk');
-    }
     const pairs = value.playtest.comparisons ?? [];
     if (!Array.isArray(pairs) || pairs.length >= GAME_PLAYTEST_LIMITS.frames) throw new Error('Invalid playtest comparisons');
     const comparisons: GamePlaytestComparison[] = [];
@@ -126,9 +113,9 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
       if (drawing === null) throw new Error('Invalid drawing evidence');
       comparisons.push({ step: pair.step, ...await storedComparison(dir, value, pair), ...(drawing ? { drawing } : {}) });
     }
-    result.playtest = normalizeGamePlaytestReport(value.playtest, result.screenshots, overview, comparisons, films, walk);
+    result.playtest = normalizeGamePlaytestReport(value.playtest, result.screenshots, overview, comparisons, films);
     if (result.status === 'passed' && (!result.playtest.completed || !result.playtest.frames.length || result.playtest.assertions?.ok === false
-      || result.playtest.walk?.short || result.playtest.pageErrors.length || result.playtest.console.some(message => message.level === 'error'))) throw new Error('Invalid passing playtest result');
+      || result.playtest.pageErrors.length || result.playtest.console.some(message => message.level === 'error'))) throw new Error('Invalid passing playtest result');
   }
   if (value.comparison !== undefined) {
     result.comparison = await storedComparison(dir, value, value.comparison);
@@ -147,7 +134,6 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
   // Also from a frozen copy: the worker that plays a finished stage plays one. What was seen never costs a result.
   await keepGameMoments(dir, result, (value.playtest as { moments?: unknown } | undefined)?.moments, runId)
     .catch(error => console.warn('[game-moments] could not keep what a playtest saw', error));
-  await keepOpenGameFaults(dir, result, { runId, frozenDir }).catch(error => console.warn('[open-faults] could not keep what a check found', error));
   if (result.frozen) {
     // A worker played an older version. That must neither complete a stage, stand as a screen's
     // comparison, nor replace what the game view shows for the game as it is.

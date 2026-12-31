@@ -9,7 +9,7 @@ import type { EngineProfile, GameVerifyResult } from '@openpixo/contracts';
 import { gameToolResolver, verifyGame, VERIFY_LOG_LIMIT } from '../../src/game/verify.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
 import { godotNeedsImport } from '../../src/game/godot-import.js';
-import { onlyLatestPicture, firstScreenReview, firstScreenReviewStatus, gameScreenStates, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, registerGameVerifyResult, withLatestPicture } from '../../src/game/verify-store.js';
+import { onlyLatestPicture, firstScreenReview, firstScreenReviewStatus, gameScreenStates, stageReplayPassed, firstScreenReviewed, gameVerifyArtifact, gameVerifyArtifactDir, registerGameVerifyResult, withLatestPicture } from '../../src/game/verify-store.js';
 import { pruneGameVerifyArtifacts, saveGameFrame } from '../../src/game/frame-store.js';
 import { playtestGame } from '../../src/game/playtest.js';
 import { writeFontCache } from '../../src/game/font-cache.js';
@@ -894,6 +894,49 @@ it('keeps the newest picture of the game for the view, whichever check took it',
   const older = await saveGameFrame(artifactDir, Buffer.from(png, 'base64'));
   await registerGameVerifyResult(artifactDir, { ...none, frozen: '01234567-012345', steps: [step('run')], screenshots: [older] });
   expect((await withLatestPicture(artifactDir, check)).picture?.ref).toBe(shot.ref);
+});
+
+// Builds of late December 2026 also stored what a walk of the hero found and more kinds of findings.
+it('opens the stored results of a build that wrote more fields, and goes on from them', async () => {
+  const dir = gameVerifyArtifactDir(artifactDir, 'game'); await mkdir(dir, { recursive: true });
+  const shot = await saveGameFrame(dir, Buffer.from(png, 'base64')), walked = await saveGameFrame(dir, Buffer.from(png, 'base64'));
+  const logRef = '11111111-1111-4111-8111-111111111111';
+  await writeFile(path.join(dir, `${logRef}.log`), 'ok');
+  const watch = { looks: 90, blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [] }, still = [{ burst: 'jump', pictures: 12, atMs: 300 }];
+  const known: GameVerifyResult = { status: 'passed', missingTools: [], screenshots: [shot], steps: [{ name: 'run', status: 'passed', argv: [], exitCode: 0, durationMs: 1, logRef, timedOut: false }],
+    playtest: { completed: true, inputSupported: true, inputReplayed: true, fast: true, states: [], durationMs: 1000, frames: [{ ...shot, atMs: 0 }], console: [], pageErrors: [], fps: null, watch, look: { still } } };
+  const older = { ...known, open: [{ place: 'garden', file: 'maps/garden.json', again: 'look', faults: [{ kind: 'hero-through', count: 1, names: [], since: 1 }] }], playtest: { ...known.playtest!,
+    walk: { way: 'all', ended: 'everywhere', hero: { name: 'fox', size: [40, 60] }, steps: 9, stops: 1, lost: 0, crossed: [{ name: 'bench', count: 1 }], stoppedBy: [], touched: [], lostApart: 0, unseen: 0, places: ['garden'], image: walked },
+    watch: { ...watch, touches: [{ mover: 'ball', other: 'gate', times: 12, unanswered: 5, answers: [], bounces: 5, inside: 17, size: 40 }], clocked: [{ what: 'spark', times: 3, of: 4, ms: 900, x: 10, y: 10 }] },
+    look: { still, seams: [{ name: 'hills', axis: 'x', at: 440, atMs: 900, seen: 3, of: 4 }], cuts: [{ name: 'wave', side: 'left', at: 206, atMs: 900, seen: 3, of: 4 }], wraps: [{ name: 'veil', side: 'right', at: 305, atMs: 900, seen: 1, of: 1, size: [256, 64] }],
+      unplaced: [{ name: 'gate', picture: 'art/gate.png', file: 'src/assets.ts', line: 2 }] } } };
+  // As that build left the folder: every pointer names a result with those fields.
+  await registerGameVerifyResult(dir, known, 'older-run');
+  const { playtest: _playtest, ...checked } = older, stored = (await readdir(dir)).filter(name => name.endsWith('.json') && name !== 'moments.json');
+  for (const name of stored) await writeFile(path.join(dir, name), JSON.stringify({ ...older, runId: 'older-run' }));
+  await writeFile(path.join(dir, 'latest.json'), JSON.stringify(checked));
+  await writeFile(path.join(dir, 'open-faults.json'), '{"version":1,"looks":[]}');
+  expect(stored).toEqual(expect.arrayContaining(['latest-picture.json', 'latest-playtest.json', 'latest-replay.json']));
+
+  const db = openDatabase(root, { dataDir: root });
+  insertProject(db, { id: 'game', name: 'Game', metadata: { baseDir: projectDir }, createdAt: 1, updatedAt: 1 });
+  const app = express();
+  registerGameVerifyRoutes(app, { db, paths: { PROJECTS_DIR: root, ARTIFACTS_DIR: artifactDir, RUNTIME_DATA_DIR: root }, authorizeProjectRequest: async () => true,
+    http: { requireLocalDaemonRequest, isLocalSameOrigin: () => true, resolvedPortRef: { current: 0 }, sendApiError } } as unknown as RegisterGameVerifyRoutesDeps);
+  const listening = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => listening.once('listening', resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${(listening.address() as { port: number }).port}/api/projects/game/game/verify/latest`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'passed', picture: { ref: shot.ref } });
+  } finally {
+    listening.closeAllConnections(); await new Promise<void>(resolve => listening.close(() => resolve())); closeDatabase();
+  }
+  expect(await stageReplayPassed(dir, 'older-run')).toBe(true);
+  // What is registered anew keeps only what this build knows.
+  expect((await registerGameVerifyResult(dir, older, 'agent')).playtest).toEqual(known.playtest);
+  expect(await pruneGameVerifyArtifacts(dir, { graceMs: 0 })).toBe(1);
+  expect((await readdir(dir)).filter(name => /\.jpg$/u.test(name))).toEqual([`${shot.ref}.jpg`]);
 });
 
 // 2026-12-25: a copied or imported game that was never run has no packages, so both buttons ended in
