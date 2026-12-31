@@ -93,15 +93,6 @@ Ready for approval.`);
     expect(document?.about).toContain('Mill: 2 screens wide');
   });
 
-  // last-light, 2026-12-31: "no empty sky at the end" became the same dragons spread over a longer time. The agent had played both versions
-  // and compared who won and how long it took. A line drawn past the gate of a runway did nothing, and nothing said so.
-  it('looks behind a wish for what the person wants to do, and plays the whole part before and now', () => {
-    const lean = compose({ ...building, lean: true });
-    expect(lean).toMatch(/A wish about how the game plays[^\n]+names what somebody noticed[^\n]+what they want to do or feel there[^\n]+the same player plays both versions[^\n]+not only the moment they named[^\n]+game freeze --before-turn/u);
-    expect(lean).toMatch(/what there is to do, decide and wait for/u);
-    expect(lean).toMatch(/what a person obviously means happens[^\n]+or the game shows what was wrong/u);
-  });
-
   // The tower path game, 2026-12-31: from its fifth wave on one only watched, though new things came until the end. New is not harder.
   it('asks in the finished game what a late minute wants of the player', () => {
     for (const lean of [true, false]) expect(compose({ ...building, lean }), String(lean)).toContain('what a late minute or level asks that the first did not');

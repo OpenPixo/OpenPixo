@@ -534,7 +534,7 @@ evening never pressed a key of the ritual. So OpenPixo keeps a list of its own.
 - A picture proves that the moment was reached, not that it shows what the plan promises. The app cannot see missing antlers. Whoever opens
   the picture beside the plan's words can.
 
-`pixo game freeze --before-turn` answers "is it easier now?" and "is there more to do now?". It copies the game and puts back every file this turn changed, from
+`pixo game freeze --before-turn` answers "is it easier now?". It copies the game and puts back every file this turn changed, from
 the turn's own checkpoint. The same `--player` then plays both, with `--frozen <id>` for the older one. Files in
 `checks/` stay as they are now, so a player written this turn can play the older game. Packages stay the installed ones.
 
