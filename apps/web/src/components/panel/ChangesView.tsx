@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Button, SegmentedTabs, VisuallyHidden } from '@openpixo/components';
+import { Button, SegmentedTabs } from '@openpixo/components';
 import type { CheckpointUnavailableReason } from '@openpixo/contracts';
 import { RotateCcw } from 'lucide-react';
 import { useT } from '../../i18n';
@@ -7,7 +7,8 @@ import type { Dict } from '../../i18n/types';
 import { projectFileUrl } from '../../providers/registry';
 import { isGalleryImagePath } from '../../runtime/chat/turn-assets';
 import type { ChatMessage, ProjectFile } from '../../types';
-import { CheckpointRestoreConfirm } from '../checkpoints/CheckpointRestoreConfirm';
+import { hasRunChanges } from '../checkpoints/client';
+import { CheckpointRestoreConfirm, undoneMessage } from '../checkpoints/CheckpointRestoreConfirm';
 import { changeImages, changeStatusLetter, unseenCount, type ChangeRow, type ChangeScope } from '../changes/changes-model';
 import { useProjectChanges, type LineCounts } from '../changes/useProjectChanges';
 import changes from '../changes/Changes.module.css';
@@ -95,7 +96,8 @@ export function ChangesView({
   const mtimes = useMemo(() => new Map(files.map((file) => [file.name, file.mtime])), [files]);
 
   const rows = scope === 'run' ? data.runRows : data.sessionRows;
-  const rowsByPath = useMemo(() => new Map(rows.map((row) => [row.path, row])), [rows]);
+  const unknownRows = scope === 'run' ? data.runUnknownRows : data.sessionUnknownRows;
+  const rowsByPath = useMemo(() => new Map([...unknownRows, ...rows].map((row) => [row.path, row])), [rows, unknownRows]);
   const counts = scope === 'run' ? data.counts : EMPTY_COUNTS;
   const totals = useMemo(() => {
     let added = 0;
@@ -123,9 +125,9 @@ export function ChangesView({
   // ── 撤销这一轮: the existing restore flow and its confirmation.
   const undoAnchor = useRef<HTMLButtonElement>(null);
   const [undoOpen, setUndoOpen] = useState(false);
-  const [restored, setRestored] = useState(false);
+  const [undone, setUndone] = useState<{ runId: string | null; message: string } | null>(null);
   const busy = list?.status === 'available' && list.busy;
-  const noRunChanges = runCheckpoint?.runChanges?.length === 0;
+  const noRunChanges = Boolean(runCheckpoint && !hasRunChanges(runCheckpoint));
 
   const unavailable = list?.status === 'unavailable' ? list : null;
   const nothingYet = !runMessage && images.length === 0 && rows.length === 0 && !unavailable;
@@ -164,7 +166,7 @@ export function ChangesView({
             title={busy ? t('checkpoint.busy') : noRunChanges ? t('panel.changes.undoDisabledNoChanges') : undefined}
             aria-haspopup="dialog"
             aria-expanded={undoOpen}
-            onClick={() => { setRestored(false); setUndoOpen(true); }}
+            onClick={() => { setUndone(null); setUndoOpen(true); }}
           >
             <RotateCcw size={13} aria-hidden="true" />
             {t('panel.changes.undo')}
@@ -172,7 +174,7 @@ export function ChangesView({
         ) : null}
         {toolbarActions}
       </div>
-      {restored ? <VisuallyHidden role="status">{t('panel.changes.restored')}</VisuallyHidden> : null}
+      {undone && undone.runId === runId ? <p className={`${changes.notice} ${changes.undone}`} role="status">{undone.message}</p> : null}
       {hidden ? null : nothingYet ? (
         <div className={toolbar.empty}>
           <Icon name="history" size={20} />
@@ -224,11 +226,21 @@ export function ChangesView({
               ) : null}
             </section>
           ) : null}
+          {unknownRows.length ? (
+            <section className={changes.section} aria-label={t('panel.changes.unknown', { count: unknownRows.length })}>
+              <h3 className={changes.sectionTitle}>{t('panel.changes.unknown', { count: unknownRows.length })}</h3>
+              <p className={changes.notice}>{t('panel.changes.unknownBody')}</p>
+              <ul className={changes.rows}>
+                {unknownRows.map((row) => <ChangeRowButton key={row.path} row={row} counts={undefined} onOpen={openRow} />)}
+              </ul>
+            </section>
+          ) : null}
         </div>
       )}
       {runCheckpoint ? (
         <CheckpointRestoreConfirm projectId={projectId} checkpoint={runCheckpoint} open={undoOpen} anchor={undoAnchor}
-          popoverId={`panel-changes-undo-${projectId}`} onClose={() => setUndoOpen(false)} onRestored={() => setRestored(true)} />
+          popoverId={`panel-changes-undo-${projectId}`} scope="run" onClose={() => setUndoOpen(false)}
+          onRestored={(result) => setUndone({ runId, message: undoneMessage(t, result) })} />
       ) : null}
     </div>
   );

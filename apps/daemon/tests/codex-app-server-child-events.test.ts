@@ -115,4 +115,19 @@ describe('Codex child task projection', () => {
     normalizer.handleNotification('item/agentMessage/delta', { threadId: 'parent', itemId: 'message', delta: 'parent output' });
     expect(events).toEqual([{ type: 'text_delta', delta: 'parent output' }]);
   });
+
+  it('tells apart from the chat which files a child worked on', () => {
+    const events: Event[] = [];
+    const normalizer = createCodexAppServerNormalizer((event) => events.push(event), Date.now, undefined, () => 'parent');
+    const command = { type: 'commandExecution', id: 'c1', command: 'magick a.svg a.png' };
+    const patch = { type: 'fileChange', id: 'p1', changes: [{ path: '/game/src/a.ts', kind: { type: 'add' }, diff: 'x' }] };
+    normalizer.handleNotification('item/started', { threadId: 'child', item: { ...command, status: 'inProgress' } });
+    normalizer.handleNotification('item/completed', { threadId: 'child', item: { ...command, status: 'completed' } });
+    normalizer.handleNotification('item/completed', { threadId: 'child', item: { ...patch, status: 'completed' } });
+    normalizer.handleNotification('item/completed', { threadId: 'child', item: { ...patch, id: 'p2', status: 'declined' } });
+    expect(events).toEqual([
+      { type: 'helper_step', step: { type: 'tool_use', id: 'c1', name: 'Bash', input: { command: 'magick a.svg a.png' } } },
+      { type: 'helper_step', step: { type: 'tool_use', id: 'p1#/game/src/a.ts', name: 'Edit', input: { file_path: '/game/src/a.ts' } } },
+    ]);
+  });
 });

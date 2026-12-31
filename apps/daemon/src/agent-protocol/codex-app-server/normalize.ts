@@ -557,6 +557,18 @@ export function createCodexAppServerNormalizer(
     return true;
   }
 
+  /** A child's commands and patches are not for the chat, but its files are the run's all the same (`RunSteps`). */
+  function noteHelperStep(method: 'item/started' | 'item/completed', item: JsonObject): void {
+    if (item.type === 'commandExecution' && method === 'item/started') {
+      emit({ type: 'helper_step', step: { type: 'tool_use', id: item.id, name: 'Bash', input: { command: str(item.command) } } });
+    }
+    if (item.type !== 'fileChange' || method !== 'item/completed' || item.status !== 'completed' || !Array.isArray(item.changes)) return;
+    for (const change of item.changes) {
+      const file = isRecord(change) ? str(change.path) : '';
+      if (file) emit({ type: 'helper_step', step: { type: 'tool_use', id: `${str(item.id)}#${file}`, name: 'Edit', input: { file_path: cwd ? resolve(cwd, file) : file } } });
+    }
+  }
+
   function handleItem(params: JsonObject, lifecycle: 'item.started' | 'item.completed'): void {
     const item = isRecord(params.item) ? params.item : null;
     if (!item) return;
@@ -789,7 +801,7 @@ export function createCodexAppServerNormalizer(
       const sourceThreadId = str(params.threadId) || (isRecord(params.thread) ? str(params.thread.id) : '');
       if (root && sourceThreadId && sourceThreadId !== root) {
         const item = isRecord(params.item) ? params.item : null;
-        if ((method === 'item/started' || method === 'item/completed') && item) handleChildItem(params, item);
+        if ((method === 'item/started' || method === 'item/completed') && item && !handleChildItem(params, item)) noteHelperStep(method, item);
         return;
       }
       switch (method) {

@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@openpixo/components';
-import type { CheckpointRestoreScope, GetProjectCheckpointResponse, ProjectCheckpoint } from '@openpixo/contracts';
+import type { CheckpointRestoreScope, GetProjectCheckpointResponse, ProjectCheckpoint, RestoreProjectCheckpointResponse } from '@openpixo/contracts';
 import { useT } from '../../i18n';
 import { useShownGamePlan } from '../game-plan/useGamePlan';
 import { CheckpointRequestError, getProjectCheckpoint, restoreProjectCheckpoint } from './client';
@@ -15,7 +15,7 @@ import styles from './Checkpoints.module.css';
 export function CheckpointOverlapNotes({ preview }: { preview: GetProjectCheckpointResponse }) {
   const t = useT();
   const files = preview.overlapFiles ?? [];
-  const kept = preview.keptFiles ?? [];
+  const kept = (preview.keptFiles ?? []).filter(file => file.reason === 'other_run');
   if (!files.length && !kept.length) return null;
   const summaries = new Map((preview.checkpoint.overlap?.runs ?? []).map(run => [run.runId, run.summary.replace(/\s+/gu, ' ').trim()]));
   const names = (ids: readonly string[]) => [...new Set(ids)].map(id => {
@@ -27,17 +27,64 @@ export function CheckpointOverlapNotes({ preview }: { preview: GetProjectCheckpo
   return <div className={styles.overlap} data-testid="checkpoint-overlap">
     {shared.length ? <div role="note">
       <p>{t('checkpoint.overlapShared', { runs: names(shared.flatMap(file => file.runIds)) })}</p>
-      <ul className={styles.files}>{shared.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul>
+      <FileList files={shared} />
     </div> : null}
     {unattributed.length ? <div role="note">
       <p>{t('checkpoint.overlapUnattributed', { runs: names(unattributed.flatMap(file => file.runIds)) })}</p>
-      <ul className={styles.files}>{unattributed.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul>
+      <FileList files={unattributed} />
     </div> : null}
     {kept.length ? <div>
       <p>{t('checkpoint.overlapKept', { count: kept.length })}</p>
-      <ul className={styles.files}>{kept.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul>
+      <FileList files={kept} />
     </div> : null}
   </div>;
+}
+
+function FileList({ files }: { files: readonly { path: string }[] }) {
+  return <ul className={styles.files}>{files.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul>;
+}
+
+/** What undoing a run puts back and what it leaves alone. A file nobody can place goes back only with the switch. */
+function RunUndoFiles({ preview, includeUnknown, onIncludeUnknown }: {
+  preview: GetProjectCheckpointResponse; includeUnknown: boolean; onIncludeUnknown: (value: boolean) => void;
+}) {
+  const t = useT();
+  const kept = (reason: 'user' | 'unknown') => (preview.keptFiles ?? []).filter(file => file.reason === reason);
+  const unknown = kept('unknown');
+  const own = kept('user');
+  const edited = (preview.editedFiles ?? []).map(path => ({ path }));
+  const back = includeUnknown ? [...preview.currentChanges, ...unknown] : preview.currentChanges;
+  return <>
+    {back.length ? <div>
+      <p>{t('checkpoint.undoFiles', { count: back.length })}</p>
+      <FileList files={back} />
+    </div> : <p>{t('checkpoint.undoNothing')}</p>}
+    {preview.laterRunCount ? <p>{t('checkpoint.undoLater')}</p> : null}
+    {edited.length ? <div className={styles.overlap} role="note" data-testid="undo-edited">
+      <p>{t('checkpoint.undoEdited')}</p>
+      <FileList files={edited} />
+    </div> : null}
+    <CheckpointOverlapNotes preview={preview} />
+    {unknown.length ? <div data-testid="undo-unknown">
+      <p>{t('checkpoint.undoUnknown')}</p>
+      <FileList files={unknown} />
+      <label className={styles.switchRow}>
+        <span>{t('checkpoint.undoUnknownSwitch')}</span>
+        <input type="checkbox" role="switch" className={styles.switch} checked={includeUnknown} onChange={event => onIncludeUnknown(event.target.checked)} />
+      </label>
+    </div> : null}
+    {own.length ? <div data-testid="undo-kept">
+      <p>{t('checkpoint.undoKept')}</p>
+      <FileList files={own} />
+    </div> : null}
+  </>;
+}
+
+/** What an undo did, in one line. */
+export function undoneMessage(t: ReturnType<typeof useT>, { restoredFiles, keptFiles }: RestoreProjectCheckpointResponse): string {
+  return keptFiles?.length
+    ? t('panel.changes.restoredKept', { count: restoredFiles.length, kept: keptFiles.length })
+    : t('panel.changes.restored', { count: restoredFiles.length });
 }
 
 export function checkpointErrorKey(error: unknown) {
@@ -46,12 +93,12 @@ export function checkpointErrorKey(error: unknown) {
 }
 
 /**
- * `scope: 'run'` (the chat's undo of one run) keeps files that only runs going at the same time
- * changed, and names the files the undo also puts back that those runs changed too. Snapshot
- * history restores the whole project (`project`, the default).
+ * `scope: 'run'` (every undo of a turn) takes back what the AI did, leaves the user's own work and
+ * that of runs going at the same time alone, and names both. Snapshot history restores the whole
+ * project (`project`, the default).
  */
 export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose, onRestored, anchor, popoverId, scope = 'project' }: {
-  projectId: string; checkpoint: ProjectCheckpoint; open: boolean; onClose: () => void; onRestored?: () => void;
+  projectId: string; checkpoint: ProjectCheckpoint; open: boolean; onClose: () => void; onRestored?: (result: RestoreProjectCheckpointResponse) => void;
   anchor?: RefObject<HTMLElement>;
   popoverId?: string;
   scope?: CheckpointRestoreScope;
@@ -64,11 +111,14 @@ export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose,
   const [preview, setPreview] = useState<GetProjectCheckpointResponse | null>(null);
   const [error, setError] = useState<ReturnType<typeof checkpointErrorKey> | null>(null);
   const [saving, setSaving] = useState(false);
+  const [includeUnknown, setIncludeUnknown] = useState(false);
+  const ofRun = scope === 'run';
+  const nothing = !preview?.currentChanges.length && !includeUnknown;
   const [position, setPosition] = useState({ left: 12, top: 12 });
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    setPreview(null); setError(null);
+    setPreview(null); setError(null); setIncludeUnknown(false);
     void getProjectCheckpoint(projectId, checkpoint.id, controller.signal, scope).then(
       result => { if (!controller.signal.aborted) setPreview(result); },
       failure => { if (!controller.signal.aborted) setError(checkpointErrorKey(failure)); },
@@ -80,7 +130,7 @@ export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose,
     const place = () => {
       const rect = anchor.current!.getBoundingClientRect();
       const height = panel.current?.offsetHeight ?? 340;
-      setPosition({ left: Math.max(12, Math.min(rect.right - 360, window.innerWidth - 372)),
+      setPosition({ left: Math.max(12, Math.min(rect.right - 400, window.innerWidth - 412)),
         top: Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - height - 12)) });
     };
     place();
@@ -104,29 +154,34 @@ export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose,
   const restore = async () => {
     if (!preview || preview.busy || saving) return;
     setSaving(true); setError(null);
-    try { await restoreProjectCheckpoint(projectId, checkpoint.id, scope); onRestored?.(); onClose(); anchor?.current?.focus(); }
+    try {
+      const result = await restoreProjectCheckpoint(projectId, checkpoint.id, scope, includeUnknown);
+      onRestored?.(result); onClose(); anchor?.current?.focus();
+    }
     catch (failure) { setError(checkpointErrorKey(failure)); }
     finally { setSaving(false); }
   };
   const content = <>
-    <DialogHeader><DialogTitle id={id}>{t('checkpoint.restoreTitle')}</DialogTitle></DialogHeader>
-    <DialogBody>
-      <p>{t('checkpoint.restoreDescription')}</p>
+    <DialogHeader><DialogTitle id={id}>{t(ofRun ? 'checkpoint.undoTitle' : 'checkpoint.restoreTitle')}</DialogTitle></DialogHeader>
+    <DialogBody className={styles.text}>
+      <p>{t(ofRun ? 'checkpoint.undoDescription' : 'checkpoint.restoreDescription')}</p>
+      {ofRun && !checkpoint.unknownChanges ? <p>{t('checkpoint.undoNotNoted')}</p> : null}
       {plan ? <p>{t('gamePlan.goesBack')}</p> : null}
-      <p className={styles.summary}>{checkpoint.summary || t('checkpoint.noSummary')}</p>
+      <p className={styles.summary} title={checkpoint.summary}>{checkpoint.summary || t('checkpoint.noSummary')}</p>
       {!preview && !error ? <p role="status">{t('checkpoint.loading')}</p> : null}
       {preview ? <>
-        <p>{t('checkpoint.files', { count: preview.currentChanges.length })}</p>
-        <ul className={styles.files}>{preview.currentChanges.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul>
-        {preview.currentChanges.length === 0 ? <p>{t('checkpoint.noChanges')}</p> : null}
-        <CheckpointOverlapNotes preview={preview} />
+        {ofRun ? <RunUndoFiles preview={preview} includeUnknown={includeUnknown} onIncludeUnknown={setIncludeUnknown} /> : <>
+          <p>{t('checkpoint.files', { count: preview.currentChanges.length })}</p>
+          <FileList files={preview.currentChanges} />
+          {preview.currentChanges.length === 0 ? <p>{t('checkpoint.noChanges')}</p> : null}
+        </>}
         {preview.busy ? <p role="status">{t('checkpoint.busy')}</p> : null}
       </> : null}
       {error ? <p role="alert">{t(error)}</p> : null}
     </DialogBody>
     <DialogFooter>
       <Button ref={cancel} variant="ghost" disabled={saving} onClick={() => { onClose(); anchor?.current?.focus(); }}>{t('checkpoint.cancel')}</Button>
-      <Button variant="danger" disabled={saving || !preview || preview.busy || preview.currentChanges.length === 0} onClick={() => void restore()}>{t('checkpoint.restore')}</Button>
+      <Button variant="danger" disabled={saving || !preview || preview.busy || nothing} onClick={() => void restore()}>{t(ofRun ? 'checkpoint.undoConfirm' : 'checkpoint.restore')}</Button>
     </DialogFooter>
   </>;
   if (!anchor) return <Dialog open={open} size="sm" role="alertdialog" ariaLabelledBy={id} onClose={onClose}

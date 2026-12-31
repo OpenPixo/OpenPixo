@@ -151,15 +151,36 @@ describe.each(layouts)('%s', (_name, own) => {
   });
 });
 
+/** The checkpoint as an OpenPixo made it that did not yet note the line endings files had. */
+function asOlder(id: string): void {
+  const ref = `refs/openpixo/checkpoints/${id}`;
+  const message = git(['log', '-1', '--format=%s', ref]);
+  const older = message.replace(',"asWritten":"start"', '');
+  expect(older).not.toBe(message);
+  git(['update-ref', ref, git(['commit-tree', `${ref}^{tree}`, '-m', older])]);
+}
+
 describe('an undo in a repository whose settings turn LF into CRLF', () => {
   beforeEach(async () => {
     await prepare(true);
     git(['config', 'core.autocrlf', 'true']);
   });
 
-  it('starts Git again only for the files that came back with other line endings', async () => {
+  it('needs no Git to give the line endings back', async () => {
     await writeFile(path.join(folder, 'menu.js'), 'const menu = 1;\r\n');
     const checkpoint = (await checkpoints().snapshot({ runId: 'run-1', summary: 'Go' }))!;
+    await writeFile(path.join(folder, 'menu.js'), 'const menu = 2;\n');
+    await writeFile(path.join(folder, 'game.js'), 'const speed = 2;\r\n');
+    const undo = await gitStarts(() => checkpoints().restore(checkpoint.id));
+    expect(undo.some(args => args.includes('checkout-index') || args.includes('blob'))).toBe(false);
+    expect(await readFile(path.join(folder, 'menu.js'), 'utf8')).toBe('const menu = 1;\r\n');
+    expect(await readFile(path.join(folder, 'game.js'), 'utf8')).toBe('const speed = 1;\n');
+  });
+
+  it('starts Git again only for the files that came back with other line endings from an older checkpoint', async () => {
+    await writeFile(path.join(folder, 'menu.js'), 'const menu = 1;\r\n');
+    const checkpoint = (await checkpoints().snapshot({ runId: 'run-1', summary: 'Go' }))!;
+    asOlder(checkpoint.id);
     await writeFile(path.join(folder, 'menu.js'), 'const menu = 2;\r\n');
     const undo = await gitStarts(() => checkpoints().restore(checkpoint.id));
     expect(undo.some(args => args.includes('checkout-index'))).toBe(false);
@@ -172,6 +193,7 @@ describe('an undo in a repository whose settings turn LF into CRLF', () => {
 
   it('is done although a file\'s line endings could not be put right', async () => {
     const checkpoint = (await checkpoints().snapshot({ runId: 'run-1', summary: 'Go' }))!;
+    asOlder(checkpoint.id);
     await writeFile(path.join(folder, 'game.js'), 'const speed = 2;\n');
     starts.before = args => { if (args.includes('checkout-index')) throw new Error('stopped'); };
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});

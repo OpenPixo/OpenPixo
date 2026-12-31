@@ -828,6 +828,11 @@ export function createClaudeStreamHandler(
       const message = isRecord(obj.message) ? obj.message : null;
       const usage = obj.type === 'assistant' && typeof message?.id === 'string' ? perRequestUsageFrom(message.usage) : null;
       if (usage) onEvent({ type: 'request_usage', requestId: message!.id, usage });
+      // Its files are the run's all the same (`RunSteps`).
+      for (const block of Array.isArray(message?.content) ? message.content.filter(isRecord) : []) {
+        if (block.type === 'tool_use') onEvent({ type: 'helper_step', step: { type: 'tool_use', id: block.id, name: block.name, input: block.input } });
+        else if (block.type === 'tool_result' && block.is_error === true) onEvent({ type: 'helper_step', step: { type: 'tool_result', toolUseId: block.tool_use_id, isError: true } });
+      }
       return;
     }
 

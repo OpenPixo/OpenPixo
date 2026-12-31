@@ -3,7 +3,7 @@
 // The plan is written in most turns. Its events reach the plan and the file list, and never
 // restart the game the user is playing. A stage started in a new conversation begins with the
 // message that names it, and takes the user's queued messages along.
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,7 +33,7 @@ import {
 } from '../../src/components/html-source-snapshot-cache';
 import { navigate } from '../../src/router';
 import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
-import { CHECKPOINTS_CHANGED } from '../../src/components/checkpoints/client';
+import { CHECKPOINTS_CHANGED, checkpointsChanged } from '../../src/components/checkpoints/client';
 import { PROJECT_FILE_CHANGED } from '../../src/components/changes/client';
 import { resetProjectRunStatusStore } from '../../src/hooks/useProjectRunStatuses';
 import { useProjectFileEvents, type ProjectEvent } from '../../src/providers/project-events';
@@ -133,9 +133,9 @@ vi.mock('../../src/components/Loading', () => ({
 }));
 
 vi.mock('../../src/components/ChatPane', () => ({
-  ChatPane: (props: { messages: ChatMessage[]; composerDraftSignal?: unknown }) => {
+  ChatPane: (props: { messages: ChatMessage[]; composerDraftSignal?: unknown; chatLogTray?: ReactNode }) => {
     chatPaneSpy(props);
-    return <div data-testid="chat-pane" />;
+    return <div data-testid="chat-pane">{props.chatLogTray}</div>;
   },
 }));
 
@@ -629,5 +629,47 @@ describe('messages the user queued before a stage starts in a new conversation',
     await act(async () => { await leave(); });
     await waitFor(() => expect(chat().activeConversationId).toBe(next));
     expect(chatPaneSpy.mock.calls.filter(([props]) => props.activeConversationId === next && props.composerDraftSignal)).toEqual([]);
+  });
+});
+
+describe('/undo in the message box', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+  it('takes back what the last reply did, and says so', async () => {
+    mockedUseIframeKeepAlivePool.mockReturnValue({
+      attach: vi.fn(), release: vi.fn(), evict: vi.fn(), evictProject: evictProjectMock, evictMatching: vi.fn(),
+      subscribe: vi.fn(() => () => {}), revision: vi.fn(() => 0),
+    });
+    mockedListConversations.mockResolvedValue([conversation]);
+    mockedLoadTabs.mockResolvedValue({ tabs: [], active: null });
+    vi.mocked(fetchProjectFiles).mockResolvedValue([]);
+    mockedListMessages.mockResolvedValue([
+      { id: 'ask', role: 'user', content: 'Go', createdAt: 1 },
+      { id: 'reply', role: 'assistant', content: 'Done', runId: 'run-1', runStatus: 'succeeded', createdAt: 2, events: [] },
+    ] as ChatMessage[]);
+    const files = [{ path: 'player.gd', status: 'modified' }];
+    const checkpoint = { id: 'cp-1', runId: 'run-1', conversationId: conversation.id, createdAt: '2026-10-30T12:00:00Z', completedAt: '2026-10-30T12:01:00Z',
+      kind: 'run', summary: 'Go', changedFileCount: 0, runChanges: files, unknownChanges: [] };
+    const asked: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/restore')) {
+        asked.push(JSON.parse(String(init!.body)));
+        return Response.json({ checkpoint, backupCheckpoint: checkpoint, restoredFiles: files, keptFiles: [] });
+      }
+      if (url.endsWith('/checkpoints')) return Response.json({ status: 'available', checkpoints: [checkpoint], busy: false });
+      return Response.json(url.includes('/checkpoints/cp-1') ? { checkpoint, currentChanges: files, busy: false, scope: 'run', keptFiles: [] } : {});
+    }));
+    checkpointsChanged(project.id);
+    renderProjectView();
+    const undo = () => (chatPaneSpy.mock.calls.at(-1)![0] as { composerSlashActions: { id: string; run: () => void }[] }).composerSlashActions.find((action) => action.id === 'undo');
+    await waitFor(() => expect(undo()).toBeDefined());
+    act(() => undo()!.run());
+    const dialog = await screen.findByRole('alertdialog');
+    await within(dialog).findByText('player.gd');
+    fireEvent.click(within(dialog).getByText('checkpoint.undoConfirm'));
+    await within(screen.getByTestId('chat-pane')).findByText('panel.changes.restored');
+    expect(asked).toEqual([{ confirmed: true, scope: 'run' }]);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 });

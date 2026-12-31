@@ -5,6 +5,7 @@ import type { RunAnalyticsFacts } from '../services/run-analytics-lifecycle.js';
 import { warnCheckpointFailureOnce } from './checkpoint-failure-log.js';
 import type { CheckpointStore } from './checkpoint-store.js';
 import { markCheckpointRunActive, ProjectCheckpoints, tidyCheckpoints } from './checkpoints.js';
+import type { RunSteps } from './run-file-writes.js';
 
 export interface CheckpointRun {
   id: string;
@@ -39,16 +40,17 @@ interface RunCheckpointDependencies {
   warn?: (message: string, detail: unknown) => void;
   /**
    * Told what a finished run changed, when it changed anything: paths are relative to the
-   * project's folder. An observer like the snapshot itself: it can never fail the run. When other
-   * runs of the project ran at the same time, only this run's own files (see `ProjectCheckpoint`).
+   * project's folder. An observer like the snapshot itself: it can never fail the run. The files no
+   * step of the run names are told too, but not those of other runs going at the same time.
    */
   onRunChanges?: (event: { projectId: string; runId: string; changes: CheckpointFileChange[] }) => unknown;
   /**
    * The paths a run reports writing so far, absolute or relative to its folder: its tool calls and
-   * the daemon's writes for it (`reportedRunFileWrites`). They tell its changes from those of
-   * another run of the same project going at the same time.
+   * the daemon's writes for it (`reportedRunFileWrites`). With `steps`, what else it did, they tell
+   * its changes from the user's and from those of another run going at the same time.
    */
   reportedWrites?: (run: CheckpointRun) => Iterable<string>;
+  steps?: (run: CheckpointRun) => RunSteps | undefined;
   /** The project's list of checkpoints, or whether it is busy, has changed: a page that shows either reads it again. */
   onListChanged?: (projectId: string) => void;
   /** Whether the app keeps the plan of this game, whose file is then no part of a checkpoint. */
@@ -133,7 +135,7 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
     // What Git stored until then stays, so a second go has only the rest to do.
     const recordEnd = async (into: string, id: string, goes = 2): Promise<ProjectCheckpoint> => {
       const clock = AbortSignal.timeout(20_000);
-      try { return await new ProjectCheckpoints(into, clock, store, planKept).finish(id, { reportedWrites: reportedWrites() }); }
+      try { return await new ProjectCheckpoints(into, clock, store, planKept).finish(id, { reportedWrites: reportedWrites(), steps: deps.steps?.(run) }); }
       catch (error) {
         if (!clock.aborted || goes === 1) throw error;
         return recordEnd(into, id, goes - 1);
@@ -146,8 +148,9 @@ export function createRunCheckpointHook(deps: RunCheckpointDependencies) {
         try {
           if (folder && checkpointId) {
             const checkpoint = await recordEnd(folder, checkpointId);
-            if (checkpoint.runChanges?.length) notifyChanges(checkpoint.runChanges);
-            paths = [...checkpoint.runChanges ?? [], ...checkpoint.overlap?.unattributed ?? []].map(change => change.path);
+            const changes = [...checkpoint.runChanges ?? [], ...checkpoint.unknownChanges ?? []];
+            if (changes.length) notifyChanges(changes);
+            paths = [...new Set([...changes, ...checkpoint.overlap?.unattributed ?? []].map(change => change.path))];
           }
         } catch (error) {
           warnCheckpointFailureOnce(warn, folder ?? run.projectId ?? '', '[checkpoints] could not record completed run changes', { runId: run.id }, error);

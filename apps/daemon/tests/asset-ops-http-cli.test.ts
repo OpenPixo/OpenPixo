@@ -10,6 +10,7 @@ import type { AssetOpReport, IsoLayoutDetail } from '@openpixo/contracts';
 import { closeDatabase, insertProject, openDatabase } from '../src/db.js';
 import { listAssetProvenance } from '../src/assets/provenance-store.js';
 import { runAssetOpCli } from '../src/assets/ops/asset-ops-cli.js';
+import { daemonFileWritesForRun } from '../src/projects/run-file-writes.js';
 import { isoRefDir, isoWorkDir } from '../src/assets/ops/iso/store.js';
 import { registerAssetOpRoutes, type RegisterAssetOpRoutesDeps } from '../src/routes/asset-ops.js';
 import { requireLocalDaemonRequest } from '../src/http/local-daemon-request.js';
@@ -54,6 +55,9 @@ it('uses the media tool grant, confines imported outputs, and records processed 
   const provenance = listAssetProvenance(db, 'project', { relPath: report.results[0]!.output! });
   expect(provenance).toHaveLength(1);
   expect(provenance[0]).toMatchObject({ origin: 'processed', runId: 'run', contentHash: report.results[0]!.outputSha256, parentHashes: [report.results[0]!.sourceSha256] });
+  // Undoing the run takes these back, though no command of the agent names them.
+  const written = daemonFileWritesForRun('run').map(file => path.basename(file));
+  expect(written).toEqual([expect.stringMatching(/^report-.+\.json$/u), path.basename(report.results[0]!.output!)]);
   toolTokenRegistry.revokeRun('run', 'manual');
   expect((await post(grant.token, { op: 'resize', inputs: ['sprite.png'], params: { width: 4 } })).status).toBe(401);
   const other = toolTokenRegistry.mint({ runId: 'other-run', projectId: 'another-project' });

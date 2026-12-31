@@ -90,6 +90,10 @@
   font-weight: 600;
   line-height: 20px;
 }
+.undone {
+  padding: 12px var(--shell-gutter) 0;
+  color: var(--text);
+}
 .noticeActions {
   display: flex;
   gap: 8px;

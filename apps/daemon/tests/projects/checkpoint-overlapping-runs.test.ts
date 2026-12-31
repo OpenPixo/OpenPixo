@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { CheckpointFileChange, ProjectCheckpoint } from '@openpixo/contracts';
@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkpointStore, type CheckpointStore } from '../../src/projects/checkpoint-store.js';
 import { ProjectCheckpoints } from '../../src/projects/checkpoints.js';
 import { createRunCheckpointHook, type CheckpointRun } from '../../src/projects/checkpoint-run.js';
+import { reportedRunFileWrites } from '../../src/projects/run-file-writes.js';
+import { createRunSideEffectLedger, foldEventIntoRunSideEffectLedger, type RunSideEffectLedger } from '../../src/runtimes/run-lifecycle-analytics.js';
 import { closeDatabase, insertConversation, insertProject, openDatabase, upsertMessage } from '../../src/db.js';
 import { rewindConversation } from '../../src/routes/project/conversation-rewind.js';
 
@@ -194,7 +196,7 @@ describe('runs that overlap in one project', () => {
     } finally { closeDatabase(); }
   }, 20_000);
 
-  it('keeps today\'s behaviour for a run that ran alone', async () => {
+  it('gives a run without a record of its steps every file that changed while it ran alone', async () => {
     const runs = harness();
     const alone = await runs.start('run-alone', 'Tune jumping');
     await alone.write('src/jump.ts', 'export const jump = 2;\n');
@@ -209,10 +211,150 @@ describe('runs that overlap in one project', () => {
       { path: 'src/jump.ts', status: 'added' },
     ]);
     expect(checkpoint.overlap).toBeUndefined();
-    // Undoing it still returns the whole project to before the run, later edits included.
     const preview = await new ProjectCheckpoints(folder, undefined, store).show(checkpoint.id, { scope: 'run' });
-    expect(paths(preview.currentChanges)).toEqual(['later.txt', 'src/jump-table.json', 'src/jump.ts']);
+    expect(paths(preview.currentChanges)).toEqual(['src/jump-table.json', 'src/jump.ts']);
     expect(preview.overlapFiles ?? []).toEqual([]);
-    expect(preview.keptFiles ?? []).toEqual([]);
+    // Written after the run had ended, so by the user.
+    expect(preview.keptFiles).toEqual([{ path: 'later.txt', status: 'added', reason: 'user' }]);
   }, 20_000);
+});
+
+/**
+ * A developer kept working in their own editor while the agent ran: three edits, 39 stray files
+ * deleted. All of it stood in the agent's list, and undoing the run took it away.
+ */
+describe('a user who works in the game beside the agent', () => {
+  const file = (relative: string) => path.join(folder, relative);
+  const read = (relative: string) => readFile(file(relative), 'utf8').catch(() => null);
+  async function save(files: Record<string, string>): Promise<void> {
+    for (const [relative, text] of Object.entries(files)) {
+      await mkdir(path.dirname(file(relative)), { recursive: true });
+      await writeFile(file(relative), text);
+    }
+  }
+  const checkpoints = () => new ProjectCheckpoints(folder, undefined, store);
+  const undo = async (id: string, options: { includeUnknown?: boolean } = {}) => checkpoints().restore((await checkpointFor(id)).id, { scope: 'run', ...options });
+  const preview = async (id: string) => checkpoints().show((await checkpointFor(id)).id, { scope: 'run' });
+  const reasons = (kept: readonly { path: string; reason?: string }[] | undefined) => Object.fromEntries((kept ?? []).map(item => [item.path, item.reason]));
+
+  /** A run whose tool calls arrive as events, as the daemon folds them into the run's ledger. */
+  async function agentRun(id: string) {
+    const run: CheckpointRun & { sideEffectLedger: RunSideEffectLedger } = { id, projectId: 'project-1', conversationId: 'conversation-1', status: 'running', sideEffectLedger: createRunSideEffectLedger() };
+    const [terminal, started] = [deferred(), deferred()];
+    const finished = createRunCheckpointHook({
+      projectDirectory: () => folder, store: () => store,
+      runs: { wait: () => terminal.promise, isTerminal: status => status === 'succeeded' },
+      reportedWrites: () => reportedRunFileWrites(run),
+      steps: () => run.sideEffectLedger.steps,
+    })(run, { body: { message: id }, requestAnalyticsContext: null }, async () => { started.resolve(); });
+    await started.promise;
+    let calls = 0;
+    const tool = (name: string, input: unknown, isError = false) => {
+      const toolId = `${id}-${++calls}`;
+      foldEventIntoRunSideEffectLedger(run.sideEffectLedger, { event: 'agent', data: { type: 'tool_use', id: toolId, name, input } });
+      foldEventIntoRunSideEffectLedger(run.sideEffectLedger, { event: 'agent', data: { type: 'tool_result', toolUseId: toolId, content: '', isError } });
+    };
+    return {
+      tool,
+      async write(relative: string, text: string) { await save({ [relative]: text }); tool('Write', { file_path: file(relative), content: text }); },
+      async command(command: string, files: Record<string, string> = {}) { await save(files); tool('Bash', { command }); },
+      async end() { run.status = 'succeeded'; terminal.resolve(); await finished; },
+    };
+  }
+
+  it('keeps what no step names, deletions included, and puts it back only when asked', async () => {
+    const strays = Object.fromEntries(Array.from({ length: 39 }, (_, index) => [`stray/shot-${index}.txt`, `${index}\n`]));
+    await save({ 'src/menu.ts': 'menu 1\n', 'src/level.ts': 'level 1\n', ...strays });
+    const run = await agentRun('build-player');
+    await run.write('src/player.ts', 'player\n');
+    await run.command('magick logo.svg art/icon.png', { 'art/icon.png': 'icon' });
+    // The script says nowhere what its pictures are called.
+    await run.command('node tools/tiles.mjs --count 1', { 'art/tiles/tile-07.png': 'tile' });
+    // The agent only looks at the file the user edits. Its own change of it fails.
+    await run.command('Get-Content src/menu.ts; git diff --stat src/menu.ts; rg -n "menu" src/menu.ts');
+    run.tool('Read', { file_path: file('src/menu.ts') });
+    run.tool('Edit', { file_path: file('src/menu.ts'), old_string: 'menu 1', new_string: 'x' }, true);
+    // The user, in their own editor and in the file manager.
+    await save({ 'src/menu.ts': 'menu 2, by hand\n', 'src/hand-made.ts': 'new\n' });
+    await rm(file('stray'), { recursive: true });
+    await run.end();
+
+    const checkpoint = await checkpointFor('build-player');
+    expect.soft(paths(checkpoint.runChanges)).toEqual(['art/icon.png', 'src/player.ts']);
+    const unknown = ['art/tiles/tile-07.png', 'src/hand-made.ts', 'src/menu.ts', ...Object.keys(strays)].sort();
+    expect.soft(paths(checkpoint.unknownChanges).sort()).toEqual(unknown);
+
+    const shown = await preview('build-player');
+    expect.soft(paths(shown.currentChanges)).toEqual(['art/icon.png', 'src/player.ts']);
+    expect.soft(paths(shown.keptFiles).sort()).toEqual(unknown);
+    expect.soft(new Set((shown.keptFiles ?? []).map(item => item.reason))).toEqual(new Set(['unknown']));
+
+    const undone = await undo('build-player');
+    expect.soft(paths(undone.restoredFiles)).toEqual(['art/icon.png', 'src/player.ts']);
+    expect.soft(paths(undone.keptFiles).sort()).toEqual(unknown);
+    expect.soft([await read('src/player.ts'), await read('art/icon.png')]).toEqual([null, null]);
+    expect.soft([await read('src/menu.ts'), await read('src/hand-made.ts'), await read('art/tiles/tile-07.png')]).toEqual(['menu 2, by hand\n', 'new\n', 'tile']);
+    expect.soft(await readdir(file('stray')).catch(() => [])).toEqual([]);
+
+    await undo('build-player', { includeUnknown: true });
+    expect.soft([await read('src/menu.ts'), await read('src/hand-made.ts'), await read('art/tiles/tile-07.png')]).toEqual(['menu 1\n', null, null]);
+    expect(await readdir(file('stray')).catch(() => [])).toHaveLength(39);
+  }, 60_000);
+
+  it('keeps what changed while no run was going, deletions included', async () => {
+    await save({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'c.txt': 'c\n', 'd.txt': 'd\n' });
+    const first = await agentRun('first');
+    await first.write('src/first.ts', 'first\n');
+    await first.end();
+    await save({ 'a.txt': 'a, between\n' });
+    await rm(file('b.txt'));
+    const second = await agentRun('second');
+    await second.write('src/second.ts', 'second\n');
+    await second.end();
+    await save({ 'c.txt': 'c, after\n' });
+    await rm(file('d.txt'));
+
+    const shown = await preview('first');
+    // Undoing the first answer still takes back the later one's changes.
+    expect.soft(paths(shown.currentChanges)).toEqual(['src/first.ts', 'src/second.ts']);
+    expect.soft(reasons(shown.keptFiles)).toEqual({ 'a.txt': 'user', 'b.txt': 'user', 'c.txt': 'user', 'd.txt': 'user' });
+    await undo('first');
+    expect.soft([await read('src/first.ts'), await read('src/second.ts')]).toEqual([null, null]);
+    expect([await read('a.txt'), await read('b.txt'), await read('c.txt'), await read('d.txt')]).toEqual(['a, between\n', null, 'c, after\n', null]);
+  }, 60_000);
+
+  it('names the files of the run that the user changed afterwards, and puts them back', async () => {
+    await save({ 'src/menu.ts': 'menu 1\n' });
+    const run = await agentRun('menu');
+    await run.write('src/menu.ts', 'menu 2\n');
+    await run.end();
+    await save({ 'src/menu.ts': 'menu 2, and by hand\n' });
+
+    const shown = await preview('menu');
+    expect.soft(paths(shown.currentChanges)).toEqual(['src/menu.ts']);
+    expect.soft(shown.editedFiles).toEqual(['src/menu.ts']);
+    await undo('menu');
+    expect.soft(await read('src/menu.ts')).toBe('menu 1\n');
+
+    // The run is undone, so what the user writes from here on is theirs alone.
+    await save({ 'src/menu.ts': 'menu 3, by hand\n' });
+    expect.soft(reasons((await preview('menu')).keptFiles)).toEqual({ 'src/menu.ts': 'user' });
+    await undo('menu');
+    expect(await read('src/menu.ts')).toBe('menu 3, by hand\n');
+  }, 60_000);
+
+  it('takes a later run\'s change out of a file and leaves the user\'s edit before it', async () => {
+    await save({ 'src/menu.ts': 'menu 1\n' });
+    const first = await agentRun('first');
+    await first.write('src/first.ts', 'first\n');
+    await first.end();
+    await save({ 'src/menu.ts': 'menu 2, by hand\n' });
+    const second = await agentRun('second');
+    await second.write('src/menu.ts', 'menu 2, by hand\nby the agent\n');
+    await second.end();
+
+    await undo('first');
+    expect.soft(await read('src/first.ts')).toBeNull();
+    expect(await read('src/menu.ts')).toBe('menu 2, by hand\n');
+  }, 60_000);
 });

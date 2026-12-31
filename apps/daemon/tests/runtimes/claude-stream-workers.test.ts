@@ -45,6 +45,9 @@ describe('a Claude Code worker in the background', () => {
     expect(events.filter((event) => event.type === 'tool_use').map((event) => event.id)).toEqual(['agent-1']);
     // Its requests still count: they are paid for like the main agent's.
     expect(events.filter((event) => event.type === 'request_usage').map((event) => event.requestId)).toEqual(['m0', 'm1', 'w0', 'w1', 'm2']);
+    // And an undo of the run knows what it did.
+    expect(events.filter((event) => event.type === 'helper_step').map((event) => event.step))
+      .toEqual([{ type: 'tool_use', id: 'w-bash', name: 'Bash', input: { command: 'pixo game playtest' } }]);
   });
 
   it('shows the worker as running until it is done, not until it was started', () => {

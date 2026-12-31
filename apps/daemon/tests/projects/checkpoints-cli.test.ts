@@ -92,7 +92,8 @@ describe('pixo project checkpoint --run (undo one run of several at once)', () =
         overlap: { runs: [{ runId: 'run-sound', conversationId: 'c2', summary: 'Add sound' }], shared: [], unattributed: [] } },
       currentChanges: [{ path: 'src/attackFx.ts', status: 'added' }, { path: 'src/clash.ts', status: 'modified' }], busy: false, scope: 'run',
       overlapFiles: [{ path: 'src/clash.ts', runIds: ['run-sound'], kind: 'shared' }],
-      keptFiles: [{ path: 'src/sound.ts', status: 'added' }],
+      editedFiles: ['src/attackFx.ts'],
+      keptFiles: [{ path: 'src/sound.ts', status: 'added', reason: 'other_run' }, { path: 'notes.txt', status: 'modified', reason: 'user' }, { path: 'art/tile.png', status: 'added', reason: 'unknown' }],
     };
     const fetcher = vi.fn(async (_input: string, _init?: RequestInit) => Response.json(shown));
     vi.stubGlobal('fetch', fetcher);
@@ -104,10 +105,15 @@ describe('pixo project checkpoint --run (undo one run of several at once)', () =
     expect(said).toContain('Also changed by "Add sound"');
     expect(said).toContain('src/clash.ts');
     expect(said).toContain('Kept as they are (only runs going at the same time changed them): src/sound.ts');
+    expect(said).toContain('Kept as they are (changed while no run was going): notes.txt');
+    expect(said).toMatch(/none of its steps names them; .*--include-unknown.*: art\/tile\.png/u);
+    expect(said).toContain('undoing drops that change too: src/attackFx.ts');
 
     fetcher.mockClear();
     await runProjectCheckpointCli(['restore', 'game', 'snapshot-1', '--run', '--yes', '--json', '--daemon-url', 'http://127.0.0.1:19342']);
     expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ confirmed: true, scope: 'run' }) });
+    await runProjectCheckpointCli(['restore', 'game', 'snapshot-1', '--run', '--include-unknown', '--yes', '--json', '--daemon-url', 'http://127.0.0.1:19342']);
+    expect(fetcher.mock.calls[1]?.[1]).toMatchObject({ body: JSON.stringify({ confirmed: true, scope: 'run', includeUnknown: true }) });
   });
 
   it('refuses --run where it means nothing', async () => {

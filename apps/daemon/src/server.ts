@@ -271,7 +271,7 @@ import { reapLeftoverAgentProcesses, spawnAgentProcess } from './runtimes/agent-
 
 import { createInternalRunCreationService } from './services/internal-run-service.js';
 import { createRunCheckpointHook, checkpointProjectDirectoryResolver, checkpointProjectBusyReader } from './projects/checkpoint-run.js';
-import { reportedRunFileWrites } from './projects/run-file-writes.js';
+import { noteRunStep, reportedRunFileWrites } from './projects/run-file-writes.js';
 import { checkpointStore } from './projects/checkpoint-store.js';
 import { createRunAnalyticsLifecycle } from './services/run-analytics-lifecycle.js';
 import { runtimeResumesSessionById } from './runtimes/types.js';
@@ -2516,6 +2516,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     analyticsLifecycle: runAnalyticsLifecycle,
     checkpointRun: createRunCheckpointHook({ projectDirectory: checkpointProjectDirectoryResolver({ db, PROJECTS_DIR }), store: (projectId) => checkpointStore(RUNTIME_DATA_DIR, projectId), runs: design.runs,
       reportedWrites: (run) => reportedRunFileWrites(run),
+      steps: (run) => (run.sideEffectLedger ??= createRunSideEffectLedger()).steps,
       onRunChanges: ({ projectId, changes }) => refreshGamePreview?.(projectId, changes.map(change => change.path)),
       planKept: (projectId) => gamePlanKeeper.keeps(projectId),
       onListChanged: emitCheckpointsChanged,
@@ -6889,6 +6890,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     }
 
     function emitAgentEvent(ev: any) {
+      if (ev?.type === 'helper_step') { noteRunStep((run.sideEffectLedger ??= createRunSideEffectLedger()).steps, ev.step); return; }
       /*
        * 思考流的剧场语法剥离 —— 位置是判据的一部分,不是随手挑的。
        *

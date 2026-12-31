@@ -15,9 +15,9 @@ import { EngineBadge } from './game/EngineBadge';
 import { markConversationSeen } from '../state/conversation-seen';
 import { ProjectCheckpointHistory } from './checkpoints/ProjectCheckpointHistory';
 import { useProjectCheckpoints } from './checkpoints/useProjectCheckpoints';
-import { checkpointsChanged, lastProjectCheckpoints } from './checkpoints/client';
+import { checkpointsChanged, hasRunChanges, lastProjectCheckpoints } from './checkpoints/client';
+import { CheckpointRestoreConfirm, undoneMessage } from './checkpoints/CheckpointRestoreConfirm';
 import { projectFileChanged } from './changes/client';
-import { UndoLastTurnDialog } from './chat/UndoLastTurnDialog';
 import { lastTurnFirstRunId } from '../runtime/chat/last-turn-run';
 import { continueTurnPrompt } from '../runtime/chat/continue-turn-prompt';
 import { closingWords } from '../runtime/chat/closing-words';
@@ -85,7 +85,7 @@ import { followNewRun, followRun, type FollowedRun, type RunRetryCounts } from '
 import { listNamesConversation, routedConversationVerdict } from '../runtime/chat/routed-conversation';
 import { loadConversationTranscript } from '../state/load-conversation-transcript';
 import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, GAME_PLAN_FILE, gamePlanIsPending, nativeCodexProviderForConfig, turnAskedUserFor, turnCutShortReason, withoutTrailingText, type ChatRunPurpose } from '@openpixo/contracts';
-import type { ChatRunStatusResponse, ProjectCheckpoint, RewindConversationResponse } from '@openpixo/contracts';
+import type { ChatRunStatusResponse, RewindConversationResponse } from '@openpixo/contracts';
 import { watchedRunId } from '../runtime/chat/stale-run';
 import { useStaleRunWatchdog } from '../hooks/useStaleRunWatchdog';
 import { ConversationRewindError, rewindConversation, type EditUserMessageOutcome } from '../state/conversation-rewind';
@@ -8803,13 +8803,13 @@ export function ProjectView({
   const [gameRequest, setGameRequest] = useState<{
     projectId: string; kind: 'run-game' | 'verify' | 'playtest'; nonce: number;
   } | null>(null);
-  const [undoCheckpoint, setUndoCheckpoint] = useState<ProjectCheckpoint | null>(null);
+  const [undoLastTurnOpen, setUndoLastTurnOpen] = useState(false);
   const { data: checkpointList } = useProjectCheckpoints(project.id, !projectReadsHeld, { poll: false, refreshKey: activeConversationId });
   const lastTurnCheckpoint = useMemo(() => {
     if (checkpointList?.status !== 'available') return null;
     const runId = lastTurnFirstRunId(messages);
     const checkpoint = runId ? checkpointList.checkpoints.find((item) => item.kind === 'run' && item.runId === runId) : undefined;
-    return checkpoint && checkpoint.runChanges?.length !== 0 ? checkpoint : null;
+    return checkpoint && hasRunChanges(checkpoint) ? checkpoint : null;
   }, [checkpointList, messages]);
   const requestGameAction = useCallback((kind: 'run-game' | 'verify' | 'playtest') => {
     revealPanel();
@@ -8842,7 +8842,7 @@ export function ProjectView({
     }
     actions.push({ id: 'model', label: '/model', descKey: 'composer.slashModel', icon: 'sliders', run: () => setModelPickerOpenSignal((n) => n + 1) });
     if (lastTurnCheckpoint && !streaming) {
-      actions.push({ id: 'undo', label: '/undo', descKey: 'composer.slashUndo', icon: 'reload', run: () => setUndoCheckpoint(lastTurnCheckpoint) });
+      actions.push({ id: 'undo', label: '/undo', descKey: 'composer.slashUndo', icon: 'reload', run: () => setUndoLastTurnOpen(true) });
     }
     if (!streaming && messages.some((message) => message.role === 'assistant' && message.content.trim().length > 0)) {
       actions.push({ id: 'compact', label: CONVERSATION_COMPACT_COMMAND, descKey: 'composer.slashCompact', icon: 'minimize',
@@ -9354,9 +9354,12 @@ export function ProjectView({
         <GameSetupDialog projectId={project.id} setup={project.metadata?.gameSetup ?? null} projectName={project.name}
           onClose={finishSetupGate} onSaved={() => {}} />
       ) : null}
-      <UndoLastTurnDialog projectId={project.id} checkpoint={undoCheckpoint}
-        onClose={() => setUndoCheckpoint(null)}
-        onRestored={() => { void refreshFileWorkspace({ fresh: true }); }} />
+      {lastTurnCheckpoint ? <CheckpointRestoreConfirm projectId={project.id} checkpoint={lastTurnCheckpoint} scope="run"
+        open={undoLastTurnOpen} onClose={() => setUndoLastTurnOpen(false)}
+        onRestored={(result) => {
+          setProjectActionsToast({ message: undoneMessage(t, result), details: null, tone: 'success', ttlMs: 8000, scope: 'chat-pane' });
+          void refreshFileWorkspace({ fresh: true });
+        }} /> : null}
     </ProjectPreviewProvider>
   );
 }

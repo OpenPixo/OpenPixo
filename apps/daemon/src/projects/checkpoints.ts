@@ -4,7 +4,7 @@ import { CHECKPOINT_MAX_UNTRACKED_FILE_BYTES, checkpointStoreExcludes, exceedsCh
 import { isReservedProjectFilePath, RESERVED_PROJECT_FILE_SEGMENTS } from '../project-reserved-paths.js';
 import { isPackageStorePath, PACKAGE_STORE_DIR_NAMES } from '../project-ignored-dirs.js';
 import { isPlanFilePath, OLD_PLAN_FILES_GLOB } from './plan-file-names.js';
-import { reportedWriteKeys, writePathKey } from './run-file-writes.js';
+import { filesNamedInSteps, reportedWriteKeys, writePathKey, type RunSteps } from './run-file-writes.js';
 import { starterSwapsSince } from './starter-swaps.js';
 import { warnCheckpointFailureOnce } from './checkpoint-failure-log.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -16,6 +16,7 @@ import type {
   CheckpointDiffTarget,
   CheckpointFileChange,
   CheckpointFileSide,
+  CheckpointKeptFile,
   CheckpointOverlapFile,
   CheckpointRestoreScope,
   CheckpointRunOverlap,
@@ -121,7 +122,22 @@ const statCacheBuilds = new Map<string, Promise<void>>();
 
 const WORKING_TREE_READ_ATTEMPTS = 3;
 
-/** Windows wants CRLF in these. An undo leaves them as Git writes them. */
+/**
+ * Beside the project's files in a checkpoint's tree: those that Git stored with other line endings
+ * than they have, byte for byte. Git for Windows does that in a game's own repository, and so does a
+ * `.gitattributes` with `text=auto` anywhere. The name is reserved, so whatever compares or restores
+ * trees leaves it out, in older versions of OpenPixo too.
+ */
+const AS_WRITTEN = '.file-versions/as-written/';
+/** Git never changes the line endings in these: not worth a look. */
+const MEDIA_FILE = /\.(?:png|jpe?g|webp|gif|wav|ogg|mp3|mp4|glb|ttf|otf|woff2?|zip|psd)$/iu;
+/**
+ * By repository, what the last snapshot found, so that only changed files are read again: a file (path,
+ * version, time and size) and the object that holds it as written, empty when Git stored it like that.
+ */
+const writtenObjects = new Map<string, Map<string, string>>();
+
+/** Windows wants CRLF in these. Undoing to an older checkpoint leaves them as Git writes them. */
 const WINDOWS_SCRIPT = /\.(?:bat|cmd)$/iu;
 /** A larger file is hardly text: its line endings are not looked at. */
 const LINE_ENDINGS_MAX_BYTES = 5 * 1024 ** 2;
@@ -251,6 +267,28 @@ interface RestoreOptions {
   scope?: CheckpointRestoreScope;
   /** Where the game's files came from (`metadata.gamePlan.starters`). Only `run` scope reads it. */
   starters?: readonly GamePlanStarter[] | undefined;
+  /** `run` scope: also put back what changed while a run was going and none of its steps names. */
+  includeUnknown?: boolean | undefined;
+}
+
+/** What undoing one run does, against the current files (see `ProjectCheckpoints.runUndoPlan`). */
+interface RunUndoPlan {
+  restore: CheckpointFileChange[];
+  kept: CheckpointKeptFile[];
+  overlapFiles: NonNullable<GetProjectCheckpointResponse['overlapFiles']>;
+  editedFiles: string[];
+  laterRunCount: number;
+  /** Files of `restore` that go back to a later tree than the run's own start, by that tree. */
+  versions: Map<string, string[]>;
+}
+
+/** The project at one moment after a run began, and what came between that and the moment before it. */
+interface UndoSpan {
+  tree: string;
+  /** The runs that were going; none means that the user made the changes. */
+  running: RecordEntry[];
+  /** When one of them ended is not known, so nobody can tell its changes from the user's. */
+  unsure: boolean;
 }
 
 interface RecordEntry {
@@ -260,6 +298,10 @@ interface RecordEntry {
   parent: string;
   /** Made while the app kept the plan, so its tree says nothing about the plan file. */
   planLeftOut: boolean;
+  /** Whether `tree`, and with `both` also `endTree`, holds the files that Git stored otherwise (`AS_WRITTEN`). Absent from older ones. */
+  asWritten?: 'start' | 'both' | undefined;
+  /** The project when the run had ended, or right after the restore that a `before_restore` one is for. */
+  endTree?: string;
 }
 
 /**
@@ -446,22 +488,27 @@ export class ProjectCheckpoints {
     const expectedScope = await this.scope();
     const raw = await this.git(['for-each-ref', '--format=%(objectname)%00%(tree)%00%(parent)%00%(refname)%00%(contents:subject)', REF_PREFIX, RESULT_REF_PREFIX]);
     const records: RecordEntry[] = [];
-    const [points, ends] = [new Set<string>(), new Set<string>()];
+    const points = new Set<string>();
+    const ends = new Map<string, string>();
     for (const line of raw.split('\n')) {
       const [oid, tree, parent, ref, message] = line.split('\0');
       if (ref?.startsWith(REF_PREFIX)) points.add(ref.slice(REF_PREFIX.length));
-      if (ref?.startsWith(RESULT_REF_PREFIX)) ends.add(ref.slice(RESULT_REF_PREFIX.length));
+      if (ref?.startsWith(RESULT_REF_PREFIX)) ends.set(ref.slice(RESULT_REF_PREFIX.length), tree || oid || '');
       if (!message?.startsWith(MESSAGE_PREFIX) || !oid || !tree || !ref?.startsWith(REF_PREFIX)) continue;
       try {
-        const { scope, planLeftOut = false, ...checkpoint } = JSON.parse(message.slice(MESSAGE_PREFIX.length)) as ProjectCheckpoint & { scope?: string; planLeftOut?: boolean };
+        const { scope, planLeftOut = false, asWritten, ...checkpoint } = JSON.parse(message.slice(MESSAGE_PREFIX.length)) as ProjectCheckpoint & { scope?: string; planLeftOut?: boolean } & Pick<RecordEntry, 'asWritten'>;
         if (scope !== expectedScope || !checkpoint || typeof checkpoint.id !== 'string' || ref !== `${REF_PREFIX}${checkpoint.id}`
           || typeof checkpoint.createdAt !== 'string' || typeof checkpoint.summary !== 'string') continue;
         if (Array.isArray(checkpoint.runChanges)) checkpoint.runChanges = checkpoint.runChanges.filter(change => !isUnrecordedPath(change.path, this.hidesPlan({ planLeftOut })));
-        records.push({ checkpoint, oid, tree, parent: parent ?? '', planLeftOut });
+        records.push({ checkpoint, oid, tree, parent: parent ?? '', planLeftOut, asWritten });
       } catch { /* Unrelated/corrupt refs are never interpreted as restore targets. */ }
     }
+    for (const record of records) {
+      const endTree = ends.get(record.checkpoint.id);
+      if (endTree) record.endTree = endTree;
+    }
     records.sort((a, b) => b.checkpoint.createdAt.localeCompare(a.checkpoint.createdAt) || b.checkpoint.id.localeCompare(a.checkpoint.id));
-    return { records, strayEnds: [...ends].some(id => !points.has(id)) };
+    return { records, strayEnds: [...ends.keys()].some(id => !points.has(id)) };
   }
 
   /** The checkpoint `id`, and with it all the project's (`records`): most operations go on to look at the others. */
@@ -485,7 +532,7 @@ export class ProjectCheckpoints {
    * yet, one is built first; that read is not stopped when this caller gives up, so the next
    * snapshot finds it, and callers meanwhile wait for the same build instead of starting another.
    * `tracked` is the project's own index when the caller has just listed it. A tree that goes into
-   * a checkpoint or an answer also needs `refuseNestedRepository`.
+   * a checkpoint or an answer also needs `refuseNestedRepository` (`withFilesAsWritten` does it).
    */
   private async workingTree(index: string, tracked?: string, rebuilt = false): Promise<string> {
     const scope = await this.gitDir() ? await this.scope() : 'main';
@@ -516,9 +563,63 @@ export class ProjectCheckpoints {
   }
 
   /** Git records a repository inside the project as a bare pointer: undoing would lose its files. */
-  private async refuseNestedRepository(tree: string): Promise<void> {
-    if ((await this.git(['ls-tree', '-r', tree])).split('\n').some(entry => entry.startsWith('160000 '))) {
-      throw new CheckpointError('CHECKPOINT_UNAVAILABLE', 'unsupported_repository');
+  private async refuseNestedRepository(tree: string, listed?: string): Promise<void> {
+    if (/(?:^|\n)160000 /u.test(listed ?? await this.git(['ls-tree', '-r', tree]))) throw new CheckpointError('CHECKPOINT_UNAVAILABLE', 'unsupported_repository');
+  }
+
+  /**
+   * The tree a checkpoint keeps: `tree`, just read into `index`, with `AS_WRITTEN` where Git stored
+   * other line endings. Not `complete` when that failed: an undo then gives back what Git writes.
+   */
+  private async withFilesAsWritten(tree: string, index: string): Promise<{ tree: string; complete: boolean }> {
+    // Too many files to list with their times is no reason to take no snapshot.
+    const listed = await this.git(['ls-files', '--stage', '--debug', '-z'], index).catch(() => undefined);
+    await this.refuseNestedRepository(tree, listed);
+    if (listed === undefined) return { tree, complete: false };
+    const repository = await this.repositoryDir();
+    const known = writtenObjects.get(repository) ?? new Map<string, string>();
+    try {
+      const found = new Map<string, string>();
+      const other = new Map<string, string>();
+      const unread = new Map<string, string>();
+      const files = [...listed.matchAll(/(\d{6}) ([0-9a-f]+) 0\t([^\0]+)\0\s+ctime: \S+\s+mtime: (\S+)[^\0]*?size: (\d+)/gu)];
+      for (let start = 0; start < files.length; start += 64) {
+        await Promise.all(files.slice(start, start + 64).map(async ([, , oid = '', file = '', time, size]) => {
+          if (MEDIA_FILE.test(file)) return;
+          const version = `${file}\0${oid}\0${time}\0${size}`;
+          let object = known.get(version);
+          if (object === undefined) {
+            const bytes = await readText(path.join(this.folder, file));
+            object = bytes?.includes('\r\n') && blobId(bytes, oid) !== oid && blobId(withLf(bytes), oid) === oid ? blobId(bytes, oid) : '';
+            if (object) unread.set(file, version);
+          }
+          found.set(version, object);
+          if (object) other.set(file, object);
+        }));
+      }
+      if (unread.size) {
+        const stored = (await this.git(['hash-object', '-w', '--no-filters', '--stdin-paths'], undefined, `${[...unread.keys()].join('\n')}\n`)).split(/\r?\n/u);
+        for (const [at, [file, version]] of [...unread].entries()) {
+          // Written again meanwhile, it is not the file in `tree`.
+          if (stored[at] !== other.get(file)) { other.delete(file); found.delete(version); }
+        }
+      }
+      writtenObjects.delete(repository);
+      writtenObjects.set(repository, found);
+      for (const key of writtenObjects.keys()) { if (writtenObjects.size <= 8) break; writtenObjects.delete(key); }
+      if (!other.size) return { tree, complete: true };
+      return await this.withIndex(async noted => {
+        await copyFile(index, noted);
+        await this.git(['update-index', '-z', '--index-info'], noted, [...other].map(([file, object]) => `100644 ${object}\t${AS_WRITTEN}${file}\0`).join(''));
+        return { tree: (await this.git(['write-tree'], noted)).trim(), complete: true };
+      });
+    } catch (error) {
+      this.signal?.throwIfAborted();
+      writtenObjects.delete(repository);
+      // Git has cleaned up an object that no checkpoint needed any more.
+      if (known.size && namesMissingObject(error)) return this.withFilesAsWritten(tree, index);
+      this.warnLineEndings(error);
+      return { tree, complete: false };
     }
   }
 
@@ -725,9 +826,9 @@ export class ProjectCheckpoints {
   }
 
   /** With `endTree`, the run's recorded end goes in with it: both or neither. */
-  private async writeCheckpoint({ tree, checkpoint, planLeftOut }: Pick<RecordEntry, 'tree' | 'checkpoint' | 'planLeftOut'>, oldOid?: string, endTree?: string): Promise<void> {
+  private async writeCheckpoint({ tree, checkpoint, planLeftOut, asWritten }: Pick<RecordEntry, 'tree' | 'checkpoint' | 'planLeftOut' | 'asWritten'>, oldOid?: string, endTree?: string): Promise<void> {
     const oid = (await this.git(['commit-tree', tree], undefined,
-      `${MESSAGE_PREFIX}${JSON.stringify({ ...checkpoint, scope: await this.scope(), ...(planLeftOut ? { planLeftOut } : {}) })}\n`)).trim();
+      `${MESSAGE_PREFIX}${JSON.stringify({ ...checkpoint, scope: await this.scope(), ...(planLeftOut ? { planLeftOut } : {}), ...(asWritten ? { asWritten } : {}) })}\n`)).trim();
     if (endTree) await this.git(['update-ref', '--stdin'], undefined, `update ${RESULT_REF_PREFIX}${checkpoint.id} ${endTree}\nupdate ${REF_PREFIX}${checkpoint.id} ${oid}${oldOid ? ` ${oldOid}` : ''}\n`);
     else await this.git(['update-ref', `${REF_PREFIX}${checkpoint.id}`, oid, ...(oldOid ? [oldOid] : [])]);
   }
@@ -802,15 +903,9 @@ export class ProjectCheckpoints {
     });
   }
 
-  private async resultTree(id: string): Promise<string | null> {
-    try { return (await this.git(['rev-parse', '--verify', '--quiet', `${RESULT_REF_PREFIX}${id}^{tree}`])).trim() || null; }
-    catch { return null; }
-  }
-
   /** The run's other side: its recorded end state, or the current files while it has none. `reader` can read either. */
   private async withRunEnd<T>(entry: RecordEntry, tracked: string | undefined, work: (tree: string, target: CheckpointDiffTarget, reader: ProjectCheckpoints) => Promise<T>): Promise<T> {
-    const end = entry.checkpoint.completedAt ? await this.resultTree(entry.checkpoint.id) : null;
-    if (end) return work(end, 'run_end', this);
+    if (entry.checkpoint.completedAt && entry.endTree) return work(entry.endTree, 'run_end', this);
     return this.withLiveTree(tracked, (tree, live) => work(tree, 'working_tree', live));
   }
 
@@ -888,7 +983,8 @@ export class ProjectCheckpoints {
     return { files, truncated };
   }
 
-  private async snapshotInner(input: SnapshotInput, tracked: string | undefined): Promise<{ checkpoint: ProjectCheckpoint; tree: string }> {
+  /** `tree` is the project's files alone, `recorded` what the checkpoint holds (`withFilesAsWritten`). */
+  private async snapshotInner(input: SnapshotInput, tracked: string | undefined): Promise<{ checkpoint: ProjectCheckpoint; tree: string; recorded: string }> {
     return this.withIndex(async index => {
       const listed = this.readRefs();
       listed.catch(() => { /* Reported below, after the read it runs beside. */ });
@@ -901,7 +997,7 @@ export class ProjectCheckpoints {
       }
       const parent = previous?.oid ?? head;
       const emptyTree = !parent ? (await this.git(['hash-object', '-t', 'tree', '--stdin'], undefined, '')).trim() : '';
-      const [changed] = await Promise.all([this.changes(parent || emptyTree, tree, this.hidesPlan(previous)), this.refuseNestedRepository(tree)]);
+      const [changed, written] = await Promise.all([this.changes(parent || emptyTree, tree, this.hidesPlan(previous)), this.withFilesAsWritten(tree, index)]);
       const checkpoint: ProjectCheckpoint = {
         id: `${Date.now().toString(36)}-${randomUUID()}`,
         runId: input.runId ?? null, conversationId: input.conversationId ?? null,
@@ -909,9 +1005,9 @@ export class ProjectCheckpoints {
         kind: input.kind ?? 'run', changedFileCount: changed.length,
         runChanges: null, completedAt: null,
       };
-      await this.writeCheckpoint({ tree, checkpoint, planLeftOut: this.planKept });
+      await this.writeCheckpoint({ tree: written.tree, checkpoint, planLeftOut: this.planKept, asWritten: written.complete ? 'start' : undefined });
       if (records.length >= RETENTION || strayEnds) this.pruneAfterwards(projectKey(await realpath(this.folder)));
-      return { checkpoint, tree };
+      return { checkpoint, tree, recorded: written.tree };
     });
   }
 
@@ -944,43 +1040,49 @@ export class ProjectCheckpoints {
   }
 
   /**
-   * Freezes what the run changed. `reportedWrites` are the paths the run says it wrote (see
-   * run-file-writes.ts); they decide only when another run of the project ran at the same time.
+   * Freezes what the run changed. `reportedWrites` are the paths the run says it wrote and `steps`
+   * what else it did (see run-file-writes.ts). Without `steps` nobody can tell its changes from the
+   * user's, and every file that changed counts as the run's.
    */
-  async finish(id: string, options: { reportedWrites?: Iterable<string> } = {}): Promise<ProjectCheckpoint> {
+  async finish(id: string, options: { reportedWrites?: Iterable<string>; steps?: RunSteps | undefined } = {}): Promise<ProjectCheckpoint> {
     return this.exclusive(async () => {
       const { entry, records } = await this.record(id);
       if (entry.checkpoint.completedAt) return entry.checkpoint;
       return this.withIndex(async index => {
         const tree = await this.workingTree(index);
         const endMs = Date.now();
-        const [window] = await Promise.all([this.changes(entry.tree, tree, this.hidesPlan(entry)), this.refuseNestedRepository(tree)]);
-        const { runChanges, overlap } = await this.attributeRunChanges(entry, records, tree, endMs, window, options.reportedWrites ?? []);
-        const checkpoint: ProjectCheckpoint = { ...entry.checkpoint, runChanges, completedAt: new Date(endMs).toISOString(), ...(overlap ? { overlap } : {}) };
-        await this.writeCheckpoint({ ...entry, checkpoint }, entry.oid, tree);
+        const [window, written] = await Promise.all([this.changes(entry.tree, tree, this.hidesPlan(entry)), this.withFilesAsWritten(tree, index)]);
+        const attributed = await this.attributeRunChanges(entry, records, tree, endMs, window, options.reportedWrites ?? [], options.steps);
+        const checkpoint: ProjectCheckpoint = { ...entry.checkpoint, ...attributed, completedAt: new Date(endMs).toISOString() };
+        await this.writeCheckpoint({ ...entry, checkpoint, asWritten: entry.asWritten && (written.complete ? 'both' : 'start') }, entry.oid, written.tree);
         return checkpoint;
       });
     });
   }
 
   /**
-   * Which of the files that changed while a run ran are its own. Alone, every one (as before).
-   * With other runs of the project going at the same time, a file is the run's when it reported
-   * writing it, or when it changed while this run was the only one running; another run's when only
-   * that one reported it; and nobody's (`unattributed`) when it changed while several ran and no run
-   * said it wrote it. A file both this run and another reported is in `runChanges` and `shared`.
+   * Which of the files that changed while a run ran are its own: those it reported writing and those
+   * its `steps` name. The rest is `unknownChanges`, since the user may work in the game too.
+   * With other runs of the project going at the same time, a file is another run's when only that one
+   * reported it, or when this one merely names it. A file that no run claims and that changed while
+   * several ran is `unattributed`. One that this run and another reported is in `runChanges` and `shared`.
    *
    * "While the only one running" comes from the trees this store already keeps: every other run's
    * checkpoint (its start) and recorded end split this run's time into spans in which the same
    * runs were going. A span with an unknown boundary (a run that took no checkpoint) counts as shared.
    */
-  private async attributeRunChanges(entry: RecordEntry, records: readonly RecordEntry[], endTree: string, endMs: number, window: CheckpointFileChange[], reported: Iterable<string>):
-    Promise<{ runChanges: CheckpointFileChange[]; overlap?: CheckpointRunOverlap }> {
+  private async attributeRunChanges(entry: RecordEntry, records: readonly RecordEntry[], endTree: string, endMs: number, window: CheckpointFileChange[], reported: Iterable<string>, steps: RunSteps | undefined):
+    Promise<Pick<ProjectCheckpoint, 'unknownChanges' | 'overlap'> & { runChanges: CheckpointFileChange[] }> {
     const startMs = Date.parse(entry.checkpoint.createdAt);
     const others = await this.overlappingRuns(entry, records, startMs, endMs);
-    if (!others.length) return { runChanges: window };
+    if (!others.length && !steps) return { runChanges: window };
     const folders = [this.folder, await realpath(this.folder)];
-    const own = reportedWriteKeys(folders, reported);
+    const own = reportedWriteKeys(folders, [...reported, ...[...steps?.edits.values() ?? []].flat()]);
+    const named = steps && await filesNamedInSteps(folders, window, own, steps);
+    if (!others.length) {
+      const isOwn = ({ path: file }: CheckpointFileChange): boolean => own.has(writePathKey(file)) || named!.has(writePathKey(file));
+      return { runChanges: window.filter(isOwn), unknownChanges: window.filter(change => !isOwn(change)) };
+    }
 
     const boundaries: { ms: number; tree: string }[] = [{ ms: startMs, tree: entry.tree }];
     let unknownBoundary = false;
@@ -1014,19 +1116,21 @@ export class ProjectCheckpoints {
     }
 
     const runChanges: CheckpointFileChange[] = [];
+    const unknownChanges: CheckpointFileChange[] = [];
     const shared: CheckpointOverlapFile[] = [];
     const unattributed: CheckpointRunOverlap['unattributed'] = [];
     for (const change of window) {
       const key = writePathKey(change.path);
       const claimedBy = others.filter(other => other.claims.has(key)).map(other => other.runId);
-      if (own.has(key) || alone.has(key)) {
+      if (own.has(key) || (named ? named.has(key) && (alone.has(key) || !claimedBy.length) : alone.has(key))) {
         runChanges.push(change);
         if (claimedBy.length) shared.push({ path: change.path, runIds: claimedBy });
       } else if (!claimedBy.length) {
-        unattributed.push({ ...change, runIds: [...(runningWith.get(key) ?? others.map(other => other.runId))] });
+        unknownChanges.push(change);
+        if (runningWith.has(key) || !alone.has(key)) unattributed.push({ ...change, runIds: [...(runningWith.get(key) ?? others.map(other => other.runId))] });
       }
     }
-    return { runChanges, overlap: {
+    return { runChanges, ...(named ? { unknownChanges } : {}), overlap: {
       runs: others.map(({ runId, conversationId, summary }) => ({ runId, conversationId, summary })), shared, unattributed,
     } };
   }
@@ -1054,10 +1158,9 @@ export class ProjectCheckpoints {
       const claims = otherEnd === null && running
         ? reportedWriteKeys(folders, running.reportedWrites())
         : new Set((checkpoint.runChanges ?? []).map(change => writePathKey(change.path)));
-      const endTree = otherEnd !== null ? await this.resultTree(checkpoint.id) : null;
       others.set(checkpoint.runId, {
         runId: checkpoint.runId, conversationId: checkpoint.conversationId, summary: checkpoint.summary,
-        startMs: otherStart, startTree: record.tree, endMs: otherEnd, ...(endTree ? { endTree } : {}), claims,
+        startMs: otherStart, startTree: record.tree, endMs: otherEnd, ...(otherEnd !== null && record.endTree ? { endTree: record.endTree } : {}), claims,
       });
     }
     for (const [runId, run] of active) {
@@ -1069,48 +1172,97 @@ export class ProjectCheckpoints {
   }
 
   /**
-   * What undoing a run puts back, against `current`: today's whole-project restore, except that a
-   * file only runs overlapping it changed (by their own records) is kept, and the files this run
-   * shares with them, or that nobody claimed while they ran, are named for the confirm step.
-   * The files of the game's starter all go back or are all kept (`starterSwapsSince`), whoever changed them.
+   * What undoing a run puts back, against `current`. Every recorded start and end of a run is the
+   * project at one moment, so each change of a file since the run began falls between two of them:
+   * the undone run's or a later one's (put back), an overlapping run's, or the user's.
+   *
+   * A file goes back to just before the first change that is taken back, so what the user did to it
+   * earlier stays. Changes that were undone since count for nothing. The files of the game's starter
+   * all go back or are all kept (`starterSwapsSince`), whoever changed them.
    */
-  private async runUndoPlan(entry: RecordEntry, records: readonly RecordEntry[], current: string, starters: readonly GamePlanStarter[] = []): Promise<{ restore: CheckpointFileChange[]; kept: CheckpointFileChange[];
-    overlapFiles: NonNullable<GetProjectCheckpointResponse['overlapFiles']> }> {
+  private async runUndoPlan(entry: RecordEntry, records: readonly RecordEntry[], current: string, options: RestoreOptions): Promise<RunUndoPlan> {
+    const plan: RunUndoPlan = { restore: [], kept: [], overlapFiles: [], editedFiles: [], laterRunCount: 0, versions: new Map() };
     const candidates = await this.changes(entry.tree, current, this.hidesPlan(entry));
+    if (!candidates.length) return plan;
+    const spans = undoSpans(entry, records, current);
+    const versions = await this.versionsAcross([entry.tree, ...spans.map(span => span.tree)]);
     const overlap = entry.checkpoint.overlap;
-    if (!overlap || !entry.checkpoint.runChanges) return { restore: candidates, kept: [], overlapFiles: [] };
-    const overlapping = new Set(overlap.runs.map(run => run.runId));
-    const claims = new Map<string, Set<string>>();
-    const claim = (key: string, runId: string) => { const ids = claims.get(key) ?? new Set<string>(); ids.add(runId); claims.set(key, ids); };
-    for (const record of records) {
-      const runId = record.checkpoint.runId;
-      if (record.checkpoint.kind !== 'run' || !runId || !overlapping.has(runId)) continue;
-      for (const change of record.checkpoint.runChanges ?? []) claim(writePathKey(change.path), runId);
+    const overlapping = new Set(overlap?.runs.map(run => run.runId));
+    const runOrder = (ids: ReadonlySet<string>): string[] => [...overlapping].filter(id => ids.has(id));
+    const changedBy = new Map<RecordEntry, { own: Set<string>; unknown: Set<string> }>();
+    for (const run of new Set([entry, ...spans.flatMap(span => span.running)])) {
+      const keys = (changes: readonly CheckpointFileChange[] | null | undefined) => new Set(changes?.map(change => writePathKey(change.path)));
+      changedBy.set(run, { own: keys(run.checkpoint.runChanges), unknown: keys(run.checkpoint.unknownChanges) });
     }
-    for (const file of overlap.shared) for (const runId of file.runIds) claim(writePathKey(file.path), runId);
-    const own = new Set(entry.checkpoint.runChanges.map(change => writePathKey(change.path)));
-    const unclaimed = new Map(overlap.unattributed.map(file => [writePathKey(file.path), file.runIds]));
-    const restore: CheckpointFileChange[] = [];
-    const kept: CheckpointFileChange[] = [];
-    const overlapFiles: NonNullable<GetProjectCheckpointResponse['overlapFiles']> = [];
-    const runOrder = (ids: Iterable<string>) => overlap.runs.map(run => run.runId).filter(id => new Set(ids).has(id));
-    const swaps = starterSwapsSince(starters, Date.parse(entry.checkpoint.createdAt), [...overlapping]);
+    const shared = new Map(overlap?.shared.map(file => [writePathKey(file.path), file.runIds]));
+    const unattributed = new Map(overlap?.unattributed.map(file => [writePathKey(file.path), new Set(file.runIds)]));
+    const swaps = starterSwapsSince(options.starters ?? [], Date.parse(entry.checkpoint.createdAt), [...overlapping]);
     const swapped = new Set(swaps.files.map(writePathKey));
+    const laterRuns = new Set<RecordEntry>();
+
     for (const change of candidates) {
       const key = writePathKey(change.path);
-      const claimedBy = claims.get(key);
-      if (swapped.has(key) ? !swaps.stay : own.has(key)) {
-        restore.push(change);
-        if (claimedBy?.size) overlapFiles.push({ path: change.path, runIds: runOrder(claimedBy), kind: 'shared' });
-      } else if (claimedBy?.size || swapped.has(key)) {
-        kept.push(change);
-      } else {
-        restore.push(change);
-        const runIds = unclaimed.get(key);
-        if (runIds) overlapFiles.push({ path: change.path, runIds: runOrder(runIds), kind: 'unattributed' });
+      const claimedBy = new Set(shared.get(key));
+      const found = versions.get(change.path) ?? [];
+      const whose = (index: number): 'taken_back' | CheckpointKeptFile['reason'] => {
+        const { running, unsure } = spans[index]!;
+        if (!running.length) return 'user';
+        const owners = running.filter(run => changedBy.get(run)!.own.has(key));
+        const others = owners.filter(run => overlapping.has(run.checkpoint.runId ?? ''));
+        for (const run of others) claimedBy.add(run.checkpoint.runId!);
+        if (owners.includes(entry)) return 'taken_back';
+        if (others.length) return 'other_run';
+        for (const run of owners) laterRuns.add(run);
+        if (owners.length || unsure) return 'taken_back';
+        if (running.some(run => changedBy.get(run)!.unknown.has(key))) return options.includeUnknown ? 'taken_back' : 'unknown';
+        // An older checkpoint of runs that overlapped says of some files only that nobody claimed them.
+        return running.some(run => run.checkpoint.unknownChanges) ? 'other_run' : 'taken_back';
+      };
+      // From the last time the file was as before the run, to the first time it was as it is now.
+      const last = found.at(-1)?.to;
+      const undone = found.map(step => step.to).lastIndexOf(found[0]?.from ?? ABSENT);
+      const reached = found.findIndex((step, index) => index > undone && step.to === last);
+      const steps = found.slice(undone + 1, reached + 1).map(step => ({ ...step, whose: whose(step.span) }));
+      const first = swapped.has(key) ? (swaps.stay ? -1 : 0) : steps.findIndex(step => step.whose === 'taken_back');
+      if (first < 0) {
+        plan.kept.push({ ...change, reason: swapped.has(key) ? 'other_run' : steps.find(step => step.whose !== 'user')?.whose as CheckpointKeptFile['reason'] ?? 'user' });
+        continue;
       }
+      const before = first > 0 ? steps[first]! : undefined;
+      if (before) {
+        const tree = spans[before.span - 1]!.tree;
+        plan.versions.set(tree, [...plan.versions.get(tree) ?? [], change.path]);
+      }
+      plan.restore.push(!before ? change : { path: change.path, status: before.from === ABSENT ? 'added' : last === ABSENT ? 'deleted' : 'modified' });
+      if (steps.slice(first).some(step => step.whose === 'user')) plan.editedFiles.push(change.path);
+      const nobody = unattributed.get(key);
+      if (claimedBy.size) plan.overlapFiles.push({ path: change.path, runIds: runOrder(claimedBy), kind: 'shared' });
+      else if (nobody && !changedBy.get(entry)!.own.has(key)) plan.overlapFiles.push({ path: change.path, runIds: runOrder(nobody), kind: 'unattributed' });
     }
-    return { restore, kept, overlapFiles };
+    plan.laterRunCount = laterRuns.size;
+    return plan;
+  }
+
+  /** For each file that changes along `trees`, its version before and after each change; `span` is the index of the pair of trees. */
+  private async versionsAcross(trees: readonly string[]): Promise<Map<string, { span: number; from: string; to: string }[]>> {
+    const versions = new Map<string, { span: number; from: string; to: string }[]>();
+    const spans = trees.slice(1).flatMap((tree, span) => tree === trees[span] ? [] : [{ span, pair: `${trees[span]} ${tree}` }]);
+    const output = await this.git(['diff-tree', '--stdin', '--raw', '--no-abbrev', '--no-renames', '-r', '-z'], undefined, spans.map(item => `${item.pair}\n`).join(''));
+    let at = -1;
+    const tokens = output.split('\0');
+    for (let i = 0; i < tokens.length; i += 1) {
+      // Each pair of trees is a line of its own before the differences between them.
+      const token = tokens[i]!;
+      const start = token.lastIndexOf('\n') + 1;
+      for (const line of token.slice(0, start).split('\n')) if (line) at = spans.findIndex((item, index) => index > at && item.pair === line);
+      const [oldMode, newMode, oldOid, newOid] = token.slice(start + 1).split(' ');
+      const file = tokens[i + 1];
+      if (token[start] !== ':' || !newOid || !file || !spans[at]) continue;
+      i += 1;
+      const version = (mode: string | undefined, oid: string | undefined): string => mode === '000000' ? ABSENT : `${mode} ${oid}`;
+      versions.set(file, [...versions.get(file) ?? [], { span: spans[at]!.span, from: version(oldMode, oldOid), to: version(newMode, newOid) }]);
+    }
+    return versions;
   }
 
   /** `base` with each of `paths` as it is in `from` (or absent where `from` has none). */
@@ -1134,9 +1286,9 @@ export class ProjectCheckpoints {
       const { entry, records } = await this.record(id);
       return this.withLiveTree(tracked, async (current, live) => {
         if (scope === 'project') return { checkpoint: entry.checkpoint, currentChanges: await live.changes(entry.tree, current, this.hidesPlan(entry)), busy: await this.busy(), scope };
-        const plan = await live.runUndoPlan(entry, records, current, options.starters);
+        const plan = await live.runUndoPlan(entry, records, current, options);
         return { checkpoint: entry.checkpoint, currentChanges: plan.restore, busy: await this.busy(), scope,
-          overlapFiles: plan.overlapFiles, keptFiles: plan.kept };
+          overlapFiles: plan.overlapFiles, keptFiles: plan.kept, editedFiles: plan.editedFiles, laterRunCount: plan.laterRunCount };
       });
     });
   }
@@ -1151,9 +1303,10 @@ export class ProjectCheckpoints {
     return this.exclusive(async () => {
       const tracked = await this.requireAvailable();
       const { entry } = await this.record(id);
-      // A run that ran alongside others reports only its own files; the window holds theirs too.
-      const own = entry.checkpoint.overlap && entry.checkpoint.runChanges
-        ? new Set(entry.checkpoint.runChanges.map(change => writePathKey(change.path))) : undefined;
+      // The window also holds what the user and other runs did meanwhile. A file nobody can place is shown when asked for.
+      const { overlap, runChanges, unknownChanges } = entry.checkpoint;
+      const own = (overlap || unknownChanges) && runChanges
+        ? new Set([...runChanges, ...filePath === undefined ? [] : unknownChanges ?? []].map(change => writePathKey(change.path))) : undefined;
       return this.withRunEnd(entry, tracked, async (end, target, reader) => {
         const result = await reader.treeDiff(entry.tree, end, this.hidesPlan(entry), filePath, own);
         if (filePath !== undefined && result.files.length === 0) {
@@ -1189,17 +1342,21 @@ export class ProjectCheckpoints {
       if (await this.busy()) throw new CheckpointError('CHECKPOINT_BUSY', 'Wait for the project agent runs to finish');
       const { entry, records } = await this.record(id);
       let target = await this.withoutReservedPaths(entry.tree);
-      const { checkpoint: backupCheckpoint, tree: backupTree } = await this.snapshotInner({ summary: entry.checkpoint.summary,
+      const { checkpoint: backupCheckpoint, tree: backupTree, recorded: backup } = await this.snapshotInner({ summary: entry.checkpoint.summary,
         conversationId: entry.checkpoint.conversationId, kind: 'before_restore' }, tracked);
-      const kept = scope === 'run' ? (await this.runUndoPlan(entry, records, backupTree, options.starters)).kept : [];
-      const leave = kept.map(change => change.path);
+      const plan = scope === 'run' ? await this.runUndoPlan(entry, records, backupTree, options) : null;
+      for (const [tree, files] of plan?.versions ?? []) target = await this.overlayTree(target, tree, files);
+      const leave = plan?.kept.map(change => change.path) ?? [];
       // It left the plan file out, and nobody else takes that file back now: it stays as it is.
       if (entry.planLeftOut && !this.planKept) {
         leave.push(...(await this.changes(target, backupTree, false)).map(change => change.path).filter(isPlanFilePath));
       }
       if (leave.length) target = await this.overlayTree(target, backupTree, leave);
       const restoredFiles = await this.changes(backupTree, target, this.planKept);
-      const unix = await this.withLineEndings('lf', restoredFiles.filter(change => change.status === 'modified' && !WINDOWS_SCRIPT.test(change.path)).map(change => change.path));
+      const written = new Set(records.flatMap(record => !record.asWritten ? [] : record.asWritten === 'both' ? [record.tree, record.endTree] : [record.tree]));
+      const later = new Map([...plan?.versions ?? []].flatMap(([tree, files]) => files.map(file => [file, tree] as const)));
+      const sourceOf = (file: string): string => later.get(file) ?? entry.tree;
+      const unix = await this.withLineEndings('lf', restoredFiles.filter(change => change.status === 'modified' && !WINDOWS_SCRIPT.test(change.path) && !written.has(sourceOf(change.path))).map(change => change.path));
       await this.withIndex(async index => {
         if (await this.workingTree(index) !== backupTree) {
           throw new CheckpointError('CHECKPOINT_WORKTREE_CONFLICT', 'Files changed after the pre-restore snapshot; no files were restored');
@@ -1217,7 +1374,14 @@ export class ProjectCheckpoints {
         }
       });
       await this.keepUnixLineEndings(unix, target);
-      return { checkpoint: entry.checkpoint, backupCheckpoint, restoredFiles, ...(scope === 'run' ? { keptFiles: kept } : {}) };
+      const back = new Set(restoredFiles.filter(change => change.status !== 'deleted').map(change => change.path));
+      if (scope === 'project' && written.has(entry.tree)) for (const file of await this.otherLineEndings(entry.tree, backup)) if (!leave.includes(file)) back.add(file);
+      for (const source of new Set([...back].map(sourceOf))) {
+        if (written.has(source)) await this.giveBackAsWritten(source, [...back].filter(file => sourceOf(file) === source));
+      }
+      // What changes after this moment is the user's again. The files are back by now: this never fails the undo.
+      await this.git(['update-ref', `${RESULT_REF_PREFIX}${backupCheckpoint.id}`, target]).catch(() => {});
+      return { checkpoint: entry.checkpoint, backupCheckpoint, restoredFiles, ...(plan ? { keptFiles: plan.kept } : {}) };
     });
   }
 
@@ -1231,8 +1395,8 @@ export class ProjectCheckpoints {
    * In a game's own repository Git follows the user's settings, and Git for Windows then writes LF as
    * CRLF; so does a `.gitattributes` with `text=auto` anywhere. `files` had LF before the undo wrote
    * them: those with CRLF now are written again as stored, unless the game asks for CRLF by name
-   * (`eol=crlf`). A checkpoint does not say what a file had before its run, so one that the run itself
-   * turned from CRLF into LF stays LF. The contents are back by now: this never fails the undo.
+   * (`eol=crlf`). Only for older checkpoints, which do not say what a file had before its run: one that
+   * the run itself turned from CRLF into LF stays LF. The contents are back by now: this never fails the undo.
    */
   private async keepUnixLineEndings(files: readonly string[], target: string): Promise<void> {
     try {
@@ -1243,9 +1407,37 @@ export class ProjectCheckpoints {
         await this.git(['read-tree', target], index);
         await this.git(['-c', 'core.autocrlf=input', 'checkout-index', '--force', '-z', '--stdin'], index, `${converted.join('\0')}\0`);
       });
-    } catch (error) {
-      warnCheckpointFailureOnce((message, detail) => console.warn(message, detail), this.folder, '[checkpoints] could not keep the line endings of undone files', {}, error);
-    }
+    } catch (error) { this.warnLineEndings(error); }
+  }
+
+  /** Gives `files`, just written by Git, the bytes they had when `tree` was recorded with `AS_WRITTEN`. Never fails the undo either. */
+  private async giveBackAsWritten(tree: string, files: readonly string[]): Promise<void> {
+    try {
+      const ids = new Map((await this.git(['ls-tree', '-r', '-z', tree])).split('\0').map(entry => [entry.slice(entry.indexOf('\t') + 1), entry.split(/[ \t]/u, 3)[2]!]));
+      for (const file of files) {
+        const stored = ids.get(file);
+        const wanted = ids.get(AS_WRITTEN + file) ?? stored;
+        const target = path.join(this.folder, file);
+        const bytes = await readText(target);
+        if (!stored || !wanted || !bytes || blobId(bytes, stored) === wanted) continue;
+        const lf = withLf(bytes);
+        // More than the line endings differs: some other filter's work.
+        if (blobId(lf, stored) !== stored) continue;
+        const crlf = Buffer.from(lf.toString('latin1').replaceAll('\n', '\r\n'), 'latin1');
+        await writeFile(target, wanted === stored ? lf : blobId(crlf, stored) === wanted ? crlf
+          : await runProjectGitBytes(this.folder, ['cat-file', 'blob', wanted], { maxBuffer: LINE_ENDINGS_MAX_BYTES + 1, signal: this.signal, gitDir: await this.gitDir() }));
+      }
+    } catch (error) { this.warnLineEndings(error); }
+  }
+
+  /** Files whose line endings, noted in both trees, differ between them, whether their text does or not. */
+  private async otherLineEndings(from: string, to: string): Promise<string[]> {
+    return (await this.git(['diff-tree', '-r', '-z', '--no-commit-id', '--no-renames', '--name-only', from, to, '--', AS_WRITTEN]).catch(() => ''))
+      .split('\0').filter(Boolean).map(file => file.slice(AS_WRITTEN.length)).filter(file => !isUnrecordedPath(file, this.planKept));
+  }
+
+  private warnLineEndings(error: unknown): void {
+    warnCheckpointFailureOnce((message, detail) => console.warn(message, detail), this.folder, '[checkpoints] could not keep the line endings of undone files', {}, error);
   }
 
   /** Explicitly opted-in initialization is the only operation allowed to create HEAD/index. */
@@ -1259,6 +1451,40 @@ export class ProjectCheckpoints {
       return this.list();
     });
   }
+}
+
+/** What a file is where it does not exist (see `versionsAcross`). */
+const ABSENT = '';
+
+/**
+ * The time from the start of `entry`'s run to now, cut at every known start and end of a run. A run
+ * whose end was never recorded (the app was closed) may have gone on until the next one, or an undo.
+ */
+function undoSpans(entry: RecordEntry, records: readonly RecordEntry[], current: string): UndoSpan[] {
+  const startMs = Date.parse(entry.checkpoint.createdAt);
+  const [points, runs]: [{ ms: number; tree: string }[], { run: RecordEntry; startMs: number; endMs: number; known: boolean }[]] = [[], []];
+  const oldestFirst = [...records].reverse().map(record => ({ record, ms: Date.parse(record.checkpoint.createdAt) }));
+  for (const { record, ms } of oldestFirst) {
+    const { kind, runId, completedAt } = record.checkpoint;
+    const known = !!completedAt && !!record.endTree;
+    const endMs = known ? Date.parse(completedAt) : oldestFirst.find(next => next.ms > ms && (next.record.checkpoint.runId || next.record.checkpoint.kind === 'before_restore'))?.ms ?? Infinity;
+    if (endMs <= startMs && record !== entry) continue;
+    if (ms > startMs) points.push({ ms, tree: record.tree });
+    if (kind === 'before_restore') {
+      if (ms > startMs && record.endTree) points.push({ ms, tree: record.endTree });
+    } else if (runId) {
+      if (known) points.push({ ms: endMs, tree: record.endTree! });
+      runs.push({ run: record, startMs: ms, endMs, known });
+    }
+  }
+  points.sort((a, b) => a.ms - b.ms);
+  points.push({ ms: Infinity, tree: current });
+  let from = startMs;
+  return points.map(({ ms, tree }) => {
+    const running = runs.filter(run => run.startMs <= from && run.endMs >= ms);
+    from = ms;
+    return { tree, running: running.map(({ run }) => run), unsure: running.some(run => !run.known) };
+  });
 }
 
 /** Runs `work` once everything queued for the project before it has settled, whatever became of that. */
@@ -1282,15 +1508,27 @@ async function removeDisposableIndex(index: string): Promise<void> {
   }
 }
 
-/** `crlf` with at least one CRLF, `lf` with only LF; null without line breaks, and for what is no text file. */
-async function lineEndings(file: string): Promise<'lf' | 'crlf' | null> {
+/** Null for what is no text file, or a very large one. */
+async function readText(file: string): Promise<Buffer | null> {
   try {
     const found = await lstat(file);
     if (!found.isFile() || found.size > LINE_ENDINGS_MAX_BYTES) return null;
     const bytes = await readFile(file);
-    if (bytes.includes(0) || !bytes.includes('\n')) return null;
-    return bytes.includes('\r\n') ? 'crlf' : 'lf';
+    return bytes.includes(0) ? null : bytes;
   } catch { return null; }
+}
+
+/** `crlf` with at least one CRLF, `lf` with only LF; null without line breaks, and for what is no text file. */
+async function lineEndings(file: string): Promise<'lf' | 'crlf' | null> {
+  const bytes = await readText(file);
+  return !bytes?.includes('\n') ? null : bytes.includes('\r\n') ? 'crlf' : 'lf';
+}
+
+function withLf(bytes: Buffer): Buffer { return Buffer.from(bytes.toString('latin1').replaceAll('\r\n', '\n'), 'latin1'); }
+
+/** Git's name for a file with these bytes, in the hash that `like`, another such name, is in. */
+function blobId(bytes: Buffer, like: string): string {
+  return createHash(like.length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 }
 
 /** Keeps a snapshot's index for the next one. Best effort: without it the next read is only slower. */
