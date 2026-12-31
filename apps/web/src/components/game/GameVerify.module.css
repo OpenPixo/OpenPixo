@@ -22,6 +22,7 @@
 .step summary { cursor: pointer; display: flex; justify-content: space-between; gap: 16px; font-size: 14px; }
 .step summary span { color: var(--text-muted); }
 .step p { margin: 6px 0 0; color: var(--text-muted); font-size: 13px; }
+.step .reason { max-height: 220px; overflow: auto; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .step pre {
   margin: 6px 0 0;
   max-height: 280px;

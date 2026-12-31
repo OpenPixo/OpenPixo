@@ -916,6 +916,7 @@ export const zhCN: Dict = {
   'settings.approvalMode.label': "工具审批",
   'settings.approvalMode.inApp': "应用内审批",
   'settings.approvalMode.inAppHint': "AI 修改文件或运行命令前，先在 OpenPixo 里征求你的同意。",
+  'settings.approvalMode.whenNeededHint': "AI 会自己修改这个游戏的文件、运行命令和联网。要改动游戏文件夹以外的东西，或者命令被它自带的保护拦下时，会先在 OpenPixo 里问你。",
   'settings.approvalMode.default': "默认",
   'settings.approvalMode.skip': "跳过权限",
   'settings.approvalMode.skipWarning': "AI 会直接修改文件、运行命令，不再询问。建议用于有版本控制的项目。",
@@ -5577,6 +5578,7 @@ export const zhCN: Dict = {
   // composer
   'composer.approvals.label': '审批模式',
   'composer.approvals.ask': '操作前询问',
+  'composer.approvals.askWhenNeeded': "需要时询问",
   'composer.approvals.auto': '全自动',
   'composer.approvals.unavailable': '不支持审批设置',
   'composer.approvals.nextTurn': '从下一轮对话生效，与设置中的选项同步。',

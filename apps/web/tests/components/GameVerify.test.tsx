@@ -209,6 +209,21 @@ it('says a Godot export was not tried for want of templates, and does not blame 
   expect(summary.queryByText(/for the agent/)).toBeNull();
 });
 
+// 2026-12-31: an experienced developer saw "Last verification: Failed · Build" for an hour. Opened, the row said "Build Failed" again.
+it('says why a step failed as soon as the row is open', async () => {
+  const step = (name: 'check' | 'build', rest: object) => ({ name, argv: [], exitCode: 0, durationMs: 1, logRef: `${name}-1`, timedOut: false, ...rest });
+  vi.stubGlobal('fetch', verifyWith(() => Response.json({ ...passed, status: 'failed', steps: [step('check', { status: 'passed', message: 'a note for the agent' }),
+    step('build', { status: 'failed', exitCode: 1, message: 'Two files name a path outside the game:\n- art/list.json:4' })] })));
+  renderGameView();
+  await flush();
+  fireEvent.click(verifyButton());
+  await flush();
+  const reason = screen.getByText(/art\/list\.json:4/);
+  expect(reason.closest('details')!.open).toBe(true);
+  expect(screen.queryByText(/a note for the agent/)).toBeNull();
+  expect(screen.queryByText(/Check the log for details/)).toBeNull();
+});
+
 it('localizes coded request errors and collapses unknown diagnostics', async () => {
   vi.stubGlobal('fetch', verifyWith(
     () => Response.json({ error: { code: 'MISSING_TOOL', message: 'raw engine lookup failure' } }, { status: 400 }),

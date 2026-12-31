@@ -917,6 +917,7 @@ export const en = {
   'settings.approvalMode.label': "Tool approval",
   'settings.approvalMode.inApp': "In-app approval",
   'settings.approvalMode.inAppHint': "Asks you in OpenPixo before the agent edits files or runs commands.",
+  'settings.approvalMode.whenNeededHint': "The AI edits this game's files, runs commands and uses the internet by itself. It asks you here before it changes anything outside the game's folder, and when its own protection stops a command.",
   'settings.approvalMode.default': "Default",
   'settings.approvalMode.skip': "Skip permissions",
   'settings.approvalMode.skipWarning': "The agent will edit files and run commands without asking. Best for projects under version control.",
@@ -5597,6 +5598,7 @@ export const en = {
   // composer
   'composer.approvals.label': 'Approval mode',
   'composer.approvals.ask': 'Ask before actions',
+  'composer.approvals.askWhenNeeded': "Ask when needed",
   'composer.approvals.auto': 'Full auto',
   'composer.approvals.unavailable': 'Approvals unavailable',
   'composer.approvals.nextTurn': 'Applies to the next turn and is shared with Settings.',

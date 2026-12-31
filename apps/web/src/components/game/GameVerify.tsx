@@ -18,7 +18,9 @@ export function StepLog({ step, url, headers }: { step: GameVerifyStep; url: str
   const t = useT();
   const [log, setLog] = useState<string | null>(null);
   const [error, setError] = useState(false);
-  return <details className={styles.step} onToggle={event => {
+  const failed = step.status === 'failed';
+  // A failed step says why without another click.
+  return <details className={styles.step} open={failed} onToggle={event => {
     if (!event.currentTarget.open || log !== null) return;
     void fetch(url, { headers }).then(async response => {
       if (!response.ok) throw new Error();
@@ -27,7 +29,8 @@ export function StepLog({ step, url, headers }: { step: GameVerifyStep; url: str
   }}>
     <summary><strong>{t(`gameVerify.step.${step.name}`)}</strong><span>{t(`gameVerify.status.${stepStatus(step)}`)}</span></summary>
     <p>{t('gameVerify.stepDetails', { code: step.exitCode ?? '—', ms: step.durationMs })}{step.timedOut ? ` · ${t('gameVerify.timedOut')}` : ''}</p>
-    {step.message && step.status !== 'passed' && step.reasonCode !== 'SCREENSHOT_HOST_UNAVAILABLE' ? <GameFailure context="verify" failure={{ code: step.reasonCode, detail: step.message }} fallback={step.status === 'failed' ? 'gameVerify.stepFailedHint' : 'gameVerify.stepUnavailableHint'} /> : null}
+    {failed && step.message && !step.reasonCode ? <p className={styles.reason}>{step.message}</p>
+      : step.message && step.status !== 'passed' && step.reasonCode !== 'SCREENSHOT_HOST_UNAVAILABLE' ? <GameFailure context="verify" failure={{ code: step.reasonCode, detail: step.message }} fallback={step.status === 'failed' ? 'gameVerify.stepFailedHint' : 'gameVerify.stepUnavailableHint'} /> : null}
     {step.argv.length ? <code className={styles.command}>{step.argv.join(' ')}</code> : null}
     <pre aria-label={t('gameVerify.log')}>{error ? t('gameVerify.loadFailed') : log ?? t('gameVerify.loading')}</pre>
   </details>;
