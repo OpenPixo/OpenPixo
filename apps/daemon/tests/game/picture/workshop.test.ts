@@ -63,13 +63,13 @@ describe('the folder where a picture is taken apart', { timeout: 60_000 }, () =>
     expect(prompt('plate2')).not.toContain('These stay');
   });
 
-  it('keeps a plate that an earlier version painted from the picture itself', async () => {
+  it.each(['plate1', 'writing-map'])('keeps the %s that an earlier version painted from the picture itself', async key => {
     await (await open(fakePainter().painter)).paint();
     const file = path.join(root, 'art/picture/level/edits.json'), records = JSON.parse(await readFile(file, 'utf8')) as Record<string, { from: string }>;
     // In the words of that version, and with nothing left in "tries" to take instead.
-    const { former } = pictureEdits(list).find(edit => edit.key === 'plate1')!;
+    const { former } = pictureEdits(list).find(edit => edit.key === key)!;
     await rm(path.join(root, 'art/picture/level/tries'), { recursive: true });
-    records.plate1!.from = createHash('sha256').update(former!).update(await readFile(path.join(root, 'art/picture/level/plate0.png'))).digest('hex').slice(0, 12);
+    records[key]!.from = createHash('sha256').update(former!).update(await readFile(path.join(root, 'art/picture/level/plate0.png'))).digest('hex').slice(0, 12);
     await writeFile(file, JSON.stringify(records));
     const none = fakePainter();
     await (await open(none.painter)).paint();

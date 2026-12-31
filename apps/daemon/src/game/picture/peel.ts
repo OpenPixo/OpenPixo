@@ -51,7 +51,7 @@ export async function peel(list: GamePictureList, source: PictureSource): Promis
   const picture = await source.read('plate0'), { w, h } = picture, u = Math.min(w, h) / 1000;
   const read = async (key: string) => resample(await source.read(key), picture, 'lanczos'), report = new PictureReport(), layers = cutLayers(list), words = liveWriting(list);
   const { clean, writing } = words ? takeWriting(picture, { erased: await source.read('writing'), map: await source.read('writing-map') }, u) : { clean: picture, writing: [] };
-  if (words && !writing.length) report.warn(95, 'writing', 'no text. Specify the exact words in "remove"');
+  if (words && clean === picture) report.warn(95, 'writing', 'nothing of "remove" was found. Name the exact words and things in it');
   const plates = [clean];
   for (let i = 1; i <= layers.length; i++) plates.push(await read(`plate${i}`));
 

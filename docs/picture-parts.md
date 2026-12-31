@@ -30,7 +30,8 @@ All in `apps/daemon/src/game/picture/`. Each knows only the ones before it.
   one who runs the command), `edits` (a folder of paintings, each asked for once), `workshop` (every edit of one
   picture with what it was made from, so a changed list repaints only what it changes). Live words go
   first: the edits without panels start from `clean.png`, the picture without its words. Painted from the picture
-  itself they brought the words back onto the empty stage. Whole figures can go this way too, when the game puts
+  itself they brought the words back onto the empty stage. What a list takes out besides words, such as a dotted path or a flash,
+  has its own colour in that map: it goes as well and leaves no place for words. Whole figures can go this way too, when the game puts
   its own there. What the edit painted anew around them, such as the road they stood on, then comes along, each
   change whole or not at all.
 - **Looking at an answer**: `scenery` (did the place between the removed things become another one), `leftover` (what
