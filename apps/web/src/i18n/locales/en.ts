@@ -967,6 +967,11 @@ export const en = {
   "chat.runError.localStorageFailureMessage": "The file could not be written to disk. Please make sure there is enough free space, then try again.",
   "chat.runError.title.tierUpgradeRequired": "Your current plan does not support this task",
   "chat.runError.tierUpgradeRequiredMessage": "Your current plan cannot continue this task. Please upgrade your plan and try again.",
+  "chat.runError.title.brokeOff": "The AI stopped before it was done",
+  "chat.runError.brokeOffMessage": "The AI's program closed in the middle of the work. What it has made so far is kept. Continue goes on from there.",
+  "chat.runError.outOfMemoryMessage": "The computer ran out of memory, and the AI's program closed. Close some other programs first.",
+  /** Follows the reason when a turn that had already worked on the game broke off. */
+  "chat.runError.workKept": "What it has made so far is kept. Continue goes on from there.",
   "chat.runError.title.generic": "The task could not be completed",
   'chat.runError.title.artifactMissing': "No files to preview",
   /** S23 · 以前这一格没有正文,报错卡因此落到兜底句上。 */

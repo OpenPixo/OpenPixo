@@ -252,6 +252,7 @@ export type RunFailureTitleKey =
   | 'chat.runError.title.hostPolicyBlock'
   | 'chat.runError.title.localStorageFailure'
   | 'chat.runError.title.tierUpgradeRequired'
+  | 'chat.runError.title.brokeOff'
   | 'chat.runError.title.generic';
 
 export interface RunFailureUi {
@@ -318,6 +319,51 @@ export interface RunFailureUi {
   omitsContactSupport?: boolean;
 }
 
+
+/**
+ * Failures that say nothing against the work itself: a program that closed, a lost connection, a limit that passes.
+ * After such a one the next turn can go on from the files that are there. The other rows would meet the same wall again
+ * (a step repeated in a loop, a conversation that is too long) or need the user first.
+ */
+const GOES_ON_AFTER: ReadonlySet<RunFailureMessageKey> = new Set<RunFailureMessageKey>([
+  null,
+  'chat.connectionDropped',
+  'chat.runError.agentCrashedMessage',
+  'chat.runError.agentReplyIncompleteMessage',
+  'chat.runError.timedOutMessage',
+  'chat.runError.inactivityTimeoutMessage',
+  'chat.runError.upstreamUnavailableMessage',
+  'chat.runError.rateLimitedMessage',
+  'chat.runError.modelWindowLimitMessage',
+  'chat.runError.modelWindowLimitMessageNoTime',
+  'chat.runError.usageLimitMessageAt',
+  'chat.runError.usageLimitMessageIn',
+  'chat.runError.usageLimitMessageNoTime',
+  'chat.runError.providerBusyMessage',
+  'chat.runError.appClosedMessage',
+]);
+
+/** Whether a turn that had already worked on the game goes on after this failure, where Retry would start it over. */
+export function goesOnAfterWork(ui: RunFailureUi, events: readonly { kind: string }[] | undefined): boolean {
+  return ui.primaryAction === 'retry' && !ui.hostedRecovery && GOES_ON_AFTER.has(ui.messageKey)
+    && (events ?? []).some(event => event.kind === 'tool_use');
+}
+
+/** The reasons that tell a user nothing beyond "it closed". With work done, the card says that instead. */
+export const CLOSED_WITHOUT_A_REASON: ReadonlySet<RunFailureMessageKey> = new Set<RunFailureMessageKey>([
+  null, 'chat.runError.agentCrashedMessage', 'chat.runError.agentReplyIncompleteMessage',
+]);
+
+/** The program's last words when Windows, or the system, had no memory left to give. */
+export function ranOutOfMemory(lastWords: string | null | undefined): boolean {
+  return /memory allocation of \d+ bytes failed|out of memory|cannot allocate memory|\bENOMEM\b|paging file is too small|页面文件太小/i.test(lastWords ?? '');
+}
+
+/** These say themselves that the work is kept. */
+export const SAYS_WORK_IS_KEPT: ReadonlySet<RunFailureMessageKey> = new Set<RunFailureMessageKey>([
+  'chat.runError.providerBusyMessage',
+  'chat.runError.appClosedMessage',
+]);
 
 /**
  * The browser↔daemon SSE stream ran out of reconnect budget.

@@ -961,6 +961,11 @@ export const zhCN: Dict = {
   "chat.runError.localStorageFailureMessage": "文件无法写入磁盘。请确认有足够的剩余空间后，再重新尝试。",
   "chat.runError.title.tierUpgradeRequired": "当前套餐不支持此任务",
   "chat.runError.tierUpgradeRequiredMessage": "当前套餐无法继续此任务，请升级套餐后重试。",
+  "chat.runError.title.brokeOff": "AI 中途停下了，还没做完",
+  "chat.runError.brokeOffMessage": "AI 程序在工作中途关闭了。已经做好的部分都还在，点「继续运行」就从那里接着做。",
+  "chat.runError.outOfMemoryMessage": "电脑内存不够了，AI 程序因此关闭。请先关掉一些别的程序。",
+  /** Follows the reason when a turn that had already worked on the game broke off. */
+  "chat.runError.workKept": "已经做好的部分都还在，点「继续运行」就从那里接着做。",
   "chat.runError.title.generic": "任务未能完成",
   "chat.runError.title.artifactMissing": "暂无可预览的文件",
   "chat.runError.artifactMissingMessage": "本次任务没有可预览的文件，请补充需要生成的内容后再试。",

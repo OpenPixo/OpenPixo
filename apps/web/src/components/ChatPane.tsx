@@ -145,7 +145,7 @@ import {
   type NextStepActionsVariant,
 } from './NextStepActions';
 
-import { daemonFailureVerdictFrom, formatModelWindowRetryAt, formatUsageLimitReset, isReconnectOwnedFailure, resolveRunErrorCardDescription, resolveRunFailureUi, RUN_FAILURE_FALLBACK_MESSAGE_KEY } from '../runtime/failure-guidance';
+import { daemonFailureVerdictFrom, formatModelWindowRetryAt, formatUsageLimitReset, CLOSED_WITHOUT_A_REASON, goesOnAfterWork, isReconnectOwnedFailure, ranOutOfMemory, resolveRunErrorCardDescription, resolveRunFailureUi, RUN_FAILURE_FALLBACK_MESSAGE_KEY, SAYS_WORK_IS_KEPT } from '../runtime/failure-guidance';
 
 
 import {
@@ -1617,11 +1617,23 @@ export function ChatPane({
     }
     return null;
   })();
+  // The turn had worked on the game when it broke off: the card says that this work is kept, and goes on instead of starting over.
+  const goesOn = !!retryAssistant && !!runFailureUi && !!onResumeRun && !accessErrorCopy
+    && (cardDescription.render === 'mapped' || cardDescription.render === 'fallback')
+    && goesOnAfterWork(runFailureUi, retryAssistant.events);
+  const closedWithoutAReason = goesOn && CLOSED_WITHOUT_A_REASON.has(runFailureUi!.messageKey);
   const displayError = (() => {
     if (accessErrorCopy) return t(accessErrorCopy.messageKey);
+    if (closedWithoutAReason) {
+      return ranOutOfMemory(failedRunErrorEvent?.stderrTail)
+        ? `${t('chat.runError.outOfMemoryMessage')} ${t('chat.runError.workKept')}` : t('chat.runError.brokeOffMessage');
+    }
     switch (cardDescription.render) {
       case 'none': return null;
-      case 'mapped': return t(cardDescription.messageKey, runFailureCopyVars);
+      case 'mapped': {
+        const reason = t(cardDescription.messageKey, runFailureCopyVars);
+        return goesOn && !SAYS_WORK_IS_KEPT.has(runFailureUi!.messageKey) ? `${reason} ${t('chat.runError.workKept')}` : reason;
+      }
       case 'fallback': return t(RUN_FAILURE_FALLBACK_MESSAGE_KEY);
       default: return cardDescription.text;
     }
@@ -1635,7 +1647,8 @@ export function ChatPane({
     && !(mappedMessageKey && cardDescription.text === t(mappedMessageKey, runFailureCopyVars));
   const displayErrorTitle = accessErrorCopy
     ? t(accessErrorCopy.titleKey)
-    : t(appErrorIsNews ? 'chat.runError.title.generic' : runFailureUi?.titleKey ?? 'chat.runError.title.generic', runFailureCopyVars);
+    : t(closedWithoutAReason ? 'chat.runError.title.brokeOff'
+      : appErrorIsNews ? 'chat.runError.title.generic' : runFailureUi?.titleKey ?? 'chat.runError.title.generic', runFailureCopyVars);
   /*
    * 这张顶层报错卡代表**哪一轮**。
    *
@@ -1668,11 +1681,11 @@ export function ChatPane({
   // With two recovery actions, wrap them as a pair so neither is stranded alone.
   const hostedRecovery = !accessErrorCopy && onOpenSettings ? runFailureUi?.hostedRecovery : undefined;
   const RecoveryActions = settingsLeadsCard || newConversationLeadsCard || hostedRecovery ? RunErrorCardActionGroup : Fragment;
-  // Whether this card continues the failed run in place of retrying it: the
-  // row opts in (a busy provider), the daemon kept the run's session, and the
-  // host can resume. Retry would start the turn over and drop that work.
-  const resumeLeadsCard =
-    runFailureUi?.continuesWhenResumable === true
+  // Whether this card continues the failed run in place of retrying it: the turn
+  // had already worked (`goesOn`), or the row opts in (a busy provider), the daemon
+  // kept the run's session, and the host can resume. Retry would start the turn over.
+  const resumeLeadsCard = goesOn
+    || runFailureUi?.continuesWhenResumable === true
     && retryAssistant?.resumable === true
     && !!onResumeRun
     && !accessErrorCopy;
