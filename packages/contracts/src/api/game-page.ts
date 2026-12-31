@@ -8,7 +8,7 @@
 
 /**
  * `waiting`: a newer version is there and somebody plays this one, said again for as long as that is so. `taking`: nobody plays, so the page loads itself again.
- * `stopped`: an error ended the game's drawing, or comes with every picture, so nothing moves any more; `error` says which. `goes-on` takes that back.
+ * `stopped`: an error ended the game's drawing, or comes with every picture, so nothing moves any more, or kept it from ever starting; `error` says which. `goes-on` takes that back.
  */
 export type GamePageNews = 'waiting' | 'taking' | 'stopped' | 'goes-on';
 /**

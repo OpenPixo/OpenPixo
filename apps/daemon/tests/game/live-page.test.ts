@@ -76,7 +76,8 @@ function page({ framed = true, script = LIVE_PAGE, ...more }: { framed?: boolean
   let drawing: (() => void)[] = [];
   const parent = { postMessage: ({ openpixo, error }: { openpixo: string; error?: string }) => { said.push(openpixo); if (error) errors.push(error); } };
   const reload = vi.fn(), pads = vi.fn((): object[] => []);
-  const scope: Record<string, unknown> = { ...more, setTimeout: (run: () => void) => setImmediate(run), performance: { now: () => clock }, document: { hasFocus: () => focused, querySelector: () => null, querySelectorAll: () => overlays },
+  const shows = { canvas: false, body: { innerText: '\n  ' }, readyState: 'loading' };
+  const scope: Record<string, unknown> = { ...more, setTimeout: (run: () => void) => setImmediate(run), performance: { now: () => clock }, document: Object.assign(shows, { hasFocus: () => focused, querySelector: (what: string) => what.startsWith('canvas') && shows.canvas ? {} : null, querySelectorAll: () => overlays }),
     navigator: { getGamepads: pads }, location: { href: 'http://127.0.0.1:5173/', reload }, setInterval: (tick: () => void) => ticks.push(tick),
     requestAnimationFrame: (draw: () => void) => drawing.push(draw),
     fetch: async () => { if (!answers) throw new TypeError('Failed to fetch'); },
@@ -87,7 +88,7 @@ function page({ framed = true, script = LIVE_PAGE, ...more }: { framed?: boolean
   const draw = (pictures: number) => { for (; pictures > 0; pictures--) { const now = drawing; drawing = []; for (const picture of now) { try { picture(); } catch (error) { fail(error as Error); } } } };
   const fail = (error: Error) => listeners.get('error')?.({ error, message: `Uncaught ${error}` });
   const ask = (picture: () => void) => (scope.requestAnimationFrame as (draw: () => void) => void)(picture);
-  return { live, reload, pads, said, errors, draw, ask, fail, overlay: overlays[0]!, load: () => listeners.get('load')!({}), focus: (value: boolean) => { focused = value; }, server: (value: boolean) => { answers = value; },
+  return { live, reload, pads, shows, said, errors, draw, ask, fail, overlay: overlays[0]!, load: () => listeners.get('load')!({}), focus: (value: boolean) => { focused = value; }, server: (value: boolean) => { answers = value; },
     press: (type = 'keydown') => listeners.get(type)!({ type }),
     hear: (openpixo: string, source: object = parent) => listeners.get('message')!({ source, data: { openpixo } }),
     wait: async (ms: number) => { for (let left = ms; left > 0; left -= 250) { clock += 250; for (const tick of ticks) tick(); await new Promise(resolve => setImmediate(resolve)); } } };
@@ -226,6 +227,38 @@ describe('a game that an error stops', () => {
     const still = page();
     still.fail(new Error('a button of a page')); still.draw(500);
     expect(still.said).toEqual([]);
+  });
+
+  // 2026-12-31: half of the game's files were older than the other half. One asked another for something it did not have, so
+  // nothing of the game ran, and the window stayed dark without a word.
+  it('says so of a game that never starts, once its page is loaded and still empty', async () => {
+    const shown = page();
+    shown.fail(new SyntaxError("The requested module '/src/art.ts' does not provide an export named 'boulder'"));
+    await shown.wait(5000);
+    expect(shown.said).toEqual([]);
+    shown.shows.readyState = 'complete';
+    await shown.wait(3000);
+    expect(shown.said).toEqual(['stopped']);
+    expect(shown.errors[0]).toContain("'boulder'");
+  });
+
+  it.each<[string, (shown: ReturnType<typeof page>) => void]>([
+    ['shows words', shown => { shown.shows.body.innerText = 'Tap to start'; }],
+    ['shows its canvas', shown => { shown.shows.canvas = true; }],
+    ['starts to draw', shown => { game(shown); shown.draw(5); }],
+  ])('says nothing of a page that %s in spite of an early error, and takes it back when that comes late', async (_, comes) => {
+    const early = page();
+    early.shows.readyState = 'complete';
+    early.fail(new Error('a sound that is not there')); comes(early);
+    await early.wait(5000);
+    expect(early.said).toEqual([]);
+    const late = page();
+    late.shows.readyState = 'complete';
+    late.fail(new Error('a sound that is not there'));
+    await late.wait(3000);
+    comes(late);
+    await late.wait(1000);
+    expect(late.said).toEqual(['stopped', 'goes-on']);
   });
 
   it('takes it back when the game draws again after all', () => {
