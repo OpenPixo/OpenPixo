@@ -2531,7 +2531,7 @@ export const zhCN: Dict = {
   'chat.freshLook.ready': "你的游戏做好了，可以玩了！",
   'chat.freshLook.stageReady': "阶段 {stage} 做好了，可以玩了！",
   'chat.freshLook.howToPlay': "看怎么玩、做了什么",
-  'chat.freshLook.goesOn': "现在就可以去玩。AI 会同时把每个画面和它的图片对一遍，丢了什么就补回来。通常需要 30 到 45 分钟，随时可以停止。",
+  'chat.freshLook.goesOn': "现在就可以去玩。AI 会同时把每个画面和它的图片对一遍，自己完整玩一局，不够好的地方就修。通常需要 30 到 45 分钟，随时可以停止。",
   'chat.freshLook.thenNext': "对完之后就是阶段 {stage}。不想等的话，停止 AI，就会出现继续的按钮。",
   'chat.freshLook.words': "应用给 AI 的要求",
   "chat.queuedStopAndSend": "停止并发送",

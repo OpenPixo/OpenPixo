@@ -462,6 +462,9 @@ builds in a row, and a rule against it changed nothing. So the app sends the sta
   window opens a conversation and sends `renderFreshLookKickoff`. Its agent has not built the game. It plays up to every screen
   that has a picture, lays the whole screen beside it, and repairs what the game lost, the biggest first. It keeps what plays
   better than the picture, and what the plan changed on purpose ([a picture is not always playable](prompt-composition.md#new-game-plan)).
+- It also plays the stage from its start to its end and looks at the picture of that whole round. A round that is won without
+  effort counts as a loss like a broken screen. On 2026-12-31 a builder saw in that picture that everything was won in 33 seconds
+  and wrote it down for a later stage, while it repaired every broken picture at once.
 - It uses `POST /api/projects/:id/game-plan/next-stage-conversation` with `look: true`, or `pixo game plan next-stage --look`.
   The daemon keeps `looks` in the plan's record: `due` when the stage is ready for the first time, `done` once the
   conversation is open. `GameStageView.look` says `due`. A game built before 2026-12-31 has none, and neither does an engine

@@ -129,12 +129,14 @@ const FRESH_LOOK_WORDS = ['现在请用新的眼光看一遍', 'Now look at it w
  * polish it, and no rule against that helped (ten builds in a row). Someone who has not built the game sees the
  * whole screen again: it took the camp of 2026-12-31 from "nearly" to its picture, without a new image.
  * It asks for what was lost, never for a copy: a picture is not always playable.
+ * How a round plays belongs to it: a builder saw in its own picture of a round that all eight treasures were home
+ * in 33 seconds with the water far below, and put that off for a later stage (2026-12-31).
  */
 export function renderFreshLookKickoff({ stage, total, locale }: NextGameStage): string {
   if (locale === 'zh-CN') {
-    return `${NEXT_STAGE_KICKOFF_OPENINGS[0]}阶段 ${stage}${total ? ` / 共 ${total}` : ''} 已经做好，可以玩了。${FRESH_LOOK_WORDS[0]}：玩到每一个有图片的界面，把整个画面和它的图片并排、同样大小地比较。游戏里丢了什么：哪里变得简陋、坏了、缺了、被挡住或者看不清？先修最明显的，一直修到画这些图的人一眼看去不觉得少了什么。比图片更好玩、更清楚的地方，还有计划里特意改的地方，都保留。尽量用已有的素材；确实需要新图片时，最后告诉我是哪些。`;
+    return `${NEXT_STAGE_KICKOFF_OPENINGS[0]}阶段 ${stage}${total ? ` / 共 ${total}` : ''} 已经做好，可以玩了。${FRESH_LOOK_WORDS[0]}：玩到每一个有图片的界面，把整个画面和它的图片并排、同样大小地比较。游戏里丢了什么：哪里变得简陋、坏了、缺了、被挡住或者看不清？先修最明显的，一直修到画这些图的人一眼看去不觉得少了什么。比图片更好玩、更清楚的地方，还有计划里特意改的地方，都保留。再从头到尾完整玩一次这个阶段，像一个熟悉游戏、想赢的人那样玩，然后看这一整局的图（\`pixo game playtest --fast\`）。计划答应的感觉，这一局给了吗：直到最后一刻，还有没有要怕的、要选的、盼着的？不费力气就赢了，或者有一段时间谁都不用做什么，和画面坏了一样严重。现在就修，不要留到后面的阶段：会玩的人还是能赢，但要靠自己挣来。同样的一局再玩一遍，最后告诉我玩起来哪里不一样了。尽量用已有的素材；确实需要新图片时，最后告诉我是哪些。`;
   }
-  return `${NEXT_STAGE_KICKOFF_OPENINGS[1]}Stage ${stage}${total ? ` of ${total}` : ''} is built and can be played. ${FRESH_LOOK_WORDS[1]}. Play up to every screen that has a picture and lay the whole screen beside its picture, at the same size. What did the game lose: what is plainer, broken, missing, hidden or hard to read? Repair the biggest losses first and go on until whoever drew the pictures would miss nothing at a glance. Keep what plays or reads better than the picture, and what the plan changed on purpose. Work with the art that is there. If something really needs new images, tell me at the end which ones.`;
+  return `${NEXT_STAGE_KICKOFF_OPENINGS[1]}Stage ${stage}${total ? ` of ${total}` : ''} is built and can be played. ${FRESH_LOOK_WORDS[1]}. Play up to every screen that has a picture and lay the whole screen beside its picture, at the same size. What did the game lose: what is plainer, broken, missing, hidden or hard to read? Repair the biggest losses first and go on until whoever drew the pictures would miss nothing at a glance. Keep what plays or reads better than the picture, and what the plan changed on purpose. Then play the stage once from its start to its end, as somebody who knows the game and wants to win, and look at the picture of that whole round (\`pixo game playtest --fast\`). Does the round give what the plan promises: is there something to fear, to choose or to hope for until its last moment? A round that is won without effort, or a stretch in which nobody has to do anything, is as big a loss as a broken screen. Repair it now, not in a later stage, so that a good player still wins but has to earn it. Play the same round again, and tell me at the end what plays differently. Work with the art that is there. If something really needs new images, tell me at the end which ones.`;
 }
 
 /** Whether the app wrote this message to have a stage laid beside its pictures. Nobody typed it, so the chat says what it is. */
@@ -151,10 +153,11 @@ export function freshLookStage(message: string | null | undefined): Pick<NextGam
 
 /** The stage a message the app wrote for a new conversation is about, whatever the user added below it. */
 export function kickoffStage(message: string | null | undefined, total: number): number | null {
+  const look = freshLookStage(message);
+  if (look) return look.total === total ? look.stage : null;
   for (let stage = 1; stage <= total; stage += 1) {
     for (const locale of ['en', 'zh-CN'] as const) {
-      const next = { stage, total, locale };
-      if (message?.startsWith(renderNextStageKickoff(next)) || message?.startsWith(renderFreshLookKickoff(next))) return stage;
+      if (message?.startsWith(renderNextStageKickoff({ stage, total, locale }))) return stage;
     }
   }
   return null;

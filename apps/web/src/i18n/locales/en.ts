@@ -2522,7 +2522,7 @@ export const en = {
   'chat.freshLook.ready': "Your game is ready to play!",
   'chat.freshLook.stageReady': "Stage {stage} is ready to play!",
   'chat.freshLook.howToPlay': "How to play, and what was built",
-  'chat.freshLook.goesOn': "Play it now. Meanwhile the AI lays every screen beside its picture and repairs what was lost. That usually takes 30 to 45 minutes, and you can stop it at any time.",
+  'chat.freshLook.goesOn': "Play it now. Meanwhile the AI lays every screen beside its picture, plays a whole round itself and repairs what falls short. That usually takes 30 to 45 minutes, and you can stop it at any time.",
   'chat.freshLook.thenNext': "Stage {stage} comes after that. If you don't want to wait for it, stop the AI, and the button to go on appears.",
   'chat.freshLook.words': "What the app asked the AI to do",
   /**
