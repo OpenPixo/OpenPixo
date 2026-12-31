@@ -2517,7 +2517,11 @@ export const en = {
   'chat.queuedSteerTextOnly': 'Only text fits into a running turn — send this one with its attachments separately',
   /** Under a message that was passed into a running turn: the reply above it already covers it. */
   'chat.steeredInto': 'Added to the turn above',
-  'chat.freshLook': "The app wrote this. Your game can be played now, also while the AI goes over it. That usually takes 30 to 45 minutes, and you can stop it at any time.",
+  'chat.freshLook.ready': "Your game is ready to play!",
+  'chat.freshLook.stageReady': "Stage {stage} is ready to play!",
+  'chat.freshLook.howToPlay': "How to play, and what was built",
+  'chat.freshLook.goesOn': "Play it now. Meanwhile the AI lays every screen beside its picture and repairs what was lost. That usually takes 30 to 45 minutes, and you can stop it at any time.",
+  'chat.freshLook.words': "What the app asked the AI to do",
   /**
    * C18: the queue row's leading button while a turn runs that cannot take the
    * message (the agent has no mid-turn input, or the row carries more than
@@ -4610,6 +4614,8 @@ export const en = {
   'chat.nextStage.cardCompare': "The AI has not compared the first screen as it is now with the picture you chose. If you go on, it does that first.",
   'chat.nextStage.cardRecord': "The AI has not written down yet how this stage came out. If you go on, it does that first.",
   'chat.nextStage.cardHeld': "A change to the plan waits for you above the message box. Answer that first, then choose here.",
+  'chat.nextStage.cardBusy': "The AI is still going over this game in another conversation. Tell it there what you want changed, or answer here when it is done.",
+  'chat.nextStage.watch': "See what it does",
   'chat.nextStage.takes': "The next stage usually takes half an hour to an hour and a half too. You are told when it is done or has a question.",
   'chat.nextStage.hint': "Usually half an hour to an hour and a half, with the approved plan.",
   'chat.nextStage.start': "Continue stage {stage} of {total} in a new conversation",

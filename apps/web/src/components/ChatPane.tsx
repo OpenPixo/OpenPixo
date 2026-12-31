@@ -1,4 +1,4 @@
-import { PRODUCT_NAME, finishedGameStage, gamePlanIsPending, isFreshLookKickoff, nextStageAnswer, offersNextStage, parseGameStageLabel, pendingAgentReconnect } from '@openpixo/contracts';
+import { PRODUCT_NAME, finishedGameStage, freshLookConversationTitle, freshLookStage, gamePlanIsPending, nextStageAnswer, nextStageConversationTitle, offersNextStage, parseGameStageLabel, pendingAgentReconnect } from '@openpixo/contracts';
 import { Button, ConfirmDialog } from '@openpixo/components';
 import { composerDraftKey, hasComposerDraft } from '../runtime/chat/composer-draft';
 import type { QueueHold } from '../runtime/chat/queue-hold';
@@ -86,6 +86,7 @@ import {
 } from '../runtime/chat/attachment-nav';
 import type { Dict } from '../i18n/types';
 import { copyToClipboard } from '../lib/copy-to-clipboard';
+import { FreshLookMessage, StageEndContext } from './chat/FreshLookMessage';
 import { SteeredNote } from './chat/SteeredNote';
 import { UserMessageEditor } from './chat/UserMessageEditor';
 import type { ComposerSlashAction } from './ChatComposer';
@@ -624,6 +625,8 @@ function latestAssistantRunId(messages: ChatMessage[]): string | undefined {
 
 /** How long an early "go on" waits, after its turn has ended, for the plan to say which stage is next. */
 const EARLY_GO_ON_WAIT_MS = 10_000;
+/** The languages the app names a stage's conversation in. */
+const STAGE_LOCALES = ['en', 'zh-CN'] as const;
 
 /** What the AI does first when the user goes on from a stage the app does not count as built yet. The plan's own note tells it. */
 const STAGE_CARD_FIRST = {
@@ -3468,8 +3471,25 @@ export function ChatPane({
   [latestTurn, nextUserContentByAssistantId, latestAssistantText]);
   const onCard = questionGoesOn(openQuestion, stageOffer, planApproved && endsLastStage(projectMetadata?.gamePlan, latestAssistantText, gamePlan.view));
   const cardHeld = planAsks?.kind === 'change' && openQuestion !== null && offersNextStage(openQuestion, null);
+  const builtStage = parseGameStageLabel(latestAssistantText)?.stage ?? null;
+  // An answer given meanwhile would put a second agent to work on the same files.
+  const cardBusy = openQuestion !== null && builtStage !== null && planApproved && projectRunActive && !streaming;
+  const lookConversationId = useMemo(() => (builtStage === null ? null
+    : conversations.find(({ title }) => STAGE_LOCALES.some((locale) => title === freshLookConversationTitle({ stage: builtStage, total: null, locale })))?.id ?? null),
+  [conversations, builtStage]);
+  /** Where the stage this conversation looks at was built: under its own title, or else in the chat before this one. */
+  const stageEndConversationId = useMemo(() => {
+    const looksAt = freshLookStage(messages.find((message) => message.role === 'user')?.content);
+    if (!looksAt) return null;
+    const others = conversations.filter(({ id }) => id !== activeConversationId);
+    const own = others.find(({ title }) => STAGE_LOCALES.some((locale) => title === nextStageConversationTitle({ ...looksAt, locale })));
+    const opened = conversations.find(({ id }) => id === activeConversationId)?.createdAt ?? Infinity;
+    return (own ?? others.filter(({ createdAt }) => createdAt < opened).sort((a, b) => b.createdAt - a.createdAt)[0])?.id ?? null;
+  }, [messages, conversations, activeConversationId]);
+  const openStageEnd = useMemo(() => (stageEndConversationId ? () => onSelectConversation(stageEndConversationId) : null), [stageEndConversationId, onSelectConversation]);
   const stageCard = useMemo<StageCard | null>(() => {
-    if (!latestTurn || !gamePlan.view || !(cardHeld || (onCard && planSettled))) return null;
+    if (!latestTurn || !gamePlan.view || !(cardBusy || cardHeld || (onCard && planSettled))) return null;
+    if (cardBusy) return { messageId: latestTurn.id, held: true, note: t('chat.nextStage.cardBusy'), ...(lookConversationId ? { onWatch: () => onSelectConversation(lookConversationId) } : {}) };
     if (cardHeld) return { messageId: latestTurn.id, held: true, note: t('chat.nextStage.cardHeld') };
     const review = planStageReview(gamePlan.view), gaps = currentStageGaps(gamePlan.view);
     return {
@@ -3479,7 +3499,7 @@ export function ChatPane({
       ...(nextStageOffered ? { takes: t('chat.nextStage.takes') } : {}),
       ...(review === 'ready' && gaps.length && onRequestOpenFile ? { onSeeLacks: () => onRequestOpenFile(PANEL_PLAN_SCREENS) } : {}),
     };
-  }, [latestTurn, gamePlan.view, cardHeld, onCard, planSettled, nextStageOffered, unseenMoments, onRequestOpenFile, t]);
+  }, [latestTurn, gamePlan.view, cardBusy, lookConversationId, onSelectConversation, cardHeld, onCard, planSettled, nextStageOffered, unseenMoments, onRequestOpenFile, t]);
   useEffect(() => {
     if (!earlyGoOn || streaming || earlyGoOn.conversationId !== activeConversationId) return undefined;
     const release = () => {
@@ -3914,6 +3934,7 @@ export function ChatPane({
                 ) : null}
                 <SkillNamesProvider skills={skills}>
                 <StageCardContext.Provider value={stageCard}>
+                <StageEndContext.Provider value={openStageEnd}>
                 <AutoCollapseGateContext.Provider value={autoCollapseGate}>
                 <ChatRows
                   items={visibleChatRenderItems}
@@ -3971,6 +3992,7 @@ export function ChatPane({
                   highlightedUserMessageId={chatRailHighlightedMessageId}
                 />
                 </AutoCollapseGateContext.Provider>
+                </StageEndContext.Provider>
                 </StageCardContext.Provider>
                 </SkillNamesProvider>
                 {displayError ? (
@@ -6021,15 +6043,13 @@ const UserMessage = memo(UserMessageImpl);
           />
         ) : message.content ? (
           <div className="user-text-wrap">
-            {(
-              <UserBubble content={displayContent} t={t} />
-            )}
+            {freshLookStage(message.content) ? <FreshLookMessage content={displayContent} t={t} /> : <UserBubble content={displayContent} t={t} />}
           </div>
         ) : null}
       </div>
       {message.content && !(editing && onEdit) ? (
         <div className="user-actions">
-          {isSteeredMessage(message) ? <SteeredNote t={t} /> : isFreshLookKickoff(message.content) ? <SteeredNote t={t} freshLook /> : null}
+          {isSteeredMessage(message) ? <SteeredNote t={t} /> : null}
           {/* 稿子**渲染出来**是「时间 → 复制 → 重试」(它的说明文字写的是「时间在最右」,
               和自己的 DOM 打架;用户 2026-08-26 指认以渲染为准)。
               时间不是动作,所以不给按钮那套 30px 命中框。 */}

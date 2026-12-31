@@ -449,6 +449,11 @@ builds in a row, and a rule against it changed nothing. So the app sends the sta
   The daemon keeps `looks` in the plan's record: `due` when the stage is ready for the first time, `done` once the
   conversation is open. `GameStageView.look` says `due`. A game built before 2026-12-31 has none, and neither does an engine
   the app cannot play.
+- The window leaves the conversation in which the stage was reported, so the new one opens with the news: the stage is ready to
+  play, a button leads to how to play it, and the words for the agent are folded (`FreshLookMessage`). Two makers had missed the
+  moment their game was done (2026-12-31).
+- While it works, the question at the end of the stage is held and says where the AI is. An answer there would have put a second
+  agent to work on the same files.
 - It waits for the user where they come first: a question about the plan or its art, a queued message, words in the message
   box, or an answer given to go on. Opening a game never starts it. Then the button for
   [what a screen still lacks](#what-a-screen-still-lacks) opens it.

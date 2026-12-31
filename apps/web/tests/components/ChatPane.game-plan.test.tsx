@@ -3,7 +3,7 @@
 // What the plan puts above the message box, with the chat around it: one question at a time,
 // nothing to decide during a turn, and no offer made from a plan read before the turn ended.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { renderFreshLookKickoff, type GamePlanView } from '@openpixo/contracts';
+import { freshLookConversationTitle, nextStageConversationTitle, renderFreshLookKickoff, type GamePlanView } from '@openpixo/contracts';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatPane } from '../../src/components/ChatPane';
@@ -491,10 +491,47 @@ describe('the next stage from the plan', () => {
       expect(onStartNextStageConversation).not.toHaveBeenCalled();
     });
 
-    it('says under the message that the app wrote it and the game can be played', async () => {
+    it('opens with the good news, and keeps the words for the AI folded', async () => {
       const [, answer] = building;
       show({ messages: [{ id: 'ask', role: 'user', content: renderFreshLookKickoff({ stage: 3, total: 4, locale: 'en' }), createdAt: 1 }, answer!], streaming: true });
-      expect(await screen.findByText(en['chat.freshLook'])).toBeInTheDocument();
+      const message = await screen.findByTestId('fresh-look-message');
+      expect(message).toHaveTextContent('Stage 3 is ready to play!');
+      expect(message).toHaveTextContent(en['chat.freshLook.goesOn']);
+      expect(within(message).getByText(/Now look at it with fresh eyes/).closest('details')).not.toHaveAttribute('open');
+    });
+
+    // 2026-12-31: the window went from a finished stage straight into the fresh look. How to play, and the question the
+    // stage ended with, stood in the conversation the user had just been taken from. They found it only by going back.
+    it('leads back to what the stage ended with', async () => {
+      const at = (id: string, title: string, createdAt: number) => ({ id, projectId: 'p1', title, createdAt, updatedAt: createdAt });
+      const next = { stage: 3, total: 4, locale: 'en' as const }, onSelectConversation = vi.fn();
+      const [, answer] = building;
+      show({
+        messages: [{ id: 'ask', role: 'user', content: renderFreshLookKickoff(next), createdAt: 1 }, answer!], streaming: true, onSelectConversation, activeConversationId: 'look',
+        conversations: [at('look', freshLookConversationTitle(next), 30), at('idea', 'An idea', 20), at('stage', nextStageConversationTitle(next), 10), at('plan', 'Plan', 5)],
+      } as never);
+      fireEvent.click(await screen.findByRole('button', { name: en['chat.freshLook.howToPlay'] }));
+      expect(onSelectConversation).toHaveBeenCalledWith('stage');
+    });
+
+    // Going on there would have put a second agent to work on the same files.
+    it.each([
+      ['how to go on', card, /Go on/],
+      ['what to change in a game that is whole', card.replace('Go on to stage 4: The ending', 'Go over the rain').replace('next-stage', 'rain'), /Go over the rain/],
+    ])('holds the question of the stage, %s, while another conversation works on the game', async (_name, asked, choice) => {
+      plan = ready();
+      runs = [{ id: 'run-look', projectId: 'rain-busy', status: 'running', createdAt: 30, updatedAt: 30 }];
+      const next = { stage: 3, total: 4, locale: 'en' as const }, onSelectConversation = vi.fn(), onSubmitQuestionForm = vi.fn();
+      show({
+        projectId: 'rain-busy', messages: reply(asked), onSubmitQuestionForm, onSelectConversation, activeConversationId: 'stage',
+        conversations: [{ id: 'look', projectId: 'p1', title: freshLookConversationTitle(next), createdAt: 30, updatedAt: 30 }],
+      } as never);
+      expect(await screen.findByTestId('stage-card-note')).toHaveTextContent(en['chat.nextStage.cardBusy']);
+      const turn = within(screen.getByTestId('assistant-message'));
+      fireEvent.click(turn.getByRole('radio', { name: choice }));
+      expect(turn.getByRole('button', { name: 'Next step' })).toBeDisabled();
+      fireEvent.click(turn.getByRole('button', { name: en['chat.nextStage.watch'] }));
+      expect(onSelectConversation).toHaveBeenCalledWith('look');
     });
 
     // Opening a game must not start half an hour of work. What its screens lack is offered, and goes to the fresh agent.

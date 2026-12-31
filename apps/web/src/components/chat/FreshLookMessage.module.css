@@ -1,0 +1,15 @@
+.card {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--shell-radius);
+  background: var(--bg-fill-tertiary);
+  color: var(--chat-text-strong);
+  overflow-wrap: anywhere;
+}
+
+.title { font-size: 16px; line-height: 24px; }
+.card p { margin: 0; line-height: 1.6; }
+.card summary { cursor: pointer; font-size: var(--chat-t-mini); color: var(--chat-text-soft); }
+.card details p { margin-top: 6px; font-size: var(--chat-t-mini); color: var(--chat-text-soft); white-space: pre-wrap; }
