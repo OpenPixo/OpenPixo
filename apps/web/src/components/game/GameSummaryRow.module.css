@@ -10,9 +10,8 @@
   justify-content: flex-start;
   gap: 8px;
   width: 100%;
-  height: var(--shell-subheader-height);
   min-height: var(--shell-subheader-height);
-  padding: 0 var(--shell-gutter);
+  padding: 6px var(--shell-gutter);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -51,6 +50,8 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* In a narrow panel the pills take a second line. Cut off, "Still differs from its picture" said nothing. */
+.meta:has(.pill) { flex-wrap: wrap; }
 
 .time { flex-shrink: 0; color: var(--text-faint); font-size: 13px; }
 
