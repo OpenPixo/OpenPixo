@@ -167,8 +167,13 @@ type CheckState =
   | { key: string; phase: 'done'; result: CheckGameTargetResponse };
 
 /** Session keys ProjectView reads to send the project's first message on open. */
-function queueKickoff(projectId: string, prompt: string, documents: readonly string[]) {
-  const attachments: ChatAttachment[] = documents.map(path => ({ path, name: path.slice(path.lastIndexOf('/') + 1), kind: 'file' }));
+function queueKickoff(projectId: string, prompt: string, documents: readonly string[], pictures: readonly string[]) {
+  const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+  const attachments: ChatAttachment[] = [
+    ...documents.map(path => ({ path, name: fileName(path), kind: 'file' as const })),
+    // `referencePath` numbers single pictures; the user knows them by their own names.
+    ...pictures.map(path => ({ path, name: path.startsWith('art/references/') ? fileName(path).replace(/^\d+-/, '') : fileName(path), kind: 'image' as const })),
+  ];
   try {
     if (attachments.length) window.sessionStorage.setItem(`pixo:auto-send-attachments:${projectId}`, JSON.stringify(attachments));
     window.sessionStorage.setItem(`pixo:auto-send-first:${projectId}`, '1');
@@ -197,8 +202,9 @@ interface MadeGame {
   /** The first message is built from this when the game opens, so it names only what is really there. */
   draft: WizardDraft;
   missingReferences: number;
-  /** Design documents in the game, sent with the first message. */
+  /** Design documents and pictures in the game, sent with the first message, where the user sees that they arrived. */
   documents: readonly string[];
+  pictures: readonly string[];
   pack?: { title: string; folder?: string };
   motionNames: string[];
   missingPack: StoreCatalogItem | null;
@@ -650,7 +656,7 @@ export function NewGameDialog({
         ...(game.motionNames.length ? { motionNames: game.motionNames } : {}),
         ...(game.documents.length ? { design: true } : {}),
       });
-      if (kickoff) queueKickoff(game.response.projectId, kickoff, game.documents);
+      if (kickoff) queueKickoff(game.response.projectId, kickoff, game.documents, game.pictures);
     }
     setCreating(true);
     try {
@@ -719,11 +725,12 @@ export function NewGameDialog({
 
       // Upload pictures and documents if any; one that is not written or not listed is missing, and the user is told.
       let missingReferences = 0;
-      let documents: readonly string[] = [];
+      let documents: readonly string[] = [], pictures: readonly string[] = [];
       if (references.length) {
         const uploaded = await uploadReferences(projectId, references);
         missingReferences = uploaded.failed.length;
         documents = uploaded.documents;
+        pictures = uploaded.paths;
         const added = uploaded.paths.length + documents.length;
         if (added) {
           await saveGameSetup(projectId, draftToSetup(enrichedDraft, uploaded.paths, documents))
@@ -733,7 +740,7 @@ export function NewGameDialog({
 
       const game = await addAssets({
         response: { ok: true, projectId, conversationId: created.conversationId, entryFile: created.entryFile },
-        draft: enrichedDraft, missingReferences, documents, motionNames: [], missingPack: selectedPack, missingMotions: selectedMotions,
+        draft: enrichedDraft, missingReferences, documents, pictures, motionNames: [], missingPack: selectedPack, missingMotions: selectedMotions,
       });
 
       rememberStudio(draft.studio);

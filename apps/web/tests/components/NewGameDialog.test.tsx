@@ -1009,6 +1009,23 @@ describe('NewGameDialog (1-screen launcher)', () => {
     expect(sessionStorage.getItem('pixo:auto-send-prompt:game-id')).toBe('A neon stealth tactics game');
   });
 
+  // 2026-12-31: a maker added a design and five pictures, saw only the design in the message, and thought the pictures were lost.
+  it('shows the pictures in the first message too, under the names they came with', async () => {
+    vi.mocked(createGameFromTemplate).mockResolvedValue(created);
+    vi.mocked(uploadReferences).mockResolvedValue({ paths: ['art/references/01-1-play.png', 'references/look/night.png'], documents: ['references/design.md'], failed: [] });
+    vi.mocked(saveGameSetup).mockResolvedValue({ setup: {}, missingSteps: [] });
+    render(<NewGameDialog initialPrompt="Bring the boats home" initialFiles={[new File(['# Plan'], 'design.md'), new File(['x'], '1-play.png', { type: 'image/png' })]} onClose={vi.fn()} onCreated={vi.fn()} />);
+    await engineRow();
+    expect(screen.getByRole('img', { name: '1-play.png' }).getAttribute('title')).toBe('1-play.png');
+    fireEvent.click(screen.getByTestId('new-game-submit'));
+    await waitFor(() => expect(sessionStorage.getItem('pixo:auto-send-prompt:game-id')).toBeTruthy());
+    expect(JSON.parse(sessionStorage.getItem('pixo:auto-send-attachments:game-id')!)).toEqual([
+      { path: 'references/design.md', name: 'design.md', kind: 'file' },
+      { path: 'art/references/01-1-play.png', name: '1-play.png', kind: 'image' },
+      { path: 'references/look/night.png', name: 'night.png', kind: 'image' },
+    ]);
+  });
+
   it('puts a design into the game, lists it in the setup and sends it with the first message', async () => {
     localeState.locale = 'en';
     vi.mocked(createGameFromTemplate).mockResolvedValue(created);
