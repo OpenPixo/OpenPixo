@@ -1,7 +1,7 @@
 import { Button } from '@openpixo/components';
-import type { GameEngineId } from '@openpixo/contracts';
+import type { GameEngineId, GamePageMessage } from '@openpixo/contracts';
 import { LoaderCircle, Play } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 
 import { useT } from '../../i18n';
 import { Icon } from '../Icon';
@@ -55,13 +55,15 @@ export function gameStageContent({ running, liveUrl, shot, engine, starterOnly }
  * game. A canvas engine's page never scrolls, whatever the project's own CSS
  * does; a page-based web game may need to.
  */
-export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, plan, lookSrc, playable, ring, keys, newVersion, aiWorks, onFix, bare, cover }: {
+export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, loadingShot, notYet, plan, lookSrc, playable, ring, keys, newVersion, aiWorks, onFix, bare, cover }: {
   content: GameStageContent;
   /**
    * Set while the game is installing or starting. The stage then says so, also over
    * the last picture, instead of offering a second Run button next to the toolbar's Stop.
    */
   startingLabel?: string | undefined;
+  /** The game as it was seen last, or the moment it is started at. It stays until the live game has something to show. */
+  loadingShot?: string | undefined;
   notYet?: GameNotYet | undefined;
   /** The plan that waits for the user's yes, to read while there is no game. */
   plan?: ReactNode;
@@ -105,7 +107,7 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   return <>
   {building && content.kind === 'live' ? <p key="building" className={styles.building} role="note">{t('panel.game.stillBuildingNote')}</p> : null}
   <div key="stage" className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind} data-bare={bare || undefined} data-covered={cover ? true : undefined}>
-    {content.kind === 'live' ? <GameFrame key={`${content.url}#${reloadKey}`} url={content.url} fixedPage={content.fixedPage} keys={keys ?? ownKeys} onLoaded={newVersion?.onLoaded} /> : null}
+    {content.kind === 'live' ? <GameFrame key={`${content.url}#${reloadKey}`} url={content.url} fixedPage={content.fixedPage} keys={keys ?? ownKeys} onLoaded={newVersion?.onLoaded} shot={loadingShot} /> : null}
     {content.kind === 'shot' || (content.kind === 'native' && content.shot) ? (
       <img className={dimmed ? `${styles.shot} ${styles.dimmed}` : styles.shot} src={content.kind === 'shot' ? content.shot.src : content.shot!.src}
         alt={content.kind === 'shot' ? content.shot.alt : content.shot!.alt} data-testid="panel-game-shot" />
@@ -160,17 +162,46 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
 /** Where in the game's own files, without the address it is played from. */
 const errorForAi = (error: string) => error.replaceAll(/https?:\/\/[^/\s)]+\//g, '').replaceAll(/\?[\w=&.%-]*(?=:\d)/g, '');
 
-/** One loading of the game. The next one takes its place, and keeps the keys if this one had them. */
-function GameFrame({ url, fixedPage, keys, onLoaded }: { url: string; fixedPage: boolean; keys: MutableRefObject<boolean>; onLoaded: (() => void) | undefined }) {
+/** A page of ours has said by then that it loads. One of another dev server never says anything. */
+const LOADS_BY_MS = 500;
+/** Whatever such a page shows after that is what there is to see. */
+const LOADED_BY_MS = 30_000;
+
+/**
+ * One loading of the game. The next one takes its place, and keeps the keys if this one had them.
+ * A game shows nothing while it loads its pictures: up to ten seconds of a dark field after Run, seen by a first-time user on
+ * 2026-12-31. Until its page says that there is something to see, its last picture stays, and the mouse and keys go through.
+ */
+function GameFrame({ url, fixedPage, keys, onLoaded, shot }: { url: string; fixedPage: boolean; keys: MutableRefObject<boolean>; onLoaded: (() => void) | undefined; shot: string | undefined }) {
   const t = useT();
   const frame = useRef<HTMLIFrameElement>(null);
+  const [shows, setShows] = useState(false);
+  const ours = useRef(false);
+  const timer = useRef<number>();
+  useEffect(() => {
+    const onMessage = ({ source, data }: MessageEvent<Partial<GamePageMessage> | null>) => {
+      if (!frame.current || source !== frame.current.contentWindow) return;
+      if (data?.openpixo === 'loads') ours.current = true;
+      if (data?.openpixo === 'shows' || data?.openpixo === 'stopped') setShows(true);
+    };
+    window.addEventListener('message', onMessage);
+    const last = window.setTimeout(() => setShows(true), LOADED_BY_MS);
+    return () => { window.removeEventListener('message', onMessage); window.clearTimeout(last); window.clearTimeout(timer.current); };
+  }, []);
   useLayoutEffect(() => {
     const own = frame.current;
     return () => { if (own && document.activeElement === own) keys.current = true; };
   }, [keys]);
-  return <iframe ref={frame} className={styles.frame} title={t('gameRun.preview')}
+  return <><iframe ref={frame} className={styles.frame} title={t('gameRun.preview')}
     sandbox="allow-scripts allow-same-origin allow-pointer-lock" referrerPolicy="no-referrer"
     allow="fullscreen; gamepad; camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'"
     scrolling={fixedPage ? 'no' : undefined} data-testid="panel-game-frame" src={url}
-    onLoad={() => { onLoaded?.(); if (keys.current) { keys.current = false; giveKeysToGame(frame.current); } }} />;
+    onLoad={() => {
+      onLoaded?.(); if (keys.current) { keys.current = false; giveKeysToGame(frame.current); }
+      timer.current = window.setTimeout(() => { if (!ours.current) setShows(true); }, LOADS_BY_MS);
+    }} />
+    {shows ? null : <div className={styles.loading} role="status" data-testid="panel-game-loading">
+      {shot ? <img className={`${styles.shot} ${styles.dimmed}`} src={shot} alt="" /> : null}
+      <p className={styles.startingShot}><LoaderCircle size={16} aria-hidden="true" className={styles.spinner} />{t('gameRun.status.starting')}</p>
+    </div>}</>;
 }

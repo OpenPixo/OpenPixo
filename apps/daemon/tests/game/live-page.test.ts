@@ -74,10 +74,10 @@ function page({ framed = true, script = LIVE_PAGE, ...more }: { framed?: boolean
   let clock = 0, focused = true, answers = true, whole = true;
   const listeners = new Map<string, (event: object) => void>(), ticks: (() => void)[] = [], said: string[] = [], asked: string[] = [], errors: string[] = [], overlays = [{ remove: vi.fn() }];
   let drawing: (() => void)[] = [];
-  const parent = { postMessage: ({ openpixo, error }: { openpixo: string; error?: string }) => { said.push(openpixo); if (error) errors.push(error); } };
+  const parent = { postMessage: ({ openpixo, error }: { openpixo: string; error?: string }) => { (more as { tells?: string[] }).tells?.push(openpixo); if (openpixo === 'loads' || openpixo === 'shows') return; said.push(openpixo); if (error) errors.push(error); } };
   const reload = vi.fn(), pads = vi.fn((): object[] => []);
   const shows = { canvas: false, body: { innerText: '\n  ' }, readyState: 'loading' };
-  const scope: Record<string, unknown> = { ...more, setTimeout: (run: () => void) => setImmediate(run), performance: { now: () => clock }, document: Object.assign(shows, { hasFocus: () => focused, querySelector: (what: string) => what.startsWith('canvas') && shows.canvas ? {} : null, querySelectorAll: (what: string) => what === 'vite-error-overlay' ? overlays : [{ src: 'http://127.0.0.1:5173/src/main.ts?t=1' }, { src: 'https://elsewhere.example/a.js' }] }),
+  const scope: Record<string, unknown> = { ...more, setTimeout: (run: () => void) => setImmediate(run), performance: { now: () => clock }, document: Object.assign(shows, { hasFocus: () => focused, querySelector: (what: string) => what.startsWith('canvas') && shows.canvas ? {} : null, querySelectorAll: (what: string) => what === 'vite-error-overlay' ? overlays : what === 'canvas' ? (more as { canvases?: object[] }).canvases ?? [] : [{ src: 'http://127.0.0.1:5173/src/main.ts?t=1' }, { src: 'https://elsewhere.example/a.js' }] }),
     navigator: { getGamepads: pads }, location: { href: 'http://127.0.0.1:5173/', origin: 'http://127.0.0.1:5173', reload }, URL, URLSearchParams, setInterval: (tick: () => void) => ticks.push(tick),
     requestAnimationFrame: (draw: () => void) => drawing.push(draw),
     fetch: async (url: string) => { if (!answers) throw new TypeError('Failed to fetch'); asked.push(url); return { ok: whole }; },
@@ -470,4 +470,36 @@ describe('with a real Vite', () => {
     expect(await text(url)).not.toContain('html-proxy');
     await expect(readdir(path.join(data, 'game-run'))).rejects.toThrow();
   }, 90_000);
+});
+
+// 2026-12-31: for up to ten seconds after Run the first-time user looked at a dark field. The page was there, the game was not.
+describe('a game that is still loading', () => {
+  /** `paint`: what the game's canvas shows, as the colour of its left and its right half. */
+  const canvas = { width: 1280, height: 720 };
+  const shown = (paint: { left: number; right: number }, told: string[] = []) => {
+    class Small { constructor(readonly width: number, readonly height: number) {}
+      getContext = () => ({ drawImage: () => undefined, getImageData: () => ({ data: Uint8ClampedArray.from({ length: this.width * this.height * 4 }, (_, at) => (at >> 2) % this.width < this.width / 2 ? paint.left : paint.right) }) }); }
+    const one = page({ OffscreenCanvas: Small, canvases: [canvas], tells: told } as object);
+    const loop = () => one.ask(loop);
+    one.ask(loop);
+    return { ...one, told };
+  };
+
+  it('says so first, and then once that there is something to see', () => {
+    const paint = { left: 20, right: 20 }, { draw, told } = shown(paint);
+    draw(200);
+    expect(told).toEqual(['loads']);
+    paint.right = 90;
+    draw(200);
+    expect(told).toEqual(['loads', 'shows']);
+  });
+
+  it('is there as soon as its page has words or a picture, without a canvas', async () => {
+    const told: string[] = [], one = page({ tells: told } as object);
+    await one.wait(1000);
+    expect(told).toEqual(['loads']);
+    one.shows.body.innerText = 'Once upon a time';
+    await one.wait(1000);
+    expect(told).toEqual(['loads', 'shows']);
+  });
 });

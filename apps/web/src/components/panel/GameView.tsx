@@ -153,10 +153,12 @@ export function GameView({
   const splitOpen = (hasTuning && tuningOpen) || (Boolean(run.run.logTail) && logsOpen);
   const split = useGameSplit();
 
+  const shot = newestShot(verify, playtest, t);
+  const startImage = startAt ? startPoints.find(({ opensAt }) => opensAt === startAt.opensAt)?.image : undefined;
   const stage = gameStageContent({
     running: run.run.status === 'running' || run.url !== null,
     liveUrl,
-    shot: newestShot(verify, playtest, t),
+    shot,
     engine: run.run.engine,
     starterOnly: notYet !== undefined && notYet !== 'planning' && run.run.starterOnly === true,
   });
@@ -237,6 +239,7 @@ export function GameView({
             reloadKey={version.reloadKey} newVersion={version} aiWorks={agentRunning === true}
             onFix={onShowAi && runEnabled && !viewerOnly && notYet === undefined ? error => { void onShowAi(t('panel.game.stoppedPrompt', { error }), []); } : undefined}
             startingLabel={runEnabled && (run.installing || run.run.status === 'starting') ? run.statusLabel : undefined}
+            loadingShot={startImage ? `${verify.base}/${startImage}` : startAt ? undefined : shot?.src}
             notYet={notYet} plan={plan} lookSrc={look ? projectRawUrl(projectId, look) : undefined} playable={verify.result?.status === 'passed'}
             ring={stage.kind === 'live' && !mark.taking && !mark.picture ? guide?.stageRing ?? undefined : undefined}
             bare={mark.taking && stage.kind === 'live'} cover={mark.picture ? <GameMarkSheet mark={mark} /> : undefined} />

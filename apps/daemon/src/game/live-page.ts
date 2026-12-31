@@ -17,6 +17,9 @@ import { lastScriptCommand } from './install-deps.js';
  * between, Phaser and three.js never ask again, and the player sees a game that seems to wait. So does one that asks first
  * and then fails in every picture. An error alone is none of this, and neither is a page that draws only when it is clicked.
  * A game that fails before its first picture never starts: its page is loaded, and nothing is on it.
+ *
+ * And it tells when there is something to see. A game draws from its first moment, and everything it draws is empty until its
+ * pictures are loaded: the view around it leaves the last picture of the game in place until then.
  */
 export const LIVE_PAGE = `const openpixo = (() => {
   const now = () => performance.now(), framed = parent !== window;
@@ -30,7 +33,22 @@ export const LIVE_PAGE = `const openpixo = (() => {
   for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel']) addEventListener(type, () => { if (type !== 'pointermove' || document.hasFocus()) used = now(); }, { capture: true, passive: true });
   const draw = window.requestAnimationFrame?.bind(window), second = 60;
   let draws = false, asked = 0, faults = 0, error = null, stopped = false, early = null, empty = false;
-  if (draw) window.requestAnimationFrame = picture => { draws = true; asked++; return draw(picture); };
+  // Right after the game has drawn: a moment later the browser has emptied a WebGL canvas.
+  let shown = false, looks = 0;
+  const painted = canvas => {
+    if (!canvas.width || !canvas.height) return false;
+    const small = new OffscreenCanvas(32, 18).getContext('2d', { willReadFrequently: true });
+    small.drawImage(canvas, 0, 0, 32, 18);
+    const { data } = small.getImageData(0, 0, 32, 18);
+    return data.some((part, at) => Math.abs(part - data[at % 4]) > 8);
+  };
+  const look = () => {
+    if (shown) return;
+    try { shown = Boolean(document.body?.innerText.trim() || document.querySelector('img, svg, video')) || [...document.querySelectorAll('canvas')].some(painted); } catch { shown = true; }
+    if (shown) say('shows');
+  };
+  if (framed) say('loads');
+  if (draw) window.requestAnimationFrame = picture => { draws = true; asked++; return draw(shown ? picture : at => { try { return picture(at); } finally { if (looks++ % 10 === 0) look(); } }); };
   const watch = left => draw(() => {
     if (left) { watch(left - 1); return; }
     const stands = !asked || faults > second / 2;
@@ -57,6 +75,7 @@ export const LIVE_PAGE = `const openpixo = (() => {
   });
   setInterval(() => {
     if (padUsed()) used = now();
+    look();
     const blank = early !== null && !draws && document.readyState === 'complete' && now() - early.at > 1000 && !document.querySelector('canvas, vite-error-overlay') && !document.body.innerText.trim();
     if (blank !== empty) { empty = blank; say(blank ? 'stopped' : 'goes-on', blank ? { error: early.says, neverStarted: true } : {}); }
     if (changed === null || asking) return;
