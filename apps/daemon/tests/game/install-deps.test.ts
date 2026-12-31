@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -296,6 +296,19 @@ it('installs again in a game folder that was renamed', async () => {
   const pnpm = await fakePackageManager('pnpm');
   expect(await installGameDependencies(game, data, id => id === 'node' ? process.execPath : pnpm)).toMatchObject({ status: 'installed', installCommand: 'pnpm install' });
   expect(await seen(game)).toMatchObject({ argv: ['install', NO_QUESTION], storeDir: store });
+});
+
+// A developer's node_modules can be a link to the one of another checkout. Not asked, pnpm empties that one (tried with 10.33.2).
+it("leaves pnpm its question when node_modules is a link to another folder's", async () => {
+  unsetPackageCacheEnv();
+  const game = path.join(root, 'linked'), other = path.join(root, 'other-checkout', 'node_modules');
+  await mkdir(game); await mkdir(other, { recursive: true });
+  await writeFile(path.join(game, 'package.json'), JSON.stringify({ packageManager: 'pnpm@10.33.2' }));
+  await writeFile(path.join(other, '.modules.yaml'), JSON.stringify({ storeDir: path.join(game, '.pnpm-store', 'v10'), virtualStoreDir: path.join(other, '.pnpm') }));
+  await symlink(other, path.join(game, 'node_modules'), 'junction');
+  const pnpm = await fakePackageManager('pnpm');
+  await installGameDependencies(game, path.join(root, 'data'), id => id === 'node' ? process.execPath : pnpm);
+  expect((await seen(game)).argv).toEqual(['install']);
 });
 
 /* The same sandbox refuses npm's cache under the user profile: npm fails with EPERM. */

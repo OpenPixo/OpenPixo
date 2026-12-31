@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { GamePackageManager } from '@openpixo/contracts';
 import { envValue } from './npm-registry.js';
@@ -28,7 +28,8 @@ export function gamePackageCacheRoot(dataDir: string): string {
  * pnpm asks before it builds an unusable node_modules again: one that links to another store, was made
  * by another pnpm, or came along when the game folder was renamed, moved or copied. Without a terminal
  * it stops instead (ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY), every time. Whoever installs here wants
- * the packages, so there is nothing to ask. pnpm reads this setting from the environment as the string
+ * the packages, so there is nothing to ask, unless node_modules is a link: then the packages it would
+ * delete are another folder's. pnpm reads this setting from the environment as the string
  * "false", which it treats as true, so it goes on the command line.
  */
 const PNPM_NO_QUESTION_ARGV = ['--config.confirm-modules-purge=false'];
@@ -64,7 +65,7 @@ export interface GamePackageCacheOptions {
  */
 export async function gamePackageCacheSetup(packageManager: GamePackageManager, dataDir: string,
   { cwd, env = process.env }: GamePackageCacheOptions): Promise<GamePackageCacheSetup> {
-  const setup: GamePackageCacheSetup = { env: {}, argv: packageManager === 'pnpm' ? [...PNPM_NO_QUESTION_ARGV] : [], notes: [] };
+  const setup: GamePackageCacheSetup = { env: {}, argv: packageManager === 'pnpm' && !await isLink(path.join(cwd, 'node_modules')) ? [...PNPM_NO_QUESTION_ARGV] : [], notes: [] };
   /** Config the package manager reads from `npm_config_<name>`, and its folder in the daemon root. */
   const wanted: Array<[config: string, folder: string]> = [];
   let movingFrom: string | null = null;
@@ -110,6 +111,8 @@ async function linkedPnpmStore(cwd: string): Promise<string | null> {
   catch { value = /^storeDir:\s*['"]?(.+?)['"]?\s*$/mu.exec(text)?.[1]; }
   return typeof value === 'string' && path.isAbsolute(value) ? path.normalize(value) : null;
 }
+
+const isLink = async (file: string) => (await lstat(file).catch(() => null))?.isSymbolicLink() === true;
 
 function isInside(parent: string, child: string): boolean {
   const relative = path.relative(parent, child);
