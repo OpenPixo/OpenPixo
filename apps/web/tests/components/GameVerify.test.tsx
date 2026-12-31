@@ -41,7 +41,9 @@ it('refreshes a playable preview during a build, showing its issues without star
     await flush();
     await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(screen.getByTestId('panel-game-shot').getAttribute('src')).toContain('/battle');
-    // The AI's own check says so in its line, and tells the rest when it is opened.
+    // Once the AI is done, its own check says so in its line, and tells the rest when it is opened.
+    view.rerenderGame({ agentRunning: false });
+    await flush();
     fireEvent.click(within(screen.getByTestId('game-verify-summary')).getAllByRole('button', { expanded: false })[0]!);
     expect(screen.getByText('card: text overflow')).toBeTruthy();
     expect(callsTo(api, '/game/run', 'POST')).toHaveLength(0);
@@ -66,10 +68,11 @@ it('replaces a stored failure with a later result that has no screenshot', async
         ? { ...passed, status: 'failed', steps: [step('check', 'failed', 'check-1')] }
         : { ...passed, steps: [step('check', 'passed', 'check-4'), step('build', 'passed', 'build-4')] });
     }));
-    const view = renderGameView({ agentRunning: true });
+    const view = renderGameView();
     await flush();
     const summary = () => within(screen.getByTestId('game-verify-summary'));
     expect(summary().getByTitle('Check: Failed')).toBeTruthy();
+    view.rerenderGame({ agentRunning: true });
     await act(() => vi.advanceTimersByTimeAsync(2500));
     expect(summary().getByTitle('Check: Passed')).toBeTruthy();
     expect(summary().getByTitle('Build: Passed')).toBeTruthy();
@@ -513,11 +516,12 @@ it.each([
   expect(takeProjectComposerPrefill('game')!.text).toContain(`- ${lines[0]}`);
 });
 
-// First-time user, 2026-12-30: "上次验证 失败" stood in red under a game the AI was still building.
-it('holds back the agent’s own failed check while a new game is built for the first time', async () => {
+// First-time user, 2026-12-30: "上次验证 失败" stood in red under a game the AI was still building. A day later it stood there
+// while the AI changed a finished game, and opened on eighteen lines of its own notes. Minutes later all of it was repaired.
+it.each([['while a new game is built for the first time', 'building'], ['while it changes a finished game', undefined]] as const)('holds back the agent’s own failed check %s', async (_, notYet) => {
   const failed: GameVerifyResult = { ...passed, status: 'failed', steps: [{ name: 'run', status: 'failed', argv: [], exitCode: 1, durationMs: 1, logRef: 'run', timedOut: false }] };
   vi.stubGlobal('fetch', routeFetch((path) => path.endsWith('/game/verify/latest') ? Response.json(failed) : undefined));
-  const view = renderGameView({ agentRunning: true, notYet: 'building' });
+  const view = renderGameView({ agentRunning: true, notYet });
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/game/verify/latest'))).toBe(true));
   await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
   expect(screen.queryByTestId('game-verify-summary')).toBeNull();
