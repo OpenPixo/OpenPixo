@@ -4148,6 +4148,8 @@ export const en = {
   /** 「自己填」—— 选项列表最后一项的标签(交付稿 `.own-l`) */
   'qf.ownAnswer': 'Write your own',
   'qf.required': 'required',
+  'qf.pickAny': 'pick any',
+  'qf.pickUpTo': 'up to {count}',
   'qf.lockedSubmitted': 'Answers sent — agent is using these for the rest of the session.',
   'qf.lockedPrev': 'This form is from a previous turn.',
   'qf.submitDefault': "Next",

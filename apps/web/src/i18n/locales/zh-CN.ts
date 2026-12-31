@@ -4099,6 +4099,8 @@ export const zhCN: Dict = {
   "qf.customPlaceholder": "输入你自己的答案…",
   "qf.ownAnswer": "自己填",
   "qf.required": "必填",
+  "qf.pickAny": "可多选",
+  "qf.pickUpTo": "最多选 {count} 项",
   "qf.lockedSubmitted": "答案已发送，AI 将在本次会话后续使用。",
   "qf.lockedPrev": "该表单来自此前的对话。",
   "qf.submitDefault": "下一步",

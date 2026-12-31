@@ -797,6 +797,11 @@ export const QuestionFormView = forwardRef<QuestionFormHandle, Props>(function Q
               <div className="qf-label">
                 {q.label}
                 {q.required && !unansweredHistory ? <span className="qf-required">{uiT('qf.required')}</span> : null}
+                {q.type === 'checkbox' && !unansweredHistory && q.maxSelections !== 1 ? (
+                  <span className="qf-required">
+                    {q.maxSelections === undefined ? uiT('qf.pickAny') : uiT('qf.pickUpTo', { count: q.maxSelections })}
+                  </span>
+                ) : null}
                 {/*
                   OPEND-2641:进度收在**问句这一行的末尾** —— 跟在问句文字后面,
                   也跟在「必填」角标后面。分步态下 `questionsToRender` 只有当前那一问
