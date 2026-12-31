@@ -714,6 +714,13 @@ export function FileWorkspace({
     if (point) updatePanelNav((nav) => showPanelRoot(nav, 'game'));
   }, [updatePanelNav]);
 
+  /** Counts the plan page's requests to play the game. */
+  const [playAsked, setPlayAsked] = useState(0);
+  const onPlay = useCallback(() => {
+    setPlayAsked((count) => count + 1);
+    updatePanelNav((nav) => showPanelRoot(nav, 'game'));
+  }, [updatePanelNav]);
+
   /** Open an item from inside the panel: onto `view`'s stack (default: the current view). */
   function openInPanel(name: string, view: PanelView = panelNavRef.current.view) {
     setUploadError(null);
@@ -1587,6 +1594,7 @@ export function FileWorkspace({
               startPoints={startPoints}
               startAt={startAt}
               onStartAt={onStartAt}
+              playAsked={playAsked}
               onShowAi={onShowAi}
               onOpenFileAtLine={(path, line) => openFileAtLine(path, line)}
               onRefreshFiles={refreshFilesWithoutResult}
@@ -1606,6 +1614,9 @@ export function FileWorkspace({
                 onAsk={onPlanAsk}
                 screensRequest={planScreensRequest}
                 onStartAt={gameControls && !viewerOnly ? onStartAt : undefined}
+                onPlay={gameControls && !viewerOnly ? onPlay : undefined}
+                projectName={projectName}
+                onOpenAccount={onOpenAccount}
               />
             ) : null}
             {/* Even while hidden, ChangesView counts its badge. */}

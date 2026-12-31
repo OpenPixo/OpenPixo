@@ -75,6 +75,21 @@ const current = () => screen.getByTestId('file-workspace').getAttribute('data-pa
 const ready = () => screen.findByRole('tab', { name: /^Plan/ });
 const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
 
+describe('a finished game', () => {
+  it('is played from the plan page: the game view comes up and the game starts once', async () => {
+    const stages = planView().stages.map((item) => ({ ...item, state: 'done' as const }));
+    plan = planView({ stages, currentStageId: null });
+    render(<Harness gameControls={{ verifyAvailable: true, startRequest: null }} />);
+    fireEvent.click(await ready());
+    fireEvent.click(await screen.findByRole('button', { name: 'Play it' }));
+    expect(current()).toBe('game');
+    const started = () => (fetchMock.mock.calls as unknown as Array<[string, RequestInit?]>).filter(([url, init]) => String(url).endsWith('/game/run') && init?.method === 'POST').length;
+    await waitFor(() => expect(started()).toBe(1));
+    await settle();
+    expect(started()).toBe(1);
+  });
+});
+
 describe('the Plan tab', () => {
   it.each([['en', ['Game', 'Plan', 'Changes', 'Files']], ['zh-CN', ['游戏', '计划', '改动', '文件']]] as const)('stands after Game in %s, without moving the panel', async (locale, expected) => {
     render(<Harness locale={locale} />);

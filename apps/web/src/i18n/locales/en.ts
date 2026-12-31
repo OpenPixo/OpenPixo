@@ -4685,6 +4685,8 @@ export const en = {
   'chat.turnPlan.order': "order of the stages",
   'gamePlan.badge': "{n} waiting for your yes",
   'gamePlan.progress': "{done} of {total} stages finished",
+  'gamePlan.finished': "Your game is finished!",
+  'gamePlan.play': "Play it",
   'gamePlan.now.todo': "Stage {n}, “{title}”, has not been started.",
   'gamePlan.now.doing': "Stage {n}, “{title}”, is being built.",
   'gamePlan.now.paused': "Stage {n}, “{title}”, is not finished yet.",

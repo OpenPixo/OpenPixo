@@ -58,6 +58,13 @@ export function waitingChangeCount(view: GamePlanView): number {
   return view.changes.filter((change) => change.state === 'waiting').length;
 }
 
+/** Every stage is built and the user has said yes to the last one. Nothing new is agreed, waiting or in work. */
+export function planIsFinished(view: GamePlanView, running: boolean): boolean {
+  if (running || planFileNeedsUser(view, running) || waitingChangeCount(view)) return false;
+  const stages = approvedGameStages(view);
+  return stages.length > 0 && stages.every((stage) => stage.state === 'done') && !view.changes.some((change) => change.work);
+}
+
 /** "2 of 4 stages finished". A stage that waits for a yes is not one of them yet. */
 export function planProgressText(t: T, view: GamePlanView): string {
   const stages = approvedGameStages(view);

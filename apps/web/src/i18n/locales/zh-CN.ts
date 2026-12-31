@@ -4675,6 +4675,8 @@ export const zhCN: Dict = {
   'chat.turnPlan.order': "阶段的先后",
   'gamePlan.badge': "{n} 处改动等你同意",
   'gamePlan.progress': "共 {total} 个阶段，完成了 {done} 个",
+  'gamePlan.finished': "你的游戏做完了！",
+  'gamePlan.play': "去玩",
   'gamePlan.now.todo': "阶段 {n}“{title}”还没开始。",
   'gamePlan.now.doing': "阶段 {n}“{title}”正在做。",
   'gamePlan.now.paused': "阶段 {n}“{title}”还没做完。",

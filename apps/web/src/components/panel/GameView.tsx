@@ -68,6 +68,7 @@ export function GameView({
   startPoints = NO_POINTS,
   startAt = null,
   onStartAt,
+  playAsked = 0,
   onShowAi,
   onOpenEngineSettings,
   onOpenAccount,
@@ -100,6 +101,8 @@ export function GameView({
   startAt?: GameStart | null;
   /** Null: from the beginning. */
   onStartAt?: ((point: Pick<GameStart, 'name' | 'opensAt'> | null) => void) | undefined;
+  /** Goes up when the plan page asks for the game. */
+  playAsked?: number;
   /** Sends the AI a picture of the game that the user drew on, with their words. */
   onShowAi?: ShowAi | undefined;
   onOpenEngineSettings?: () => void;
@@ -126,6 +129,14 @@ export function GameView({
     starts.current = startAt;
     keys.current = !guided;
     if (!run.url && runEnabled) run.start();
+  });
+  const played = useRef(playAsked);
+  useEffect(() => {
+    if (played.current === playAsked || !runEnabled) return;
+    played.current = playAsked;
+    keys.current = !guided;
+    onStartAt?.(null);
+    if (!run.url) run.start();
   });
   const liveUrl = run.url && startAt ? gameStartUrl(run.url, startAt.opensAt, startAt.start) : run.url;
   const playRequest = start?.kind === 'run-game' ? start.nonce : 0;

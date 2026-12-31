@@ -66,6 +66,11 @@
 .goOn {
   margin-top: 8px;
 }
+.finished {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
 
 /* ── Stages ─────────────────────────────────────────────────────────────── */
 .stages {
