@@ -542,6 +542,11 @@ evening never pressed a key of the ritual. So OpenPixo keeps a list of its own.
   results themselves, which go after ten newer ones. A round counts when it failed, too. Two things do not count: a game
   that `--query` opened on a screen without a key pressed, and a copy of the game from before the turn. Undoing a run
   forgets what later rounds saw.
+- Below the pictures of a `--fast` round, `playtest.overview` draws the whole round on one line of time
+  (`api/game-course.ts`, `game/course-picture.ts`): what the game says it is doing, every press with the longest pause marked,
+  and up to five numbers of its state, health first, each from zero. In grey stands the same player's last round in another
+  version of the game's code (`game/course-store.ts`, `round-<player>.json` beside the results). `playtest.course` says the
+  same in words. It judges nothing. On 2026-12-31 three new games had passed every check, and nobody could lose any of them.
 - `pixo game playtest` and `pixo game verify` end with the names of the current stage that nobody has seen, the big moment
   first. `pixo game moments [--json]` (`GET /api/projects/:id/game/moments`) lists all of them, with each picture's
   path and the plan's words below it. It never holds a stage back.
