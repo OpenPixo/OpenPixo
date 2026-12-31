@@ -1,23 +1,19 @@
 {
   "flat": 0.5,
+  "colours": { "light": ["2b1402", "8a4a08", "e09a1c", "ffd766", "fffbe2"], "dust": ["2e241c", "57473a", "8a745c", "b8a284", "e2d2b4"], "rock": ["1f1c22", "423c42", "6e666a", "a0989a", "d6d0cc"] },
   "layers": [
-    { "name": "mark left on the ground", "art": "mark", "place": "ground", "lies": true, "life": 2.4, "size": 210, "grow": [[0, 0.55], [0.03, 1]], "fade": [[0, 1], [0.55, 0.9], [1, 0]] },
-    { "name": "light on the ground", "art": "glow", "place": "ground", "light": true, "lies": true, "life": 0.4, "size": 430, "fade": [[0, 0.95], [0.25, 0.6], [1, 0]], "tint": [[0, "ffe2a8"], [1, "ff7a2a"]] },
-    { "name": "heat in the cracks", "art": "cracks", "place": "ground", "light": true, "lies": true, "life": 1.1, "size": 210, "grow": [[0, 0.55], [0.07, 1]], "fade": [[0, 1], [0.35, 0.95], [1, 0]], "tint": [[0, "ffffff"], [0.35, "ffb060"], [1, "c02a08"]] },
-    { "name": "shockwave", "art": "ring", "place": "ground", "light": true, "lies": true, "life": 0.32, "size": 330, "grow": [[0, 0.22], [0.35, 0.75], [1, 1]], "fade": [[0, 1], [0.45, 0.75], [1, 0]] },
-    { "name": "dust pushed outward", "art": ["dust1", "dust2", "dust3"], "place": "among", "at": 0.02, "count": 7, "life": [0.5, 0.85], "size": [50, 72], "grow": [[0, 0.5], [0.18, 1.05], [0.5, 1], [1, 0.45]], "fade": [[0, 1], [0.55, 0.92], [1, 0]], "angle": [-20, 340], "floor": true, "ring": [22, 30], "speed": [290, 390], "drag": 6.5, "up": [8, 32], "spin": [-20, 20], "flip": true },
-    { "name": "chunks thrown up", "art": ["chunk1", "chunk2", "chunk3"], "place": "among", "count": 7, "life": [0.9, 1.3], "size": [11, 24], "fade": [[0, 1], [0.8, 1], [1, 0]], "angle": [0, 360], "floor": true, "ring": 18, "speed": [105, 205], "up": [230, 390], "gravity": 1150, "bounce": 0.34, "turn": [0, 360], "spin": [-620, 620] },
-    { "name": "sparks", "art": "spark", "light": true, "count": 14, "life": [0.16, 0.36], "size": [30, 58], "angle": [-168, -12], "ring": 10, "speed": [360, 730], "drag": 5, "gravity": 630, "face": true, "fade": [[0, 1], [0.6, 0.9], [1, 0]] },
-    { "name": "flash", "art": "flash", "light": true, "life": 0.1, "size": 155, "from": [0, -20], "turn": [0, 360], "grow": [[0, 0.85], [0.3, 1], [1, 0.35]], "fade": [[0, 1], [0.6, 1], [1, 0]] }
+    { "name": "shade under the blow", "look": "soft", "mesh": "floor", "colour": "dark", "light": 0, "life": 0.9, "size": 420, "points": 1.2, "fade": [[0, 0], [0.05, 0.7], [0.4, 0.45], [1, 0]] },
+    { "name": "light on the ground", "look": "soft", "mesh": "floor", "colour": "light", "life": 0.26, "size": 560, "points": 1.7, "heat": [[0, 1.3], [1, 0.2]] },
+    { "name": "broken ground", "look": "cracks", "colour": "rock", "light": 0, "life": 1.8, "size": 330, "thin": 0.24, "grow": [[0, 0.55], [0.04, 1], [1, 1]], "heat": 0.12, "fade": [[0, 0.9], [0.7, 0.8], [1, 0]] },
+    { "name": "glow in the cracks", "look": "cracks", "colour": "light", "life": 0.75, "size": 330, "grow": [[0, 0.55], [0.09, 1], [1, 1]], "heat": [[0, 1.6], [0.3, 0.8], [1, 0.15]], "erode": [[0, 0], [0.4, 0.1], [1, 1]] },
+    { "name": "shockwave", "look": "ring", "colour": "light", "life": 0.3, "size": 560, "grow": [[0, 0.15], [0.3, 0.7], [1, 1]], "erode": [[0, 0], [0.3, 0.12], [1, 1]], "heat": [[0, 1.4], [1, 0.5]] },
+    { "name": "wall of force", "look": "curtain", "colour": "light", "life": 0.24, "size": 150, "high": 120, "flare": 1.7, "grow": [[0, 0.5], [0.4, 1.2], [1, 1.6]], "tall": [[0, 0.6], [0.3, 1], [1, 0.5]], "erode": [[0, 0.1], [1, 1]] },
+    { "name": "dust that rolls out", "look": "puff", "colour": "dust", "count": 20, "life": [0.45, 0.95], "size": [44, 84], "ring": [18, 34], "from": [0, 6, 0], "angle": [0, 360], "rise": [2, 22], "speed": [380, 640], "drag": 5.5, "turn": [0, 360], "spin": [-60, 60], "grow": [[0, 0.4], [0.3, 1], [1, 1.35]], "erode": [[0, 0], [0.3, 0.12], [1, 1]], "edge": 0.25 },
+    { "name": "stones", "look": "solid", "colour": "rock", "count": 14, "life": [0.6, 1.1], "size": [9, 25], "ring": [10, 26], "angle": [0, 360], "rise": [45, 82], "speed": [320, 640], "drag": 0.5, "gravity": 1700, "bounce": 0.3, "turn": [0, 360], "spin": [-800, 800], "grow": [[0, 1], [0.8, 1], [1, 0]] },
+    { "name": "sparks", "look": "streak", "colour": "light", "count": 20, "life": [0.14, 0.34], "size": [40, 84], "tall": 0.1, "ring": 12, "from": [0, 14, 0], "angle": [0, 360], "rise": [4, 60], "speed": [700, 1400], "drag": 4.5, "gravity": 600, "face": true, "stretch": 0.0006, "heat": [[0, 1.6], [1, 0.6]] },
+    { "name": "flash of the blow", "look": "star", "place": "front", "colour": "light", "life": 0.11, "size": 420, "from": [0, 24, 0], "turn": [-12, 12], "tall": 0.7, "grow": [[0, 0.7], [0.3, 1], [1, 0.7]], "heat": 1.6, "erode": [[0, 0], [0.4, 0], [1, 1]] },
+    { "name": "core", "look": "soft", "place": "front", "colour": "light", "life": 0.09, "size": 300, "from": [0, 20, 0], "points": 2.2, "heat": 1.7 },
+    { "name": "grit that floats", "look": "mote", "colour": "light", "at": 0.04, "over": 0.1, "count": 12, "life": [0.4, 0.8], "size": [6, 13], "ring": [20, 70], "angle": [0, 360], "rise": [40, 85], "speed": [90, 220], "drag": 2.5, "stir": 300, "grow": [[0, 0.3], [0.2, 1], [1, 0]] }
   ],
-  "cues": [{ "do": "stop", "seconds": 0.06 }, { "do": "shake", "seconds": 0.28, "strength": 9 }],
-  "paint": {
-    "mark": "solid: the scar this blow leaves on this ground, dark, from straight above: cracks, a dent, a scorched patch, churned snow",
-    "cracks": "light: the same scar as glowing lines. Leave this layer out where nothing would glow",
-    "ring": "light: a thin, uneven shockwave from straight above",
-    "dust1": "solid: a puff of what the ground is made of: dust, snow, leaves, splashing water", "dust2": "solid: another puff", "dust3": "solid: a third, flatter puff",
-    "chunk1": "solid: a broken piece of the ground or of what was hit", "chunk2": "solid: another piece", "chunk3": "solid: a thin splinter",
-    "spark": "light: one spark flying to the right, bright head on the right, thin tail",
-    "flash": "light: the burst of the hit from the front, white in the middle, uneven rays"
-  }
+  "cues": [{ "do": "stop", "seconds": 0.07 }, { "do": "shake", "seconds": 0.22, "strength": 10 }]
 }

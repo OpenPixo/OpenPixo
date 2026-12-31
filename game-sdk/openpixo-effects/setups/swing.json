@@ -1,0 +1,11 @@
+{
+  "flat": 0.5,
+  "colours": { "blade": ["0a1830", "1f5aa8", "5cb8f4", "c4ecff", "ffffff"] },
+  "layers": [
+    { "name": "wide wake", "look": "slash", "aimed": true, "colour": "blade", "life": 0.32, "size": 300, "sweep": 200, "band": 0.7, "tilt": 14, "from": [0, 42, 0], "open": [[0, 0.3], [0.3, 1], [1, 1]], "erode": [[0, 0], [0.4, 0.08], [1, 1]], "heat": [[0, 1], [0.4, 0.75], [1, 0.4]], "noise": { "mix": 0.55 } },
+    { "name": "bright edge", "look": "slash", "aimed": true, "colour": "blade", "life": 0.2, "size": 308, "sweep": 196, "band": 0.2, "tilt": 14, "from": [0, 42, 0], "open": [[0, 0.35], [0.4, 1], [1, 1]], "erode": [[0, 0], [0.45, 0.05], [1, 1]], "heat": 1.6, "noise": { "mix": 0.25 } },
+    { "name": "light on the ground", "look": "soft", "mesh": "floor", "aimed": true, "colour": "blade", "life": 0.22, "size": 380, "from": [60, 0, 0], "points": 1.8, "heat": [[0, 0.7], [1, 0.1]] },
+    { "name": "sparks off the edge", "look": "streak", "aimed": true, "colour": "blade", "at": 0.03, "over": 0.07, "count": 14, "life": [0.14, 0.32], "size": [26, 60], "tall": 0.1, "ring": [120, 146], "from": [0, 42, 0], "angle": [-80, 85], "rise": [-4, 14], "speed": [160, 420], "drag": 4, "face": true, "heat": 1.3 },
+    { "name": "glints", "look": "mote", "aimed": true, "colour": "blade", "at": 0.05, "over": 0.1, "count": 9, "life": [0.25, 0.55], "size": [8, 20], "ring": [90, 145], "from": [0, 42, 0], "angle": [-85, 85], "rise": [0, 20], "speed": [30, 90], "drag": 2, "grow": [[0, 0], [0.2, 1], [1, 0]], "heat": 1.4 }
+  ]
+}

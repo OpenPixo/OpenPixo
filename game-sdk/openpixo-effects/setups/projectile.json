@@ -1,14 +1,13 @@
 {
   "flat": 0.5,
+  "colours": { "bolt": ["0a0636", "2a30c8", "4a9cff", "a8ecff", "ffffff"] },
   "layers": [
-    { "name": "trail", "art": ["wisp1", "wisp2"], "place": "among", "every": 0.025, "life": [0.22, 0.36], "size": [26, 38], "from": [[-4, 4], [-4, 4]], "grow": [[0, 1], [1, 0.2]], "fade": [[0, 0.85], [1, 0]], "turn": [0, 360], "spin": [-160, 160] },
-    { "name": "specks that fall behind", "art": "ember", "light": true, "every": 0.045, "life": [0.25, 0.45], "size": [6, 13], "from": [[-8, 8], [-8, 8]], "angle": [120, 240], "aimed": true, "speed": [30, 110], "gravity": 120, "grow": [[0, 1], [1, 0]] },
-    { "name": "light around it", "art": "glow", "light": true, "follows": true, "size": 120, "grow": [[0, 1], [0.25, 1.12], [0.5, 1], [0.75, 0.9], [1, 1]], "fade": 0.55, "tint": [[0, "ffb45a"], [1, "ffb45a"]] },
-    { "name": "the thing itself", "art": "bolt", "follows": true, "aimed": true, "size": 58, "pivot": [0.72, 0.5], "tall": [[0, 1], [0.12, 1.14], [0.25, 0.94], [0.4, 1.1], [0.6, 0.96], [0.8, 1.08], [1, 1]] }
-  ],
-  "paint": {
-    "bolt": "solid: what flies, pointing right, head at the right, with a short tail",
-    "wisp1": "solid: a small puff of what it leaves behind", "wisp2": "solid: another puff",
-    "ember": "light: a tiny glowing speck"
-  }
+    { "name": "shade around it", "look": "soft", "follows": true, "colour": "dark", "light": 0, "size": 150, "points": 1.2, "fade": 0.45 },
+    { "name": "wake", "look": "streak", "mesh": "trail", "follows": true, "colour": "bolt", "size": 62, "high": 260, "heat": 0.55, "noise": { "kind": "cloud", "scale": [1, 0.8], "pan": [-1.6, 0], "mix": 0.95 }, "warp": 0.12 },
+    { "name": "bright line in the wake", "look": "streak", "mesh": "trail", "follows": true, "colour": "bolt", "size": 24, "high": 170, "heat": 1.5 },
+    { "name": "halo", "look": "soft", "follows": true, "colour": "bolt", "size": 170, "points": 1.7, "heat": 0.6, "grow": [[0, 0.95], [0.5, 1.05], [1, 0.95]] },
+    { "name": "head", "look": "streak", "follows": true, "aimed": true, "face": true, "colour": "bolt", "size": 118, "tall": 0.42, "from": [-26, 0, 0], "heat": 1.25, "place": "front" },
+    { "name": "glint of the head", "look": "star", "follows": true, "colour": "bolt", "size": 110, "spin": 200, "heat": 1.3, "place": "front", "grow": [[0, 0.85], [0.25, 1.05], [0.5, 0.85], [0.75, 1.05], [1, 0.85]] },
+    { "name": "sparks left behind", "look": "mote", "every": 0.022, "colour": "bolt", "life": [0.25, 0.5], "size": [8, 20], "ring": [0, 14], "angle": [0, 360], "rise": [-60, 60], "speed": [20, 90], "drag": 2, "stir": 200, "heat": 1.3, "grow": [[0, 0.4], [0.15, 1], [1, 0]] }
+  ]
 }
