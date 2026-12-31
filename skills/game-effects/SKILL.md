@@ -174,8 +174,8 @@ moves, `band` of it wide and `keep` seconds long (0.15). A line that never chang
 those of the outer effect, so it fits in.
 
 **What lasts** is made from the same parts. A tether, a vine or a lash of light between two figures is a `beam` from the spot of the effect to
-its target. Its look repeats along `p.x`, as often as `points` says, and bends when it moves `p.y`. A dial that the game turns draws it tight or
-lets it glow. What it bursts into is a second effect, thrown `along` the same line. One run has one target, so several of them are several runs.
+its target. Its look repeats along `p.x`, as often as `points` says, and `sag` lets it hang. A dial that the game turns draws it tight, lets
+it glow, or lets it shoot out: `tall` and `points` together. What it bursts into is a second effect, thrown `along` the same line. One run has one target, so several of them are several runs.
 
 Build it up layer by layer and draw it after each, so that you see what every one adds.
 
@@ -221,6 +221,7 @@ Later layers lie on earlier ones.
 | `keep` | How many seconds back a trail reaches at most |
 | `grow`, `wide`, `tall` | Curves for the whole, the width, the height |
 | `flare`, `sweep`, `band`, `open` | How much wider a wall is at the top; degrees of an arc, how much of its radius it fills, and a curve for how far it is drawn |
+| `sag` | How far the middle of a beam hangs down. Below 0 it bows up |
 
 **How it moves**
 

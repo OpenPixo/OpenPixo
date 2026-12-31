@@ -13,7 +13,7 @@ export const GAME_EFFECT_LIMITS = { layers: 40, /** With those of the effects it
 
 const PLACES = ['ground', 'among', 'front'], MESHES = ['card', 'floor', 'wall', 'dome', 'arc', 'beam', 'trail', 'chunk'], NOISES = ['cloud', 'streak', 'cell'], MOMENTS = ['born', 'lands', 'ends'];
 const SPANS = ['life', 'size', 'high', 'ring', 'angle', 'rise', 'speed', 'turn', 'spin', 'tilt', 'lean'], CURVES = ['grow', 'wide', 'tall', 'open', 'fade', 'erode', 'heat'];
-const NUMBERS = ['at', 'over', 'count', 'every', 'light', 'bright', 'drag', 'gravity', 'bounce', 'swirl', 'pull', 'stir', 'stretch', 'flare', 'sweep', 'band', 'points', 'thin', 'split', 'warp', 'edge', 'rim', 'carry', 'keep'];
+const NUMBERS = ['at', 'over', 'count', 'every', 'light', 'bright', 'drag', 'gravity', 'bounce', 'swirl', 'pull', 'stir', 'stretch', 'flare', 'sweep', 'band', 'sag', 'points', 'thin', 'split', 'warp', 'edge', 'rim', 'carry', 'keep'];
 const SWITCHES = ['follows', 'face', 'flip', 'aimed', 'there', 'breaks'];
 /** What a dial can multiply. */
 const DIALLED = [...SPANS.filter(key => key !== 'angle'), ...CURVES, ...NUMBERS.filter(key => !['at', 'bounce', 'carry', 'keep'].includes(key))];

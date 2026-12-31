@@ -60,6 +60,8 @@ export interface EffectLayer {
   aimed?: boolean; flip?: boolean;
   /** Wall: width at the top beside that at the foot. Arc: how many degrees, how much of the radius, and how much of it is drawn by now. */
   flare?: number; sweep?: number; band?: number; open?: Curve;
+  /** Beam: how far its middle hangs down. Below 0 it bows up. */
+  sag?: number;
   /** Numbers of the look: `points` of a star or seal, `thin` lines or edges. */
   points?: number; thin?: number;
   /** How many seconds back a trail reaches at most: 0.6 behind a piece, 0.15 behind a blade, any time behind the effect itself. */
@@ -606,7 +608,7 @@ function sweepOf(trace: readonly { t: number; a: V3; b: V3 }[], now: number, lon
 const HEAP: V3[] = [[1, 0.1, 0], [-1, -0.1, 0.1], [0.1, 0, 1], [0, 0.1, -1], [0.1, 1, 0], [0, -1, 0.1]], SIDES = [[0, 4, 2], [2, 4, 1], [1, 4, 3], [3, 4, 0], [2, 5, 0], [1, 5, 2], [3, 5, 1], [0, 5, 3]] as const, SUN: V3 = unit([-0.45, 0.8, 0.5]);
 /** Puts the triangles of one piece where they are seen. */
 function draw(one: Live, view: View, out: (behind: boolean) => number[]): void {
-  const { layer, run, part: { mesh } } = one, t = phase(one), now = (key: 'grow' | 'wide' | 'tall' | 'fade' | 'erode' | 'heat' | 'open', none = 1) => curve(layer[key], t, none) * dialled(run, layer, key), fixed = (key: 'stretch' | 'flare' | 'sweep' | 'band', none: number) => (layer[key] ?? none) * dialled(run, layer, key);
+  const { layer, run, part: { mesh } } = one, t = phase(one), now = (key: 'grow' | 'wide' | 'tall' | 'fade' | 'erode' | 'heat' | 'open', none = 1) => curve(layer[key], t, none) * dialled(run, layer, key), fixed = (key: 'stretch' | 'flare' | 'sweep' | 'band' | 'sag', none: number) => (layer[key] ?? none) * dialled(run, layer, key);
   const grow = now('grow'), base = one.size * grow, w = base * now('wide'), k = now('tall');
   const a = [t, one.seed, now('fade'), now('erode', 0)] as const, heat = now('heat'), { home } = one, spot = where(one), front = layer.aimed ? frontOf(one) : run;
   // In a 3D game what is in front comes half a figure nearer, out of the one that was hit. A wall still hides it.
@@ -651,7 +653,7 @@ function draw(one: Live, view: View, out: (behind: boolean) => number[]): void {
     for (let i = 0; i < parts; i++) quad([spot(i, -1), spot(i + 1, -1), spot(i + 1, 1), spot(i, 1)], sweep / (1 - inner), point(Math.cos(((i + 0.5) / parts * open - 0.5) * sweep * one.flip), 0, Math.sin(((i + 0.5) / parts * open - 0.5) * sweep * one.flip))[2] < at[2]);
   } else if (mesh === 'beam' || mesh === 'trail') {
     const line: V3[] = [];
-    if (mesh === 'beam') { const parts = 12, long = (layer.there ? 1 : one.high) * grow * k, way = layer.there && layer.follows ? run.goal : one.way; for (let i = 0; i <= parts; i++) line.push(add(at, way, long * i / parts)); }
+    if (mesh === 'beam') { const parts = 12, long = (layer.there ? 1 : one.high) * grow * k, way = layer.there && layer.follows ? run.goal : one.way, sag = fixed('sag', 0); for (let i = 0; i <= parts; i++) { const u = i / parts; line.push(add(add(at, way, long * u), [0, -1, 0], sag * 4 * u * (1 - u))); } }
     else if (typeof layer.along === 'string') {
       // The way of a blade. Its bright edge runs where the tip was, and light may leave it outwards.
       const rows = sweepOf(run.traces[layer.along] ?? [], run.time, topOf(layer.high ?? 1e9) * run.size, layer.keep ?? 0.15), band = fixed('band', 0.45);

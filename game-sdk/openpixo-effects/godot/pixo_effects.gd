@@ -144,6 +144,7 @@ class Layer:
 	var flare: float
 	var sweep: float
 	var band: float
+	var sag: float
 	var grow: PackedFloat64Array
 	var wide: PackedFloat64Array
 	var tall: PackedFloat64Array
@@ -212,6 +213,7 @@ class Layer:
 		bounces = raw.has("bounce")
 		bounce = raw.get("bounce", 0)
 		flare = raw.get("flare", 1)
+		sag = raw.get("sag", 0)
 		sweep = deg_to_rad(raw.get("sweep", 160))
 		band = raw.get("band", 0.45)
 		grow = _keys("grow")
@@ -1500,6 +1502,7 @@ func _lay(run: Run, layer: Layer, view: View) -> void:
 	var flare := layer.flare * _dialled(run, layer, "flare")
 	var sweep := layer.sweep * _dialled(run, layer, "sweep")
 	var band := layer.band * _dialled(run, layer, "band")
+	var sag := layer.sag * _dialled(run, layer, "sag")
 	var grown := _dialled(run, layer, "grow")
 	var widened := _dialled(run, layer, "wide")
 	var raised := _dialled(run, layer, "tall")
@@ -1577,8 +1580,10 @@ func _lay(run: Run, layer: Layer, view: View) -> void:
 			var line := PackedVector3Array()
 			var way := run.goal() if layer.there and layer.follows else one.way
 			var long := lay * way * ((1.0 if layer.there else one.high) * grow * k * size)
+			var down := lay * Vector3.DOWN * (sag * size)
 			for i in 13:
-				line.append(mid + long * i / 12)
+				var u := i / 12.0
+				line.append(mid + long * u + down * (4 * u * (1 - u)))
 			_ribbon(run, layer, one, view, line, w, life, body)
 			continue
 		if layer.mesh == CHUNK:

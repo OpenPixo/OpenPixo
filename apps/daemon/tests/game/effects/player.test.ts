@@ -14,7 +14,7 @@ interface View { right: V3; up: V3; back: V3; flat: boolean; place(from: { x: nu
 interface Spot { x: number; y: number; z?: number; out?: Spot }
 interface Run { move(x: number, y: number, z?: number): void; stop(): void; set(dial: string, value: number): void; to(x: number, y: number, z?: number): void; shape(name: string, points: Spot[]): void; readonly dials: Record<string, number> }
 interface Batch { layer: object; order: number; art: string; place: string; behind: boolean; data: number[] }
-interface Core { readonly busy: boolean; readonly pieces: number; play(effect: string, spot: { x: number; y: number; z?: number }, options?: { size?: number; aim?: number | V3; seed?: number }): Run; advance(seconds: number): void; clear(): void; build(view: (run: Run) => View): Batch[] }
+interface Core { readonly busy: boolean; readonly pieces: number; play(effect: string, spot: { x: number; y: number; z?: number }, options?: { size?: number; aim?: number | V3; seed?: number; to?: Spot }): Run; advance(seconds: number): void; clear(): void; build(view: (run: Run) => View): Batch[] }
 interface Player {
   PixoEffects: new (find: (name: string) => GameEffect, onCue: (cue: { do: string }) => void, deep?: boolean) => Core;
   wholeEffect(effect: GameEffect, find: (name: string) => GameEffect): GameEffect;
@@ -80,6 +80,17 @@ describe('the player a web game gets', () => {
     expect([core.pieces, core.busy]).toEqual([0, false]);
   });
 
+  it('lets a beam hang down whichever way it goes', () => {
+    // How far below its two ends the middle of the beam is, in the picture, where down is more.
+    const hangs = (to: number, sag?: number) => {
+      const core = new PixoEffects(() => ({ flat: 0, dials: { pull: 1 }, layers: [{ look: 'bolt', there: true, follows: true, size: 4, ...(sag ? { sag } : {}), by: { pull: { sag: [[0, 1], [1, 0.5]] } } }] }), () => {});
+      core.play('line', { x: 0, y: 0 }, { to: { x: to, y: 0 } });
+      const ys = core.build(viewOf).flatMap(({ data }) => Array.from({ length: data.length / CORNER }, (_, i) => data[i * CORNER + 1]!));
+      return Math.round((Math.max(...ys) + Math.min(...ys)) / 2);
+    };
+    expect([hangs(300), hangs(300, 80), hangs(-300, 80), hangs(300, -80)]).toEqual([0, 20, 20, -20]);
+  });
+
   it('is taken off the screen at once', () => {
     const { core, corners } = start();
     core.play('explosion', { x: 0, y: 0 });
@@ -130,6 +141,7 @@ describe('the Godot player', () => {
         { look: 'mote', every: 0.04, there: true, life: [0.2, 0.5], angle: [0, 360], speed: 100, gravity: 100, drag: 1, stir: 100, swirl: 90, pull: 30, count: 2, by: { a: { count: [[0, 0.2], [1, 1.7]], every: [[0, 1], [1, 0.6]], life: 0.8, speed: 2, size: [[0, 1], [1, 0.3]], gravity: 3, drag: 2, stir: 0.5, swirl: 2, pull: [[0, 0], [1, 1]], fade: 0.5, stretch: 2 } } },
         { look: 'bolt', follows: true, there: true, from: [0, 50, 0], size: 40, by: { b: { wide: [[0, 0], [1, 1]], tall: [[0, 0], [1, 1]] } } },
         { look: 'bolt', every: 0.3, life: 0.2, there: true, size: 30 },
+        { look: 'bolt', follows: true, there: true, size: 20, sag: 60, by: { a: { sag: [[0, 1], [1, -0.5]], tall: [[0, 0.3], [1, 1]] } } },
         { look: 'slash', life: 2, by: { a: { sweep: 0.5, band: 0.5, open: [[0, 1], [1, 0.4]] } } }, { look: 'curtain', life: 2, flare: 2, by: { a: { flare: 0.7, tall: 2 } } },
         { look: 'slash', mesh: 'trail', along: 'blade', follows: true, band: 0.6, keep: 0.12 }, { look: 'wake', mesh: 'trail', along: 'blade', follows: true, high: 90, by: { a: { band: 0.5 } } },
         { look: 'mote', along: 'blade', every: 0.05, life: 0.4, speed: [10, 60] }, { look: 'streak', along: 'body', every: 0.03, count: 2, life: 0.3, speed: 80, face: true }, { look: 'flame', along: 'body', every: 0.07, rise: 90, speed: 40, life: 0.3 },
