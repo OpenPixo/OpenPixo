@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
-import { checkedGameDrawingFaults, checkedGameEnlargedReport, checkedGameShippingNotes, GAME_BURST, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
+import { checkedGameDrawingFaults, checkedGameEnlargedReport, checkedGameShippingNotes, GAME_BURST, GAME_PLAYTEST_LIMITS, opensLater, parseGameCaptureSettings, parseGameCompareTarget, parseGameUrlQuery, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
   type GameVerifyScreenshot } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
 import { auditVisualScreen, checkedVisualReport } from './visual-check.js';
@@ -12,6 +12,7 @@ import { gameFrameSize, pruneGameVerifyArtifacts } from './frame-store.js';
 import type { GameScreenState } from './plan-record.js';
 import { FROZEN_GAME_ID } from './frozen-copy.js';
 import { keepGameMoments } from './moments-store.js';
+import { keepGameOpening, readGameOpenings } from './openings-store.js';
 
 const REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -152,6 +153,7 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     // It keeps who put the two beside each other last (`picturesComparedBy`).
     else if (runId) await writePrivateFileAtomic(file, JSON.stringify({ ...last, runId }));
   }
+  await keepGameOpening(dir, result).catch(error => console.warn('[game-openings] could not keep where a check opened the game', error));
   await writePrivateFileAtomic(path.join(dir, value.playtest ? 'latest-playtest.json' : 'latest.json'), data);
   if (result.screenshots.length) await writePrivateFileAtomic(path.join(dir, 'latest-picture.json'), data);
   // Only another input replay of an agent run replaces the one a stage counts: watching the game
@@ -182,16 +184,22 @@ export async function withLatestPicture(dir: string, result: GameVerifyResult): 
 /** The last comparison with one picture. A later one of another screen leaves it alone. */
 const screenProofFile = (target: string) => `screen-${createHash('sha256').update(target).digest('hex').slice(0, 32)}.json`;
 
+/** A game from before the openings were kept has it where the comparison was one picture and no replay. */
+function comparedAt({ capture }: GameVerifyResult): string | undefined {
+  try { const query = parseGameUrlQuery(capture?.query); return opensLater(query) ? query : undefined; } catch { return undefined; }
+}
+
 /** How each picture of the plan stands beside the game. A comparison that cannot be read counts as none. */
 export async function gameScreenStates(dir: string, projectDir: string, targets: readonly string[]): Promise<Map<string, GameScreenState>> {
+  const openings = await readGameOpenings(dir);
   const state = async (target: string): Promise<GameScreenState> => {
     if (!(await lstat(path.join(projectDir, target)).catch(() => null))?.isFile()) return { check: 'no-picture', faults: 0 };
     try {
       const proof = JSON.parse(await readFile(path.join(dir, screenProofFile(target)), 'utf8')) as GameVerifyResult;
       if (proof.comparison?.target !== target) return { check: 'none', faults: 0 };
       // A run that failed for another reason, such as an error in the game, is one thing to put right too.
-      const faults = proof.drawing?.length || (proof.status === 'passed' ? 0 : 1);
-      return { check: faults ? 'faults' : 'compared', faults };
+      const faults = proof.drawing?.length || (proof.status === 'passed' ? 0 : 1), opensAt = openings.find(item => item.targets.includes(target))?.opensAt ?? comparedAt(proof);
+      return { check: faults ? 'faults' : 'compared', faults, ...(opensAt ? { opensAt } : {}) };
     } catch { return { check: 'none', faults: 0 }; }
   };
   return new Map(await Promise.all([...new Set(targets)].map(async target => [target, await state(target)] as const)));

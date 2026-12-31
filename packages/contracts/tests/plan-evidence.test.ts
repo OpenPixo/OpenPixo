@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { approvedVisualTarget } from '../src/api/game-visual.js';
 import { GAME_STAGE_MAX, parseGameStageLabel, finishedGameStage } from '../src/api/game-stage.js';
 import { GAME_PLAN_RECORD_MAX_CHARS, gamePlanProposal, gamePlanProposalCheck } from '../src/api/game-plan.js';
+import { gamePlanDraft } from '../src/api/game-plan-file.js';
 
 describe('explicit planning evidence', () => {
   const turn = {
@@ -50,9 +51,9 @@ describe('explicit planning evidence', () => {
     expect(gamePlanProposalCheck({ ...turn, runStatus: 'failed' })).toEqual({ proposal: null, problems: [] });
     // The 合兵守堤 revision: too long, and a target the old folder rule refused is fine now.
     const long = '第 4 步 / 共 5 步：计划\n画面目标：references/ui/combat-hud.png\n阶段 1：棋盘\n阶段 2：经济\n阶段 3：潮汐\n'
-      + '说明'.repeat(8200) + '\n等待批准。';
-    expect(check(long)).toEqual({ proposal: null, problems: [{ code: 'too-long', length: long.length, max: 16000 }] });
-    expect(check(long.replace('说明'.repeat(8200), '说明')).proposal).toMatchObject({ visualTarget: 'references/ui/combat-hud.png', stageCount: 3 });
+      + '说明'.repeat(GAME_PLAN_RECORD_MAX_CHARS / 2) + '\n等待批准。';
+    expect(check(long)).toEqual({ proposal: null, problems: [{ code: 'too-long', length: long.length, max: GAME_PLAN_RECORD_MAX_CHARS }] });
+    expect(check(long.replace('说明'.repeat(GAME_PLAN_RECORD_MAX_CHARS / 2), '说明')).proposal).toMatchObject({ visualTarget: 'references/ui/combat-hud.png', stageCount: 3 });
     // Numbered stages and the approval line make it the plan, whatever stands above them.
     expect(check(turn.content.replace('Step 4 of 5: Plan', 'Here is the plan')).proposal).toMatchObject({ stageCount: 3 });
     expect(check(turn.content.replace('Ready for approval.', 'Please approve.')).problems).toEqual([{ code: 'ending' }]);
@@ -97,5 +98,24 @@ describe('explicit planning evidence', () => {
     expect(finishedGameStage(heading)).toBeNull();
     expect(finishedGameStage(heading + '\nStage complete.')).toEqual(label);
     expect(finishedGameStage('你好！\n阶段 2 / 共 4：地图\n阶段完成。')).toEqual({ stage: 2, total: 4, locale: 'zh-CN' });
+  });
+});
+
+describe('a plan that waits for its yes, as a page to read', () => {
+  const said = (content: string) => ({ id: 'msg', role: 'assistant', runStatus: 'succeeded', content });
+  const plan = 'I looked at your three pictures first.\n\n# Game plan: Night Bakery\n\nGameplay target: concept/oven.png\n\nBake until the moon goes down.\n\n'
+    + 'Stage 1: The oven\n\nYou knead, bake and sell.\n\nStage 2: The moon\n\nThe moon wants bread too.\n\n## Notes for the builder\n\nTen images for stage 1.\n\nReady for approval.';
+
+  it('leaves out what is not for the reader', () => {
+    expect(gamePlanDraft(said(plan))).toEqual({
+      title: 'Night Bakery', picture: 'concept/oven.png', notes: 'Ten images for stage 1.',
+      text: 'Bake until the moon goes down.\n\nStage 1: The oven\n\nYou knead, bake and sell.\n\nStage 2: The moon\n\nThe moon wants bread too.',
+    });
+  });
+
+  it('is there for a plan that cannot be approved yet, and for no other reply', () => {
+    expect(gamePlanDraft(said(plan.replace('Ready for approval.', 'Tell me what you think.')))?.title).toBe('Night Bakery');
+    expect(gamePlanDraft(said('Which of the two looks do you like better?'))).toBeNull();
+    expect(gamePlanDraft(null)).toBeNull();
   });
 });

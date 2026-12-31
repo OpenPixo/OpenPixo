@@ -75,6 +75,21 @@ const current = () => screen.getByTestId('file-workspace').getAttribute('data-pa
 const ready = () => screen.findByRole('tab', { name: /^Plan/ });
 const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
 
+describe('a finished game', () => {
+  it('is played from the plan page: the game view comes up and the game starts once', async () => {
+    const stages = planView().stages.map((item) => ({ ...item, state: 'done' as const }));
+    plan = planView({ stages, currentStageId: null });
+    render(<Harness gameControls={{ verifyAvailable: true, startRequest: null }} />);
+    fireEvent.click(await ready());
+    fireEvent.click(await screen.findByRole('button', { name: 'Play it' }));
+    expect(current()).toBe('game');
+    const started = () => (fetchMock.mock.calls as unknown as Array<[string, RequestInit?]>).filter(([url, init]) => String(url).endsWith('/game/run') && init?.method === 'POST').length;
+    await waitFor(() => expect(started()).toBe(1));
+    await settle();
+    expect(started()).toBe(1);
+  });
+});
+
 describe('the Plan tab', () => {
   it.each([['en', ['Game', 'Plan', 'Changes', 'Files']], ['zh-CN', ['游戏', '计划', '改动', '文件']]] as const)('stands after Game in %s, without moving the panel', async (locale, expected) => {
     render(<Harness locale={locale} />);
@@ -170,6 +185,25 @@ describe('opening the plan', () => {
     expect(panelShownItem()).toBeNull();
   });
 
+  it('starts the game at a screen of the plan, in the game view', async () => {
+    const view = planView();
+    const screen_ = (name: string, opensAt?: string) => ({ name, target: `concept/${name}.png`, check: 'compared' as const, faults: 0, ...(opensAt ? { opensAt } : {}) });
+    plan = { ...view, stages: view.stages.map((item) => (item.id === view.currentStageId ? { ...item, screens: [screen_('Town'), screen_('Storm', 'at=storm')] } : item)) };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/game-plan')) return Response.json({ plan: null, view: plan });
+      if (url.endsWith('/game/run')) return Response.json({ status: 'running', url: 'http://127.0.0.1:5199/' });
+      return Response.json(url.startsWith('/api/runs') ? { runs } : {});
+    });
+    render(<Harness gameControls={{ verifyAvailable: true, startRequest: null }} />);
+    fireEvent.click(await ready());
+    const starts = await screen.findAllByRole('button', { name: /^Start the game here/ });
+    expect(starts.map((button) => button.getAttribute('aria-label'))).toEqual(['Start the game here: Storm']);
+    fireEvent.click(starts[0]!);
+    expect(current()).toBe('game');
+    await waitFor(() => expect(screen.getByTestId('panel-game-frame').getAttribute('src')).toMatch(/^http:\/\/start-\d+\.localhost:5199\/\?at=storm$/));
+  });
+
   it('goes to Plan from the file list', async () => {
     render(<Harness />);
     await ready();
@@ -248,6 +282,39 @@ describe('Game while a new game is not there yet', () => {
     render(<Harness gamePlanApproved={false} newGame={{ planning: true, notifies: true, asks: false, asked: false }} />);
     await settle();
     expect(stage()).toContain('once you approve the plan');
+  });
+
+  // Four of four makers read their plan through a gap of 430 pixels in the chat, beside this empty half (2026-12-31).
+  // The AI often shows the picture in the plan itself. Then it stood there twice, one below the other (2026-12-31).
+  it('shows the chosen picture once when the plan shows it too', async () => {
+    const plan = '# Game plan: Night Bakery\n\nGameplay target: concept/oven.png\n\n![The oven](./concept/oven.png)\n\nBake until dawn.\n\nStage 1: The oven\n\nReady for approval.';
+    render(<Harness gamePlanApproved={false} newGame={{ planning: true, notifies: true, asks: false, asked: false }} messages={[{ id: 'm1', role: 'assistant', content: plan, runStatus: 'succeeded' }]} />);
+    const page = await screen.findByTestId('panel-plan-draft');
+    expect(page).toHaveTextContent('Bake until dawn.');
+    expect(within(page).getAllByRole('img').map((image) => image.getAttribute('alt'))).toEqual(['The oven']);
+  });
+
+  it('is the plan on its whole height while the plan waits, with the picture they chose', async () => {
+    const newGame = { planning: true, notifies: true, asks: false, asked: false };
+    const turn = (id: string, content: string) => ({ id, role: 'assistant' as const, content, runStatus: 'succeeded' as const });
+    const bakery = (moon: string) => `Your pictures helped.\n\n# Game plan: Night Bakery\n\nGameplay target: concept/oven.png\n\nBake until dawn.\n\nStage 1: The oven\n\nStage 2: ${moon}\n\n## Notes for the builder\n\nTen images.\n\nReady for approval.`;
+    const messages = [turn('m1', bakery('The moon'))];
+    const view = render(<Harness gamePlanApproved={false} newGame={newGame} messages={messages} />);
+    const page = await screen.findByTestId('panel-plan-draft');
+    expect(within(page).getByRole('heading', { name: 'Night Bakery' })).toBeVisible();
+    expect(within(page).getByRole('img').getAttribute('src')).toContain('/api/projects/game/raw/concept/oven.png');
+    expect(page).toHaveTextContent('Stage 2: The moon');
+    expect(page).not.toHaveTextContent(/Your pictures helped|Ready for approval|Gameplay target/);
+    expect(stage()).not.toContain('Your game will appear here');
+    // A question about the plan leaves it there. A new one takes its place.
+    const asked = [...messages, { id: 'u', role: 'user' as const, content: 'why two?' }, turn('m2', 'Because the night is long.')];
+    view.rerender(<Harness gamePlanApproved={false} newGame={newGame} messages={asked} />);
+    expect(screen.getByTestId('panel-plan-draft')).toHaveTextContent('Stage 2: The moon');
+    view.rerender(<Harness gamePlanApproved={false} newGame={newGame} messages={[...asked, turn('m3', bakery('The owl'))]} />);
+    expect(screen.getByTestId('panel-plan-draft')).toHaveTextContent('Stage 2: The owl');
+    // Approved, the game is being built, and this place is the game's.
+    view.rerender(<Harness runInFlight newGame={{ ...newGame, planning: false }} messages={asked} />);
+    expect(screen.queryByTestId('panel-plan-draft')).toBeNull();
   });
 
   it('says that the first stage is being built, and stops once there is one to try', async () => {

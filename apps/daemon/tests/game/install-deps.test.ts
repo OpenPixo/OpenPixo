@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { chmod, mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -93,6 +94,27 @@ it('still installs when the log cannot be saved under the data root', async () =
   expect(result).not.toHaveProperty('logRef');
 });
 
+/*
+ * 2026-12-31, a first-time user on Codex: the tour's sample game had run, so the folder for notes about running
+ * games was there and "can it be made?" said yes. The sandbox then refused the note itself, the install stopped with
+ * "could not record agent process", and the user was asked to allow a line of PowerShell. They chose Deny.
+ */
+it.skipIf(process.platform !== 'win32' && process.getuid?.() === 0)('still installs when a sandbox may read the notes about running games but not write them', async () => {
+  const data = path.join(root, 'data'), active = path.join(data, 'game-processes', 'active');
+  await mkdir(active, { recursive: true });
+  const project = path.join(root, 'game'); await mkdir(project);
+  const npm = await fakePackageManager('npm');
+  const windows = process.platform === 'win32';
+  if (windows) execFileSync('icacls', [active, '/deny', `${process.env.USERNAME}:(OI)(CI)(W)`], { windowsHide: true, stdio: 'ignore' });
+  else await chmod(active, 0o500);
+  try {
+    expect(await installGameDependencies(project, data, id => id === 'node' ? process.execPath : npm)).toMatchObject({ status: 'installed', exitCode: 0 });
+  } finally {
+    if (windows) execFileSync('icacls', [active, '/reset'], { windowsHide: true, stdio: 'ignore' });
+    else await chmod(active, 0o700);
+  }
+});
+
 it('reads the declared package manager from a package.json with a byte-order mark', async () => {
   await writeFile(path.join(root, 'package.json'), `﻿${JSON.stringify({ packageManager: 'pnpm@10.33.2' })}`);
   expect(await detectGamePackageManager(root)).toBe('pnpm');
@@ -180,6 +202,8 @@ console.log('dependencies installed');`);
 }
 
 type Seen = { argv: string[]; storeDir: string | null; cacheDir: string | null; cache: string | null };
+/** What OpenPixo adds for pnpm, which nobody can answer a question of without a terminal. */
+const NO_QUESTION = '--config.confirm-modules-purge=false';
 const seen = async (game: string): Promise<Seen> => JSON.parse(await readFile(path.join(game, 'seen.json'), 'utf8'));
 const inside = (parent: string, child: string) => {
   const relative = path.relative(parent, child);
@@ -214,7 +238,7 @@ it('gives pnpm a store in daemon data, never in the game folder', async () => {
   expect(storeDir && inside(gamePackageCacheRoot(data), storeDir), String(storeDir)).toBe(true);
   expect(cacheDir && inside(gamePackageCacheRoot(data), cacheDir), String(cacheDir)).toBe(true);
   expect(await readdir(game)).not.toContain('.pnpm-store');
-  expect(argv).toEqual(['install']);
+  expect(argv).toEqual(['install', NO_QUESTION]);
 });
 
 /** node_modules as pnpm 10 leaves it: `.modules.yaml` is JSON and names the store it links to. */
@@ -234,7 +258,7 @@ it('moves a game off a store that an earlier install left in its folder', async 
   const { argv, storeDir } = await seen(game);
   expect(storeDir && inside(gamePackageCacheRoot(data), storeDir), String(storeDir)).toBe(true);
   // pnpm aborts a relink to another store when it has no terminal.
-  expect(argv).toEqual(['install', '--config.confirm-modules-purge=false']);
+  expect(argv).toEqual(['install', NO_QUESTION]);
   expect(result.logTail).toContain('.pnpm-store is no longer used');
 });
 
@@ -255,7 +279,36 @@ it('keeps the store outside the game that an installed game already links to', a
   const { argv, storeDir, cacheDir } = await seen(game);
   expect(storeDir).toBe(own);
   expect(cacheDir && inside(gamePackageCacheRoot(data), cacheDir), String(cacheDir)).toBe(true);
-  expect(argv).toEqual(['install']);
+  expect(argv).toEqual(['install', NO_QUESTION]);
+});
+
+/*
+ * A game folder that was renamed, moved or copied brings packages along that name the old folder.
+ * pnpm then wants to build node_modules again and asks first; without a terminal it stops with
+ * ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY, and "Install and run" failed the same way for good (2026-12-31).
+ */
+it('installs again in a game folder that was renamed', async () => {
+  unsetPackageCacheEnv();
+  const data = path.join(root, 'data'), store = path.join(gamePackageCacheRoot(data), 'pnpm-store', 'v10');
+  const game = path.join(root, 'a-better-name'); await mkdir(path.join(game, 'node_modules'), { recursive: true });
+  await writeFile(path.join(game, 'package.json'), JSON.stringify({ packageManager: 'pnpm@10.33.2' }));
+  await writeFile(path.join(game, 'node_modules', '.modules.yaml'), JSON.stringify({ storeDir: store, virtualStoreDir: path.join(root, 'my-game-5', 'node_modules', '.pnpm') }));
+  const pnpm = await fakePackageManager('pnpm');
+  expect(await installGameDependencies(game, data, id => id === 'node' ? process.execPath : pnpm)).toMatchObject({ status: 'installed', installCommand: 'pnpm install' });
+  expect(await seen(game)).toMatchObject({ argv: ['install', NO_QUESTION], storeDir: store });
+});
+
+// A developer's node_modules can be a link to the one of another checkout. Not asked, pnpm empties that one (tried with 10.33.2).
+it("leaves pnpm its question when node_modules is a link to another folder's", async () => {
+  unsetPackageCacheEnv();
+  const game = path.join(root, 'linked'), other = path.join(root, 'other-checkout', 'node_modules');
+  await mkdir(game); await mkdir(other, { recursive: true });
+  await writeFile(path.join(game, 'package.json'), JSON.stringify({ packageManager: 'pnpm@10.33.2' }));
+  await writeFile(path.join(other, '.modules.yaml'), JSON.stringify({ storeDir: path.join(game, '.pnpm-store', 'v10'), virtualStoreDir: path.join(other, '.pnpm') }));
+  await symlink(other, path.join(game, 'node_modules'), 'junction');
+  const pnpm = await fakePackageManager('pnpm');
+  await installGameDependencies(game, path.join(root, 'data'), id => id === 'node' ? process.execPath : pnpm);
+  expect((await seen(game)).argv).toEqual(['install']);
 });
 
 /* The same sandbox refuses npm's cache under the user profile: npm fails with EPERM. */
@@ -281,7 +334,7 @@ it('keeps a cache location the user already set', async () => {
   await installGameDependencies(game, path.join(root, 'data'), id => id === 'node' ? process.execPath : pnpm);
   const { argv, storeDir } = await seen(game);
   expect(storeDir).toBe(own);
-  expect(argv).toEqual(['install']);
+  expect(argv).toEqual(['install', NO_QUESTION]);
 });
 
 it('still installs, with the package manager\'s own default, when the daemon cache cannot be written', async () => {
@@ -295,7 +348,7 @@ it('still installs, with the package manager\'s own default, when the daemon cac
   const result = await installGameDependencies(game, data, id => id === 'node' ? process.execPath : pnpm);
   expect(result).toMatchObject({ status: 'installed', logTail: expect.stringContaining('package cache') });
   // No relink either: pnpm picks the store this game already uses.
-  expect(await seen(game)).toMatchObject({ argv: ['install'], storeDir: null, cacheDir: null });
+  expect(await seen(game)).toMatchObject({ argv: ['install', NO_QUESTION], storeDir: null, cacheDir: null });
 });
 
 it('grants every agent run of a project write access to the package cache it installs with', async () => {

@@ -92,6 +92,14 @@ describe('what a player sees', { timeout: 60_000 }, () => {
     const { result } = await play(YARD, { player: 'checks/player.js', durationMs: 1000 }, `(state, ms) => { told.push(state.hp); return ms > 500 ? { done: true } : null; }`);
     expect(result).toMatchObject({ completed: true }); expect(result.problem).toBeUndefined();
   });
+  it('hears of every key that a player of the game holds', async () => {
+    const { result } = await play(`${GAME} const over = () => seconds > 12 ? 'victory' : ''; phase = 'playing';`, { player: 'checks/walker.js' },
+      "(state, ms) => ({ hold: ms < 2000 ? ['D'] : ms < 9000 ? ['D', 'W'] : ms < 11000 ? ['A'] : [], done: state.phase === 'victory' })");
+    const { presses, same } = result.watch!.course!;
+    expect(presses).toHaveLength(3);
+    expect(same!.ms).toBeGreaterThan(6500); expect(same!.ms).toBeLessThan(7500);
+  });
+
   it('changes nothing in the game it watches', async () => {
     const PLAY = `${PHASER} let seed = 7; const dice = () => (seed = seed * 48271 % 2147483647) / 2147483647, balls = Array.from({ length: 30 }, (_, i) => image('ball', 40 * i, 300, 30, 30)); show(...balls);
       window.track = []; let began = false; every(dt => { if (!keys.has('G') && !began) return; began = true;

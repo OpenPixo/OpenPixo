@@ -156,6 +156,7 @@ this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => bgm.stop());
 | Call `this.physics.add.*` without `physics: { default: 'arcade' }` | Enable Arcade physics in `GameConfig` first |
 | Pass scaled world pixels to `player.setSize(w, h)` | Pass unscaled texture pixels (`frame.realWidth/realHeight` space) |
 | Move an Arcade sprite with `x += speed` or multiply velocity by `delta` | Velocity is already pixels/sec; Arcade integrates it and resolves collisions |
+| Cut a piece out of a loaded picture with `texture.add(name, …)`, then show the picture by its key alone | The key alone now means that piece, and textures outlive `scene.restart()`, so the first round looks right and the second does not. Name the whole picture: `add.image(x, y, key, '__BASE')` |
 | Restart a clip every `update()` | `play(key, true)` retains the active animation |
 | `pixelArt: true` on a small canvas scaled up by the browser | `1280x720` canvas, world camera zoom, `NEAREST` per art texture, zoom-1 HUD |
 

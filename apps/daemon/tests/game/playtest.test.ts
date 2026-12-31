@@ -7,6 +7,8 @@ import { assertGamePlaytestProvenance, playtestGame, godotMovieArgs } from '../.
 import { createGodotErrorCollector } from '../../src/game/playtest-diagnostics.js';
 import { gameScreenStates, picturesComparedBy, registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { normalizeGamePlaytestReport } from '../../src/game/playtest-store.js';
+import { pruneGameVerifyArtifacts } from '../../src/game/frame-store.js';
+import { readGameOpenings } from '../../src/game/openings-store.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
 import { GODOT_SAVES_DIRNAME } from '../../src/game/godot-saves.js';
 import { godotMovieBytes } from './fixtures/godot-movie.js';
@@ -85,6 +87,37 @@ it('puts a named picture beside the picture its step names, and the plan counts 
   await expect(states([{ kind: 'other', name: 'x' }])).rejects.toThrow('Invalid drawing evidence');
   const wrong = [{ ...playtest.comparisons![0]!, step: 'other' }];
   await expect(registerGameVerifyResult(artifactDir, { ...result, playtest: { ...playtest, comparisons: wrong } } as typeof result)).rejects.toThrow('Invalid playtest comparison');
+});
+
+// A maker played whole evenings of four minutes to see one repaired moment, which the agent opened with `?at=…` (2026-12-31).
+it('remembers with what the game opens at a screen, for the user to start there', async () => {
+  const target = 'concept/big.png';
+  await mkdir(path.join(projectDir, 'concept'));
+  await writeFile(path.join(projectDir, target), Buffer.from(png, 'base64'));
+  const play = async (query: string | undefined, atMs = 60) => {
+    const result = await playtestGame({ profile: profile(['node', '-e', "console.log('http://localhost:5199/');setInterval(()=>{},1000)"]), projectDir, artifactDir,
+      request: { durationMs: 100, script: [{ capture: 'jump', compare: target }], ...(query ? { query } : {}) }, resolveTool: () => process.execPath, captureWeb: vi.fn(async () => captured()) });
+    const { playtest } = result;
+    await registerGameVerifyResult(artifactDir, { ...result, playtest: { ...playtest, durationMs: 30_000, frames: playtest.frames.map(frame => ({ ...frame, atMs })) } } as typeof result, 'agent');
+    return (await gameScreenStates(artifactDir, projectDir, [target])).get(target)?.opensAt;
+  };
+  // From the start of the game, with the dice fixed, or after a while of playing: the parameters do not lead to that screen.
+  expect(await play(undefined)).toBeUndefined();
+  expect(await play('seed=7')).toBeUndefined();
+  expect(await play('at=boss', 20_000)).toBeUndefined();
+  expect(await play('at=finale&seed=7')).toBe('at=finale&seed=7');
+  // Reached by hand later, it still opens there. A newer way in takes the place of the old one.
+  expect(await play(undefined)).toBe('at=finale&seed=7');
+  expect(await play('at=dawn')).toBe('at=dawn');
+  // One the plan has no picture for is kept as well, with what it looked like: the user gets there too.
+  await play('at=dawn&seed=9', 20_000);
+  expect((await readGameOpenings(artifactDir)).map(({ opensAt, targets }) => [opensAt, targets])).toEqual([['at=dawn&seed=9', [target]], ['at=finale&seed=7', []], ['at=boss', []]]);
+  const old = (await readGameOpenings(artifactDir)).at(-1)!.image!;
+  expect(await readdir(artifactDir)).toContain(`${old}.jpg`);
+  await pruneGameVerifyArtifacts(artifactDir, { keep: 0, now: Date.now() + 86_400_000 });
+  expect(await readdir(artifactDir)).toContain(`${old}.jpg`);
+  await writeFile(path.join(artifactDir, 'openings.json'), '{"openings":[{"opensAt":"#x","at":1,"targets":[]},7]}');
+  expect((await gameScreenStates(artifactDir, projectDir, [target])).get(target)).toEqual({ check: 'compared', faults: 0 });
 });
 
 it.each(['pass', 'wrong value', 'missing'] as const)('evaluates actual labeled state and keeps it in the registered report: %s', async mode => {

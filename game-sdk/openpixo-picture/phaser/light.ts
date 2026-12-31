@@ -3,7 +3,7 @@
 import type { Motion } from './motion.js';
 import type { Picture } from './picture.js';
 import { clamp, point } from './geometry.js';
-import type { Image, Pt } from './types.js';
+import { WHOLE, type Image, type Pt } from './types.js';
 
 const { sin, hypot, abs, min, max } = Math;
 const blend = (mode?: 'normal') => mode === 'normal' ? 'NORMAL' : 'ADD';
@@ -25,13 +25,13 @@ export class Light {
     const { scene, key, unit, data, images } = this.picture;
     if (!data.lights?.length) return;
     // It reaches the same distance past the picture on every side.
-    const rest = scene.add.image(data.width / 2, data.height / 2, key + ':light-rest').setBlendMode(blend(data.restBlend));
+    const rest = scene.add.image(data.width / 2, data.height / 2, key + ':light-rest', WHOLE).setBlendMode(blend(data.restBlend));
     const used = new Set<string>();
     const owners = data.lights.flatMap(l => {
       if (!images.has(l.id) || used.has(l.id)) return [];
       used.add(l.id);
       const p = this.picture.part(l.id), i = this.picture.image(l.id);
-      const light = scene.add.image(0, 0, key + ':light-' + l.id).setBlendMode(blend(l.blend));
+      const light = scene.add.image(0, 0, key + ':light-' + l.id, WHOLE).setBlendMode(blend(l.blend));
       return [{ i, light, l, u: (l.x + l.w / 2 - p.x) / p.w, v: (l.y + l.h / 2 - p.y) / p.h }];
     });
     const follow = () => {

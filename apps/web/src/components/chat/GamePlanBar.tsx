@@ -42,6 +42,7 @@ export function GamePlanBar({
   streaming,
   viewerOnly,
   onAsk,
+  tAsk,
   opensConversation = false,
   onApproved,
 }: {
@@ -54,11 +55,14 @@ export function GamePlanBar({
   viewerOnly?: boolean | undefined;
   /** Sends the agent a message the app wrote, on the user's click. */
   onAsk?: ((message: string) => void | Promise<void>) | undefined;
+  /** `t` in the language of the conversation, for what is sent (`translateForAsk`). */
+  tAsk?: ReturnType<typeof useT> | undefined;
   /** Stage 1 is built in a fresh conversation, leaving planning's long transcript behind. */
   opensConversation?: boolean;
   onApproved: (project: Project) => void | Promise<void>;
 }) {
   const t = useT();
+  const ask = tAsk ?? t;
   const [busy, setBusy] = useState(false);
   /** A refusal is about one plan: the next one starts without it. */
   const [failed, setFailed] = useState<{ messageId: string; reason: keyof Dict } | null>(null);
@@ -70,7 +74,7 @@ export function GamePlanBar({
   const failure = proposal && failed?.messageId === proposal.messageId ? failed.reason : null;
   const hintId = useId();
 
-  async function ask(message: string) {
+  async function send(message: string) {
     if (busy || !onAsk) return;
     setBusy(true);
     try {
@@ -112,12 +116,12 @@ export function GamePlanBar({
               <ul className={styles.problems}>{problems.map((problem, index) => <li key={index}>{problemText(t, problem)}</li>)}</ul>
             </div>
           ) : outdated ? <p className={styles.notice} role="status" data-testid="game-plan-outdated">{t('chat.gamePlan.outdated')}</p>
-            : <p className={styles.notice}>{failure ? <span role="alert">{t(failure)}</span> : t('chat.gamePlan.notice')}</p>}
-          {proposal?.visualTarget && <p className={styles.hint}>{t('chat.gamePlan.target')} <bdi>{proposal.visualTarget}</bdi></p>}
-          {opensConversation && !problems.length && !outdated ? <p className={styles.hint} id={hintId}>{t('chat.nextStage.approveHint')}</p> : null}
+            : failure ? <p className={styles.notice}><span role="alert">{t(failure)}</span></p>
+            // One line: whatever stands here is taken from the plan above it.
+            : <p className={styles.hint} id={hintId}>{t(opensConversation ? 'chat.nextStage.approveHint' : 'chat.gamePlan.notice')}</p>}
           {outdated ? (
             <div className={styles.foot}>
-              <Button size="sm" variant="primary" disabled={busy || !onAsk} data-testid="game-plan-ask-again" onClick={() => { void ask(t('chat.gamePlan.askAgainMessage')); }}>
+              <Button size="sm" variant="primary" disabled={busy || !onAsk} data-testid="game-plan-ask-again" onClick={() => { void send(ask('chat.gamePlan.askAgainMessage')); }}>
                 {t('chat.gamePlan.askAgain')}
               </Button>
             </div>
@@ -128,7 +132,7 @@ export function GamePlanBar({
                 variant={problems.length ? 'secondary' : 'primary'}
                 disabled={busy || !proposal}
                 tabIndex={proposal ? 0 : -1}
-                aria-describedby={opensConversation && !problems.length ? hintId : undefined}
+                aria-describedby={proposal && !failure ? hintId : undefined}
                 data-testid="game-plan-approve"
                 onClick={() => { void approve(); }}
               >
@@ -136,7 +140,7 @@ export function GamePlanBar({
               </Button>
               {problems.length ? (
                 <Button size="sm" variant="primary" disabled={busy || !onAsk} data-testid="game-plan-fix"
-                  onClick={() => { void ask(t('chat.gamePlan.fixMessage', { problems: problems.map((problem) => `- ${problemText(t, problem)}`).join('\n') })); }}>
+                  onClick={() => { void send(ask('chat.gamePlan.fixMessage', { problems: problems.map((problem) => `- ${problemText(ask, problem)}`).join('\n') })); }}>
                   {t('chat.gamePlan.fix')}
                 </Button>
               ) : null}

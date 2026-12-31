@@ -26,6 +26,8 @@ interface StagesProps {
   onAsk?: ((message: string) => void) | undefined;
   /** Goes up when the user asks to see the current stage's screens. */
   screensRequest?: number;
+  /** Starts the game at one of its screens. */
+  onStartAt?: ((point: { name: string; opensAt: string }) => void) | undefined;
 }
 
 /** The changes whose words stand right above them, at the waiting stage before: one message can ask for several. */
@@ -47,7 +49,7 @@ export function PlanStages({ view, ...rest }: StagesProps) {
   );
 }
 
-function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewerOnly, running, primaryChangeId, onAsk, screensRequest = 0 }: StagesProps & { stage: GameStageView; current: boolean; quoted: boolean }) {
+function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewerOnly, running, primaryChangeId, onAsk, screensRequest = 0, onStartAt }: StagesProps & { stage: GameStageView; current: boolean; quoted: boolean }) {
   const t = useT();
   const id = useId();
   const change = stage.waiting ? view.changes.find((item) => item.id === stage.waiting!.changeId) ?? null : null;
@@ -108,6 +110,7 @@ function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewe
                   <li key={`${screen.name} ${screen.target}`} data-check={screen.check}>
                     {screen.check === 'no-picture' ? null : <PlanScreenPicture name={screen.name} target={screen.target} scope={scope} />}
                     <span>{screen.name}</span>
+                    {screen.opensAt && onStartAt ? <Button size="sm" variant="secondary" className={styles.startHere} aria-label={t('gamePlan.screen.startAt', { name: screen.name })} onClick={() => onStartAt({ name: screen.name, opensAt: screen.opensAt! })}>{t('panel.game.startHere')}</Button> : null}
                     {/* What is still open is only news once the stage was begun. */}
                     {stage.state !== 'todo' ? <>{' '}<span className={styles.quiet}>{planScreenText(t, screen)}</span></> : null}
                     {stage.state !== 'todo' && screen.lacks ? <>{' '}<span className={styles.lacks}>{t(screen.lacksOld ? 'gamePlan.screen.lacksOld' : 'gamePlan.screen.lacks', { list: screen.lacks })}</span></> : null}
@@ -170,7 +173,7 @@ const DECISION_KEYS = {
 } as const;
 
 /** A change that waits for the user's yes, decided at the stage it is about. */
-function PlanDecision({ change, stage, plan, act, lock, scope, viewerOnly, primary, quoted }: Omit<StagesProps, 'view' | 'running' | 'primaryChangeId' | 'onAsk' | 'screensRequest'> & {
+function PlanDecision({ change, stage, plan, act, lock, scope, viewerOnly, primary, quoted }: Omit<StagesProps, 'view' | 'running' | 'primaryChangeId' | 'onAsk' | 'screensRequest' | 'onStartAt'> & {
   change: GamePlanChange;
   stage: GameStageView;
   primary: boolean;

@@ -89,6 +89,7 @@
 .textButton:disabled { cursor: default; opacity: 0.6; }
 
 .engineNotice { font-size: var(--font-size-13, 13px); }
+.engineWindow { margin: 0; color: var(--text-muted); font-size: var(--font-size-13, 13px); }
 
 .grid {
   display: grid;

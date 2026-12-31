@@ -2,7 +2,7 @@
 /** Other levels from the same cuts: longer beams, wider panels and towers joined as they are in the picture. */
 import type { Picture } from './picture.js';
 import { clamp, rect } from './geometry.js';
-import { frameOf, type Box, type Part, type Pt } from './types.js';
+import { frameOf, WHOLE, type Box, type Part, type Pt } from './types.js';
 
 const { min, max, floor, ceil, round } = Math;
 export type Row = string | [string, number?, number?, string?];
@@ -69,7 +69,7 @@ export class Builder {
     p.outline = extend(p.outline ?? rect(p.w, p.h));
     if (p.shapes) p.shapes = p.shapes.map(extend);
     p.w = width;
-    this.picture.image(id).setTexture(key).setPosition(p.x + width / 2, p.y + p.h / 2);
+    this.picture.image(id).setTexture(key, WHOLE).setPosition(p.x + width / 2, p.y + p.h / 2);
     if (!p.bits?.length) return;
     // The painted shards are too short now, so the new strip is cut into its own.
     const texture = this.picture.scene.textures.get(key), count = ceil(width / (1.5 * p.h));

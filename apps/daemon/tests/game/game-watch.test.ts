@@ -136,6 +136,19 @@ it.runIf(process.env.PIXO_TEST_GODOT)('takes a Godot player with two arguments a
   expect(playtest.states!.at(-1)!.state).toMatchObject({ phase: 'playing' });
   expect(playtest.durationMs).toBeLessThan(5000);
 });
+it.runIf(process.env.PIXO_TEST_GODOT)('hears of every key that a player of a Godot game holds', { timeout: 120_000 }, async () => {
+  const { course } = await godot({ player: 'walker.gd', durationMs: 14_000 }, { 'walker.gd': `extends RefCounted
+func play(_state: Dictionary, ms: int) -> Dictionary:
+    if ms < 2000:
+        return {"hold": ["D"]}
+    if ms < 9000:
+        return {"hold": ["D", "W"]}
+    if ms < 11000:
+        return {"hold": ["A"]}
+    return {"press": "J"} if ms < 11100 else {"done": ms > 13000}
+` });
+  expect(course).toMatch(/longest time with the same keys held 7\.0 s, from 2\.0 s on/);
+});
 it.runIf(process.env.PIXO_TEST_GODOT).each(['still', 'circles', 'onward', 'masher'])('gets %s past the title of a Godot game and says how its round ended', { timeout: 120_000 }, async player => {
   const { watch: seen } = await godot({ player });
   expect(seen).toMatchObject({ clicks: [], presses: [], round: { player, menus: 1, over: true, screen: 'victory' } });

@@ -46,6 +46,19 @@ describe('Codex approval requests', () => {
     expect(screen.queryByRole('region')).toBeNull();
   });
 
+  it("says in plain words what OpenPixo's own step is for and what a no costs, and keeps the command to look at", async () => {
+    const command = `"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe" -NoProfile -Command '& $env:PIXO_NODE_BIN $env:PIXO_BIN game install-deps --json'`;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([{ ...approval, reason: 'Allow OpenPixo to register the installer process?', command, paths: [] }])));
+    render(<CodexApprovals runId="run" />);
+    await settle();
+    expect(screen.getByText('Fetch what this game needs to run?')).toBeTruthy();
+    expect(screen.getByText(/can't start your game to look at it and check it/)).toBeTruthy();
+    expect(screen.queryByText(/Not sure\? Choose Deny/)).toBeNull();
+    expect(screen.queryByText(/register the installer process/)).toBeNull();
+    expect(screen.getByText(command).closest('details')!.open).toBe(false);
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
+  });
+
   it('shows request details and waits for a decision without sending one', async () => {
     const fetchMock = vi.fn().mockResolvedValue(response());
     vi.stubGlobal('fetch', fetchMock);

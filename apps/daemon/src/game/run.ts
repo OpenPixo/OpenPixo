@@ -207,12 +207,11 @@ export class GameRunManager {
    * A file written before the server started cannot have been missed, so it is left alone.
    * `files` are relative to the game's folder; anything outside it, linked or gone is skipped.
    */
-  async refresh(projectId: string, files: readonly string[]): Promise<boolean> {
+  async refresh(projectId: string, files: readonly string[], now = new Date()): Promise<boolean> {
     const entry = this.entries.get(projectId);
     const root = entry?.projectDir;
     const live = () => this.entries.get(projectId) === entry && entry?.state.status === 'running' && !!entry.state.url && !entry.stopRequested;
     if (!entry || !root || !live() || !files.length) return false;
-    const now = new Date();
     let filesChangedAt = 0;
     for (const file of new Set(files)) {
       try {

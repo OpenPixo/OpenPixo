@@ -78,6 +78,37 @@ export interface GameScreenView extends GameScreenTarget {
   lacksOld?: true;
   /** Where that is something: its place among the stage's gaps as the agent ordered them, the biggest first. */
   gap?: number;
+  /** The URL parameters with which the agent opened the web game right at this screen. The user can start there too. */
+  opensAt?: string;
+}
+
+/** Where the agent opened a web game by URL parameters while it tested it (`pixo game playtest --query at=finale`). */
+export interface GameOpening {
+  opensAt: string;
+  /** The first picture of it: a ref of `GET /api/projects/:id/game/verify/:ref`. */
+  image?: string;
+  /** The pictures of the plan it was put beside there. */
+  targets: string[];
+}
+
+/** A moment of the game the user can start from. */
+export interface GameStartPoint { name: string; opensAt: string; image?: string }
+
+/** "at=big-fight&seed=7" reads "Big fight", and "level=4&rope" reads "Level 4 · Rope". The agent's own word, for want of a screen's name. */
+export function gameOpeningName(query: string): string {
+  const words = [...new URLSearchParams(query)].filter(([key]) => key !== 'seed').map(([key, value]) => !value ? key : /^(?:at|screen|scene|open|start|view|state|moment)$/i.test(key) && !/^\d+$/.test(value) ? value : `${key} ${value}`);
+  return words.map(word => word.replace(/[-_]+/g, ' ').trim()).filter(Boolean).map(word => word[0]!.toUpperCase() + word.slice(1)).join(' · ').slice(0, 60);
+}
+
+/** The moments somebody can start from: the plan's screens in its order, then whatever else the agent opened, the newest first. */
+export function gameStartPoints(view: Pick<GamePlanView, 'stages' | 'openings'> | null | undefined): GameStartPoint[] {
+  const openings = view?.openings ?? [], seen = new Set<string>();
+  return [...(view?.stages ?? []).flatMap(stage => stage.screens), ...openings.map(({ opensAt }) => ({ name: gameOpeningName(opensAt), opensAt }))].flatMap(({ name, opensAt }) => {
+    if (opensAt === undefined || !name || seen.has(opensAt)) return [];
+    seen.add(opensAt);
+    const image = openings.find(opening => opening.opensAt === opensAt)?.image;
+    return [{ name, opensAt, ...(image ? { image } : {}) }];
+  });
 }
 
 export interface GameStageView {
@@ -127,6 +158,8 @@ export interface GamePlanView {
   /** The engine has no play test, so the user's own try is the check. */
   checkedByUser: boolean;
   file: GamePlanFileState;
+  /** Where the agent opened a web game to test it, the newest first. Left out while there is none. */
+  openings?: GameOpening[];
 }
 
 /** POST /api/projects/:id/game-plan/changes/:changeId. The user's alone. */

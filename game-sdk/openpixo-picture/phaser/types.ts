@@ -46,3 +46,8 @@ export interface Solid {
 }
 
 export const frameOf = (part: Part): string => part.frame ?? part.id;
+/**
+ * The whole of a texture. Without a frame's name Phaser shows the first piece that was ever cut out of it, and textures outlive
+ * `scene.restart()`: in the second round a wall was one stretched beam.
+ */
+export const WHOLE = '__BASE';

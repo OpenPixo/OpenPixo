@@ -22,7 +22,7 @@ export function ShippingNotes({ projectId, notes, enlarged }: Noticed & { projec
 export function ShippingNotesPill(noticed: Noticed) {
   const t = useT();
   const count = noticedTexts(t, noticed).length;
-  return count ? <span className={summary.pill}>{t('gameVerify.shipping.count', { count })}</span> : null;
+  return count ? <span className={summary.pill}>{count === 1 ? t('gameVerify.shipping.one') : t('gameVerify.shipping.count', { count })}</span> : null;
 }
 
 const noticedTexts = (t: ReturnType<typeof useT>, { notes = [], enlarged }: Noticed): string[] =>

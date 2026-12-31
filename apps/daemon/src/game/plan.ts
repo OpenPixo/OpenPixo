@@ -13,6 +13,7 @@ import {
   type GameProjectSetup,
   type GameTemplateSummary,
   type ProjectMetadata,
+  writtenLanguage,
 } from '@openpixo/contracts';
 import { isPlanFilePath } from '../projects/plan-file-names.js';
 
@@ -36,6 +37,14 @@ export function approvedPlanText(content: string | null | undefined): string | u
     .trim();
   if (!text) return undefined;
   return text.length > GAME_PLAN_RECORD_MAX_CHARS ? `${text.slice(0, GAME_PLAN_RECORD_MAX_CHARS).trimEnd()}\n[…]` : text;
+}
+
+/**
+ * The language the suggestions under a reply are written in. One click sends such a line in the user's name, so once
+ * there is a plan it is the plan's language, as for the rest of the build, and the window's only until then.
+ */
+export function suggestionLocale(metadata: Pick<ProjectMetadata, 'gamePlan'> | null | undefined, locale: unknown): string | undefined {
+  return writtenLanguage(metadata?.gamePlan?.approvedPlan) ?? (typeof locale === 'string' ? locale : undefined);
 }
 
 /** Whether a project of this kind can be a game at all. */

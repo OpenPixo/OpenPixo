@@ -1,7 +1,7 @@
 import { stopGameProcess, superviseGameProcess } from './process.js';
 import { GAME_PACKAGE_LOCKS, gamePackageManager, isGamePackageManager, standInPackageManager } from './package-manager.js';
 import { npmRegistryEnv } from './npm-registry.js';
-import { gamePackageCacheSetup } from './package-caches.js';
+import { assertWritableDirectory, gamePackageCacheSetup } from './package-caches.js';
 import { nodeOfPackageManager, packageManagerPathEnv } from './node-locate.js';
 import { beginGameInstall, gameInstallState } from './install-state.js';
 import { projectCommandEnv } from '../daemon-mode-env.js';
@@ -207,7 +207,7 @@ async function executeInstall(packageManager: GamePackageManager, executable: st
 `);
   // An agent sandbox can forbid writes to daemon storage. Keep the Windows
   // job and the project install note even when startup recovery is unavailable.
-  const recoveryRoot = await mkdir(path.join(dataDir, 'game-processes', 'active'), { recursive: true })
+  const recoveryRoot = await assertWritableDirectory(path.join(dataDir, 'game-processes', 'active'))
     .then(() => dataDir, () => undefined);
   if (signal?.aborted) return { exitCode: null, timedOut: false, cancelled: true };
   const spawnedAtMs = Date.now();

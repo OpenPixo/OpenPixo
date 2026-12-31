@@ -2,7 +2,7 @@
  * Which message the user is answering, and what the chat offers about the plan with it.
  * Pure, so the approve bar, the next-stage line and the suggestions under a reply agree.
  */
-import { CONVERSATION_COMPACT_COMMAND, gamePlanProposalCheck, turnAskedUserFor, type GamePlanProposalCheck, type GamePlanProposalProblem } from '@openpixo/contracts';
+import { CONVERSATION_COMPACT_COMMAND, gamePlanDraft, gamePlanProposalCheck, type GamePlanDraft, turnAskedUserFor, type GamePlanProposalCheck, type GamePlanProposalProblem } from '@openpixo/contracts';
 import type { ChatMessage } from '../../types';
 
 type PlanTurn = Parameters<typeof gamePlanProposalCheck>[0];
@@ -42,6 +42,20 @@ export function earlierPlanIn(messages: readonly ChatMessage[], latest: ChatMess
     faulty ||= problems.length > 0;
   }
   return faulty ? 'faulty' : null;
+}
+
+/** Read once per message: a chat asks again with every word that arrives. */
+const drafts = new WeakMap<ChatMessage, GamePlanDraft | null>();
+
+/** The newest plan of a chat, whatever was said after it, for the page beside the chat. */
+export function latestPlanDraft(messages: readonly ChatMessage[]): { id: string; draft: GamePlanDraft } | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]!;
+    let draft = drafts.get(message);
+    if (draft === undefined) drafts.set(message, draft = gamePlanDraft(message));
+    if (draft) return { id: message.id, draft };
+  }
+  return null;
 }
 
 export type PlanApproval =

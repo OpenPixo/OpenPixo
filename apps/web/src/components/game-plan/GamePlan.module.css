@@ -37,6 +37,19 @@
 .progress:focus {
   outline: none;
 }
+/* The stage centres what it holds, and a size container has no width of its own there. */
+.draft {
+  align-self: stretch;
+  background: var(--bg-panel);
+}
+.draftPicture {
+  /* The whole picture: it is what they say yes to. An upright one leaves room for the first words. */
+  align-self: flex-start;
+  max-width: 100%;
+  max-height: 64cqw;
+  margin-bottom: 20px;
+  border-radius: var(--shell-radius);
+}
 .now {
   color: var(--text-strong);
   overflow-wrap: anywhere;
@@ -52,6 +65,11 @@
 .head .quiet,
 .goOn {
   margin-top: 8px;
+}
+.finished {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 12px;
 }
 
 /* ── Stages ─────────────────────────────────────────────────────────────── */
@@ -207,6 +225,10 @@ button.screenPicture:hover {
   line-height: 1.45;
   color: var(--text-strong);
   overflow-wrap: anywhere;
+}
+.startHere {
+  align-self: flex-start;
+  margin: 4px 0;
 }
 .screens li[data-check='faults'] .quiet {
   color: var(--text-strong);

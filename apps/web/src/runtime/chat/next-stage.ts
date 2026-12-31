@@ -12,7 +12,17 @@ import {
   type NextGameStage,
   type QuestionForm,
 } from '@openpixo/contracts';
+import type { ChatMessage } from '../../types';
 import { planQuestion } from './plan-question';
+
+/**
+ * What the latest turn said, when the user can go on from there: it finished, or the user stopped it. The look beside the
+ * pictures says "you can stop it at any time", and whoever did so found no way to the next stage (2026-12-31, two of three).
+ * The plan's record knows whether the stage is still ready. Null for a turn that runs or failed, which comes first.
+ */
+export function turnToGoOnFrom(turn: Pick<ChatMessage, 'role' | 'content' | 'runStatus'> | undefined): string | null {
+  return turn?.role === 'assistant' && (turn.runStatus === 'succeeded' || turn.runStatus === 'canceled') ? turn.content : null;
+}
 
 export function currentGameStage(view: GamePlanView): GameStageView | null {
   return view.stages.find((stage) => stage.id === view.currentStageId) ?? null;
@@ -20,8 +30,8 @@ export function currentGameStage(view: GamePlanView): GameStageView | null {
 
 /**
  * Whether to offer the next build stage in a fresh conversation, and which one.
- * Only for a game whose plan is approved, under a finished reply; the approve bar covers
- * the start of stage 1.
+ * Only for a game whose plan is approved, after a turn that has ended (`turnToGoOnFrom`); the
+ * approve bar covers the start of stage 1.
  *
  * `view` is the daemon's record of the plan and picks the same stage as the daemon does on
  * the click (`GamePlanKeeper.next`). A plan without numbered stages has none: there the
@@ -30,7 +40,7 @@ export function currentGameStage(view: GamePlanView): GameStageView | null {
 export function nextStageOffer(plan: GamePlanState | null | undefined, latestReply: string | null | undefined, view: GamePlanView | null = null): NextGameStage | null {
   if (plan?.status !== 'approved') return null;
   if (view) {
-    const next = latestReply?.trim() ? nextPlanStage(view) : null;
+    const next = latestReply == null ? null : nextPlanStage(view);
     // The reply is about that stage already: this is its conversation, and what it asks comes first. The first-time user of
     // 2026-12-30 had "go on with stage 2 in a new conversation" under stage 2's own question.
     return next && firstGameStageLabel(latestReply)?.stage === next.stage ? null : next;

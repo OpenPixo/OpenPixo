@@ -3,7 +3,7 @@
 // 计划 view: the approved plan as a page. What it says, what the user can decide there,
 // and when it lets them.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { GamePlanView } from '@openpixo/contracts';
+import { renderFreshLookKickoff, renderNextStageKickoff, type GamePlanView } from '@openpixo/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PlanView, type PlanViewProps } from '../../src/components/panel/PlanView';
 import type { GamePlanStore } from '../../src/components/game-plan/useGamePlan';
@@ -13,7 +13,7 @@ import { zhCN } from '../../src/i18n/locales/zh-CN';
 import { GamePlanRequestError } from '../../src/state/game-plan';
 import { planChange, planFile, planStage, planView, waitingPlanView } from '../helpers/game-plan';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function show(view: GamePlanView, props: Partial<PlanViewProps> & { locale?: 'en' | 'zh-CN'; store?: Partial<GamePlanStore> } = {}) {
   const { locale = 'en', store, ...rest } = props;
@@ -193,12 +193,37 @@ describe('where the game is', () => {
     }
   });
 
-  it('asks for more once every stage is finished', () => {
+  // A maker marked the last stage as finished and read "2 of 2 stages finished. Want more?" (2026-12-31).
+  it.each([['en', 'Your game is finished!', 'Play it', 'Share'], ['zh-CN', '你的游戏做完了！', '去玩', '分享']] as const)('says that the game is finished, to play and to share: %s', async (locale, finished, playIt, share) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ engine: 'phaser' })));
     const view = planView({ currentStageId: null });
-    show({ ...view, stages: view.stages.map((item) => ({ ...item, state: 'done' as const })) });
-    expect(text('game-plan-progress')).toBe('4 of 4 stages finished');
+    const done = { ...view, stages: view.stages.map((item) => ({ ...item, state: 'done' as const })) };
+    const onPlay = vi.fn();
+    const { update } = show(done, { locale, onPlay });
+    expect(text('game-plan-progress')).toBe(finished);
     expect(screen.queryByTestId('game-plan-now')).toBeNull();
-    expect(text('game-plan-next')).toBe(en['gamePlan.next.more']);
+    expect(text('game-plan-next')).toBe((locale === 'en' ? en : zhCN)['gamePlan.next.more']);
+    fireEvent.click(screen.getByRole('button', { name: playIt }));
+    expect(onPlay).toHaveBeenCalledTimes(1);
+    fireEvent.click(await screen.findByRole('button', { name: share }));
+    expect(await screen.findByRole('dialog')).toBeVisible();
+    // Work on something new, or a change that waits for a yes: it is not finished then.
+    update(done, { running: true, onPlay });
+    expect(text('game-plan-progress')).not.toBe(finished);
+    expect(screen.queryByRole('button', { name: playIt })).toBeNull();
+    update({ ...done, changes: [planChange('c1', { state: 'waiting' })] }, { onPlay });
+    expect(text('game-plan-progress')).not.toBe(finished);
+  });
+
+  it('has no Share for a game that is played in its own engine', async () => {
+    const fetched = vi.fn(async () => Response.json({ engine: 'godot' }));
+    vi.stubGlobal('fetch', fetched);
+    const view = planView({ currentStageId: null });
+    show({ ...view, stages: view.stages.map((item) => ({ ...item, state: 'done' as const })) }, { onPlay: vi.fn() });
+    await waitFor(() => expect(fetched).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.getByRole('button', { name: 'Play it' })).toBeVisible();
+    expect(screen.queryByTestId('game-share')).toBeNull();
   });
 
   it('says once that the progress comes from old chats, and how to correct it', () => {
@@ -442,6 +467,23 @@ describe('the list of changes', () => {
     expect(rows()[4]).toContain('Built');
     fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }));
     expect(rows()).toHaveLength(3);
+  });
+
+  it.each([
+    ['en', 'The AI changed this while working on “Stage 2: beside its pictures”.', 'The AI changed this while working on “Build stage 2 of 4”.'],
+    ['zh-CN', '这是 AI 在“阶段 2：和图片对一遍”时改的。', '这是 AI 在“开始做阶段 2 / 共 4”时改的。'],
+  ] as const)('never puts words of the app into the user\'s mouth: %s', (locale, look, build) => {
+    const asked = (text: string) => ({ request: { messageId: 'm', conversationId: 'c', text } });
+    show(planView({ changes: [
+      // Older plans kept only the start of a long message.
+      planChange('c3', asked(`${renderFreshLookKickoff({ stage: 2, total: 4, locale: 'en' }).slice(0, 400)}…`)),
+      planChange('c2', asked(renderNextStageKickoff({ stage: 2, total: 4, locale: 'en' }))),
+      planChange('c1', asked(`${renderNextStageKickoff({ stage: 2, total: 4, locale: 'en' })}\n\nThe owl is braver.`)),
+    ] }), { locale });
+    expect(rows()[0]).toContain(look);
+    expect(rows()[1]).toContain(build);
+    expect(rows()[2]).toContain(locale === 'en' ? 'You said: “The owl is braver.”' : '你说：“The owl is braver.”');
+    expect(rows().join()).not.toMatch(/Continuing|fresh eyes|approved plan/u);
   });
 
   it('offers Take back only where the plan still can', () => {

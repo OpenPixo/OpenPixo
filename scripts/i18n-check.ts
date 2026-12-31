@@ -4,7 +4,7 @@ import { LOCALE_LABEL, LOCALES } from "../apps/web/src/i18n/types.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const localesDirectory = path.join(repoRoot, "apps/web/src/i18n/locales");
-const i18nIndexPath = path.join(repoRoot, "apps/web/src/i18n/index.tsx");
+const dictionariesPath = path.join(repoRoot, "apps/web/src/i18n/translate.ts");
 // READMEs and English canonical docs stay at repo root for GitHub visibility;
 // other translated docs live under docs/i18n/.
 const translationsDir = "docs/i18n";
@@ -46,8 +46,8 @@ async function pathExists(filePath: string): Promise<boolean> {
   }
 }
 
-function extractDictKeys(indexSource: string): string[] {
-  const match = indexSource.match(/const DICTS:\s*(?:LocaleDicts|Record<\s*Locale,\s*Dict\s*>)\s*=\s*{([\s\S]*?)};/);
+function extractDictKeys(source: string): string[] {
+  const match = source.match(/const DICTS:\s*(?:LocaleDicts|Record<\s*Locale,\s*Dict\s*>)\s*=\s*{([\s\S]*?)};/);
   if (!match?.[1]) return [];
 
   return Array.from(match[1].matchAll(/["']([^"']+)["']\s*:/g))
@@ -60,7 +60,7 @@ async function checkUiLocaleRegistration(): Promise<CheckResult> {
   const localeSet = new Set<string>(LOCALES);
   const localeFiles = (await readdir(localesDirectory)).filter((fileName) => fileName.endsWith(".ts")).sort();
   const localeFileSet = new Set(localeFiles);
-  const dictKeys = extractDictKeys(await readFile(i18nIndexPath, "utf8"));
+  const dictKeys = extractDictKeys(await readFile(dictionariesPath, "utf8"));
   const dictKeySet = new Set(dictKeys);
 
   for (const locale of LOCALES) {
@@ -74,7 +74,7 @@ async function checkUiLocaleRegistration(): Promise<CheckResult> {
     }
 
     if (!dictKeySet.has(locale)) {
-      errors.push(`${locale} is listed in LOCALES but DICTS has no entry in ${repositoryPath(i18nIndexPath)}.`);
+      errors.push(`${locale} is listed in LOCALES but DICTS has no entry in ${repositoryPath(dictionariesPath)}.`);
     }
   }
 

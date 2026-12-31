@@ -31,6 +31,15 @@ export function useLookPreview() {
   const timer = useRef<number | undefined>(undefined);
   const hide = useCallback(() => { window.clearTimeout(timer.current); setShown(null); }, []);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  /** The page was scrolled and the mouse has rested since: the tiles come to it, it does not go to a tile. */
+  const resting = useRef(false);
+  useEffect(() => {
+    const scrolled = () => { resting.current = true; };
+    const moved = () => { resting.current = false; };
+    window.addEventListener('scroll', scrolled, true);
+    window.addEventListener('pointermove', moved);
+    return () => { window.removeEventListener('scroll', scrolled, true); window.removeEventListener('pointermove', moved); };
+  }, []);
   useEffect(() => {
     if (!shown) return;
     // The tile moves away from its preview, so the preview goes.
@@ -40,13 +49,16 @@ export function useLookPreview() {
   }, [shown, hide]);
 
   const show = (look: ArtStyle, tile: HTMLElement) => setShown({ look, ...place(tile.getBoundingClientRect()) });
+  const enter = (look: ArtStyle, event: PointerEvent<HTMLElement>) => {
+    if (event.pointerType === 'touch') return;
+    const tile = event.currentTarget;
+    window.clearTimeout(timer.current);
+    if (shown) show(look, tile); else timer.current = window.setTimeout(() => show(look, tile), HOVER_DELAY_MS);
+  };
   const triggers = (look: ArtStyle) => (look.previews?.length ? {
-    onPointerEnter: (event: PointerEvent<HTMLElement>) => {
-      if (event.pointerType === 'touch') return;
-      const tile = event.currentTarget;
-      window.clearTimeout(timer.current);
-      if (shown) show(look, tile); else timer.current = window.setTimeout(() => show(look, tile), HOVER_DELAY_MS);
-    },
+    onPointerEnter: (event: PointerEvent<HTMLElement>) => { if (!resting.current) enter(look, event); },
+    // The first move after a scroll. The listener on the window hears it after this one.
+    onPointerMove: (event: PointerEvent<HTMLElement>) => { if (resting.current) enter(look, event); },
     onFocus: (event: FocusEvent<HTMLElement>) => { if (event.currentTarget.matches(':focus-visible')) show(look, event.currentTarget); },
     onBlur: hide,
   } : { onPointerEnter: hide });

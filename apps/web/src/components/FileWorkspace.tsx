@@ -28,7 +28,8 @@ import { deleteProjectFile, fetchProjectFolders, renameProjectFile, type UploadP
 import type { Dict } from '../i18n/types';
 
 import { type AgentInfo, type AppConfig, type Conversation, conversationIdFromSideChatTabId, isSideChatTabId, isTerminalTabId, terminalIdFromTabId, type OpenTabsState, type ProjectFile, type ProjectFolder, terminalTabId } from '../types';
-import { GAME_PLAN_FILE, type ChatSessionMode, type WorkspaceContextItem } from '@openpixo/contracts';
+import { freshLookStage, GAME_PLAN_FILE, gameStartPoints, type ChatSessionMode, type WorkspaceContextItem } from '@openpixo/contracts';
+import { appAsk } from '../runtime/chat/app-ask';
 
 
 import { createTerminal, killTerminal, } from '../state/projects';
@@ -43,8 +44,10 @@ import { useGamePlan } from './game-plan/useGamePlan';
 import { ChangesView } from './panel/ChangesView';
 import { ChangeDiffViewer } from './changes/ChangeDiffViewer';
 import type { ShowAi } from './game/GameMark';
-import { GameView, type GameViewControls } from './panel/GameView';
+import { GameView, type GameStart, type GameViewControls } from './panel/GameView';
 import { LibraryView } from './panel/LibraryView';
+import { PlanDraft } from './game-plan/PlanDraft';
+import { latestPlanDraft } from '../runtime/chat/review-turn';
 import { PlanView } from './panel/PlanView';
 import { PanelHeader } from './panel/PanelHeader';
 import type { PanelMenuItem } from './panel/PanelMenu';
@@ -443,6 +446,7 @@ export function FileWorkspace({
     : !projectRunning ? (newGame.asks ? 'asks' : undefined)
     // A stage with pictures starts by asking which ones to make.
     : !newGame.asked && planView!.stages[0]!.pictures ? 'building-asks-soon' : newGame.notifies ? 'building-notifies' : 'building';
+  const planDraft = notYet === 'planning' ? latestPlanDraft(messages) : null;
   useEffect(() => {
     if (panelState.projectId === projectId) writeStoredPanelView(projectId, panelState.nav.view);
   }, [panelState.projectId, panelState.nav.view, projectId]);
@@ -557,6 +561,9 @@ export function FileWorkspace({
     }
     return null;
   }, [messages, runInFlight]);
+
+  // What a button sent is no wish of theirs: the AI goes on by itself then, also while they play.
+  const askedAt = useMemo(() => messages.filter(({ role, content }) => role === 'user' && !appAsk(content, t) && !freshLookStage(content)).at(-1)?.createdAt, [messages, t]);
 
   // Known-file set for the side chat's file-link routing — same shape
   // ProjectView feeds its primary ChatPane.
@@ -700,6 +707,19 @@ export function FileWorkspace({
   const sourceLineNonce = useRef(0);
   /** Counts the chat's requests to see the screens on 计划. */
   const [planScreensRequest, setPlanScreensRequest] = useState(0);
+  const startPoints = useMemo(() => gameStartPoints(planView), [planView]);
+  const [startAt, setStartAt] = useState<GameStart | null>(null);
+  const onStartAt = useCallback((point: Pick<GameStart, 'name' | 'opensAt'> | null) => {
+    setStartAt(point && { name: point.name, opensAt: point.opensAt, start: Date.now() });
+    if (point) updatePanelNav((nav) => showPanelRoot(nav, 'game'));
+  }, [updatePanelNav]);
+
+  /** Counts the plan page's requests to play the game. */
+  const [playAsked, setPlayAsked] = useState(0);
+  const onPlay = useCallback(() => {
+    setPlayAsked((count) => count + 1);
+    updatePanelNav((nav) => showPanelRoot(nav, 'game'));
+  }, [updatePanelNav]);
 
   /** Open an item from inside the panel: onto `view`'s stack (default: the current view). */
   function openInPanel(name: string, view: PanelView = panelNavRef.current.view) {
@@ -1205,6 +1225,9 @@ export function FileWorkspace({
   const stableOpenFileReplacing = useStableHandler(openFileReplacing);
   const stableOpenFile = useStableHandler(openFile);
   const stableOpenInPlan = useStableHandler((name: string) => openInPanel(name, 'plan'));
+  // While the plan waits there is no plan view to open a file on.
+  const stableOpenFromDraft = useStableHandler((name: string) => openInPanel(name, 'library'));
+  const draftFileNames = useMemo(() => new Set(planDraft ? visibleFiles.map((file) => file.name) : []), [planDraft, visibleFiles]);
   // Only image viewers read this; a stable list keeps other viewers' memo intact.
   const imageFileNames = useMemo(
     () => files.filter((entry) => entry.kind === 'image').map((entry) => entry.name),
@@ -1564,8 +1587,14 @@ export function FileWorkspace({
               onOpenAccount={onOpenAccount}
               refreshKey={filesRefreshKey}
               agentRunning={runInFlight}
+              askedAt={askedAt}
               notYet={notYet}
+              plan={planDraft ? <PlanDraft key={planDraft.id} draft={planDraft.draft} projectId={projectId} fileNames={draftFileNames} resolvedDir={resolvedDir ?? null} onOpenItem={stableOpenFromDraft} /> : null}
               look={newGame?.look}
+              startPoints={startPoints}
+              startAt={startAt}
+              onStartAt={onStartAt}
+              playAsked={playAsked}
               onShowAi={onShowAi}
               onOpenFileAtLine={(path, line) => openFileAtLine(path, line)}
               onRefreshFiles={refreshFilesWithoutResult}
@@ -1584,6 +1613,10 @@ export function FileWorkspace({
                 onGoOn={onPlanGoOn}
                 onAsk={onPlanAsk}
                 screensRequest={planScreensRequest}
+                onStartAt={gameControls && !viewerOnly ? onStartAt : undefined}
+                onPlay={gameControls && !viewerOnly ? onPlay : undefined}
+                projectName={projectName}
+                onOpenAccount={onOpenAccount}
               />
             ) : null}
             {/* Even while hidden, ChangesView counts its badge. */}

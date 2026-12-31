@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GameStage, gameStageContent } from '../../../src/components/game/GameStage';
 import { previewUrl } from '../../../src/components/game/GameRun';
 import { I18nProvider } from '../../../src/i18n';
@@ -73,12 +73,77 @@ describe('a picture of the game', () => {
   });
 });
 
+// 2026-12-31: the picture of the game went away as soon as its page was there, and for up to ten seconds they looked at a dark field.
+describe('a game that is still loading', () => {
+  afterEach(() => vi.useRealTimers());
+  const live = gameStageContent({ running: true, liveUrl: 'http://127.0.0.1:5173/', shot: { src: '/shot.png', alt: 'shot' } });
+  const show = (props: Partial<Parameters<typeof GameStage>[0]> = {}) => {
+    vi.useFakeTimers();
+    return render(<I18nProvider initial="en"><GameStage content={live} loadingShot="/shot.png" {...props} /></I18nProvider>);
+  };
+  const loading = () => screen.queryByTestId('panel-game-loading');
+  const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+  const says = (openpixo: string) => act(() => { window.dispatchEvent(new MessageEvent('message', { data: { openpixo }, source: (screen.getByTestId('panel-game-frame') as HTMLIFrameElement).contentWindow })); });
+
+  it('keeps its last picture and says that it starts, until there is something to see', () => {
+    show();
+    expect(loading()?.textContent).toBe('Starting…');
+    expect(loading()?.querySelector('img')?.getAttribute('src')).toBe('/shot.png');
+    says('loads'); fireEvent.load(screen.getByTestId('panel-game-frame'));
+    wait(8000);
+    expect(loading()).toBeTruthy();
+    says('shows');
+    expect(loading()).toBeNull();
+  });
+
+  it('says it without a picture too', () => {
+    show({ loadingShot: undefined });
+    expect(loading()?.textContent).toBe('Starting…');
+    expect(loading()?.querySelector('img')).toBeNull();
+  });
+
+  it('never stands before a game whose page says nothing, that an error stopped, or that shows nothing for long', () => {
+    show();
+    fireEvent.load(screen.getByTestId('panel-game-frame')); wait(1000);
+    expect(loading()).toBeNull();
+    cleanup(); show();
+    says('loads'); says('stopped');
+    expect(loading()).toBeNull();
+    cleanup(); show();
+    says('loads'); wait(31_000);
+    expect(loading()).toBeNull();
+  });
+
+  it('comes back when the game is loaded anew, and not when its page loads itself again', () => {
+    const view = show({ reloadKey: 0 });
+    says('loads'); says('shows'); says('loads');
+    expect(loading()).toBeNull();
+    view.rerender(<I18nProvider initial="en"><GameStage content={live} loadingShot="/shot.png" reloadKey={1} /></I18nProvider>);
+    expect(loading()).toBeTruthy();
+  });
+});
+
 // First-time user, 2026-12-30: "press Run and your game opens here" opened the empty starter, a green square.
 describe('stage while the plan is still being made', () => {
   it('says that the game comes later instead of offering to run the empty starter', () => {
     render(<I18nProvider initial="zh-CN"><GameStage content={gameStageContent({ running: false, liveUrl: null, shot: null })} onRun={() => {}} notYet="planning" /></I18nProvider>);
     expect(screen.getByTestId('panel-game-stage').textContent).toContain('你批准计划以后，AI 才开始做');
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('is the plan that waits, also over a picture of the starter, but not over a game that runs or a picture they asked for', () => {
+    const shown = (state: Parameters<typeof gameStageContent>[0], props: Partial<Parameters<typeof GameStage>[0]> = {}) => {
+      cleanup();
+      render(<I18nProvider initial="en"><GameStage content={gameStageContent(state)} notYet="planning" plan={<p>The plan</p>} {...props} /></I18nProvider>);
+      return screen.queryByText('The plan') !== null;
+    };
+    const idle = { running: false, liveUrl: null, shot: null };
+    expect(shown(idle)).toBe(true);
+    expect(shown({ ...idle, shot: { src: '/shot.png', alt: 'shot' } })).toBe(true);
+    expect(shown({ ...idle, shot: { src: '/shot.png', alt: 'shot', asked: true } })).toBe(false);
+    expect(shown({ ...idle, running: true, liveUrl: 'http://127.0.0.1:5173/' })).toBe(false);
+    expect(shown(idle, { startingLabel: 'Starting…' })).toBe(false);
+    expect(shown(idle, { notYet: undefined })).toBe(false);
   });
 
   it.each([['building-notifies', true], ['building', false]] as const)('says how long the first build takes, and promises a notice only when one will come (%s)', (notYet, promised) => {

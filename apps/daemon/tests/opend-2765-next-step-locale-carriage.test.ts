@@ -87,7 +87,7 @@ process.stdin.on('end', () => {
     else process.env.PIXO_CAPTURE_PROMPT_PATH = originalCapture;
   });
 
-  async function capturePromptForLocale(locale: string | undefined): Promise<string> {
+  async function capturePromptForLocale(locale: string | undefined, project?: { projectId: string; conversationId: string }): Promise<string> {
     await rm(capturePath, { force: true });
     const response = await fetch(`${baseUrl}/api/chat`, {
       method: 'POST',
@@ -97,6 +97,7 @@ process.stdin.on('end', () => {
         conversationId: `opend2765-${randomUUID()}`,
         message: '做一个 SaaS 落地页。',
         ...(locale === undefined ? {} : { locale }),
+        ...project,
       }),
     });
     expect(response.ok).toBe(true);
@@ -124,6 +125,24 @@ process.stdin.on('end', () => {
     expect(block).toContain(
       'Write them in the language the user is speaking, and keep each under 120 characters.',
     );
+    expect(block).not.toContain('Simplified Chinese');
+  }, 60_000);
+
+  // 2026-12-31: a maker wrote English in a Chinese window. One click sends a suggestion in the user's name.
+  it('writes them in the language of the approved plan, whatever the window speaks', async () => {
+    const id = `plan-${randomUUID()}`, headers = { 'Content-Type': 'application/json', Origin: baseUrl };
+    const send = async (path: string, body: unknown, method = 'POST') => {
+      const response = await fetch(`${baseUrl}${path}`, { method, headers, body: JSON.stringify(body) });
+      expect(response.status, await response.clone().text()).toBe(200);
+      return response.json() as Promise<{ conversationId: string }>;
+    };
+    const { conversationId } = await send('/api/projects', { id, name: 'Tower', metadata: { kind: 'other' } });
+    const content = 'Step 4 of 5: Plan\nA short climb up a tower.\nStage 1: The first floor\nStage 2: The roof\nReady for approval.';
+    await send(`/api/projects/${id}/conversations/${conversationId}/messages/plan`, { id: 'plan', role: 'assistant', runStatus: 'succeeded', content }, 'PUT');
+    await send(`/api/projects/${id}/game-plan/approve`, { proposal: { messageId: 'plan', content } });
+
+    const block = followUpSuggestionsBlock(await capturePromptForLocale('zh-CN', { projectId: id, conversationId }));
+    expect(block).toContain('Write them in the language the user is speaking');
     expect(block).not.toContain('Simplified Chinese');
   }, 60_000);
 });

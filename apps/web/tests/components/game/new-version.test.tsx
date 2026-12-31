@@ -56,7 +56,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstub
 
 describe('a newer version of the game', () => {
   it.each([
-    ['en', 'The AI changed the game. You are still playing the version from before.', 'Start the new one'],
+    ['en', 'You are still playing the old version.', 'Start the new one'],
     ['zh-CN', 'AI 改了游戏，你玩的还是刚才那一版。', '换成新的'],
   ] as const)('waits for somebody who plays, and comes with one click (%s)', async (locale, text, button) => {
     await show({}, locale);
@@ -82,6 +82,16 @@ describe('a newer version of the game', () => {
     expect(document.activeElement).toBe(fresh);
     await wait(5_000);
     expect(frame()).toBe(fresh);
+  });
+
+  // What they asked for comes as soon as it is there. A change nobody asked for waits (`live-page.ts` decides by this).
+  it('tells the page how long ago the user wrote to the AI', async () => {
+    await show({ askedAt: Date.now() - 40_000 });
+    const sent: object[] = [];
+    vi.spyOn(frame().contentWindow!, 'postMessage').mockImplementation(((message: object) => { sent.push(message); }) as Window['postMessage']);
+    await wait(5_000); runEnds(); await wait(1_500);
+    expect(sent).toEqual([{ openpixo: 'changed', asked: expect.any(Number) }]);
+    expect((sent[0] as { asked: number }).asked).toBeGreaterThanOrEqual(45_000);
   });
 
   it('comes by itself when nobody plays, and once they stop', async () => {

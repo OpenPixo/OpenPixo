@@ -63,16 +63,16 @@ describe('the plan approval bar', () => {
   // 合兵守堤 run, 2026-12-21: the agent said to click approve; the bar never opened and said nothing.
   it.each([
     ['en', 'This plan can’t be approved yet. Ask the agent to fix it and send the plan again:', [
-      'It is 16433 characters long; a plan can have at most 16000.',
+      'It is 48133 characters long; a plan can have at most 48000.',
       '“Gameplay target:” names references/ui/hud.png (combat), which isn’t a PNG, JPEG or WebP image inside the project.']],
     ['zh-CN', '这份计划还不能批准。请让代理修改后重新发出计划：', [
-      '回复有 16433 字，计划最多 16000 字。',
+      '回复有 48133 字，计划最多 48000 字。',
       '「画面目标：」写的是 references/ui/hud.png (combat)，它不是项目里的 PNG、JPEG 或 WebP 图片。']],
   ] as const)('opens with every reason a plan cannot be approved, buttons disabled (%s)', async (locale, lead, reasons) => {
     const { I18nProvider } = await import('../../../src/i18n');
     const content = 'Step 4 of 5: Plan\nGameplay target: references/ui/hud.png (combat)\nStage 1: Board\nStage 2: Economy\nStage 3: Tides\n'
-      + 'x'.repeat(16300) + '\nReady for approval.';
-    expect(content.length).toBe(16433);
+      + 'x'.repeat(48000) + '\nReady for approval.';
+    expect(content.length).toBe(48133);
     render(<I18nProvider initial={locale}><GamePlanBar projectId="p1" plan={planning} latestTurn={{ ...latestTurn, content }} streaming={false}
       onApproved={vi.fn()} opensConversation /></I18nProvider>);
     expect(screen.getByTestId('game-plan-bar').className).toContain('open');
@@ -80,6 +80,20 @@ describe('the plan approval bar', () => {
     expect(problems.querySelector('p')?.textContent).toBe(lead);
     expect([...problems.querySelectorAll('li')].map(item => item.textContent)).toEqual(reasons);
     expect(button()!.hasAttribute('disabled')).toBe(true);
+  });
+
+  // 2026-12-31: a maker wrote English in a Chinese window. The button sent Chinese in their name, and the AI went on in Chinese.
+  it('asks for the repair in the language of the conversation', async () => {
+    const { I18nProvider, tForLanguageTag } = await import('../../../src/i18n');
+    const onAsk = vi.fn();
+    render(<I18nProvider initial="zh-CN"><GamePlanBar projectId="p1" plan={planning} latestTurn={{ ...latestTurn, content: latestTurn.content.replace('Stage 2: Race', 'Stage 2 – Race') }}
+      streaming={false} onApproved={vi.fn()} onAsk={onAsk} tAsk={tForLanguageTag('en')!} /></I18nProvider>);
+    const fix = screen.getByTestId('game-plan-fix');
+    expect(fix).toHaveTextContent(zhCN['chat.gamePlan.fix']);
+    fireEvent.click(fix);
+    await waitFor(() => expect(onAsk).toHaveBeenCalledTimes(1));
+    expect(onAsk.mock.calls[0]![0]).toContain('Fix these points and send the complete plan again:');
+    expect(onAsk.mock.calls[0]![0]).not.toMatch(/\p{Script=Han}/u);
   });
 
   // Magpie Market runs, 2026-12-22: a user who asked for two stages never got the button.
@@ -114,7 +128,6 @@ describe('the plan approval bar', () => {
     expect(url).toBe('/api/projects/p1/game-plan/approve');
     expect(init!.method).toBe('POST');
     expect(JSON.parse(String(init!.body))).toEqual({ proposal: { messageId: 'msg', content: latestTurn.content } });
-    expect(screen.getByText('concept/hero.png')).toBeTruthy();
   });
 
   // First-time user, 2026-12-30: "approve and stay in this chat" beside "approve and start building", and no way to tell them apart.

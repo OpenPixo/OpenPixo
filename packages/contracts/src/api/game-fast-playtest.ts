@@ -356,7 +356,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   const wantsSnapshots = Boolean(request.assertGenre || request.assertions), sampleMs = Math.max(1000, request.durationMs / 12);
   const seconds = (ms: number) => (ms / 1000).toFixed(1) + ' s';
   let now = 0, base = 0, reloads = 0, played = false, done = false, outOfTime = false, silent = false, problem: string | undefined;
-  let pointer: GamePlaytestPoint | null = null, nextFrame = request.captureIntervalMs, nextState = sampleMs;
+  let pointer: GamePlaytestPoint | null = null, grip = false, nextFrame = request.captureIntervalMs, nextState = sampleMs;
   /** What the player films: the pictures still to take, and every burst it asked for. */
   const film: { at: number; label: string }[] = [], bursts: GamePlaytestBurst[] = [];
   const filmed = request.script.flatMap(step => 'burst' in step ? [step.burst] : []);
@@ -451,11 +451,16 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   };
   const key = async (name: string, down: boolean) => {
     played = true;
+    if (down !== held.has(name)) inputs()?.grip(now, down);
     if (down) held.add(name); else held.delete(name);
+    inputs()?.hand(now, held.size > 0 || grip);
     await host.key(name, down);
   };
   const mouse = async (type: 'move' | 'down' | 'up', point: GamePlaytestPoint, button?: GamePlaytestButton) => {
-    played = true; pointer = point;
+    played = true;
+    if (type === 'move') { if (pointer && (pointer[0] !== point[0] || pointer[1] !== point[1])) inputs()?.moved(now); }
+    else { grip = type === 'down'; inputs()?.grip(now, grip); inputs()?.hand(now, held.size > 0 || grip); }
+    pointer = point;
     await host.mouse(type, point, button);
   };
   const click = async (point: GamePlaytestPoint, button?: GamePlaytestButton) => {

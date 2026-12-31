@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@openpixo/contracts';
 import { continueTurnPrompt } from '../../../src/runtime/chat/continue-turn-prompt';
+import { tForLanguageTag } from '../../../src/i18n';
 import { zhCN } from '../../../src/i18n/locales/zh-CN';
 
-const t = (key: string) => (zhCN as unknown as Record<string, string>)[key] ?? key;
+const t = tForLanguageTag('zh-CN')!;
 const message = (events: unknown[] = []) => ({ id: 'a1', role: 'assistant', content: '', events }) as unknown as ChatMessage;
 const cut = (reason: string) => message([{ kind: 'turn_cut_short', reason }]);
 const todo = { content: '升级界面', status: 'pending' as const };

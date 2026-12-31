@@ -1,5 +1,6 @@
 import { GAME_MEDIA_CONTRACT_HEADING, renderGameMediaGenerationContract, type GamePlanArtFacts } from './media-contract.js';
 import { normalizePromptLocale, promptLanguageName } from './ui-locale.js';
+import { writtenLanguage } from '../written-language.js';
 import { utf8Bytes } from './skill-index.js';
 import { INTEGRATIONS } from '../settings-nav.js';
 import { PRODUCT_CLI_NAME, PRODUCT_NAME } from '../product.js';
@@ -39,7 +40,7 @@ import { renderGamePlanEditRules, renderGamePlanFileRules } from './game-plan-pr
 import { renderGameFontRule } from './game-fonts.js';
 import { LEAN_PLAN_ART, LEAN_PLAN_SIZE, LEAN_PLAN_WHOLE_GAME, LEAN_SKILL_WRITE_BOUNDARY, renderLeanBaseRules, renderLeanBuildRules, renderLeanShapeBlock, renderLeanVerificationBlock } from './lean-game.js';
 import { GAME_WORKERS_BLOCK_HEADING, renderGameWaitingBlock, renderGameWorkersBlock, type GameWorkersPromptInput } from './game-workers.js';
-import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_RECORD_MAX_CHARS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
+import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
 import { GAME_PLAN_NOTES_HEADINGS, isPlanLabel } from '../api/game-plan-reply.js';
 import { GAME_STAGE_MAX } from '../api/game-stage.js';
 import { motionEngineWords } from '../api/pixo-motion-players.js';
@@ -182,9 +183,11 @@ export const GAME_VERIFICATION_BLOCK_HEADING = '## Verification';
  * Game setup values, tool output) is English, so without a firm rule a plan for a
  * Chinese-speaking user comes out in English.
  */
-export function renderLanguageRule(locale: string | undefined): string {
-  const normalized = normalizePromptLocale(locale);
-  const fallback = normalized ? `${promptLanguageName(normalized)} (the UI locale is "${normalized}")` : 'English (the UI locale is "en")';
+export function renderLanguageRule(locale: string | undefined, approvedPlan?: string): string {
+  // A stage starts with a message the app wrote, in a conversation the user has not written in yet. The plan is in their language.
+  const planned = writtenLanguage(approvedPlan);
+  const normalized = normalizePromptLocale(planned ?? locale);
+  const fallback = `${normalized ? promptLanguageName(normalized) : 'English'}${planned ? ', the language of the plan they approved' : ` (the UI locale is "${normalized ?? 'en'}")`}`;
   return [
     'Language: write everything the user reads in the user\'s language: replies, <question-form> titles, questions and options, step and stage labels, plans, stage summaries and follow-ups.',
     `The user's language is the one they write in; until they write in another language it is ${fallback}.`,
@@ -203,7 +206,7 @@ function renderGameBaseRules(input: GameProjectPromptInput): string[] {
     planning
       ? 'This is a new game: plan it with the user first, as "New game plan" below describes. For a question on any turn, emit an inline <question-form> with a JSON body as specified below; the host returns the answer as the next user message. Do not invent an AskUserQuestion tool or wait for stdin answers.'
       : 'Proceed with a concrete development request using reasonable assumptions, and do not interview the user about a game that already exists or has an approved plan. Ask only for essential missing information. For an essential question on any turn, emit an inline <question-form> with a JSON body as specified below; the host returns the answer as the next user message. Do not invent an AskUserQuestion tool or wait for stdin answers.',
-    renderLanguageRule(input.locale),
+    renderLanguageRule(input.locale, input.gamePlan?.approvedPlan),
     'Respect runtime sandbox and approval requests. Never bypass an approval or claim that a tool, provider, or file operation succeeded without evidence. Preserve unrelated work. For asset batches, preserve originals and write derived files to a separate project folder; report successful outputs and failures.',
     planning
       ? 'This run is read-only: the host keeps the project unchanged until the user approves the plan.'
@@ -502,7 +505,7 @@ For gameplay, input, animation, physics, camera or interaction changes, choose a
 \`[{"wait":500},{"key":"ArrowRight","down":true},{"wait":500},{"key":"ArrowRight","down":false},{"key":"Space","press":true,"holdMs":120},{"capture":"after-jump"},{"click":[200,200]}]\`
 
 - \`--script <file|->\` reads a file or stdin; \`--duration\` is seconds, up to 30 (up to 3600 with \`--fast\`). Steps support wait (milliseconds), key down/up or press with holdMs, click [x,y], move [x,y] (hover/aim), mouseDown [x,y], mouseUp [x,y], drag {from:[x,y],to:[x,y],durationMs:300}, and named capture (add \`"compare":"concept/screen-bag.png"\` to put that moment beside a picture). \`{"burst":"swing","seconds":1.2}\` films what the steps after it do: twelve pictures close together on one sheet, in \`playtest.bursts[]\`. \`{"reload":true}\` closes a web game and opens it again as the same player: what it saved stays, the rest is gone, and \`notes\` say what of the state came back. Pointer coordinates use the chosen viewport (default 1280x720), and presets scale to it. Pair mouseDown with mouseUp; add \`"button":"right"\` to a click, mouseDown or mouseUp for the right button; drag presses, moves smoothly and releases the left button. For example: \`[{"move":[200,200]},{"mouseDown":[200,200]},{"move":[300,200]},{"mouseUp":[300,200]},{"drag":{"from":[440,660],"to":[640,320],"durationMs":300}},{"capture":"after-drag"}]\`. There are at most 128 steps and 24 frames; the host also samples frames periodically.
-- \`--fast\` plays a whole round of a web or Godot game: the game's own clock runs as fast as this computer can draw it, so minutes of play take seconds. \`--duration\` is then game time, and \`playtest.states[]\` shows the plain fields of \`window.openpixoState()\` (\`openpixo_state()\` in Godot) over that time, so give it the numbers that tell how a round goes (time, phase, health, score). The script runs first. Then nobody plays, and a game that opens on a menu stays there, unless \`--player <file in the project>\` names a player: \`export default (state, ms, seen) => ({ hold: ['ArrowRight'], press: 'Enter', click: seen.spot('target'), move: [640, 400], done: state.phase === 'result' })\`, or for Godot a \`.gd\` file with \`func play(state: Dictionary, ms: int, seen: RefCounted) -> Dictionary\` that returns the same fields. \`seen\` is what is on the screen now: \`seen.spot(name)\` is a point on that picture, or null when it is hidden or gone. Aim and react by it, because a player that takes places and timing from the state wins fights no person could. \`still\`, \`circles\`, \`onward\` and \`masher\` are players that never look, for \`--player\` without a file. The round is also watched from outside: \`notes\` say where the player saw one thing and the game counted another. Look at each one, and fix it or say why it is meant. You cannot listen, so read its \`Sound:\` notes: the player hears an answer to everything that matters, the music stays alive beneath it, and the big moment is the loudest. Every field is optional, \`button: 'right'\` beside \`click\` presses the right button, and \`burst: 'crowd'\` films the moment the player picks. It gets the live state ten times per game second, and a held key stays down until it is left out. CSS animations, Web Workers, and Godot's sound and \`Time.get_ticks_msec()\` keep real time, so this cannot judge a game timed by its music, and it measures no fps.
+- \`--fast\` plays a whole round of a web or Godot game: the game's own clock runs as fast as this computer can draw it, so minutes of play take seconds. \`--duration\` is then game time, and \`playtest.states[]\` shows the plain fields of \`window.openpixoState()\` (\`openpixo_state()\` in Godot) over that time, so give it the numbers that tell how a round goes (time, phase, health, score). Below the pictures in \`playtest.overview\` the whole round is drawn over its time: every press, the longest wait, its numbers, and in grey the version before. There you see whether the player ever waits or was ever in danger. The script runs first. Then nobody plays, and a game that opens on a menu stays there, unless \`--player <file in the project>\` names a player: \`export default (state, ms, seen) => ({ hold: ['ArrowRight'], press: 'Enter', click: seen.spot('target'), move: [640, 400], done: state.phase === 'result' })\`, or for Godot a \`.gd\` file with \`func play(state: Dictionary, ms: int, seen: RefCounted) -> Dictionary\` that returns the same fields. \`seen\` is what is on the screen now: \`seen.spot(name)\` is a point on that picture, or null when it is hidden or gone. Aim and react by it, because a player that takes places and timing from the state wins fights no person could. \`still\`, \`circles\`, \`onward\` and \`masher\` are players that never look, for \`--player\` without a file. The round is also watched from outside: \`notes\` say where the player saw one thing and the game counted another. Look at each one, and fix it or say why it is meant. You cannot listen, so read its \`Sound:\` notes: the player hears an answer to everything that matters, the music stays alive beneath it, and the big moment is the loudest. Every field is optional, \`button: 'right'\` beside \`click\` presses the right button, and \`burst: 'crowd'\` films the moment the player picks. It gets the live state ten times per game second, and a held key stays down until it is left out. CSS animations, Web Workers, and Godot's sound and \`Time.get_ticks_msec()\` keep real time, so this cannot judge a game timed by its music, and it measures no fps.
 - In every new place and every new fight, what looks solid is solid, the player can always find the hero, nothing unseen stops or hurts them, and a blow that lands costs something.
 - \`--list-presets\` lists observe, runJump, wasd, clickGrid, drag, random and monkey. Use \`--preset <id>\` instead of \`--script\`; random and monkey accept \`--seed <n>\` (0–4294967295). Their report records the chosen seed, including an automatically chosen one, so replay with the same preset and seed to reproduce inputs. Choose or customize a script that actually exercises the changed behavior.
 - Read \`playtest.completed\`, \`playtest.console\`, \`playtest.pageErrors\` and \`playtest.fps\` (measured min/avg, not a target FPS). Console errors or page exceptions fail the playtest. Use state assertions to confirm the intended behavior when available. Open \`playtest.overview.path\` only if the action still needs inspection and no comparison was reviewed. Open a single \`playtest.frames[].path\` only when the overview is too small to judge a detail. Every image you open stays in this conversation and is sent again with every later request, so open each one once. Report when frames were not inspected.
@@ -1163,7 +1166,7 @@ export function renderGamePlanBlock(
     ...(threeDimensional ? ['- This game is 3D, so say how its characters and props are made: ready models, generated models, or shapes built in code with painted surfaces. Shapes built in code look simpler than the sample, so tell the user above the notes. Count only pictures the player will see, such as wall and floor textures, flat props, interface art and the title. A sheet of poses drawn as a guide is not game art.'] : []),
     `- What you worked out above, in numbers.${experience === 'experienced' ? '' : ' Leave pixel sizes, other file and folder names and version numbers to the build.'}`,
     '',
-    `Aim for well under ${groupedCount(GAME_PLAN_TARGET_CHARS)} characters in all; a reply over ${groupedCount(GAME_PLAN_RECORD_MAX_CHARS)} cannot be approved. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review.`,
+    `Aim for well under ${groupedCount(GAME_PLAN_TARGET_CHARS)} characters in all. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review.`,
   ];
 
   return [
@@ -1411,7 +1414,7 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
   const reviewOnly = input.sessionMode === 'plan' && !planning;
   // A text-only provider cannot look anything up, so it keeps the full rules.
   const lean = input.lean === true && input.streamFormat !== 'plain';
-  const parts = lean ? renderLeanBaseRules({ planning, reviewOnly, baseDir: input.baseDir, language: renderLanguageRule(input.locale), hostCli: GAME_HOST_CLI_RULE }) : renderGameBaseRules(input);
+  const parts = lean ? renderLeanBaseRules({ planning, reviewOnly, baseDir: input.baseDir, language: renderLanguageRule(input.locale, input.gamePlan?.approvedPlan), hostCli: GAME_HOST_CLI_RULE }) : renderGameBaseRules(input);
   const canBuild = input.streamFormat !== 'plain' && !planning && !reviewOnly;
   parts.push(QUESTION_FORM_CONTRACT);
   // Project extension skills can be appended by the host after composition.
@@ -1524,7 +1527,7 @@ export function composeOpenPixoStandingRules(input: OpenPixoStandingRulesInput):
     '# OpenPixo standing instructions',
     `OpenPixo, the game workbench the user works in, sent its complete instructions as the first message of this conversation. When the conversation is compacted, only the start of that message is kept; these rules stay. The complete instructions are saved in ${JSON.stringify(input.instructionsPath)}. Once a summary of earlier conversation has replaced the history, read from that file the sections the current work needs before you go on (for example ${sections}): they still apply. Leave that file and its folder unchanged.`,
     `The selected project folder is ${input.baseDir ? JSON.stringify(input.baseDir) : 'the runtime working directory'}. Work directly in it.`,
-    renderLanguageRule(input.locale),
+    renderLanguageRule(input.locale, input.gamePlan?.approvedPlan),
     planning
       ? `This run is read-only: the host keeps the project unchanged until the user approves the plan. Plan the game with the user as "${GAME_PLAN_BLOCK_HEADING}" in the complete instructions describes.`
       : reviewOnly

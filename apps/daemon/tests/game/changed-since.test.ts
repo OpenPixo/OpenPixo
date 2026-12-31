@@ -72,12 +72,14 @@ it('tells the game view that the last check is about an older game', async () =>
 
 it('keeps a check that was up to date when a running game is only told to load its files again', async () => {
   const check = path.join(root, 'latest.json'), stale = async () => gameChangedSince(game, (await stat(check)).mtimeMs);
-  const files = ['src/main.ts', 'src/gone.ts', 'AGENTS.md'];
-  const touch = async () => { const now = new Date(); await utimes(path.join(game, 'src/main.ts'), now, now); return 'touched'; };
+  // The window asks as soon as a file's time changes, half a second before the game has loaded it again (2026-12-31: "changed since" under a game just checked).
+  let whileLoading: boolean | null = null;
+  const touch = async (now: Date) => { await utimes(path.join(game, 'src/main.ts'), now, now); whileLoading = await stale().catch(() => null); return 'touched'; };
   const checkedAt = async (minutes: number) => { await writeFile(check, '{}'); await utimes(check, new Date(CHECKED + minutes * 60_000), new Date(CHECKED + minutes * 60_000)); };
   await put('src/main.ts', -3);
   await checkedAt(0);
-  expect(await touchWithCheck(check, game, files, touch)).toBe('touched');
+  expect(await touchWithCheck(check, game, touch)).toBe('touched');
+  expect(whileLoading).toBe(false);
   expect(await stale()).toBe(false);
   // What somebody writes after that is a change again.
   const later = new Date(Date.now() + 60_000);
@@ -87,8 +89,8 @@ it('keeps a check that was up to date when a running game is only told to load i
   // Changed after the check, by an undo for one: loading it again proves nothing.
   await put('src/main.ts', 3);
   await checkedAt(0);
-  await touchWithCheck(check, game, files, touch);
+  await touchWithCheck(check, game, touch);
   expect(await stale()).toBe(true);
   // Never checked: nothing to keep, and nothing in the way.
-  expect(await touchWithCheck(path.join(root, 'none.json'), game, files, touch)).toBe('touched');
+  expect(await touchWithCheck(path.join(root, 'none.json'), game, touch)).toBe('touched');
 });

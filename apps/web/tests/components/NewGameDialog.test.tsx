@@ -220,7 +220,8 @@ describe('NewGameDialog (1-screen launcher)', () => {
         name: 'my-game',
         projectName: '3D cozy floating-island builder',
         setup: expect.objectContaining({
-          scope: 'crafted',
+          // The first game: "3 to 15 days" stood marked here, and a beginner nearly left (2026-12-31).
+          scope: 'quick',
           pitch: 'A 3D cozy floating-island builder',
         }),
       }),
@@ -546,6 +547,8 @@ describe('NewGameDialog (1-screen launcher)', () => {
     await engineRow();
     const line = () => screen.getByTestId('engine-now').textContent;
     expect(line()).toBe(`Godot 4 · 2D${en['game.engine.autoNamed']}`);
+    // 2026-12-31: somebody waited for their game on the right half of the window, and it opened beside it.
+    expect(screen.getByTestId('engine-window').textContent).toBe('A Godot game opens in its own window, not inside OpenPixo.');
     fireEvent.click(screen.getByRole('button', { name: en['game.engine.change'] }));
     fireEvent.click(screen.getByRole('radio', { name: 'Phaser 3 · 2D' }));
     expect(line()).toBe(`Phaser 3 · 2D${en['game.engine.yours']}`);

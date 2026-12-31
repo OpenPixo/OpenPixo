@@ -4,6 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { GAME_BURST, GAME_CLOSEUP_SIZE, gameCloseups, type GameCloseup, type GameDrawing, type GameEnlargedCapture, type GamePlaytestBurst, type GamePlaytestFrame, type GameVerifyScreenshot,
   type GameViewport } from '@openpixo/contracts';
+import { GAME_OPENINGS_FILE } from './openings-store.js';
 import { GAME_IMAGE_BYTES, GAME_IMAGE_SIDE, gamePngSize } from './verify-process.js';
 
 /**
@@ -55,16 +56,17 @@ function caption(index: number, frame: GamePlaytestFrame): string {
 
 /**
  * Every frame of one playtest as numbered, labelled tiles in one JPEG, up to four
- * across. A playtest with one frame gets that frame at full width.
+ * across. A playtest with one frame gets that frame at full width. Below them, how the round went (`courseStrip`).
  */
-export async function saveGamePlaytestOverview(artifactDir: string, frames: GamePlaytestFrame[], note = ''): Promise<GameVerifyScreenshot | null> {
+export async function saveGamePlaytestOverview(artifactDir: string, frames: GamePlaytestFrame[], note = '', strip?: (width: number) => { svg: string; height: number }): Promise<GameVerifyScreenshot | null> {
   if (!frames.length) return null;
   const columns = Math.min(4, frames.length), rows = Math.ceil(frames.length / columns);
   const tileWidth = Math.floor((OVERVIEW_WIDTH - (columns - 1) * OVERVIEW_GAP) / columns);
   const first = frames[0]!;
   const tileHeight = Math.max(1, Math.round(tileWidth * (first.height || 9) / (first.width || 16)));
   const width = columns * tileWidth + (columns + 1) * OVERVIEW_GAP;
-  const tiles = rows * (tileHeight + OVERVIEW_CAPTION) + (rows + 1) * OVERVIEW_GAP, height = tiles + (note ? OVERVIEW_CAPTION + OVERVIEW_GAP : 0);
+  const tiles = rows * (tileHeight + OVERVIEW_CAPTION) + (rows + 1) * OVERVIEW_GAP, noted = tiles + (note ? OVERVIEW_CAPTION + OVERVIEW_GAP : 0);
+  const below = strip?.(width), height = noted + (below ? below.height + OVERVIEW_GAP : 0);
   const footer = note ? [{ left: OVERVIEW_GAP, top: tiles, input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width - 2 * OVERVIEW_GAP}" height="${OVERVIEW_CAPTION}">`
     + `<text x="4" y="16" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#ffd479">${escapeXml(note)}</text></svg>`) }] : [];
   const layers = await Promise.all(frames.map(async (frame, index) => {
@@ -79,7 +81,7 @@ export async function saveGamePlaytestOverview(artifactDir: string, frames: Game
   }));
   const ref = randomUUID(), file = path.resolve(artifactDir, `${ref}.jpg`);
   const data = await sharp({ create: { width, height, channels: 3, background: '#1b1b22' } })
-    .composite([...layers.flat(), ...footer]).jpeg({ quality: OVERVIEW_QUALITY, mozjpeg: true }).toBuffer();
+    .composite([...layers.flat(), ...footer, ...(below ? [{ input: Buffer.from(below.svg), left: 0, top: noted }] : [])]).jpeg({ quality: OVERVIEW_QUALITY, mozjpeg: true }).toBuffer();
   await writeFile(file, data);
   return { ref, width, height, path: file };
 }
@@ -272,7 +274,7 @@ export async function gameFrameSize(bytes: Buffer): Promise<{ width: number; hei
   } catch { return null; }
 }
 
-const POINTERS = ['latest.json', 'latest-playtest.json', 'latest-picture.json', 'latest-replay.json', 'first-visual.json', 'first-input.json'];
+const POINTERS = [GAME_OPENINGS_FILE, 'latest.json', 'latest-playtest.json', 'latest-picture.json', 'latest-replay.json', 'first-visual.json', 'first-input.json'];
 /** The last comparison of each screen with its picture. */
 const SCREEN_POINTER = /^screen-[0-9a-f]{32}\.json$/u;
 
@@ -280,15 +282,15 @@ interface ComparisonRefs { image?: { ref?: unknown }; closeups?: { ref?: unknown
 
 function refsOf(result: unknown): string[] {
   const value = result as { steps?: Array<{ logRef?: unknown }>; screenshots?: Array<{ ref?: unknown }>;
-    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown }; bursts?: Array<{ image?: { ref?: unknown } }>; comparisons?: ComparisonRefs[] }; comparison?: ComparisonRefs; enlarged?: { image?: { ref?: unknown } } } | null;
+    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown }; bursts?: Array<{ image?: { ref?: unknown } }>; comparisons?: ComparisonRefs[] }; comparison?: ComparisonRefs; enlarged?: { image?: { ref?: unknown } }; openings?: Array<{ image?: unknown }> } | null;
   const refs = [...(value?.steps ?? []).map(step => step?.logRef), ...(value?.screenshots ?? []).map(shot => shot?.ref),
-    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, ...(value?.playtest?.bursts ?? []).map(film => film?.image?.ref), value?.enlarged?.image?.ref, ...[value?.comparison, ...(value?.playtest?.comparisons ?? [])].flatMap(pair => [pair?.image?.ref, pair?.closeups?.ref])];
+    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, ...(value?.playtest?.bursts ?? []).map(film => film?.image?.ref), value?.enlarged?.image?.ref, ...[value?.comparison, ...(value?.playtest?.comparisons ?? [])].flatMap(pair => [pair?.image?.ref, pair?.closeups?.ref]), ...(value?.openings ?? []).map(opening => opening?.image)];
   return refs.filter((ref): ref is string => typeof ref === 'string');
 }
 
 /**
  * Keep the newest `keep` registered results and whatever `latest.json`, `latest-playtest.json`, `latest-picture.json`,
- * `latest-replay.json`, the first-screen comparison and each screen's last one name; delete older records and every frame, log or
+ * `latest-replay.json`, `openings.json`, the first-screen comparison and each screen's last one name; delete older records and every frame, log or
  * leftover movie folder nothing kept names. Files younger than `graceMs` stay,
  * because a playtest writes its frames before its result is registered. When a
  * record that would be kept cannot be read, nothing is deleted. Returns the count.

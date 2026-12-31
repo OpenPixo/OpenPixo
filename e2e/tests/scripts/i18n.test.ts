@@ -19,7 +19,7 @@ async function withLocaleFixture(run: (root: string) => Promise<void>): Promise<
       "export const LOCALES: Locale[] = ['en', 'zh-CN'];",
       "export const LOCALE_LABEL = { 'en': 'English', 'zh-CN': '简体中文' };",
     ].join("\n"));
-    await writeFile(path.join(root, "apps/web/src/i18n/index.tsx"), [
+    await writeFile(path.join(root, "apps/web/src/i18n/translate.ts"), [
       "const DICTS: LocaleDicts = {",
       "  'en': en,",
       "  'zh-CN': zhCN,",
@@ -54,7 +54,7 @@ async function runScript(root: string, name: string) {
 
 test.each(["LocaleDicts", "Record<Locale, Dict>"])("i18n check accepts the maintained dictionaries registered as %s", async (annotation) => {
   await withLocaleFixture(async (root) => {
-    await writeFile(path.join(root, "apps/web/src/i18n/index.tsx"), [
+    await writeFile(path.join(root, "apps/web/src/i18n/translate.ts"), [
       `const DICTS: ${annotation} = {`,
       "  'en': en,",
       "  'zh-CN': zhCN,",
@@ -68,7 +68,7 @@ test.each(["LocaleDicts", "Record<Locale, Dict>"])("i18n check accepts the maint
 
 test("i18n check reports missing maintained registrations and retired locale files", async () => {
   await withLocaleFixture(async (root) => {
-    await writeFile(path.join(root, "apps/web/src/i18n/index.tsx"), "const DICTS: LocaleDicts = { 'en': en };\n");
+    await writeFile(path.join(root, "apps/web/src/i18n/translate.ts"), "const DICTS: LocaleDicts = { 'en': en };\n");
     await writeFile(path.join(root, "apps/web/src/i18n/locales/de.ts"), "export const de = {};\n");
     const result = await runScript(root, "i18n-check.ts");
     expect(result.status).toBe(1);

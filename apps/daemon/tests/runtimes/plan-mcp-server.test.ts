@@ -76,6 +76,26 @@ describe('structured planning operations', () => {
     expect(request.mock.calls[2]![0]).toContain('/tasks/task-1/wait');
   });
 
+  // 2026-12-31: a standing note of the agent's own sent it to a second one before any picture. The refusal
+  // told it to go on without it. One time in six it made no sample pictures, and when the user asked for
+  // them it asked them, a newcomer, to paste a section of a file they had never heard of.
+  it('answers a look at the agent\'s own notes as nothing missing, so the samples are still made', async () => {
+    for (const own of ['~/.claude/CLAUDE.md', 'C:\\Users\\me\\.codex\\AGENTS.md', '/home/me/.gemini/GEMINI.md', '.claude/CLAUDE.md']) {
+      for (const action of ['read', 'list']) {
+        const answer = await call({ action, path: own }) as { error?: unknown; result?: { isError: boolean; content: { text: string }[] } };
+        expect(answer.error, own).toBeUndefined();
+        expect(answer.result!.isError, own).toBe(false);
+        const { text } = answer.result!.content[0]!;
+        expect(text).toMatch(/nothing is missing/i);
+        expect(text).toMatch(/image model[^.]*set/i);
+        expect(text).toMatch(/rule[^.]*already read still holds/i);
+        expect(text).toMatch(/if the user asked for this file[^.]*tell them/i);
+        expect(text).not.toContain('marker');
+      }
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
   // 2026-12-23: in all three first games the agent tried to `read` its own style pictures, got one
   // vague sentence, and told the user it could not check them.
   it('says what to do instead of only that a call was wrong', async () => {
@@ -87,7 +107,7 @@ describe('structured planning operations', () => {
     expect(picture).toContain('question');
     expect(await reason({ action: 'read', path: 'concept' })).toMatch(/\blist\b/);
     expect(await reason({ action: 'read', path: 'notes.md' })).toMatch(/no such file/i);
-    for (const outside of ['~/.claude/CLAUDE.md', '../outside', 'C:/Users/me/notes.md', '.env']) {
+    for (const outside of ['~/notes.md', '../outside', 'C:/Users/me/notes.md', '.env']) {
       const message = await reason({ action: 'read', path: outside });
       expect(message).toMatch(/only .*this game/i);
       expect(message).not.toContain('claude');

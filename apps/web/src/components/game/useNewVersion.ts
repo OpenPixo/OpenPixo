@@ -16,14 +16,16 @@ export interface NewVersion {
   waiting: boolean;
   /** The error that stopped the game on screen, for the AI. */
   stopped: string | null;
+  /** That error kept it from starting at all, as a version does that the AI has half changed. */
+  neverStarted: boolean;
   /** The user asks for it: the game is loaded again and gets the keys. */
   take: () => void;
   /** Every loading of the frame, also one the page did by itself. */
   onLoaded: () => void;
 }
 
-export function tellGamePage(openpixo: GamePageWord): void {
-  gameFrame()?.contentWindow?.postMessage({ openpixo } satisfies GamePageMessage, '*');
+export function tellGamePage(openpixo: GamePageWord, more: Pick<GamePageMessage, 'asked'> = {}): void {
+  gameFrame()?.contentWindow?.postMessage({ openpixo, ...more } satisfies GamePageMessage, '*');
 }
 
 /**
@@ -31,14 +33,15 @@ export function tellGamePage(openpixo: GamePageWord): void {
  * of somebody who does. A page of ours decides that itself (`GamePageMessage`). For any other the view does it after an agent
  * run, and the page's own dev server between, as it always did.
  */
-export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: {
-  url: string | null; refreshedAt: number | undefined; filesChangedAt: number | undefined; keys: MutableRefObject<boolean>;
+export function useNewVersion({ url, refreshedAt, filesChangedAt, askedAt, keys, held }: {
+  url: string | null; refreshedAt: number | undefined; filesChangedAt: number | undefined; askedAt?: number | undefined; keys: MutableRefObject<boolean>;
   /** The user draws on a picture of the game and comes back to it (`GameMark`). */
   held: MutableRefObject<boolean>;
 }): NewVersion & { reloadKey: number; load: () => void } {
   const [reloadKey, setReloadKey] = useState(0);
   const [waiting, setWaiting] = useState(false);
   const [stopped, setStopped] = useState<string | null>(null);
+  const [neverStarted, setNeverStarted] = useState(false);
   const loadedAt = useRef(0);
   const answeredAt = useRef(0);
   const onLoaded = useCallback(() => { loadedAt.current = Date.now(); setWaiting(false); setStopped(null); }, []);
@@ -50,7 +53,7 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: 
       const frame = gameFrame();
       if (!frame || source !== frame.contentWindow) return;
       const news = data?.openpixo;
-      if (news === 'stopped') setStopped(typeof data?.error === 'string' ? data.error : '');
+      if (news === 'stopped') { setStopped(typeof data?.error === 'string' ? data.error : ''); setNeverStarted(data?.neverStarted === true); }
       if (news === 'goes-on') setStopped(null);
       if (news !== 'waiting' && news !== 'taking') return;
       answeredAt.current = Date.now();
@@ -69,7 +72,7 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: 
     if (!url || !refreshedAt || before.refreshedAt === refreshedAt) return;
     // Most of a build's last minutes are checks: the game on screen has long been what the run made.
     if (filesChangedAt !== undefined && loadedAt.current > filesChangedAt + LOADING_MS) return;
-    tellGamePage('changed');
+    tellGamePage('changed', askedAt === undefined ? {} : { asked: Date.now() - askedAt });
     const toldAt = Date.now();
     const timer = window.setInterval(() => {
       if (answeredAt.current >= toldAt || loadedAt.current >= refreshedAt - DAEMON_SETTLE_MS) window.clearInterval(timer);
@@ -78,7 +81,8 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: 
       else load();
     }, LOOK_MS);
     return () => window.clearInterval(timer);
+  // Not `askedAt`: a message sent later has nothing to do with this version.
   }, [url, refreshedAt, filesChangedAt, held, load]);
 
-  return { waiting, stopped, take, onLoaded, reloadKey, load };
+  return { waiting, stopped, neverStarted, take, onLoaded, reloadKey, load };
 }

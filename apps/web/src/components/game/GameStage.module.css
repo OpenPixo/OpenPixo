@@ -41,6 +41,19 @@
   object-fit: contain;
 }
 
+/* Over a live game that has nothing to show yet. The mouse goes through to it. */
+.loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+  pointer-events: none;
+}
+.loading > .shot { position: absolute; inset: 0; }
+.loading > .startingShot { position: relative; }
+
 /* Beside a picture the user has just asked for. */
 .runBeside {
   position: absolute;

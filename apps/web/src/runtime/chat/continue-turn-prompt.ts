@@ -19,7 +19,7 @@ export const CUT_SHORT_DETAIL = {
 export function continueTurnPrompt(
   message: Pick<ChatMessage, 'events'>,
   todos: readonly TodoItem[],
-  t: (key: keyof Dict) => string,
+  t: (key: keyof Dict, vars?: Record<string, string | number>) => string,
 ): string | null {
   const cutShort = turnCutShortReason(message.events);
   if (cutShort) {
@@ -27,12 +27,7 @@ export function continueTurnPrompt(
     return t(CUT_SHORT_MESSAGE[cutShort]) + (open ? `\n\n${open}` : '');
   }
   if (todos.length === 0) return null;
-  const remainingList = todos.map((todo, i) => `${i + 1}. [${todo.status}] ${todoLabel(todo)}`).join('\n');
-  return 'Continue the remaining unfinished tasks from the previous run. ' +
-    'Do not redo completed work. Focus only on these unfinished todos:\n\n' +
-    `${remainingList}\n\n` +
-    'Before making changes, inspect the current project files as needed. ' +
-    'Update TodoWrite as you complete each remaining task.';
+  return t('assistant.continueRemainingMessage', { list: todos.map((todo, i) => `${i + 1}. [${todo.status}] ${todoLabel(todo)}`).join('\n') });
 }
 
 function todoLabel(todo: TodoItem): string {

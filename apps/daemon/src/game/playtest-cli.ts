@@ -176,7 +176,8 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       if (result.playtest.freezes?.length) console.log(gameFreezeText(result.playtest.freezes));
       const { look, watch } = result.playtest, seen = [...look ? gameLookLines(look) : [], ...watch ? gameWatchLines(watch) : []];
       if (seen.length) console.log(['Seen from outside:', ...seen].join('\n- '));
-      if (result.playtest.overview) console.log('Overview (every frame in one image): ' + result.playtest.overview.path);
+      if (result.playtest.overview) console.log('Overview (every frame' + (result.playtest.course ? ' and how the round went' : '') + ' in one image): ' + result.playtest.overview.path);
+      if (result.playtest.course) console.log('How the round went: ' + result.playtest.course);
       for (const { name, atMs, durationMs, pictures, image } of result.playtest.bursts ?? []) {
         console.log('Burst ' + name + ' (' + pictures + ' pictures from ' + (atMs / 1000).toFixed(1) + ' s over ' + (durationMs / 1000).toFixed(1) + ' s, close up in one image): ' + image.path);
       }

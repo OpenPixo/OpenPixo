@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@openpixo/components';
-import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_VIEWPORT_DEFAULT, gameCaptureConditionText, type GameCaptureSettings, type GameVerifyRequest, type GameVerifyResult,
+import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_VIEWPORT_DEFAULT, gameCaptureConditionText, gameDrawingFaultText, type GameCaptureSettings, type GameVerifyRequest, type GameVerifyResult,
   type GameVerifyStep, type GameViewport } from '@openpixo/contracts';
 
 import { useT } from '../../i18n';
@@ -183,6 +183,18 @@ export function GameVerifyNotice({ verify, onOpenSettings }: { verify: GameVerif
   </section>;
 }
 
+/**
+ * The game was built, started and shown, and only its picture beside the design still differs. The AI has to hear of that as a
+ * failure. The user read "failed" in red under a game that ran, beside a reply that said it was done (2026-12-31, two of three).
+ */
+export function onlyLooksDiffer({ status, steps, drawing }: Pick<GameVerifyResult, 'status' | 'steps' | 'drawing'>): boolean {
+  const failed = steps.filter(step => stepStatus(step) === 'failed');
+  // Of a long list of differences the stored message holds only the beginning.
+  const told = drawing?.map(gameDrawingFaultText).join('\n') ?? '';
+  return status === 'failed' && Boolean(drawing?.length) && !drawing!.some(({ kind }) => kind === 'missing-picture') && failed.length > 0
+    && failed.every(step => step.exitCode === 0 && !step.timedOut && Boolean(step.message) && told.startsWith(step.message!));
+}
+
 /** 上次验证: step pills and time; expands to the step logs and screenshots. */
 export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerifyController; disabled?: boolean; now: number }) {
   const t = useT();
@@ -199,11 +211,11 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
   // A game that was only replayed has a picture and no verification to speak of.
   if (!result || (result.status === 'unavailable' && result.picture && !result.steps.length)) return null;
   // It was about the game as it was then: neither "passed" nor "failed" is true of the one above it now.
-  const older = result.gameChangedSince === true && !busy;
+  const older = result.gameChangedSince === true && !busy, runs = !older && onlyLooksDiffer(result);
   return <GameSummaryRow
     label={t('panel.game.lastVerify')}
-    status={older ? 'skipped' : result.status}
-    statusText={older ? t('gameVerify.changedSince') : undefined}
+    status={older ? 'skipped' : runs ? 'passed' : result.status}
+    statusText={older ? t('gameVerify.changedSince') : runs ? t('gameVerify.runs') : undefined}
     completedAt={completedAt}
     now={now}
     expanded={expanded}
@@ -212,7 +224,8 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
     busy={busy}
     meta={older ? null : <>
       <ShippingNotesPill notes={result.shipping} enlarged={result.enlarged} />
-      {result.steps.map(step => <GameStepPill key={step.logRef} status={stepStatus(step)} label={t(`gameVerify.step.${step.name}`)} />)}
+      {result.steps.map(step => runs && stepStatus(step) === 'failed' ? <GameStepPill key={step.logRef} status="skipped" label={t('gameVerify.visual.differs')} />
+        : <GameStepPill key={step.logRef} status={stepStatus(step)} label={t(`gameVerify.step.${step.name}`)} />)}
       {result.status === 'passed' && result.visualReview && result.visualReview !== 'reviewed'
         ? <GameStepPill status="skipped" label={t('gameVerify.visual.open')} /> : null}
     </>}

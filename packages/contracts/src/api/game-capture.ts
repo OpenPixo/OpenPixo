@@ -214,6 +214,22 @@ export function gameUrlWithQuery(url: string, query: string | undefined): string
   return target.href;
 }
 
+/**
+ * Where the user plays on from one of the game's moments (`GameScreenView.opensAt`). Each start has an address of its own, on
+ * this computer like the first: a moment such as the result saves what the user never earned, and that must stay out of their
+ * own saved game. The moment is then also the one the agent saw, which starts every play test as a new player.
+ */
+export function gameStartUrl(url: string, query: string, start: number): string {
+  const target = new URL(gameUrlWithQuery(url, query));
+  target.hostname = `start-${start}.localhost`;
+  return target.href;
+}
+
+/** Whether these parameters open the game anywhere but at its start. A seed alone only fixes the dice. */
+export function opensLater(query: string | undefined): query is string {
+  return query !== undefined && [...new URLSearchParams(query).keys()].some(key => key !== 'seed');
+}
+
 /** Validate recorded or requested settings; empty settings come back undefined. */
 export function parseGameCaptureSettings(value: unknown): GameCaptureSettings | undefined {
   if (value === undefined) return undefined;

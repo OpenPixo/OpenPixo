@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@openpixo/components';
 import {
   RUN_APPROVAL_TIMEOUT_MS,
+  installsGamePackages,
   type RunApprovalDecision,
   type RunApprovalListResponse,
   type RunApprovalRequest,
@@ -33,6 +34,16 @@ function ApprovalSummary({ approval }: { approval: RunApprovalRequest }) {
   return summary ? <p className={styles.summary} title={summary}>{summary}</p> : null;
 }
 
+/** What exactly would run, and where. */
+function ApprovalFacts({ approval }: { approval: RunApprovalRequest }) {
+  return <>
+    {approval.command ? <pre><code>{approval.command}</code></pre> : null}
+    {approval.details ? <pre><code>{approval.details}</code></pre> : null}
+    {approval.cwd ? <code className={styles.path}>{approval.cwd}</code> : null}
+    {approval.paths?.map((path) => <code className={styles.path} key={path}>{path}</code>)}
+  </>;
+}
+
 /**
  * Only the decisions the runtime offers are drawn: a button that can never be used is no choice.
  * Most people cannot judge a command, so the card says which answer is safe and what happens without one.
@@ -45,7 +56,7 @@ function ApprovalActions({ approval, submitting, onRespond }: {
   const t = useT();
   const offered = (decision: RunApprovalDecision) => approval.availableDecisions?.includes(decision) ?? true;
   return <>
-    {offered('decline') ? <p className={styles.note}>{t('chat.approval.unsure', { minutes: RUN_APPROVAL_TIMEOUT_MS / 60_000 })}</p> : null}
+    {offered('decline') ? <p className={styles.note}>{t(installsGamePackages(approval.command) ? 'chat.approval.packages.later' : 'chat.approval.unsure', { minutes: RUN_APPROVAL_TIMEOUT_MS / 60_000 })}</p> : null}
     <div className={styles.actions}>
       {offered('accept') ? <Button size="sm" variant="primary" disabled={submitting} onClick={() => onRespond('accept')}>
         {t('chat.approval.accept')}
@@ -166,15 +177,17 @@ function PendingRunApprovals({ runId, streaming, onWaitingChange }: {
           // The chat's "show me" button brings the user here. The keyboard lands on the card, not on Allow.
           {...(isClosed(approval) ? {} : { 'data-awaits-approval': 'run', tabIndex: -1 })}
         >
-          <strong>{t('chat.approval.titleRuntime', { runtime: approval.runtime === 'claude' ? 'Claude Code' : approval.runtime === 'codex' ? 'Codex' : approval.runtime })}</strong>
+          <strong>{installsGamePackages(approval.command) ? t('chat.approval.packages.title') : t('chat.approval.titleRuntime', { runtime: approval.runtime === 'claude' ? 'Claude Code' : approval.runtime === 'codex' ? 'Codex' : approval.runtime })}</strong>
           {approval.fromSubAgent ? <small>{t('chat.approval.fromSubAgent')}</small> : null}
-          {approval.reason ? <p>{approval.reason}</p> : null}
-          {/* With the agent's own words above, the full command below is enough. */}
-          {approval.reason && approval.command ? null : <ApprovalSummary approval={approval} />}
-          {approval.command ? <pre><code>{approval.command}</code></pre> : null}
-          {approval.details ? <pre><code>{approval.details}</code></pre> : null}
-          {approval.cwd ? <code className={styles.path}>{approval.cwd}</code> : null}
-          {approval.paths?.map((path) => <code className={styles.path} key={path}>{path}</code>)}
+          {installsGamePackages(approval.command) ? <>
+            <p>{t('chat.approval.packages.body')}</p>
+            <details><summary>{t('chat.approval.packages.command')}</summary><ApprovalFacts approval={approval} /></details>
+          </> : <>
+            {approval.reason ? <p>{approval.reason}</p> : null}
+            {/* With the agent's own words above, the full command below is enough. */}
+            {approval.reason && approval.command ? null : <ApprovalSummary approval={approval} />}
+            <ApprovalFacts approval={approval} />
+          </>}
           {isClosed(approval) ? (
             <p role="status">{t(approval.status === 'timed-out' ? 'chat.approval.timedOut' : 'chat.approval.stoppedDenied')}</p>
           ) : <ApprovalActions approval={approval} submitting={submitting} onRespond={(decision) => void respond(approval.id, decision)} />}

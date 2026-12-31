@@ -112,6 +112,15 @@ export function renderNextStageKickoff(next: NextGameStage): string {
   return `${NEXT_STAGE_KICKOFF_OPENINGS[1]}${done} Build ${label} of the approved plan.`;
 }
 
+/** The stage such a message asks for, and what the user wrote below it. Null for any other message, a fresh look included. */
+export function nextStageKickoffIn(message: string | null | undefined): Pick<NextGameStage, 'stage' | 'total'> & { note: string } | null {
+  const opening = NEXT_STAGE_KICKOFF_OPENINGS.find((words) => message?.startsWith(words));
+  if (!opening) return null;
+  const asked = /(?:请按已批准的计划制作阶段 (\d+)(?: \/ 共 (\d+))?。|Build stage (\d+)(?: of (\d+))? of the approved plan\.)/u.exec(message!);
+  if (!asked) return null;
+  return { stage: Number(asked[1] ?? asked[3]), total: Number(asked[2] ?? asked[4]) || null, note: message!.slice(asked.index + asked[0].length).trim() };
+}
+
 const FRESH_LOOK_WORDS = ['现在请用新的眼光看一遍', 'Now look at it with fresh eyes'] as const;
 
 /**
@@ -120,12 +129,14 @@ const FRESH_LOOK_WORDS = ['现在请用新的眼光看一遍', 'Now look at it w
  * polish it, and no rule against that helped (ten builds in a row). Someone who has not built the game sees the
  * whole screen again: it took the camp of 2026-12-31 from "nearly" to its picture, without a new image.
  * It asks for what was lost, never for a copy: a picture is not always playable.
+ * How a round plays belongs to it: a builder saw in its own picture of a round that all eight treasures were home
+ * in 33 seconds with the water far below, and put that off for a later stage (2026-12-31).
  */
 export function renderFreshLookKickoff({ stage, total, locale }: NextGameStage): string {
   if (locale === 'zh-CN') {
-    return `${NEXT_STAGE_KICKOFF_OPENINGS[0]}阶段 ${stage}${total ? ` / 共 ${total}` : ''} 已经做好，可以玩了。${FRESH_LOOK_WORDS[0]}：玩到每一个有图片的界面，把整个画面和它的图片并排、同样大小地比较。游戏里丢了什么：哪里变得简陋、坏了、缺了、被挡住或者看不清？先修最明显的，一直修到画这些图的人一眼看去不觉得少了什么。比图片更好玩、更清楚的地方，还有计划里特意改的地方，都保留。尽量用已有的素材；确实需要新图片时，最后告诉我是哪些。`;
+    return `${NEXT_STAGE_KICKOFF_OPENINGS[0]}阶段 ${stage}${total ? ` / 共 ${total}` : ''} 已经做好，可以玩了。${FRESH_LOOK_WORDS[0]}：玩到每一个有图片的界面，把整个画面和它的图片并排、同样大小地比较。游戏里丢了什么：哪里变得简陋、坏了、缺了、被挡住或者看不清？先修最明显的，一直修到画这些图的人一眼看去不觉得少了什么。比图片更好玩、更清楚的地方，还有计划里特意改的地方，都保留。再从头到尾完整玩一次这个阶段，像一个熟悉游戏、想玩到最好的人那样玩，然后看这一整局的图（\`pixo game playtest --fast\`）。从头到最后一刻，这一局给了计划答应的感觉吗？没给，就和画面坏了一样严重：危险从来不靠近，怎么选都一样，有一段时间没事可做也没什么可盼。现在就修，不要留到后面的阶段。计划要挑战的，会玩的人还是能赢，但要靠自己挣来；计划要轻松的，就一直轻松。同样的一局再玩一遍，最后告诉我玩起来哪里不一样了。尽量用已有的素材；确实需要新图片时，最后告诉我是哪些。`;
   }
-  return `${NEXT_STAGE_KICKOFF_OPENINGS[1]}Stage ${stage}${total ? ` of ${total}` : ''} is built and can be played. ${FRESH_LOOK_WORDS[1]}. Play up to every screen that has a picture and lay the whole screen beside its picture, at the same size. What did the game lose: what is plainer, broken, missing, hidden or hard to read? Repair the biggest losses first and go on until whoever drew the pictures would miss nothing at a glance. Keep what plays or reads better than the picture, and what the plan changed on purpose. Work with the art that is there. If something really needs new images, tell me at the end which ones.`;
+  return `${NEXT_STAGE_KICKOFF_OPENINGS[1]}Stage ${stage}${total ? ` of ${total}` : ''} is built and can be played. ${FRESH_LOOK_WORDS[1]}. Play up to every screen that has a picture and lay the whole screen beside its picture, at the same size. What did the game lose: what is plainer, broken, missing, hidden or hard to read? Repair the biggest losses first and go on until whoever drew the pictures would miss nothing at a glance. Keep what plays or reads better than the picture, and what the plan changed on purpose. Then play the stage once from its start to its end, as somebody who knows the game and wants to get the most out of it, and look at the picture of that whole round (\`pixo game playtest --fast\`). Does the round give the feeling the plan promises, up to its last moment? Where it does not, that is as big a loss as a broken screen: a danger that never comes near, a choice that changes nothing, a stretch with nothing to do and nothing to look forward to. Repair it now, not in a later stage. Where the plan promises a challenge, a good player still wins but has to earn it; where it promises calm, it stays calm. Play the same round again, and tell me at the end what plays differently. Work with the art that is there. If something really needs new images, tell me at the end which ones.`;
 }
 
 /** Whether the app wrote this message to have a stage laid beside its pictures. Nobody typed it, so the chat says what it is. */
@@ -142,10 +153,11 @@ export function freshLookStage(message: string | null | undefined): Pick<NextGam
 
 /** The stage a message the app wrote for a new conversation is about, whatever the user added below it. */
 export function kickoffStage(message: string | null | undefined, total: number): number | null {
+  const look = freshLookStage(message);
+  if (look) return look.total === total ? look.stage : null;
   for (let stage = 1; stage <= total; stage += 1) {
     for (const locale of ['en', 'zh-CN'] as const) {
-      const next = { stage, total, locale };
-      if (message?.startsWith(renderNextStageKickoff(next)) || message?.startsWith(renderFreshLookKickoff(next))) return stage;
+      if (message?.startsWith(renderNextStageKickoff({ stage, total, locale }))) return stage;
     }
   }
   return null;
