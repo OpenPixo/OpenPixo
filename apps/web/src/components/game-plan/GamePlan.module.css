@@ -37,6 +37,11 @@
 .progress:focus {
   outline: none;
 }
+/* The stage centres what it holds, and a size container has no width of its own there. */
+.draft {
+  align-self: stretch;
+  background: var(--bg-panel);
+}
 .draftPicture {
   display: block;
   width: 100%;

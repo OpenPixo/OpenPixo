@@ -18,7 +18,7 @@ export function PlanDraft({ draft, ...place }: { draft: GamePlanDraft } & PlanTe
   const [lost, setLost] = useState(false);
   return (
     // The keyboard scrolls it: nothing in it takes the focus.
-    <div className={plans.scroll} data-testid="panel-plan-draft" tabIndex={0} role="region" aria-label={t('chat.gamePlan.title')}>
+    <div className={`${plans.scroll} ${plans.draft}`} data-testid="panel-plan-draft" tabIndex={0} role="region" aria-label={t('chat.gamePlan.title')}>
       <article className={plans.page}>
         {draft.picture && !lost ? <img className={plans.draftPicture} src={projectRawUrl(projectId, draft.picture)} alt={t('chat.gamePlan.target')} onError={() => setLost(true)} /> : null}
         <h2 className={plans.progress}>{draft.title ?? t('chat.gamePlan.title')}</h2>
