@@ -139,7 +139,7 @@ export class GameWatcher {
       else if (what === 'p' && real(one)) this.picture(one, said(two), said(three), note[6], note[7]);
       else if (what === 'h' && isGameHiddenMoment(note.slice(1)) && this.unseen.length < GAME_HIDDEN.moments * 5) this.unseen.push(note.slice(1) as GameHiddenMoment);
       else if (what === 'i' && real(one) && (two === 'click' || two === 'press')) this.input(one, two, three, note[4]);
-      else if (what === 'k' && real(one)) this.hand(one, two === true);
+      else if (what === 'hands' && real(one)) this.hand(one, two === true);
     }
   }
   /** Whether a key or a button is held from now on, and that the pointer went somewhere else. */

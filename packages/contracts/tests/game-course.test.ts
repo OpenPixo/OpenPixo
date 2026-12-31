@@ -10,7 +10,7 @@ function round(seconds: number, state: (second: number) => Record<string, unknow
     watcher.add([['s', tick * 100, [], []], ...(Object.keys(news).length ? [['f', news]] : [])]);
     while (next < presses.length && presses[next]! * 1000 <= tick * 100) { watcher.add([['i', presses[next]! * 1000, 'press', 'KeyJ', []]]); next++; }
   }
-  for (const [from, to] of held) { watcher.add([['k', from * 1000, true]]); watcher.add([['k', to * 1000, false]]); }
+  for (const [from, to] of held) { watcher.add([['hands', from * 1000, true]]); watcher.add([['hands', to * 1000, false]]); }
   return watcher.report().course!;
 }
 
@@ -63,6 +63,20 @@ describe('how a round went', () => {
     const { numbers } = round(20, second => ({ time_left: Math.max(0, 15 - Math.floor(second)) + (second > 8 ? 4 : 0), 'team.0.hp': second < 4 ? 30 : 10, 'team.1.hp': second < 9 ? 20 : 0 }), [1, 2]);
     expect(numbers.map(({ field }) => field)).toEqual(['team.*.hp', 'time_left']);
     expect(numbers[0]!.points).toEqual([[0, 50], [4000, 30], [9000, 10]]);
+  });
+
+  it('keeps friends and foes with their numbers apart, and shows what runs alike once', () => {
+    const { numbers } = round(20, second => ({ 'units.4.hp': 50, 'units.12.hp': second < 9 ? 20 : 5, 'units.-1.hp': second < 5 ? 30 : 0, 'units.-20.hp': second < 9 ? 40 : 0, tipped: Math.floor(second / 5), count: Math.floor(second / 5) }), [1, 2]);
+    expect(numbers.map(({ field }) => field)).toEqual(['units.-*.hp', 'units.*.hp', 'tipped']);
+    expect(numbers.map(({ points }) => points)).toEqual([[[0, 70], [5000, 40], [9000, 0]], [[0, 70], [9000, 55]], expect.any(Array)]);
+  });
+
+  // The sounds of a round come in the same stream, and their notes have letters of their own.
+  it('hears no sound as a hand that lets go', () => {
+    const watcher = new GameWatcher({ width: 1280, height: 720 });
+    watcher.add([['s', 0, [], []]]); watcher.input(100, 'press', 'KeyJ'); watcher.hand(2000, true);
+    watcher.add([['k', 5, 'step.ogg', 0], ['a', 2400, 5, 1, 1], ['d', 2500]]); watcher.hand(2600, false); watcher.input(2700, 'press', 'KeyJ');
+    expect(watcher.report().course!.holds).toEqual([[2000, 2600]]);
   });
 
   it('is short whatever the game tells, and loses no fall', () => {

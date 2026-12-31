@@ -35,8 +35,8 @@ const ASIDE = /(?:^|[._])(?:x|y|z|vx|vy|seed|music|sfx|volume|sound|effects|fx|z
 /** A clock that only runs forward is the line of time itself. One that runs down is a danger. */
 const CLOCK = /time|second|elapsed|clock|tick|timer|(?:^|[._])(?:ms|age|t)$/i;
 const DOING = /(?:^|[._])(?:phase|screen|scene|mode)$/;
-/** One line for everybody in a list: `team.0.hp` and `team.1.hp` together. */
-const together = (field: string): string => field.replace(/(^|[._])\d+(?=[._]|$)/g, '$1*');
+/** One line for everybody in a list: `team.0.hp` and `team.1.hp` together. A game that counts its foes below zero keeps them apart. */
+const together = (field: string): string => field.replace(/(^|[._])(-?)\d+(?=[._]|$)/g, '$1$2*');
 
 type Points = [number, number][];
 /** The lowest and the highest of every short while, so that no fall is lost. */
@@ -104,7 +104,8 @@ export class GameCourseNotes {
       return [{ field: field.slice(0, 80), points: thinned(points, GAME_COURSE.points), weight: (health ? 100 : falls ? 40 : 0) + Math.min(changes, 30) }];
     });
     this.hand(ms, false);
-    const numbers = lines.sort((a, b) => b.weight - a.weight).slice(0, GAME_COURSE.numbers).map(({ field, points }) => ({ field, points }));
+    const course = ({ points }: { points: Points }) => String(points);
+    const numbers = lines.sort((a, b) => b.weight - a.weight).filter((line, i) => lines.findIndex(other => course(other) === course(line)) === i).slice(0, GAME_COURSE.numbers).map(({ field, points }) => ({ field, points }));
     const phases = [...this.doing.values()].sort((a, b) => b.length - a.length)[0]?.slice(0, GAME_COURSE.phases) ?? [];
     if (this.presses.length < 2 && !numbers.length) return null;
     return { ms, presses: this.presses.slice(0, GAME_COURSE.presses), holds: this.holds.map(([from, to]) => [from, Math.min(to, ms)]), phases, numbers };

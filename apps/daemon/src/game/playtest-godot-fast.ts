@@ -248,7 +248,7 @@ func _note_hands() -> void:
     var now := not held.is_empty() or pressed != 0 or tick - aimed < 6
     if now != handling and watcher:
         handling = now
-        watcher._say(["k", _ms(), now])
+        watcher._say(["hands", _ms(), now])
 
 func _state() -> Dictionary:
     var scene := get_tree().current_scene
