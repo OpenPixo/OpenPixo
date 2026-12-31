@@ -13,6 +13,7 @@
  * - `["t", thing, words]` a text, `["f", { field: value }, ms]` state fields that changed.
  * - `["h", ms, part, name, x, y]` most of the hero was covered at this moment, by what and where (`game-hidden-page.ts`).
  * - `["i", ms, "click" | "press", what, [things under it, the topmost first]]` input. The runner adds these.
+ * - `["k", ms, true | false]` from now on something is held, or the pointer moves, or nothing any more. Godot's runner adds these.
  */
 
 /** Cells of a mask in each direction. */

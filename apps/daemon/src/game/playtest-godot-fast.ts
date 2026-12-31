@@ -176,6 +176,8 @@ func _drive() -> void:
     _release_due()
     if schedule.player != "" and tick >= schedule.scriptEnd and (tick - int(schedule.scriptEnd)) % int(schedule.think) == 0:
         _ask_player()
+    if schedule.watch and schedule.aims:
+        _note_hands()
     if not finished:
         tick += 1
 
@@ -237,6 +239,16 @@ func _note_script() -> void:
             watcher.input(_ms(), "click", Vector2(item.point[0], item.point[1]))
         elif item.has("key") and item.down and schedule.events.slice(next, next + 8).any(func(other): return other.get("key") == item.key and not other.down and other.frame - item.frame <= 6):
             watcher.input(_ms(), "press", item.key)
+
+# A held key or button, or a pointer on its way: somebody is doing something.
+var aimed := -1000
+var aim := Vector2.INF
+var handling := false
+func _note_hands() -> void:
+    var now := not held.is_empty() or pressed != 0 or tick - aimed < 6
+    if now != handling and watcher:
+        handling = now
+        watcher._say(["k", _ms(), now])
 
 func _state() -> Dictionary:
     var scene := get_tree().current_scene
@@ -429,6 +441,9 @@ func _ask_player() -> void:
         if at == null:
             return _stop("it pointed at " + str(wish[kind]) + ", outside the " + str(int(schedule.viewport.width)) + "x" + str(int(schedule.viewport.height)) + " window")
         played = true
+        if at != aim:
+            aim = at
+            aimed = tick
         _mouse("move", at)
         if kind == "click":
             if schedule.watch and schedule.aims:

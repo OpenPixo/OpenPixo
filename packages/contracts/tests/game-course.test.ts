@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { checkedGameCourse, checkedGameWatchReport, GAME_COURSE, gameCourseGap, gameCourseText, GameWatcher } from '../src/index.js';
 
 /** A round as its notes come in: `state` every tenth of a second, `presses` at these seconds. */
-function round(seconds: number, state: (second: number) => Record<string, unknown>, presses: number[]) {
+function round(seconds: number, state: (second: number) => Record<string, unknown>, presses: number[], held: [number, number][] = []) {
   const watcher = new GameWatcher({ width: 1280, height: 720 }), last = new Map<string, unknown>(); let next = 0;
   for (let tick = 0; tick <= seconds * 10; tick++) {
     const news = Object.fromEntries(Object.entries(state(tick / 10)).filter(([key, value]) => last.get(key) !== value));
@@ -10,6 +10,7 @@ function round(seconds: number, state: (second: number) => Record<string, unknow
     watcher.add([['s', tick * 100, [], []], ...(Object.keys(news).length ? [['f', news]] : [])]);
     while (next < presses.length && presses[next]! * 1000 <= tick * 100) { watcher.add([['i', presses[next]! * 1000, 'press', 'KeyJ', []]]); next++; }
   }
+  for (const [from, to] of held) { watcher.add([['k', from * 1000, true]]); watcher.add([['k', to * 1000, false]]); }
   return watcher.report().course!;
 }
 
@@ -29,9 +30,24 @@ describe('how a round went', () => {
 
   it('says the longest time in which nobody did anything, and how low a number went', () => {
     expect(gameCourseGap(duel)).toEqual({ atMs: 9000, ms: 17_000 });
-    expect(gameCourseText(duel)).toContain('longest time between two presses 17.0 s, from 9.0 s on');
+    expect(gameCourseText(duel)).toContain('longest time with nothing pressed or held 17.0 s, from 9.0 s on');
     expect(gameCourseText(duel)).toContain('hp 70 at first, 66 at its lowest, 66 at the end');
-    expect(gameCourseText(duel, { blind: true })).not.toContain('presses');
+    expect(gameCourseText(duel)).toContain('dug 0 at first, 40 at its highest');
+    expect(gameCourseText(duel, { blind: true })).not.toContain('pressed');
+  });
+
+  it('takes walking for doing something, and so a pointer that steers', () => {
+    expect(gameCourseGap(round(40, () => ({}), [6, 7, 30], [[8, 21]]))).toEqual({ atMs: 21_000, ms: 9000 });
+    // Still down at the end of the round.
+    const watcher = new GameWatcher({ width: 1280, height: 720 }); watcher.add([['s', 0, [], []]]);
+    for (let ms = 1000; ms < 5000; ms += 100) watcher.moved(ms);
+    watcher.hand(9000, true); watcher.hand(9500, true); watcher.input(20_000, 'press', 'KeyJ'); watcher.input(20_100, 'press', 'KeyJ'); watcher.add([['s', 30_000, [], []]]);
+    expect(watcher.report().course!.holds).toEqual([[1000, 5050], [9000, 30_000]]);
+  });
+
+  it('leaves out a clock that only starts again, and which way somebody looks', () => {
+    const { numbers } = round(30, second => ({ elapsed: second < 2 ? second : second - 2, 'player.facing': second % 6 < 3 ? 1 : -1, gold: Math.floor(second / 5) }), [1, 2]);
+    expect(numbers.map(({ field }) => field)).toEqual(['gold']);
   });
 
   it('takes a clock that runs down for a danger, and a list of somebodies as one', () => {
@@ -55,7 +71,7 @@ describe('how a round went', () => {
 
   it('is taken from an agent\'s process only as what it is', () => {
     expect(checkedGameCourse(duel)).toEqual(duel);
-    for (const wrong of [null, {}, { ...duel, ms: -1 }, { ...duel, presses: ['1'] }, { ...duel, phases: [{ atMs: 0, name: 'a\nb' }] }, { ...duel, numbers: [{ field: 'hp', points: [[0, 'x']] }] }, { ...duel, numbers: [{ field: 'hp', points: [] }] }]) expect(checkedGameCourse(wrong)).toBeNull();
+    for (const wrong of [null, {}, { ...duel, ms: -1 }, { ...duel, presses: ['1'] }, { ...duel, holds: [[5, 2]] }, { ...duel, phases: [{ atMs: 0, name: 'a\nb' }] }, { ...duel, numbers: [{ field: 'hp', points: [[0, 'x']] }] }, { ...duel, numbers: [{ field: 'hp', points: [] }] }]) expect(checkedGameCourse(wrong)).toBeNull();
     const report = { looks: 1, blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [] };
     expect(checkedGameWatchReport({ ...report, course: duel })).toEqual({ ...report, course: duel });
     expect(checkedGameWatchReport({ ...report, course: { ...duel, ms: 'long' } })).toBeNull();

@@ -11,13 +11,15 @@ export interface GameCourse {
   ms: number;
   /** When a key or the mouse went down. */
   presses: number[];
+  /** From when to when a key or a button was held, or the pointer moved. Walking is no waiting. */
+  holds: [number, number][];
   /** What the game said it was doing (`phase`, `screen`, `scene` or `mode` in its state), and from when. */
   phases: { atMs: number; name: string }[];
   /** The numbers of the state that say most about the round, health first. Each stands until the next one. */
   numbers: { field: string; points: [number, number][] }[];
 }
 
-export const GAME_COURSE = { numbers: 5, points: 240, presses: 3000, phases: 80, text: 600 } as const;
+export const GAME_COURSE = { numbers: 5, points: 240, presses: 3000, holds: 1500, phases: 80, text: 600 } as const;
 
 /** State fields that sink when something is hurt. A game may call them something of its own, so what is beside a "max" counts too. */
 const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life|hull|integrity)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
@@ -29,7 +31,7 @@ export function isHealthField(field: string, before: number, other: (name: strin
 
 const real = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) < 1e9;
 /** Places, settings and what is chosen say nothing about how a round goes. */
-const ASIDE = /(?:^|[._])(?:x|y|z|vx|vy|seed|music|sfx|volume|sound|effects|fx|zoom|fps|frames?|ticks?|cursor|selected|index|id|angle|tilt|max\w*|best\w*|total\w*|target\w*)$|[a-z](?:X|Y|Z|Volume|Index|Seed|Id|Angle|Max)$/;
+const ASIDE = /(?:^|[._])(?:x|y|z|vx|vy|seed|music|sfx|volume|sound|effects|fx|zoom|fps|frames?|ticks?|cursor|selected|index|id|angle|tilt|facing|dir|direction|heading|max\w*|best\w*|total\w*|target\w*)$|[a-z](?:X|Y|Z|Volume|Index|Seed|Id|Angle|Facing|Dir|Direction|Max)$/;
 /** A clock that only runs forward is the line of time itself. One that runs down is a danger. */
 const CLOCK = /time|second|elapsed|clock|tick|timer|(?:^|[._])(?:ms|age|t)$/i;
 const DOING = /(?:^|[._])(?:phase|screen|scene|mode)$/;
@@ -52,9 +54,22 @@ function thinned(points: Points, most: number): Points {
 /** Takes the notes of a round as they come (`GameWatcher`). */
 export class GameCourseNotes {
   private presses: number[] = [];
+  private holds: [number, number][] = [];
+  private since: number | null = null;
   private told = new Map<string, Points>();
   private doing = new Map<string, { atMs: number; name: string }[]>();
   press(ms: number): void { this.presses.push(Math.round(ms)); }
+  /** Whether anything is held from now on. */
+  hand(ms: number, held: boolean): void {
+    if (held) this.since ??= Math.round(ms);
+    else if (this.since !== null) { this.busy(this.since, Math.round(ms)); this.since = null; }
+  }
+  /** The pointer went somewhere else. A player is asked ten times a second, so steering with it is one long hold. */
+  moved(ms: number): void { this.busy(Math.round(ms), Math.round(ms) + 150); }
+  private busy(from: number, to: number): void {
+    const last = this.holds.at(-1);
+    if (last && from <= last[1] + 100) last[1] = Math.max(last[1], to); else if (this.holds.length < GAME_COURSE.holds) this.holds.push([from, to]);
+  }
   state(ms: number, field: string, value: unknown): void {
     const at = Math.round(ms);
     if (typeof value === 'string' && DOING.test(field) && value) {
@@ -80,22 +95,27 @@ export class GameCourseNotes {
           if (points.at(-1)?.[0] === at) points.at(-1)![1] = sum; else points.push([at, sum]);
         }
       }
-      const changes = points.filter(([, value], i) => i && value !== points[i - 1]![1]).length, falls = points.some(([, value], i) => i && value < points[i - 1]![1]);
-      if (!changes || (CLOCK.test(field) && !falls)) return [];
+      const changes = points.filter(([, value], i) => i && value !== points[i - 1]![1]).length, falls = points.filter(([, value], i) => i && value < points[i - 1]![1]).length;
+      // It starts again with every round, and still only runs forward.
+      if (!changes || (CLOCK.test(field) && falls * 4 < changes)) return [];
       const health = members.some(member => isHealthField(member, first(member) ?? 0, first));
       return [{ field: field.slice(0, 80), points: thinned(points, GAME_COURSE.points), weight: (health ? 100 : falls ? 40 : 0) + Math.min(changes, 30) }];
     });
+    this.hand(ms, false);
     const numbers = lines.sort((a, b) => b.weight - a.weight).slice(0, GAME_COURSE.numbers).map(({ field, points }) => ({ field, points }));
     const phases = [...this.doing.values()].sort((a, b) => b.length - a.length)[0]?.slice(0, GAME_COURSE.phases) ?? [];
     if (this.presses.length < 2 && !numbers.length) return null;
-    return { ms: Math.round(ms), presses: this.presses.slice(0, GAME_COURSE.presses), phases, numbers };
+    return { ms: Math.round(ms), presses: this.presses.slice(0, GAME_COURSE.presses), holds: this.holds.map(([from, to]) => [from, Math.min(to, Math.round(ms))]), phases, numbers };
   }
 }
 
-/** The longest time in which nothing was pressed, between two presses: what came before the first and after the last says little. */
-export function gameCourseGap({ presses }: Pick<GameCourse, 'presses'>): { atMs: number; ms: number } | null {
-  let longest: { atMs: number; ms: number } | null = null;
-  for (let i = 1; i < presses.length; i++) { const ms = presses[i]! - presses[i - 1]!; if (!longest || ms > longest.ms) longest = { atMs: presses[i - 1]!, ms }; }
+/** The longest time in which nothing was pressed or held, between two of them: what came before the first and after the last says little. */
+export function gameCourseGap({ presses, holds }: Pick<GameCourse, 'presses' | 'holds'>): { atMs: number; ms: number } | null {
+  let longest: { atMs: number; ms: number } | null = null, idle: number | null = null;
+  for (const [from, to] of [...presses.map((ms): [number, number] => [ms, ms]), ...holds].sort((a, b) => a[0] - b[0])) {
+    if (idle !== null && from > idle && from - idle > (longest?.ms ?? 0)) longest = { atMs: idle, ms: from - idle };
+    idle = Math.max(idle ?? 0, to);
+  }
   return longest;
 }
 
@@ -103,10 +123,10 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const plain = (value: number) => String(Math.round(value * 10) / 10);
 /** The same as the drawing, for whoever reads the words first. A built-in player presses without a reason, so its presses say nothing. */
 export function gameCourseText(course: GameCourse, options: { blind?: boolean } = {}): string {
-  const gap = options.blind ? null : gameCourseGap(course), parts = gap ? [`longest time between two presses ${seconds(gap.ms)}, from ${seconds(gap.atMs)} on`] : [];
+  const gap = options.blind ? null : gameCourseGap(course), parts = gap ? [`longest time with nothing pressed or held ${seconds(gap.ms)}, from ${seconds(gap.atMs)} on`] : [];
   for (const { field, points } of course.numbers.slice(0, 3)) {
-    const values = points.map(([, value]) => value);
-    parts.push(`${field} ${plain(points[0]![1])} at first, ${plain(Math.min(...values))} at its lowest, ${plain(points.at(-1)![1])} at the end`);
+    const values = points.map(([, value]) => value), first = points[0]![1], low = Math.min(...values);
+    parts.push(`${field} ${plain(first)} at first, ${low < first ? `${plain(low)} at its lowest` : `${plain(Math.max(...values))} at its highest`}, ${plain(points.at(-1)![1])} at the end`);
   }
   return parts.join('; ');
 }
@@ -115,12 +135,13 @@ const whole = (value: unknown): value is number => Number.isInteger(value) && (v
 const named = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 80 && !/[\u0000-\u001f\u007f]/.test(value);
 /** From an agent's own process or a file, copied field by field. Null when it is none. */
 export function checkedGameCourse(value: unknown): GameCourse | null {
-  const { ms, presses, phases, numbers } = (value ?? {}) as Record<string, unknown>;
+  const { ms, presses, holds, phases, numbers } = (value ?? {}) as Record<string, unknown>;
   if (!whole(ms) || !Array.isArray(presses) || presses.length > GAME_COURSE.presses || !presses.every(whole)
+    || !Array.isArray(holds) || holds.length > GAME_COURSE.holds || !holds.every(one => Array.isArray(one) && one.length === 2 && one.every(whole) && one[0]! <= one[1]!)
     || !Array.isArray(phases) || phases.length > GAME_COURSE.phases || !phases.every(one => whole(one?.atMs) && named(one?.name))
     || !Array.isArray(numbers) || numbers.length > GAME_COURSE.numbers
     || !numbers.every(one => named(one?.field) && Array.isArray(one.points) && one.points.length > 0 && one.points.length <= GAME_COURSE.points
       && one.points.every((point: unknown) => Array.isArray(point) && point.length === 2 && whole(point[0]) && real(point[1])))) return null;
-  return { ms, presses: [...presses] as number[], phases: phases.map(({ atMs, name }) => ({ atMs, name })),
+  return { ms, presses: [...presses] as number[], holds: holds.map(([from, to]: [number, number]) => [from, to]), phases: phases.map(({ atMs, name }) => ({ atMs, name })),
     numbers: numbers.map(({ field, points }) => ({ field, points: points.map(([at, number]: [number, number]) => [at, number]) })) };
 }

@@ -12,9 +12,9 @@ let dir: string;
 beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'pixo-course-')); });
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
-const easy: GameCourse = { ms: 40_000, presses: [6000, 7000, 9000, 26_000, 34_000], phases: [{ atMs: 0, name: 'title' }, { atMs: 5000, name: '战斗 & more' }],
+const easy: GameCourse = { ms: 40_000, presses: [6000, 7000, 9000, 26_000, 34_000], holds: [[26_000, 33_000]], phases: [{ atMs: 0, name: 'title' }, { atMs: 5000, name: '战斗 & more' }],
   numbers: [{ field: 'hp', points: [[0, 70], [20_000, 66]] }, { field: 'team.*.<b>', points: [[0, 1], [9000, 4]] }] };
-const hard: GameCourse = { ...easy, ms: 30_000, presses: [1000, 2000, 3000], numbers: [{ field: 'hp', points: [[0, 70], [4000, 31], [22_000, 0]] }] };
+const hard: GameCourse = { ...easy, ms: 30_000, presses: [1000, 2000, 3000], holds: [], numbers: [{ field: 'hp', points: [[0, 70], [4000, 31], [22_000, 0]] }] };
 
 // The same round is only worth a look beside the one before the change, not beside its own twin.
 it('gives back the last round of the same player in another version of the game', async () => {
