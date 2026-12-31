@@ -140,10 +140,12 @@ export class GameWatcher {
       else if (what === 'h' && isGameHiddenMoment(note.slice(1)) && this.unseen.length < GAME_HIDDEN.moments * 5) this.unseen.push(note.slice(1) as GameHiddenMoment);
       else if (what === 'i' && real(one) && (two === 'click' || two === 'press')) this.input(one, two, three, note[4]);
       else if (what === 'hands' && real(one)) this.hand(one, two === true);
+      else if (what === 'grip' && real(one)) this.grip(one, two === true);
     }
   }
-  /** Whether a key or a button is held from now on, and that the pointer went somewhere else. */
+  /** Whether anything is held from now on, that it is a key or a button more or less than before, and that the pointer went somewhere else. */
   hand(ms: number, held: boolean): void { this.course.hand(ms, held); }
+  grip(ms: number, down: boolean): void { this.course.grip(ms, down); }
   moved(ms: number): void { this.course.moved(ms); }
   /** The game loaded its page again: everything on the screen is new, and nothing of it is an answer. */
   again(): void {

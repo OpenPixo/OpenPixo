@@ -244,7 +244,14 @@ func _note_script() -> void:
 var aimed := -1000
 var aim := Vector2.INF
 var handling := false
+var gripped := {}
 func _note_hands() -> void:
+    var grip := held.duplicate()
+    if pressed != 0:
+        grip["mouse"] = pressed
+    if watcher and (grip != gripped or aimed == tick):
+        watcher._say(["grip", _ms(), grip.keys().any(func(id): return not gripped.has(id))])
+    gripped = grip
     var now := not held.is_empty() or pressed != 0 or tick - aimed < 6
     if now != handling and watcher:
         handling = now

@@ -1,4 +1,4 @@
-import { gameCourseGap, type GameCourse } from '@openpixo/contracts';
+import { GAME_COURSE, gameCourseGap, type GameCourse } from '@openpixo/contracts';
 
 /**
  * The round on one line of time, below the pictures of its places: what the game was doing, every press with the longest
@@ -36,11 +36,15 @@ export function courseStrip(course: GameCourse, frames: readonly number[], width
   const presses = (one: GameCourse, name: string, colour: string) => {
     const gap = gameCourseGap(one);
     parts.push(text(8, y + 15, name));
-    if (gap && gap.ms > 2000) {
+    if (gap && gap.ms > GAME_COURSE.pause) {
       const from = x(gap.atMs), to = x(gap.atMs + gap.ms), words = `${(gap.ms / 1000).toFixed(1)} s nothing pressed`;
       parts.push(`<rect x="${from.toFixed(1)}" y="${y + 2}" width="${(to - from).toFixed(1)}" height="${PRESSES - 6}" fill="#ffffff" fill-opacity=".09"/>`, fitting(words, to - from - 8, 12) === words ? text((from + to) / 2, y + 14, words, { size: 12, fill: INK, anchor: 'middle' }) : '');
     }
     parts.push(one.holds.length ? `<path d="${one.holds.map(([from, to]) => `M${x(from).toFixed(1)} ${y + PRESSES / 2 - 1}H${Math.max(x(to), x(from) + 1).toFixed(1)}`).join('')}" stroke="${colour}" stroke-opacity=".45" stroke-width="6"/>` : '');
+    if (one.same && one.same.ms > GAME_COURSE.pause) {
+      const from = x(one.same.atMs), to = x(one.same.atMs + one.same.ms), words = `${(one.same.ms / 1000).toFixed(1)} s the same keys held`;
+      parts.push(`<rect x="${from.toFixed(1)}" y="${y + 2}" width="${(to - from).toFixed(1)}" height="${PRESSES - 6}" fill="${colour}" fill-opacity=".45"/>`, fitting(words, to - from - 8, 12) === words ? text((from + to) / 2, y + 14, words, { size: 12, fill: INK, anchor: 'middle' }) : '');
+    }
     parts.push(`<path d="${one.presses.map(at => `M${x(at).toFixed(1)} ${y + 2}v${PRESSES - 6}`).join('')}" stroke="${colour}" stroke-width="1.5"/>`, text(width - 8, y + 15, `${one.presses.length}`, { anchor: 'end' }));
     y += PRESSES;
   };

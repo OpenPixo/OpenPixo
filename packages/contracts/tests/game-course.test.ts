@@ -45,6 +45,29 @@ describe('how a round went', () => {
     expect(watcher.report().course!.holds).toEqual([[1000, 5050], [9000, 30_000]]);
   });
 
+  // 2026-12-31: a round of 54 seconds said "keys and clicks 0", and nobody saw ten seconds of digging with the same two keys.
+  it('counts a key that stays down, and says how long the same ones were held', () => {
+    const digging = new GameWatcher({ width: 1280, height: 720 });
+    digging.add([['s', 0, [], []], ['grip', 1000, true], ['hands', 1000, true], ['grip', 4000, true], ['grip', 13_000, false], ['grip', 15_000, false], ['hands', 15_000, false], ['s', 20_000, [], []]]);
+    const { course } = digging.report();
+    expect(course).toMatchObject({ presses: [1000, 4000], holds: [[1000, 15_000]], same: { atMs: 4000, ms: 9000 } });
+    expect(gameCourseText(course!)).toContain('longest time with the same keys held 9.0 s, from 4.0 s on');
+    expect(gameCourseText(course!, { blind: true })).not.toContain('held');
+    expect(checkedGameCourse(course)).toEqual(course);
+    // One press is one press, and steering with the button down is no standing still.
+    const drawing = new GameWatcher({ width: 1280, height: 720 });
+    drawing.add([['s', 0, [], []]]); drawing.input(500, 'press', 'KeyJ'); drawing.grip(500, true); drawing.hand(500, true); drawing.input(700, 'press', 'KeyK'); drawing.grip(700, true);
+    for (let ms = 800; ms <= 9000; ms += 100) drawing.moved(ms);
+    drawing.hand(9100, false); drawing.add([['s', 12_000, [], []]]);
+    const steered = drawing.report().course!;
+    expect(steered.presses).toEqual([500, 700]);
+    expect(steered.same!.ms).toBeLessThan(300);
+    expect(gameCourseText(steered)).not.toContain('same keys');
+    for (const same of [7, { atMs: -1, ms: 4 }, { atMs: 1 }]) expect(checkedGameCourse({ ...course, same })).toBeNull();
+    const { same, ...older } = course!;
+    expect(checkedGameCourse(older)).toEqual(older);
+  });
+
   // The game is looked at thirty times a second, and a key goes down between two looks. One round of 2026-12-31 was lost by it.
   it('lasts as long as what was done in it', () => {
     const watcher = new GameWatcher({ width: 1280, height: 720 });

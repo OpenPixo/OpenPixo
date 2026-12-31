@@ -451,6 +451,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   };
   const key = async (name: string, down: boolean) => {
     played = true;
+    if (down !== held.has(name)) inputs()?.grip(now, down);
     if (down) held.add(name); else held.delete(name);
     inputs()?.hand(now, held.size > 0 || grip);
     await host.key(name, down);
@@ -458,7 +459,7 @@ export async function runGameFastPlaytest(request: ParsedGamePlaytestRequest, ho
   const mouse = async (type: 'move' | 'down' | 'up', point: GamePlaytestPoint, button?: GamePlaytestButton) => {
     played = true;
     if (type === 'move') { if (pointer && (pointer[0] !== point[0] || pointer[1] !== point[1])) inputs()?.moved(now); }
-    else { grip = type === 'down'; inputs()?.hand(now, held.size > 0 || grip); }
+    else { grip = type === 'down'; inputs()?.grip(now, grip); inputs()?.hand(now, held.size > 0 || grip); }
     pointer = point;
     await host.mouse(type, point, button);
   };

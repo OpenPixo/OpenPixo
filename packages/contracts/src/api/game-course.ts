@@ -13,13 +13,15 @@ export interface GameCourse {
   presses: number[];
   /** From when to when a key or a button was held, or the pointer moved. Walking is no waiting. */
   holds: [number, number][];
+  /** The longest time in which the same was held and nothing else was done: ten seconds of digging with two keys down are no busy ten seconds. */
+  same?: { atMs: number; ms: number };
   /** What the game said it was doing (`phase`, `screen`, `scene` or `mode` in its state), and from when. */
   phases: { atMs: number; name: string }[];
   /** The numbers of the state that say most about the round, health first. Each stands until the next one. */
   numbers: { field: string; points: [number, number][] }[];
 }
 
-export const GAME_COURSE = { numbers: 5, points: 240, presses: 3000, holds: 1500, phases: 80, text: 600 } as const;
+export const GAME_COURSE = { numbers: 5, points: 240, pause: 2000, presses: 3000, holds: 1500, phases: 80, text: 600 } as const;
 
 /** State fields that sink when something is hurt. A game may call them something of its own, so what is beside a "max" counts too. */
 const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life|hull|integrity)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
@@ -56,16 +58,26 @@ export class GameCourseNotes {
   private presses: number[] = [];
   private holds: [number, number][] = [];
   private since: number | null = null;
+  private steady: number | null = null;
+  private same: { atMs: number; ms: number } | null = null;
   private told = new Map<string, Points>();
   private doing = new Map<string, { atMs: number; name: string }[]>();
-  press(ms: number): void { this.presses.push(Math.round(ms)); }
+  press(ms: number): void { this.presses.push(Math.round(ms)); this.other(Math.round(ms)); }
+  /** A key or a button more, or one less, than was held until now. */
+  grip(ms: number, down: boolean): void {
+    if (down && this.presses.at(-1) !== Math.round(ms)) this.press(ms); else this.other(Math.round(ms));
+  }
+  private other(at: number, held = true): void {
+    if (this.steady !== null && at - this.steady > (this.same?.ms ?? 0)) this.same = { atMs: this.steady, ms: at - this.steady };
+    this.steady = held && this.since !== null ? at : null;
+  }
   /** Whether anything is held from now on. */
   hand(ms: number, held: boolean): void {
-    if (held) this.since ??= Math.round(ms);
-    else if (this.since !== null) { this.busy(this.since, Math.round(ms)); this.since = null; }
+    if (held) { this.since ??= Math.round(ms); this.steady ??= Math.round(ms); }
+    else if (this.since !== null) { this.busy(this.since, Math.round(ms)); this.since = null; this.other(Math.round(ms), false); }
   }
   /** The pointer went somewhere else. A player is asked ten times a second, so steering with it is one long hold. */
-  moved(ms: number): void { this.busy(Math.round(ms), Math.round(ms) + 150); }
+  moved(ms: number): void { this.busy(Math.round(ms), Math.round(ms) + 150); this.other(Math.round(ms)); }
   private busy(from: number, to: number): void {
     const last = this.holds.at(-1);
     if (last && from <= last[1] + 100) last[1] = Math.max(last[1], to); else if (this.holds.length < GAME_COURSE.holds) this.holds.push([from, to]);
@@ -108,7 +120,7 @@ export class GameCourseNotes {
     const numbers = lines.sort((a, b) => b.weight - a.weight).filter((line, i) => lines.findIndex(other => course(other) === course(line)) === i).slice(0, GAME_COURSE.numbers).map(({ field, points }) => ({ field, points }));
     const phases = [...this.doing.values()].sort((a, b) => b.length - a.length)[0]?.slice(0, GAME_COURSE.phases) ?? [];
     if (this.presses.length < 2 && !numbers.length) return null;
-    return { ms, presses: this.presses.slice(0, GAME_COURSE.presses), holds: this.holds.map(([from, to]) => [from, Math.min(to, ms)]), phases, numbers };
+    return { ms, presses: this.presses.slice(0, GAME_COURSE.presses), holds: this.holds.map(([from, to]) => [from, Math.min(to, ms)]), ...(this.same && { same: this.same }), phases, numbers };
   }
 }
 
@@ -127,6 +139,7 @@ const plain = (value: number) => String(Math.round(value * 10) / 10);
 /** The same as the drawing, for whoever reads the words first. A built-in player presses without a reason, so its presses say nothing. */
 export function gameCourseText(course: GameCourse, options: { blind?: boolean } = {}): string {
   const gap = options.blind ? null : gameCourseGap(course), parts = gap ? [`longest time with nothing pressed or held ${seconds(gap.ms)}, from ${seconds(gap.atMs)} on`] : [];
+  if (!options.blind && course.same && course.same.ms > GAME_COURSE.pause) parts.push(`longest time with the same keys held ${seconds(course.same.ms)}, from ${seconds(course.same.atMs)} on`);
   for (const { field, points } of course.numbers.slice(0, 3)) {
     const values = points.map(([, value]) => value), first = points[0]![1], low = Math.min(...values);
     parts.push(`${field} ${plain(first)} at first, ${low < first ? `${plain(low)} at its lowest` : `${plain(Math.max(...values))} at its highest`}, ${plain(points.at(-1)![1])} at the end`);
@@ -138,13 +151,14 @@ const whole = (value: unknown): value is number => Number.isInteger(value) && (v
 const named = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 80 && !/[\u0000-\u001f\u007f]/.test(value);
 /** From an agent's own process or a file, copied field by field. Null when it is none. */
 export function checkedGameCourse(value: unknown): GameCourse | null {
-  const { ms, presses, holds, phases, numbers } = (value ?? {}) as Record<string, unknown>;
+  const { ms, presses, holds, same, phases, numbers } = (value ?? {}) as Record<string, unknown>, stretch = same as GameCourse['same'];
   if (!whole(ms) || !Array.isArray(presses) || presses.length > GAME_COURSE.presses || !presses.every(whole)
     || !Array.isArray(holds) || holds.length > GAME_COURSE.holds || !holds.every(one => Array.isArray(one) && one.length === 2 && one.every(whole) && one[0]! <= one[1]!)
+    || (same !== undefined && !(whole(stretch?.atMs) && whole(stretch?.ms)))
     || !Array.isArray(phases) || phases.length > GAME_COURSE.phases || !phases.every(one => whole(one?.atMs) && named(one?.name))
     || !Array.isArray(numbers) || numbers.length > GAME_COURSE.numbers
     || !numbers.every(one => named(one?.field) && Array.isArray(one.points) && one.points.length > 0 && one.points.length <= GAME_COURSE.points
       && one.points.every((point: unknown) => Array.isArray(point) && point.length === 2 && whole(point[0]) && real(point[1])))) return null;
-  return { ms, presses: [...presses] as number[], holds: holds.map(([from, to]: [number, number]) => [from, to]), phases: phases.map(({ atMs, name }) => ({ atMs, name })),
+  return { ms, presses: [...presses] as number[], holds: holds.map(([from, to]: [number, number]) => [from, to]), ...(stretch && { same: { atMs: stretch.atMs, ms: stretch.ms } }), phases: phases.map(({ atMs, name }) => ({ atMs, name })),
     numbers: numbers.map(({ field, points }) => ({ field, points: points.map(([at, number]: [number, number]) => [at, number]) })) };
 }

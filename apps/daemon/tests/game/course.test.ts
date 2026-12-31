@@ -44,6 +44,10 @@ it('knows another version by the game\'s own code, not by its checks', async () 
 it('draws both rounds below the pictures', async () => {
   const strip = courseStrip(easy, [0, 13_000, 26_000, 40_000], 1280, { course: hard, at: 'version of 18:05' });
   for (const words of ['17.0 s nothing pressed', 'grey: version of 18:05', 'keys and clicks', 'before', 'hp', 'most 70', 'least 66', '战斗 &#38; more', 'team.*.&#60;b&#62;', '#4']) expect(strip.svg).toContain(words);
+  // Ten seconds of holding one key look like a busy round otherwise.
+  const held = courseStrip({ ...easy, holds: [[10_000, 24_000]], same: { atMs: 12_000, ms: 11_000 } }, [0], 1280).svg;
+  expect(held).toContain('11.0 s the same keys held');
+  expect(strip.svg).not.toContain('same keys');
   const alone = courseStrip(easy, [0], 1280).svg;
   expect(alone).not.toContain('before');
   // Four of seventy lost look like four of seventy: the line stays in the uppermost tenth of its row.
