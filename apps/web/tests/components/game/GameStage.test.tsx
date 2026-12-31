@@ -81,6 +81,21 @@ describe('stage while the plan is still being made', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('is the plan that waits, also over a picture of the starter, but not over a game that runs or a picture they asked for', () => {
+    const shown = (state: Parameters<typeof gameStageContent>[0], props: Partial<Parameters<typeof GameStage>[0]> = {}) => {
+      cleanup();
+      render(<I18nProvider initial="en"><GameStage content={gameStageContent(state)} notYet="planning" plan={<p>The plan</p>} {...props} /></I18nProvider>);
+      return screen.queryByText('The plan') !== null;
+    };
+    const idle = { running: false, liveUrl: null, shot: null };
+    expect(shown(idle)).toBe(true);
+    expect(shown({ ...idle, shot: { src: '/shot.png', alt: 'shot' } })).toBe(true);
+    expect(shown({ ...idle, shot: { src: '/shot.png', alt: 'shot', asked: true } })).toBe(false);
+    expect(shown({ ...idle, running: true, liveUrl: 'http://127.0.0.1:5173/' })).toBe(false);
+    expect(shown(idle, { startingLabel: 'Starting…' })).toBe(false);
+    expect(shown(idle, { notYet: undefined })).toBe(false);
+  });
+
   it.each([['building-notifies', true], ['building', false]] as const)('says how long the first build takes, and promises a notice only when one will come (%s)', (notYet, promised) => {
     const empty = gameStageContent({ running: false, liveUrl: null, shot: null });
     const view = render(<I18nProvider initial="zh-CN"><GameStage content={empty} onRun={() => {}} notYet={notYet} /></I18nProvider>);

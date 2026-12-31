@@ -96,6 +96,10 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   const building = notYet?.startsWith('building') === true;
   const stopped = newVersion?.stopped ?? null;
   const [sent, setSent] = useState<string | null>(null);
+  // A picture somebody took of the empty starter says less than the plan.
+  if (plan && notYet === 'planning' && !startingLabel && (content.kind === 'empty' || (content.kind === 'shot' && !content.shot.asked))) {
+    return <div className={styles.stage} data-testid="panel-game-stage" data-stage="plan">{plan}</div>;
+  }
   return <>
   {building && content.kind === 'live' ? <p key="building" className={styles.building} role="note">{t('panel.game.stillBuildingNote')}</p> : null}
   <div key="stage" className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind} data-bare={bare || undefined} data-covered={cover ? true : undefined}>
@@ -123,7 +127,7 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
       <LoaderCircle size={20} aria-hidden="true" className={`${styles.icon} ${styles.spinner}`} />
       <p className={styles.title}>{startingLabel}</p>
     </div> : null}
-    {content.kind === 'empty' && !startingLabel && notYet === 'planning' && plan ? plan : content.kind === 'empty' && !startingLabel && notYet ? <div className={look ? `${styles.empty} ${styles.overLook}` : styles.empty} data-not-yet={notYet}>
+    {content.kind === 'empty' && !startingLabel && notYet ? <div className={look ? `${styles.empty} ${styles.overLook}` : styles.empty} data-not-yet={notYet}>
       {look ? null : <Icon name="play" size={20} className={styles.icon} />}
       <p className={styles.title}>{t(look ? 'panel.game.lookTitle' : 'panel.game.notYetTitle')}</p>
       <p className={styles.body}>{t(notYet === 'planning' ? 'panel.game.planningBody' : notYet === 'asks' ? 'panel.game.asksBody' : content.runsEmpty ? 'panel.game.runsEmptyBody' : 'panel.game.buildingBody')}</p>
