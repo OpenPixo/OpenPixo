@@ -174,6 +174,7 @@ export function GameView({
     ...points.map((point, i) => ({
       id: `start-${i}`,
       label: point.name,
+      ...(point.image ? { image: `${verify.base}/${point.image}` } : {}),
       ...(i ? {} : { heading: t('panel.game.startHere') }),
       disabled: run.installing || !!run.busy,
       onSelect: () => onStartAt!(point),

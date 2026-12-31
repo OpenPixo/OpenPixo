@@ -7,6 +7,8 @@ export interface GameToolbarMenuItem {
   id: string;
   label: string;
   hint?: string;
+  /** The address of a small picture of it. */
+  image?: string;
   /** Draws a hairline above this item. */
   separated?: boolean;
   /** Says above this item what it and the ones below do. */
@@ -150,12 +152,14 @@ export function GameToolbarMenu({ label, trigger, items, disabled, testId, iconO
               type="button"
               role="menuitem"
               className={styles.item}
+              data-pictured={item.image ? true : undefined}
               data-separated={(item.separated && !item.heading) || undefined}
               aria-description={item.heading}
               disabled={item.disabled}
               data-testid={testId ? `${testId}-${item.id}` : undefined}
               onClick={() => { close(false); item.onSelect(); }}
             >
+              {item.image ? <img className={styles.picture} src={item.image} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.visibility = 'hidden'; }} /> : null}
               <span className={styles.label}>{item.label}</span>
               {item.hint ? <span className={styles.hint}>{item.hint}</span> : null}
             </button>

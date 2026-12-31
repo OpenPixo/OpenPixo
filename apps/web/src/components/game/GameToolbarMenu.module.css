@@ -50,6 +50,15 @@
   text-align: start;
   cursor: pointer;
 }
+.item[data-pictured] { height: 48px; padding-inline: 6px 10px; }
+.picture {
+  flex: none;
+  width: 64px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: var(--bg-fill-secondary);
+}
 .heading {
   margin: 0;
   padding: 6px 10px 2px;

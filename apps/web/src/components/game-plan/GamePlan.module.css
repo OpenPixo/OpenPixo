@@ -223,7 +223,7 @@ button.screenPicture:hover {
 }
 .startHere {
   align-self: flex-start;
-  margin: 2px 0 0 -10px;
+  margin: 4px 0;
 }
 .screens li[data-check='faults'] .quiet {
   color: var(--text-strong);

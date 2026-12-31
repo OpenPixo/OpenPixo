@@ -9,7 +9,7 @@ import { callsTo, gameToolbar, renderGameView, routeFetch, type GameViewProps } 
 vi.mock('../../../src/components/tuning/tuning-api', () => ({ listGameTuning: vi.fn(async () => ({ parameters: [], warnings: [] })) }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const points = [{ name: 'The storm', target: 'concept/storm.png', opensAt: 'at=storm&seed=7' }, { name: 'Harbour', target: 'concept/harbour.png', opensAt: 'at=harbour' }];
+const points = [{ name: 'The storm', opensAt: 'at=storm&seed=7', image: '1f0c' }, { name: 'Harbour', opensAt: 'at=harbour' }];
 const frame = () => screen.getByTestId('panel-game-frame') as HTMLIFrameElement;
 
 /** The view as `FileWorkspace` holds it: the start lives above, and every click is a new one. */
@@ -58,5 +58,7 @@ it('says which entries the user plays and which the computer plays', async () =>
   fireEvent.click(gameToolbar().getByRole('button', { name: 'Playtest' }));
   const menu = screen.getByRole('menu').textContent!;
   const at = ['Start here', 'The storm', 'Harbour', 'Let the computer press the keys', 'Observe for 5 seconds'].map(text => menu.indexOf(text));
+  // What it looks like there says more than the agent's word for it.
+  expect([...screen.getByRole('menu').querySelectorAll('img')].map(image => image.getAttribute('src'))).toEqual([expect.stringMatching(/\/game\/verify\/1f0c$/)]);
   expect(at.every((place, i) => place >= 0 && (i === 0 || place > at[i - 1]!))).toBe(true);
 });

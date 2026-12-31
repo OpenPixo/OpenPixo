@@ -4,6 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { GAME_BURST, GAME_CLOSEUP_SIZE, gameCloseups, type GameCloseup, type GameDrawing, type GameEnlargedCapture, type GamePlaytestBurst, type GamePlaytestFrame, type GameVerifyScreenshot,
   type GameViewport } from '@openpixo/contracts';
+import { GAME_OPENINGS_FILE } from './openings-store.js';
 import { GAME_IMAGE_BYTES, GAME_IMAGE_SIDE, gamePngSize } from './verify-process.js';
 
 /**
@@ -272,7 +273,7 @@ export async function gameFrameSize(bytes: Buffer): Promise<{ width: number; hei
   } catch { return null; }
 }
 
-const POINTERS = ['latest.json', 'latest-playtest.json', 'latest-picture.json', 'latest-replay.json', 'first-visual.json', 'first-input.json'];
+const POINTERS = [GAME_OPENINGS_FILE, 'latest.json', 'latest-playtest.json', 'latest-picture.json', 'latest-replay.json', 'first-visual.json', 'first-input.json'];
 /** The last comparison of each screen with its picture. */
 const SCREEN_POINTER = /^screen-[0-9a-f]{32}\.json$/u;
 
@@ -280,15 +281,15 @@ interface ComparisonRefs { image?: { ref?: unknown }; closeups?: { ref?: unknown
 
 function refsOf(result: unknown): string[] {
   const value = result as { steps?: Array<{ logRef?: unknown }>; screenshots?: Array<{ ref?: unknown }>;
-    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown }; bursts?: Array<{ image?: { ref?: unknown } }>; comparisons?: ComparisonRefs[] }; comparison?: ComparisonRefs; enlarged?: { image?: { ref?: unknown } } } | null;
+    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown }; bursts?: Array<{ image?: { ref?: unknown } }>; comparisons?: ComparisonRefs[] }; comparison?: ComparisonRefs; enlarged?: { image?: { ref?: unknown } }; openings?: Array<{ image?: unknown }> } | null;
   const refs = [...(value?.steps ?? []).map(step => step?.logRef), ...(value?.screenshots ?? []).map(shot => shot?.ref),
-    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, ...(value?.playtest?.bursts ?? []).map(film => film?.image?.ref), value?.enlarged?.image?.ref, ...[value?.comparison, ...(value?.playtest?.comparisons ?? [])].flatMap(pair => [pair?.image?.ref, pair?.closeups?.ref])];
+    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, ...(value?.playtest?.bursts ?? []).map(film => film?.image?.ref), value?.enlarged?.image?.ref, ...[value?.comparison, ...(value?.playtest?.comparisons ?? [])].flatMap(pair => [pair?.image?.ref, pair?.closeups?.ref]), ...(value?.openings ?? []).map(opening => opening?.image)];
   return refs.filter((ref): ref is string => typeof ref === 'string');
 }
 
 /**
  * Keep the newest `keep` registered results and whatever `latest.json`, `latest-playtest.json`, `latest-picture.json`,
- * `latest-replay.json`, the first-screen comparison and each screen's last one name; delete older records and every frame, log or
+ * `latest-replay.json`, `openings.json`, the first-screen comparison and each screen's last one name; delete older records and every frame, log or
  * leftover movie folder nothing kept names. Files younger than `graceMs` stay,
  * because a playtest writes its frames before its result is registered. When a
  * record that would be kept cannot be read, nothing is deleted. Returns the count.

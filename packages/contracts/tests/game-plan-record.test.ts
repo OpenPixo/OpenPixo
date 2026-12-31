@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compareGamePlans, readGamePlanFile, renderGamePlanFile, type GamePlanDocument } from '../src/api/game-plan-file.js';
-import { gameEngineHasPlaytest, gamePlanFileNotes, gamePlanInForce, gameStageLabel } from '../src/api/game-plan-record.js';
+import { gameEngineHasPlaytest, gameOpeningName, gamePlanFileNotes, gamePlanInForce, gameStageLabel, gameStartPoints } from '../src/api/game-plan-record.js';
 import { finishedGameStage, parseGameStageLabel } from '../src/api/game-stage.js';
 import { ferry, orchard, planChange, planView } from './game-plan-view-fixture.js';
 
@@ -36,6 +36,19 @@ describe('the plan as far as the user said yes', () => {
     for (const state of ['applied', 'built', 'taken-back', 'undone'] as const) {
       expect(gamePlanInForce(document, [planChange({ kind: 'edit', state, stageId: 's1', before })])).toEqual(document);
     }
+  });
+});
+
+describe('the moments the user can start from', () => {
+  it('names one nobody has a picture of by the word the agent used', () => {
+    expect(['at=big-fight&seed=7', 'section=4&power=rope', 'screen=2', 'finale', 'seed=7'].map(gameOpeningName)).toEqual(['Big fight', 'Section 4 · Power rope', 'Screen 2', 'Finale', '']);
+  });
+  it('lists the screens of the plan first, and every place once', () => {
+    const view = planView(ferry()), [stage, ...rest] = view.stages;
+    const screens = [{ name: 'Harbour', target: 'concept/harbour.png', check: 'compared' as const, faults: 0, opensAt: 'at=harbour' }, { name: 'Title', target: 'concept/title.png', check: 'compared' as const, faults: 0 }];
+    const openings = [{ opensAt: 'at=storm', image: 'b', targets: [] }, { opensAt: 'at=harbour', image: 'a', targets: ['concept/harbour.png'] }];
+    expect(gameStartPoints({ stages: [{ ...stage!, screens }, ...rest], openings })).toEqual([{ name: 'Harbour', opensAt: 'at=harbour', image: 'a' }, { name: 'Storm', opensAt: 'at=storm', image: 'b' }]);
+    expect(gameStartPoints(null)).toEqual([]);
   });
 });
 

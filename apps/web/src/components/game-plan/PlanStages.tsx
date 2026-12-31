@@ -110,10 +110,10 @@ function PlanStage({ stage, view, current, quoted, plan, act, lock, scope, viewe
                   <li key={`${screen.name} ${screen.target}`} data-check={screen.check}>
                     {screen.check === 'no-picture' ? null : <PlanScreenPicture name={screen.name} target={screen.target} scope={scope} />}
                     <span>{screen.name}</span>
+                    {screen.opensAt && onStartAt ? <Button size="sm" variant="secondary" className={styles.startHere} aria-label={t('gamePlan.screen.startAt', { name: screen.name })} onClick={() => onStartAt({ name: screen.name, opensAt: screen.opensAt! })}>{t('panel.game.startHere')}</Button> : null}
                     {/* What is still open is only news once the stage was begun. */}
                     {stage.state !== 'todo' ? <>{' '}<span className={styles.quiet}>{planScreenText(t, screen)}</span></> : null}
                     {stage.state !== 'todo' && screen.lacks ? <>{' '}<span className={styles.lacks}>{t(screen.lacksOld ? 'gamePlan.screen.lacksOld' : 'gamePlan.screen.lacks', { list: screen.lacks })}</span></> : null}
-                    {screen.opensAt && onStartAt ? <Button size="sm" variant="ghost" className={styles.startHere} aria-label={t('gamePlan.screen.startAt', { name: screen.name })} onClick={() => onStartAt({ name: screen.name, opensAt: screen.opensAt! })}>{t('panel.game.startHere')}</Button> : null}
                   </li>
                 ))}
               </ul>

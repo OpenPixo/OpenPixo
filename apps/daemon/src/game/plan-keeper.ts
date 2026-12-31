@@ -18,6 +18,7 @@ import { projectRelativeWritePath, reportedRunFileWrites } from '../projects/run
 import { ensureProject, resolveProjectDir } from '../projects.js';
 import { detectEngineProfile } from './engine-detect.js';
 import { copyGameMoments, forgetGameMoments } from './moments-store.js';
+import { readGameOpenings } from './openings-store.js';
 import { folderHoldsExistingWork } from './plan.js';
 import {
   applyPlanEdit, approvedStages, approvePlanChange, changeWork, currentStageId, marksFromReplies, markPlanStage, newPlanRecord, planEdit, planView, restorePlanRecord,
@@ -272,7 +273,7 @@ export class GamePlanKeeper {
   private async viewOf(project: Project, folder: string, record: GamePlanRecord): Promise<GamePlanView> {
     const file = await readPlanFile(folder), current = this.withHandNotes(record, file);
     return planView(current, { file: this.stateOf(record, file), checkedByUser: await this.checkedByUser(project.metadata, folder),
-      screens: await this.screensOf(project.id, folder, current) });
+      screens: await this.screensOf(project.id, folder, current), openings: await readGameOpenings(gameVerifyArtifactDir(this.deps.artifactsRoot, project.id)) });
   }
 
   /** How each picture the plan names stood beside the game the last time. */

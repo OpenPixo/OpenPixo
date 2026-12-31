@@ -7,6 +7,8 @@ import { assertGamePlaytestProvenance, playtestGame, godotMovieArgs } from '../.
 import { createGodotErrorCollector } from '../../src/game/playtest-diagnostics.js';
 import { gameScreenStates, picturesComparedBy, registerGameVerifyResult } from '../../src/game/verify-store.js';
 import { normalizeGamePlaytestReport } from '../../src/game/playtest-store.js';
+import { pruneGameVerifyArtifacts } from '../../src/game/frame-store.js';
+import { readGameOpenings } from '../../src/game/openings-store.js';
 import { GODOT_HOME_DIRNAME } from '../../src/game/godot-home.js';
 import { GODOT_SAVES_DIRNAME } from '../../src/game/godot-saves.js';
 import { godotMovieBytes } from './fixtures/godot-movie.js';
@@ -107,7 +109,14 @@ it('remembers with what the game opens at a screen, for the user to start there'
   // Reached by hand later, it still opens there. A newer way in takes the place of the old one.
   expect(await play(undefined)).toBe('at=finale&seed=7');
   expect(await play('at=dawn')).toBe('at=dawn');
-  await writeFile(path.join(artifactDir, (await readdir(artifactDir)).find(name => name.startsWith('opens-'))!), '{"opensAt":"#x"}');
+  // One the plan has no picture for is kept as well, with what it looked like: the user gets there too.
+  await play('at=dawn&seed=9', 20_000);
+  expect((await readGameOpenings(artifactDir)).map(({ opensAt, targets }) => [opensAt, targets])).toEqual([['at=dawn&seed=9', [target]], ['at=finale&seed=7', []], ['at=boss', []]]);
+  const old = (await readGameOpenings(artifactDir)).at(-1)!.image!;
+  expect(await readdir(artifactDir)).toContain(`${old}.jpg`);
+  await pruneGameVerifyArtifacts(artifactDir, { keep: 0, now: Date.now() + 86_400_000 });
+  expect(await readdir(artifactDir)).toContain(`${old}.jpg`);
+  await writeFile(path.join(artifactDir, 'openings.json'), '{"openings":[{"opensAt":"#x","at":1,"targets":[]},7]}');
   expect((await gameScreenStates(artifactDir, projectDir, [target])).get(target)).toEqual({ check: 'compared', faults: 0 });
 });
 

@@ -7,7 +7,7 @@ import {
   ART_REQUEST_TAG, compareGamePlans, finishedGameStage, firstGameStageLabel, GAME_STAGE_MAX, gamePlanChangeNeedsApproval, gamePlanDocument, gamePlanInForce, gameStageIsNoted, gameStagePictures, gameStageScreenLacks, gameStageText,
   gameStageTitleKey, kickoffStage, moreGamePictures, parseGameStageLabel, sameGamePlanText, withoutHostMarkers,
   type GamePlanChange, type GamePlanChangeRequest, type GamePlanChangeView, type GamePlanDifference, type GamePlanDocument, type GamePlanFileProblem,
-  type GamePlanFileState, type GamePlanStage, type GamePlanView, type GameScreenView, type GameStageLabel, type GameStageMissing, type GameStageView,
+  type GameOpening, type GamePlanFileState, type GamePlanStage, type GamePlanView, type GameScreenView, type GameStageLabel, type GameStageMissing, type GameStageView,
 } from '@openpixo/contracts';
 
 export interface GameStageMark {
@@ -691,7 +691,7 @@ export function stageToLookAt(record: GamePlanRecord): string | null {
 export type GameScreenState = Pick<GameScreenView, 'check' | 'faults' | 'opensAt'>;
 
 /** Everything the page, the CLI and the turn note show. */
-export function planView(record: GamePlanRecord, facts: { file: GamePlanFileState; checkedByUser: boolean; screens?: ReadonlyMap<string, GameScreenState> }): GamePlanView {
+export function planView(record: GamePlanRecord, facts: { file: GamePlanFileState; checkedByUser: boolean; screens?: ReadonlyMap<string, GameScreenState>; openings?: readonly GameOpening[] }): GamePlanView {
   const inForce = new Map(approvedStages(record).map((stage, i) => [stage.id, { stage, number: i + 1 }]));
   return {
     locale: record.document.locale,
@@ -717,5 +717,6 @@ export function planView(record: GamePlanRecord, facts: { file: GamePlanFileStat
     fromChats: record.fromChats === true,
     checkedByUser: facts.checkedByUser,
     file: facts.file,
+    ...(facts.openings?.length ? { openings: facts.openings.map(({ opensAt, image, targets }) => ({ opensAt, ...(image ? { image } : {}), targets })) } : {}),
   };
 }

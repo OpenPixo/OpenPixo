@@ -12,6 +12,7 @@ import { gameFrameSize, pruneGameVerifyArtifacts } from './frame-store.js';
 import type { GameScreenState } from './plan-record.js';
 import { FROZEN_GAME_ID } from './frozen-copy.js';
 import { keepGameMoments } from './moments-store.js';
+import { keepGameOpening, readGameOpenings } from './openings-store.js';
 
 const REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -152,7 +153,7 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     // It keeps who put the two beside each other last (`picturesComparedBy`).
     else if (runId) await writePrivateFileAtomic(file, JSON.stringify({ ...last, runId }));
   }
-  await keepScreenOpenings(dir, result);
+  await keepGameOpening(dir, result).catch(error => console.warn('[game-openings] could not keep where a check opened the game', error));
   await writePrivateFileAtomic(path.join(dir, value.playtest ? 'latest-playtest.json' : 'latest.json'), data);
   if (result.screenshots.length) await writePrivateFileAtomic(path.join(dir, 'latest-picture.json'), data);
   // Only another input replay of an agent run replaces the one a stage counts: watching the game
@@ -183,35 +184,21 @@ export async function withLatestPicture(dir: string, result: GameVerifyResult): 
 /** The last comparison with one picture. A later one of another screen leaves it alone. */
 const screenProofFile = (target: string) => `screen-${createHash('sha256').update(target).digest('hex').slice(0, 32)}.json`;
 
-/** The parameters that open the game at one screen, from the last comparison that needed them (`GameScreenView.opensAt`). */
-const screenOpensFile = (target: string) => screenProofFile(target).replace('screen-', 'opens-');
-/** A screen the agent only reached by playing on for a while is not where the parameters lead. */
-const OPENS_WITHIN_MS = 10_000;
-
-async function keepScreenOpenings(dir: string, { capture, comparison, playtest }: GameVerifyResult): Promise<void> {
-  const seen = playtest ? (playtest.comparisons ?? []).filter(({ step }) => playtest.frames.some(({ label, atMs }) => label === step && atMs <= OPENS_WITHIN_MS)) : comparison ? [comparison] : [];
-  const opensAt = playtest ? playtest.query : capture?.query;
-  if (opensLater(opensAt)) await Promise.all(seen.map(({ target }) => writePrivateFileAtomic(path.join(dir, screenOpensFile(target)), JSON.stringify({ target, opensAt }))));
-}
-
-async function screenOpensAt(dir: string, target: string, proof: GameVerifyResult | null): Promise<string | undefined> {
-  // A game from before this was kept has it where the comparison was one picture and no replay.
-  const kept = await readFile(path.join(dir, screenOpensFile(target)), 'utf8').then(text => JSON.parse(text) as { opensAt?: unknown }, () => null);
-  try {
-    const opensAt = parseGameUrlQuery(kept?.opensAt ?? proof?.capture?.query);
-    return opensLater(opensAt) ? opensAt : undefined;
-  } catch { return undefined; }
+/** A game from before the openings were kept has it where the comparison was one picture and no replay. */
+function comparedAt({ capture }: GameVerifyResult): string | undefined {
+  try { const query = parseGameUrlQuery(capture?.query); return opensLater(query) ? query : undefined; } catch { return undefined; }
 }
 
 /** How each picture of the plan stands beside the game. A comparison that cannot be read counts as none. */
 export async function gameScreenStates(dir: string, projectDir: string, targets: readonly string[]): Promise<Map<string, GameScreenState>> {
+  const openings = await readGameOpenings(dir);
   const state = async (target: string): Promise<GameScreenState> => {
     if (!(await lstat(path.join(projectDir, target)).catch(() => null))?.isFile()) return { check: 'no-picture', faults: 0 };
     try {
       const proof = JSON.parse(await readFile(path.join(dir, screenProofFile(target)), 'utf8')) as GameVerifyResult;
       if (proof.comparison?.target !== target) return { check: 'none', faults: 0 };
       // A run that failed for another reason, such as an error in the game, is one thing to put right too.
-      const faults = proof.drawing?.length || (proof.status === 'passed' ? 0 : 1), opensAt = await screenOpensAt(dir, target, proof);
+      const faults = proof.drawing?.length || (proof.status === 'passed' ? 0 : 1), opensAt = openings.find(item => item.targets.includes(target))?.opensAt ?? comparedAt(proof);
       return { check: faults ? 'faults' : 'compared', faults, ...(opensAt ? { opensAt } : {}) };
     } catch { return { check: 'none', faults: 0 }; }
   };
