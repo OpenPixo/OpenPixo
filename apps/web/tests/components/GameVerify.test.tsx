@@ -4,7 +4,7 @@
 // and a 上次验证 row that expands to step logs and screenshots.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { GameVerifyResult } from '@openpixo/contracts';
+import { gameDrawingFaultText, type GameDrawingFault, type GameVerifyResult } from '@openpixo/contracts';
 import { takeProjectComposerPrefill } from '../../src/state/composer-prefill';
 import { callsTo, gameStatus, gameToolbar, renderGameView, routeFetch } from './game/game-view-harness';
 
@@ -79,6 +79,33 @@ it('replaces a stored failure with a later result that has no screenshot', async
     expect(summary().queryByTitle('Check: Failed')).toBeNull();
     view.unmount();
   } finally { vi.useRealTimers(); }
+});
+
+it('says that a game runs when only its picture still differs, and calls broken what is broken', async () => {
+  // Two of three people read a red "Failed" beside a reply that said the stage was done (2026-12-31).
+  const differs: GameDrawingFault = { kind: 'missing-part', name: 'lamp', share: 0.5 };
+  const result = (drawing: GameDrawingFault[], extra: Partial<GameVerifyResult['steps'][number]> = {}): GameVerifyResult => ({
+    ...passed, status: 'failed', drawing,
+    steps: [{ name: 'run', status: 'failed', message: drawing.map(gameDrawingFaultText).join('\n'), argv: [], exitCode: 0, durationMs: 1, logRef: 'run', timedOut: false, ...extra }],
+  });
+  const shown = async (latest: GameVerifyResult) => {
+    vi.stubGlobal('fetch', routeFetch(path => (path.endsWith('/game/verify/latest') ? Response.json(latest) : undefined)));
+    const view = renderGameView();
+    const summary = await screen.findByTestId('game-verify-summary');
+    const seen = { status: summary.getAttribute('data-status'), text: summary.textContent };
+    view.unmount();
+    return seen;
+  };
+  const runs = await shown(result([differs]));
+  expect(runs.status).toBe('passed');
+  expect(runs.text).toContain('The game runs');
+  expect(runs.text).toContain('Still differs from its picture');
+  expect(runs.text).not.toContain('Failed');
+  // It crashed, waited too long, reported something itself, or shows the engine's placeholder.
+  expect((await shown(result([differs], { exitCode: 1 }))).status).toBe('failed');
+  expect((await shown(result([differs], { timedOut: true }))).status).toBe('failed');
+  expect((await shown(result([differs], { message: 'The page threw an error.' }))).status).toBe('failed');
+  expect((await shown(result([{ kind: 'missing-picture' } as GameDrawingFault]))).status).toBe('failed');
 });
 
 it('keeps a result verified here, with its time, while the stored copy of it is polled', async () => {

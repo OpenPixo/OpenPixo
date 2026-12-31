@@ -517,7 +517,29 @@ describe('the next stage from the plan', () => {
       const message = await screen.findByTestId('fresh-look-message');
       expect(message).toHaveTextContent('Stage 3 is ready to play!');
       expect(message).toHaveTextContent(en['chat.freshLook.goesOn']);
+      expect(message).toHaveTextContent('Stage 4 comes after that.');
       expect(within(message).getByText(/Now look at it with fresh eyes/).closest('details')).not.toHaveAttribute('open');
+    });
+
+    // Two people stopped it to go on. The question about stage 2 stood in the chat before, and here only "Continue remaining tasks".
+    it('leads on to the next stage when the user stops it, in a new conversation', async () => {
+      plan = ready();
+      const ask = { id: 'ask', role: 'user' as const, content: renderFreshLookKickoff({ stage: 3, total: 4, locale: 'en' }), createdAt: 1 };
+      const onStartNextStageConversation = vi.fn(async () => true);
+      const { update } = show({ messages: [ask, building[1]!], streaming: true, onStartNextStageConversation });
+      await settle();
+      expect(open('next-stage-line')).toBe(false);
+      update({ messages: [ask, { ...building[1]!, content: '', runStatus: 'canceled' }], streaming: false });
+      await waitFor(() => expect(open('next-stage-line')).toBe(true));
+      expect(screen.getByTestId('next-stage-start')).toHaveTextContent('Continue stage 4 of 4 in a new conversation');
+      fireEvent.click(screen.getByTestId('next-stage-start'));
+      await settle();
+      expect(onStartNextStageConversation).toHaveBeenCalledWith();
+    });
+
+    it('names no next stage under the last one', async () => {
+      show({ messages: [{ id: 'ask', role: 'user', content: renderFreshLookKickoff({ stage: 4, total: 4, locale: 'en' }), createdAt: 1 }, building[1]!], streaming: true });
+      expect(await screen.findByTestId('fresh-look-message')).not.toHaveTextContent('comes after that');
     });
 
     // 2026-12-31: the window went from a finished stage straight into the fresh look. How to play, and the question the

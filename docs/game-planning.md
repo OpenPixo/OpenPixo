@@ -434,6 +434,8 @@ question. Now one of them asks at a time.
 - A change to the plan that waits for a yes comes first. The card then cannot be sent, and says so.
 - The status line leads to a waiting card only while the card is out of sight (`useWaitingCardInView`).
 - In a chat that has built no stage, both the card and the line build the next stage right there.
+- A turn the user stopped leads on as a finished one does, because the stage is as ready as it was. A failed one does not:
+  what went wrong comes first (`turnToGoOnFrom`).
 - A plan has one approve button.
 
 ### A fresh look

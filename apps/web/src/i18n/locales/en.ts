@@ -2522,6 +2522,7 @@ export const en = {
   'chat.freshLook.stageReady': "Stage {stage} is ready to play!",
   'chat.freshLook.howToPlay': "How to play, and what was built",
   'chat.freshLook.goesOn': "Play it now. Meanwhile the AI lays every screen beside its picture and repairs what was lost. That usually takes 30 to 45 minutes, and you can stop it at any time.",
+  'chat.freshLook.thenNext': "Stage {stage} comes after that. If you don't want to wait for it, stop the AI, and the button to go on appears.",
   'chat.freshLook.words': "What the app asked the AI to do",
   /**
    * C18: the queue row's leading button while a turn runs that cannot take the
@@ -5283,6 +5284,8 @@ export const en = {
   'gameRun.localSessionRequired': 'Use the local OpenPixo app with permission to edit this project.',
   'gameRun.projectMissing': 'This project is no longer available. Open it again and retry.',
   'gameRun.reason.NODE_INCOMPATIBLE': 'This game runs TypeScript directly. Use Node.js 24 with type stripping enabled and restart OpenPixo.',
+  'gameVerify.runs': "The game runs",
+  'gameVerify.visual.differs': "Still differs from its picture",
   'gameVerify.visual.open': 'Picture not compared yet',
   'gameVerify.visual.pending': 'Visual checks pending. Run the game with a screenshot and compare the first screen with the selected concept.',
   'gameVerify.visual.needs-replay': 'Comparison captured. Replay an input on the first screen to finish the visual checks.',

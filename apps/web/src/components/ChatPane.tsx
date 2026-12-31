@@ -126,7 +126,7 @@ import { PANEL_PLAN_ROOT, PANEL_PLAN_SCREENS } from './panel/panel-nav';
 import { useProjectRunActive } from '../hooks/useProjectRunStatuses';
 import { useRunSilentSince } from '../hooks/useRunSilentSince';
 import { lastArtRequest } from '../runtime/chat/art-request';
-import { currentGameStage, currentStageGaps, endsLastStage, nextStageOffer, planStageReview, questionGoesOn } from '../runtime/chat/next-stage';
+import { currentGameStage, currentStageGaps, endsLastStage, nextStageOffer, planStageReview, questionGoesOn, turnToGoOnFrom } from '../runtime/chat/next-stage';
 import { appAsk, translateForAsk, userMessageTitle } from '../runtime/chat/app-ask';
 import { earlierPlanIn, isSteeredMessage, latestReviewTurn, planApproval } from '../runtime/chat/review-turn';
 import { planQuestion } from '../runtime/chat/plan-question';
@@ -3444,11 +3444,12 @@ export function ChatPane({
     () => (planApproved && planKnown && !viewerOnly && !artAsks ? planQuestion(gamePlan.view, planHeld) : null),
     [planApproved, planKnown, viewerOnly, artAsks, gamePlan.view, planHeld],
   );
-  const stageOffer = onStartNextStageConversation && !viewerOnly ? nextStageOffer(projectMetadata?.gamePlan, latestAssistantText, gamePlan.view) : null;
+  const goOnFrom = turnToGoOnFrom(latestTurn);
+  const stageOffer = onStartNextStageConversation && !viewerOnly ? nextStageOffer(projectMetadata?.gamePlan, goOnFrom, gamePlan.view) : null;
   const nextStageOffered = stageOffer !== null;
   // A stage starts in a chat of its own because building fills one up. A chat opened to talk about the next
-  // stage has built nothing: another new one would leave that talk behind (r1 bench, 2026-12-30).
-  const chatHasBuilt = useMemo(() => messages.some((message) => message.role === 'assistant' && parseGameStageLabel(message.content) !== null), [messages]);
+  // stage has built nothing: another new one would leave that talk behind (r1 bench, 2026-12-30). The look at a built stage is no such talk.
+  const chatHasBuilt = useMemo(() => messages.some((message) => (message.role === 'assistant' ? parseGameStageLabel(message.content) !== null : freshLookStage(message.content) !== null)), [messages]);
   // A whole game built in one conversation ran for five hours and was cut down to a summary four
   // times (长夜, 2026-12-28), because the card's "go on" kept the user in it. The daemon still
   // checks the stage: when it refuses, the answer goes to this conversation as before.
@@ -3578,7 +3579,7 @@ export function ChatPane({
       projectId={projectId}
       conversationId={activeConversationId}
       messageId={latestTurn?.id}
-      latestReply={latestAssistantText}
+      latestReply={goOnFrom}
       // The daemon starts no stage while any chat of the game has a turn.
       streaming={planHeld}
       viewerOnly={viewerOnly}

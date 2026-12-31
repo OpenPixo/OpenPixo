@@ -4,7 +4,7 @@
  * stages) into every request; a fresh one of the same project gets only the
  * approved plan and the project notes, which the daemon already sends.
  *
- * Shown under a finished reply when a next stage waits (`nextStageOffer`); the click asks
+ * Shown after a turn that ended when a next stage waits (`nextStageOffer`); the click asks
  * the daemon to open the conversation and sends its first message there, which names the stage.
  * While a check is missing the line says which, and one more button has the agent do it. It also
  * names what the screen with the biggest gap still lacks beside its picture, and what the plan promises
@@ -46,7 +46,8 @@ export function NextStageLine({
   plan: GamePlanState | null | undefined;
   /** How far each stage is. Null for a plan without numbered stages, where the reply says it. */
   view?: GamePlanView | null | undefined;
-  latestReply: string;
+  /** `turnToGoOnFrom` */
+  latestReply: string | null;
   projectId: string | null | undefined;
   conversationId: string | null | undefined;
   messageId: string | undefined;
@@ -84,7 +85,7 @@ export function NextStageLine({
   const offered = useRef(offer);
   if (offer || ended) offered.current = offer;
   const shown = offered.current;
-  const [evidence, setEvidence] = useState<{ id: string; text: string; status: GameStageReview | 'missing'; firstScreen?: GameFirstScreenReview }>();
+  const [evidence, setEvidence] = useState<{ id: string; text: string | null; status: GameStageReview | 'missing'; firstScreen?: GameFirstScreenReview }>();
   const current = evidence && evidence.id === messageId && evidence.text === latestReply ? evidence : null;
   const status = known ?? current?.status ?? null;
   const asks = open && (known === null || known === 'needs-comparison');

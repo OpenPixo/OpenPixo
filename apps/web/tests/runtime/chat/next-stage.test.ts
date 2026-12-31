@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GamePlanView, GameStageView } from '@openpixo/contracts';
-import { firstLacks, nextStageOffer, planStageReview } from '../../../src/runtime/chat/next-stage';
+import { firstLacks, nextStageOffer, planStageReview, turnToGoOnFrom } from '../../../src/runtime/chat/next-stage';
+import type { ChatMessage } from '../../../src/types';
 import { planChange, planFile, planStage, planView, waitingPlanView } from '../../helpers/game-plan';
 
 const approved = { status: 'approved' as const, startedAt: 1, approvedAt: 2 };
@@ -92,9 +93,15 @@ describe('nextStageOffer with the plan the app keeps', () => {
     expect(nextStageOffer(approved, reply, view)).toBeNull();
   });
 
-  it('offers nothing after a turn that did not finish, or before the approval', () => {
+  it('offers nothing after a turn that failed or still runs, or before the approval', () => {
     const view = plan(['ready', 'todo']);
-    expect(nextStageOffer(approved, '', view)).toBeNull();
+    const after = (runStatus: ChatMessage['runStatus'], content = '') => nextStageOffer(approved, turnToGoOnFrom({ role: 'assistant', content, runStatus }), view);
+    expect(after('failed')).toBeNull();
+    expect(after('running')).toBeNull();
+    expect(nextStageOffer(approved, turnToGoOnFrom(undefined), view)).toBeNull();
+    // Stopped by the user, even before its first word: the stage is as ready as it was.
+    expect(after('canceled')).toMatchObject({ stage: 2 });
+    expect(after('canceled', 'Stage 1 of 2: Run')).toMatchObject({ stage: 2 });
     expect(nextStageOffer({ status: 'planning', startedAt: 1 }, reply, view)).toBeNull();
   });
 });

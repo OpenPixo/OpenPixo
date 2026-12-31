@@ -35,6 +35,7 @@ export function FreshLookMessage({ content, t }: { content: string; t: ReturnTyp
       <strong className={styles.title}>{total === 1 ? t('chat.freshLook.ready') : t('chat.freshLook.stageReady', { stage })}</strong>
       {openStageEnd ? <Button size="sm" variant="secondary" onClick={openStageEnd}>{t('chat.freshLook.howToPlay')}</Button> : null}
       <p>{t('chat.freshLook.goesOn')}</p>
+      {total !== null && stage < total ? <p>{t('chat.freshLook.thenNext', { stage: stage + 1 })}</p> : null}
       <details>
         <summary>{t('chat.freshLook.words')}</summary>
         <p>{content}</p>
