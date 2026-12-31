@@ -56,7 +56,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstub
 
 describe('a newer version of the game', () => {
   it.each([
-    ['en', 'The AI changed the game. You are still playing the version from before.', 'Start the new one'],
+    ['en', 'You are still playing the old version.', 'Start the new one'],
     ['zh-CN', 'AI 改了游戏，你玩的还是刚才那一版。', '换成新的'],
   ] as const)('waits for somebody who plays, and comes with one click (%s)', async (locale, text, button) => {
     await show({}, locale);

@@ -2493,7 +2493,7 @@ export const en = {
   'chat.queuedHeldAsked': 'The AI is waiting for your answer, so these wait. Answer it, or press “Send now”.',
   /** The same while the approved plan asks the user something, above the message box or in the Plan view. */
   'chat.queuedHeldPlan': 'The plan has a question for you, so these wait. Answer it, or press “Send now”.',
-  'chat.queuedHeldElsewhere': "The AI is still working on this game in another conversation, so these wait. They go out when it is done, or press “Send now”.",
+  'chat.queuedHeldElsewhere': "The AI is still working on this game in another conversation, so these wait and go out when it is done. “Send now” starts them beside it, and both change the game at once.",
   /** Sidebar mark on a conversation that still holds queued messages. */
   'chat.queuedWaiting': 'Queued messages are waiting here',
   /** B11: visible label on the queue row's third button. */
@@ -3596,7 +3596,7 @@ export const en = {
   'panel.game.markFailed': "That was not sent. Your drawing and your words are still here, so try again.",
   'panel.game.markNoPicture': "No picture was taken. Press it again",
   // While somebody plays, beside the game. The button starts the game anew.
-  'panel.game.newVersionNote': "The AI changed the game. You are still playing the version from before.",
+  'panel.game.newVersionNote': "You are still playing the old version.",
   'panel.game.newVersionTake': "Start the new one",
   'panel.game.stoppedNote': "The game hit an error and stopped.",
   'panel.game.stoppedAgain': "Start again",
