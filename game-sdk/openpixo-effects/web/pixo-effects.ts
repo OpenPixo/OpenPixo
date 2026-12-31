@@ -1322,7 +1322,7 @@ export class ThreeEffects {
   surface(model: any, dots = 160): Shape {
     const { Vector3, Matrix3 } = this.three, found: (Spot & { out: Spot })[] = [], parts: { mesh: any; picks: number[]; area: number }[] = [];
     model.updateWorldMatrix(true, true);
-    model.traverse((mesh: any) => { if (mesh.isMesh && mesh.visible && mesh.geometry.attributes.position?.count) { const { picks, area } = spreadOver(mesh.geometry); parts.push({ mesh, picks, area: area * mesh.matrixWorld.getMaxScaleOnAxis() ** 2 }); } });
+    model.traverseVisible((mesh: any) => { if (mesh.isMesh && mesh.geometry.attributes.position?.count) { const { picks, area } = spreadOver(mesh.geometry); parts.push({ mesh, picks, area: area * Math.abs(mesh.matrixWorld.determinant()) ** (2 / 3) }); } });
     const all = parts.reduce((sum, { area }) => sum + area, 0) || 1;
     for (const { mesh, picks, area } of parts) {
       const { position, normal } = mesh.geometry.attributes, turned = new Matrix3().getNormalMatrix(mesh.matrixWorld);

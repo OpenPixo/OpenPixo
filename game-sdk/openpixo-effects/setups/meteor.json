@@ -2,10 +2,10 @@
   "colours": {"fall": ["1c0502", "8a1c06", "f2600c", "ffbe45", "fff3cf"]},
   "layers": [
     {"name": "shadow", "look": "soft", "mesh": "floor", "colour": "dark", "light": 0, "size": 170, "life": 0.62, "bright": 1, "grow": [[0, 0.3], [1, 1]], "fade": [[0, 0], [1, 0.8]]},
+    {"name": "smoke", "of": "rock", "every": 0.018, "look": "puff", "colour": "blaze", "size": [40, 80], "life": [0.35, 0.7], "carry": 0.08, "angle": [0, 360], "speed": [5, 40], "turn": [0, 360], "grow": [[0, 0.5], [1, 1.3]], "heat": [[0, 0.9], [0.3, 0.4], [1, 0.2]], "erode": [[0, 0], [0.35, 0.2], [1, 1]]},
     {"name": "rock", "look": "solid", "colour": "stone", "size": 58, "life": 2, "from": [-330, 620, 0], "rise": -62, "speed": 1130, "spin": [260, 380], "breaks": true},
     {"name": "way", "of": "rock", "look": "wake", "colour": "fall", "size": 96, "high": 330},
     {"name": "head", "of": "rock", "follows": true, "look": "soft", "colour": "fall", "size": 190, "points": 2.4, "bright": 0.8},
-    {"name": "smoke", "of": "rock", "every": 0.018, "look": "puff", "colour": "blaze", "size": [40, 80], "life": [0.35, 0.7], "carry": 0.08, "angle": [0, 360], "speed": [5, 40], "turn": [0, 360], "grow": [[0, 0.5], [1, 1.3]], "heat": [[0, 0.9], [0.3, 0.4], [1, 0.2]], "erode": [[0, 0], [0.35, 0.2], [1, 1]]},
     {"name": "embers", "of": "rock", "every": 0.02, "look": "mote", "colour": "fall", "size": [4, 10], "life": [0.3, 0.8], "angle": [0, 360], "rise": [-40, 80], "speed": [30, 140], "drag": 1.5, "stir": 300},
     {"use": "explosion", "of": "rock", "when": "lands"}
   ]

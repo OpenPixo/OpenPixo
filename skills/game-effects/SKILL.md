@@ -294,6 +294,7 @@ run.shape("body", fx.outline(sprite))                          # 2D. 3D: fx.surf
 ```
 
 Start a weapon trail with the swing, give it the blade in every frame of it, and stop it when the swing is over: what hangs in the air fades by itself.
+A trail is as large as the blade. Where a blow has to read from far away or from behind, give it a tip beyond the real one, or add the arc of `swing`.
 
 It runs with the scene and stops in its pause. During a hit-stop set `pace` to about 0.3, so that the flash does not freeze.
 Shake and stops go through what the game already has for them (`game-feel-juice`), and a player who turned shake off gets none.

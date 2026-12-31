@@ -1313,7 +1313,7 @@ func surface(model: Node3D, many := 160) -> Dictionary:
 	meshes = meshes.filter(func(one: MeshInstance3D) -> bool: return one.mesh and one.is_visible_in_tree())
 	var all := 0.0
 	for one: MeshInstance3D in meshes:
-		all += _spread(one.mesh).area * one.global_basis.get_scale().length_squared()
+		all += _spread(one.mesh).area * pow(absf(one.global_basis.determinant()), 2.0 / 3.0)
 	for one: MeshInstance3D in meshes:
 		var spread := _spread(one.mesh)
 		var into := one.global_transform
@@ -1327,7 +1327,7 @@ func surface(model: Node3D, many := 160) -> Dictionary:
 				if bone < 0:
 					bone = bones.find_bone(one.skin.get_bind_name(i))
 				poses.append((bones.get_bone_global_pose(bone) if bone >= 0 else Transform3D.IDENTITY) * one.skin.get_bind_pose(i))
-		for i in mini(spread.dots.size(), ceili(many * spread.area * one.global_basis.get_scale().length_squared() / maxf(1e-9, all))):
+		for i in mini(spread.dots.size(), ceili(many * spread.area * pow(absf(one.global_basis.determinant()), 2.0 / 3.0) / maxf(1e-9, all))):
 			var at: Vector3 = spread.dots[i]
 			var away: Vector3 = spread.out[i]
 			if poses and spread.bones[i]:
