@@ -25,12 +25,13 @@ export function gamePackageCacheRoot(dataDir: string): string {
 }
 
 /**
- * pnpm refuses to relink a node_modules made against another store when it has no
- * terminal (ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY). It reads this setting from
- * the environment as the string "false", which it treats as true, so it goes on
- * the command line.
+ * pnpm asks before it builds an unusable node_modules again: one that links to another store, was made
+ * by another pnpm, or came along when the game folder was renamed, moved or copied. Without a terminal
+ * it stops instead (ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY), every time. Whoever installs here wants
+ * the packages, so there is nothing to ask. pnpm reads this setting from the environment as the string
+ * "false", which it treats as true, so it goes on the command line.
  */
-const PNPM_STORE_SWITCH_ARGV = ['--config.confirm-modules-purge=false'];
+const PNPM_NO_QUESTION_ARGV = ['--config.confirm-modules-purge=false'];
 
 export interface GamePackageCacheSetup {
   /** Environment additions for the install process. */
@@ -63,7 +64,7 @@ export interface GamePackageCacheOptions {
  */
 export async function gamePackageCacheSetup(packageManager: GamePackageManager, dataDir: string,
   { cwd, env = process.env }: GamePackageCacheOptions): Promise<GamePackageCacheSetup> {
-  const setup: GamePackageCacheSetup = { env: {}, argv: [], notes: [] };
+  const setup: GamePackageCacheSetup = { env: {}, argv: packageManager === 'pnpm' ? [...PNPM_NO_QUESTION_ARGV] : [], notes: [] };
   /** Config the package manager reads from `npm_config_<name>`, and its folder in the daemon root. */
   const wanted: Array<[config: string, folder: string]> = [];
   let movingFrom: string | null = null;
@@ -94,7 +95,6 @@ export async function gamePackageCacheSetup(packageManager: GamePackageManager, 
   }
   Object.assign(setup.env, daemonDirs);
   if (movingFrom && daemonDirs.npm_config_store_dir) {
-    setup.argv.push(...PNPM_STORE_SWITCH_ARGV);
     const folder = path.relative(cwd, movingFrom).split(path.sep)[0] || movingFrom;
     setup.notes.push(`Moving this game's packages out of ${folder} in the game folder. ${folder} is no longer used and can be deleted.`);
   }
