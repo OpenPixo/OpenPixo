@@ -48,15 +48,32 @@ describe('a path in a data file', () => {
     await writeFile(path.join(projectDir, file), typeof content === 'string' ? content : JSON.stringify(content, null, 2));
   };
   const cache = 'C:\\Users\\someone\\pictures\\hero-3.png';
-  const found = async () => (await findOutsideProjectReferences(projectDir)).map(({ file, reference }) => `${file} ${reference}`);
+  const found = async (unsure = false) => (await findOutsideProjectReferences(projectDir)).filter(each => Boolean(each.unsure) === unsure).map(({ file, reference }) => `${file} ${reference}`);
 
-  it('is a record when no code of the game reads that entry, in a Godot game and in a web game', async () => {
+  it('is no fault when no code of the game reads that entry, in a Godot game and in a web game', async () => {
     await save('content/portraits.json', { hero: { file: 'art/hero.png', source_cache_path: cache, 'made-from': cache, '来源(图)': cache } });
     await save('scripts/portraits.gd', 'var picture = load("res://" + entry["file"])\n');
     await save('tests/test_portraits.gd', 'check(not entry.has("source_cache_path"))\n');
     await save('public/assets/credits.json', [{ name: 'hero', madeFrom: [cache, '/home/someone/refs/a.png', '../../../refs/b.png'] }]);
     await save('src/main.ts', "this.load.image('hero', 'assets/hero.png');\n");
     expect(await found()).toEqual([]);
+  });
+
+  // Nobody names "tree" beside a list that is walked through as a whole, and such a game works on one computer only.
+  it('is told without a fault when nobody can tell whether the game walks through the whole list', async () => {
+    await save('public/assets.json', { hero: 'assets/hero.png', tree: 'C:/Users/someone/tree.png' });
+    await save('src/main.ts', "for (const [key, file] of Object.entries(assets)) this.load.image(key, file);\nthis.add.image(0, 0, 'hero');\n");
+    await save('catalogue.json', { oak: '/home/someone/oak.png' });
+    await save('main.gd', 'for id in catalogue: load(catalogue[id])\n');
+    expect(await found()).toEqual([]);
+    expect(await found(true)).toEqual(['catalogue.json /home/someone/oak.png', 'public/assets.json C:/Users/someone/tree.png']);
+  });
+
+  it('never hides a fault behind a long list of records', async () => {
+    await save('a-sources.json', Array.from({ length: 50 }, (_, i) => ({ madeFrom: `C:/pictures/${i}.png` })));
+    await save('src/pack.ts', "spawn('C:/Tools/pack.exe');\n");
+    expect(await found()).toEqual(['src/pack.ts C:/Tools/pack.exe']);
+    expect((await found(true)).length).toBeGreaterThan(0);
   });
 
   it('is a fault when the code reads that entry', async () => {

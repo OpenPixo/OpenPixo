@@ -17,7 +17,9 @@ import path from 'node:path';
  * repository may use the rest of that repository (a shared `tsconfig`, a local
  * package). An absolute path outside the project is reported wherever a game or a
  * tool may use it: no other computer has it. In a data file it may be a mere record,
- * such as where a picture came from, and is one when no code reads that entry.
+ * such as where a picture came from. When no code names that entry nobody can tell
+ * (the game may walk through the whole list), so it is told and fails nothing: a check
+ * that is red over a record makes the agent change the record.
  */
 export interface OutsideProjectReference {
   /** Project-relative, with forward slashes. */
@@ -26,6 +28,8 @@ export interface OutsideProjectReference {
   line: number;
   /** The path as written, slashes normalised. */
   reference: string;
+  /** In a data file, in an entry that no code of the game names: used by the game, or a mere record. */
+  unsure?: true;
 }
 
 const SKIPPED_DIRECTORIES = new Set([
@@ -213,13 +217,22 @@ export async function findOutsideProjectReferences(projectDir: string): Promise<
           : inside(projectRoot, path.resolve(base, reference)) || (workTree !== null && inside(workTree, path.resolve(base, reference)));
         if (allowed) continue;
         const written = slashes(reference), names = (data ??= namedTexts(text)).filter(entry => entry.text.includes(written)).map(entry => entry.name);
-        if (names.length && !(await Promise.all(names.map(readByCode))).includes(true)) continue;
-        references.push({ file: relativeFile, line: index + 1, reference: reference.slice(0, 160) });
-        if (references.length >= MAX_REFERENCES) return references;
+        const unsure = names.length > 0 && !(await Promise.all(names.map(readByCode))).includes(true);
+        if (unsure && references.filter(each => each.unsure).length >= SHOWN_REFERENCES) continue;
+        references.push({ file: relativeFile, line: index + 1, reference: reference.slice(0, 160), ...(unsure ? { unsure } : {}) });
+        if (references.filter(each => !each.unsure).length >= MAX_REFERENCES) return references;
       }
     }
   }
   return references;
+}
+
+export function formatUnsureReferences(references: readonly OutsideProjectReference[]): string {
+  return [
+    'These data files name a path outside the project folder, in an entry that no code of the game names:',
+    ...references.map(ref => `- ${ref.file}:${ref.line}: ${ref.reference}`),
+    'If the game loads it, it works only on this computer: bring the file into the project. If it only notes where something came from, leave it as it is.',
+  ].join('\n');
 }
 
 export function formatOutsideProjectReferences(references: readonly OutsideProjectReference[]): string {
@@ -228,6 +241,6 @@ export function formatOutsideProjectReferences(references: readonly OutsideProje
   return [
     'These game files point outside the project folder, so the game would build or run only on this computer:',
     ...shown,
-    'Keep what the game needs inside the project: declare tools such as electron in its package.json at an exact version, load them from the project, and use paths inside the project folder. A note of where something came from is no such path: leave it as it is.',
+    'Keep what the game needs inside the project: declare tools such as electron in its package.json at an exact version, load them from the project, and use paths inside the project folder.',
   ].join('\n');
 }

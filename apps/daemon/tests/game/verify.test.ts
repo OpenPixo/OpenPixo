@@ -1041,6 +1041,15 @@ it('fails the check when a game script reaches outside the project folder, namin
   expect((await readFile(path.join(artifactDir, `${result.steps[0]!.logRef}.log`), 'utf8'))).toContain('build-windows.ts:8');
 });
 
+// 2026-12-31: the check was red over a note of where a picture came from, and the AI cut the note short to turn it green.
+it('passes a game whose data only may name a file elsewhere, and says what to look at', async () => {
+  await writeFile(path.join(projectDir, 'portraits.json'), JSON.stringify([{ file: 'art/hero.png', source: 'C:\\Users\\someone\\hero-3.png' }], null, 2));
+  const result = await run(profile({ check: command('envdump'), build: command('ok') }));
+  expect(result.steps[0]).toMatchObject({ name: 'check', status: 'passed' });
+  expect(result.steps[0]!.message).toContain('portraits.json:4: C:\\Users\\someone\\hero-3.png');
+  expect(result.steps[0]!.message).toMatch(/leave it as it is/);
+});
+
 it('looks for outside paths on build when check is not requested, and not on a run alone', async () => {
   await mkdir(path.join(projectDir, 'scripts'));
   await writeFile(path.join(projectDir, 'scripts', 'build-windows.ts'), D7_BUILD_SCRIPT);
