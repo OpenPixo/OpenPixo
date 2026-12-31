@@ -3602,6 +3602,7 @@ export const zhCN: Dict = {
   "panel.game.markNoPicture": "没拍到画面，再点一次试试",
   "panel.game.newVersionNote": "AI 改了游戏，你玩的还是刚才那一版。",
   "panel.game.newVersionTake": "换成新的",
+  "panel.game.midChangeNote": "AI 正改到一半，游戏过一会儿会自己回来。",
   "panel.game.stoppedNote": "游戏出错，停住了。",
   "panel.game.stoppedAgain": "重新开始",
   "panel.game.stoppedFix": "让 AI 修",

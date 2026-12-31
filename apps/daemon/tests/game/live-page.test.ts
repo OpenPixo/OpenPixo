@@ -71,16 +71,16 @@ describe('which games get a page that waits for its player', () => {
 
 /** The script in a page of its own, with a clock and a server the test controls. */
 function page({ framed = true, script = LIVE_PAGE, ...more }: { framed?: boolean; script?: string; hot?: object } = {}) {
-  let clock = 0, focused = true, answers = true;
-  const listeners = new Map<string, (event: object) => void>(), ticks: (() => void)[] = [], said: string[] = [], errors: string[] = [], overlays = [{ remove: vi.fn() }];
+  let clock = 0, focused = true, answers = true, whole = true;
+  const listeners = new Map<string, (event: object) => void>(), ticks: (() => void)[] = [], said: string[] = [], asked: string[] = [], errors: string[] = [], overlays = [{ remove: vi.fn() }];
   let drawing: (() => void)[] = [];
   const parent = { postMessage: ({ openpixo, error }: { openpixo: string; error?: string }) => { said.push(openpixo); if (error) errors.push(error); } };
   const reload = vi.fn(), pads = vi.fn((): object[] => []);
   const shows = { canvas: false, body: { innerText: '\n  ' }, readyState: 'loading' };
-  const scope: Record<string, unknown> = { ...more, setTimeout: (run: () => void) => setImmediate(run), performance: { now: () => clock }, document: Object.assign(shows, { hasFocus: () => focused, querySelector: (what: string) => what.startsWith('canvas') && shows.canvas ? {} : null, querySelectorAll: () => overlays }),
-    navigator: { getGamepads: pads }, location: { href: 'http://127.0.0.1:5173/', reload }, setInterval: (tick: () => void) => ticks.push(tick),
+  const scope: Record<string, unknown> = { ...more, setTimeout: (run: () => void) => setImmediate(run), performance: { now: () => clock }, document: Object.assign(shows, { hasFocus: () => focused, querySelector: (what: string) => what.startsWith('canvas') && shows.canvas ? {} : null, querySelectorAll: (what: string) => what === 'vite-error-overlay' ? overlays : [{ src: 'http://127.0.0.1:5173/src/main.ts?t=1' }, { src: 'https://elsewhere.example/a.js' }] }),
+    navigator: { getGamepads: pads }, location: { href: 'http://127.0.0.1:5173/', origin: 'http://127.0.0.1:5173', reload }, URL, URLSearchParams, setInterval: (tick: () => void) => ticks.push(tick),
     requestAnimationFrame: (draw: () => void) => drawing.push(draw),
-    fetch: async () => { if (!answers) throw new TypeError('Failed to fetch'); },
+    fetch: async (url: string) => { if (!answers) throw new TypeError('Failed to fetch'); asked.push(url); return { ok: whole }; },
     addEventListener: (type: string, listener: (event: object) => void) => listeners.set(type, listener) };
   scope.window = scope; scope.parent = framed ? parent : scope;
   const live = runInNewContext(`${script}; openpixo`, scope) as { change: () => void; played: () => boolean };
@@ -88,7 +88,7 @@ function page({ framed = true, script = LIVE_PAGE, ...more }: { framed?: boolean
   const draw = (pictures: number) => { for (; pictures > 0; pictures--) { const now = drawing; drawing = []; for (const picture of now) { try { picture(); } catch (error) { fail(error as Error); } } } };
   const fail = (error: Error) => listeners.get('error')?.({ error, message: `Uncaught ${error}` });
   const ask = (picture: () => void) => (scope.requestAnimationFrame as (draw: () => void) => void)(picture);
-  return { live, reload, pads, shows, said, errors, draw, ask, fail, overlay: overlays[0]!, load: () => listeners.get('load')!({}), focus: (value: boolean) => { focused = value; }, server: (value: boolean) => { answers = value; },
+  return { live, reload, pads, shows, said, asked, errors, draw, ask, fail, overlay: overlays[0]!, load: () => listeners.get('load')!({}), focus: (value: boolean) => { focused = value; }, server: (value: boolean) => { answers = value; }, fits: (value: boolean) => { whole = value; },
     press: (type = 'keydown') => listeners.get(type)!({ type }),
     hear: (openpixo: string, source: object = parent) => listeners.get('message')!({ source, data: { openpixo } }),
     wait: async (ms: number) => { for (let left = ms; left > 0; left -= 250) { clock += 250; for (const tick of ticks) tick(); await new Promise(resolve => setImmediate(resolve)); } } };
@@ -270,22 +270,22 @@ describe('a game that an error stops', () => {
 
 // Read from the client of Vite 7.1.12 and 7.3.3: it works its messages off one by one, waits for every listener, then reloads
 // unless the message names another page.
-describe('the page of a game that Vite runs', () => {
-  async function open() {
-    await installVite('7.1.12');
-    const { default: { plugins: [plugin] } } = await import(`${pathToFileURL((await liveViteConfig(game, STARTER, data))!).href}?${root}`);
-    const [{ children }] = plugin.transformIndexHtml.handler();
-    const on = new Map<string, (payload: object) => unknown>();
-    const shown = page({ script: children.replaceAll('import.meta.hot', 'hot'), hot: { on: (event: string, listener: (payload: object) => unknown) => on.set(event, listener) } });
-    const tell = async (event: string, payload: { path?: string; triggeredBy?: string } = {}) => {
-      const worked = await Promise.race([Promise.resolve(on.get(event)!(payload)).then(() => true), new Promise(resolve => setTimeout(resolve, 50, false))]);
-      return { worked, reloads: !payload.path?.endsWith('.html') || payload.path === '/index.html' };
-    };
-    return { ...shown, tell };
-  }
+async function openVitePage(framed = true) {
+  await installVite('7.1.12');
+  const { default: { plugins: [plugin] } } = await import(`${pathToFileURL((await liveViteConfig(game, STARTER, data))!).href}?${root}`);
+  const [{ children }] = plugin.transformIndexHtml.handler();
+  const on = new Map<string, (payload: object) => unknown>();
+  const shown = page({ framed, script: children.replaceAll('import.meta.hot', 'hot'), hot: { on: (event: string, listener: (payload: object) => unknown) => on.set(event, listener) } });
+  const tell = async (event: string, payload: { path?: string; triggeredBy?: string; err?: object } = {}) => {
+    const worked = await Promise.race([Promise.resolve(on.get(event)!(payload)).then(() => true), new Promise(resolve => setTimeout(resolve, 50, false))]);
+    return { worked, reloads: !payload.path?.endsWith('.html') || payload.path === '/index.html' };
+  };
+  return { ...shown, tell };
+}
 
+describe('the page of a game that Vite runs', () => {
   it('hears every save of a burst, and takes the last one in too', async () => {
-    const { tell, load, wait, reload } = await open();
+    const { tell, load, wait, reload } = await openVitePage();
     load();
     for (const saved of [{ path: '*', triggeredBy: '/game/src/main.ts' }, { path: '/index.html' }, { path: '*', triggeredBy: '/game/src/hero.ts' }]) {
       expect(await tell('vite:beforeFullReload', saved)).toEqual({ worked: true, reloads: false });
@@ -297,7 +297,7 @@ describe('the page of a game that Vite runs', () => {
   });
 
   it('lets the reload through that Vite needs for a package it has just found', async () => {
-    const { tell, load, wait } = await open();
+    const { tell, load, wait } = await openVitePage();
     expect(await tell('vite:beforeFullReload', { path: '*' })).toEqual({ worked: true, reloads: true });
     load(); await wait(5000);
     expect(await tell('vite:beforeFullReload', { path: '*' })).toEqual({ worked: true, reloads: true });
@@ -306,9 +306,7 @@ describe('the page of a game that Vite runs', () => {
   });
 
   it('keeps the game on screen when the server ends or a file is broken, while somebody plays', async () => {
-    const { tell, press, wait, reload, overlay, said } = await open();
-    await tell('vite:error'); await wait(250);
-    expect(overlay.remove).not.toHaveBeenCalled();
+    const { tell, press, wait, reload, overlay, said } = await openVitePage();
     press();
     expect(await tell('vite:error')).toMatchObject({ worked: true });
     await wait(250);
@@ -319,6 +317,61 @@ describe('the page of a game that Vite runs', () => {
     expect([reload.mock.calls.length, said.at(-1)]).toEqual([0, 'waiting']);
     await wait(60_000);
     expect(reload).toHaveBeenCalledOnce();
+  });
+});
+
+// 2026-12-31: a first-time user asked for rocks in the ground. Three minutes later a black page of red code stood where their
+// game had been: one file asked for another that the AI wrote half a minute later. "I think I broke it."
+describe('a version that is half made', () => {
+  const missing = { err: { message: 'Failed to resolve import "./Rocks" from "src/Game.ts". Does the file exist?', id: '/game/src/Game.ts', frame: '7 | import { Rocks }' } };
+
+  it('leaves the game on screen, played or not, and comes once it fits together', async () => {
+    const { tell, load, press, focus, fits, wait, reload, said, asked } = await openVitePage();
+    load(); fits(false);
+    await tell('vite:beforeFullReload', { path: '*', triggeredBy: '/game/src/Game.ts' });
+    await wait(30_000);
+    expect(reload).not.toHaveBeenCalled();
+    expect(new Set(asked)).toEqual(new Set(['/openpixo/whole?script=%2Fsrc%2Fmain.ts']));
+    // Nothing is offered either that would not start.
+    press(); await wait(10_000);
+    expect(said).toEqual([]);
+    fits(true); await wait(2000);
+    expect([reload.mock.calls.length, new Set(said)]).toEqual([0, new Set(['waiting'])]);
+    focus(false); await wait(16_000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('is taken after all when the AI ends with it, but not when it goes on with another', async () => {
+    const left = await openVitePage();
+    left.load(); left.fits(false); left.hear('changed');
+    await left.wait(4000);
+    expect(left.reload).not.toHaveBeenCalled();
+    await left.wait(4000);
+    expect(left.reload).toHaveBeenCalledOnce();
+    const goesOn = await openVitePage();
+    goesOn.load(); goesOn.fits(false); goesOn.hear('changed'); await goesOn.wait(1000);
+    await goesOn.tell('vite:beforeFullReload', { path: '*', triggeredBy: '/game/src/Game.ts' });
+    await goesOn.wait(60_000);
+    expect(goesOn.reload).not.toHaveBeenCalled();
+  });
+
+  it('says that it cannot start instead of showing its code, and comes when it can', async () => {
+    const { tell, shows, overlay, press, fits, wait, reload, said, errors } = await openVitePage();
+    fits(false); shows.readyState = 'complete';
+    await tell('vite:error', missing); press();
+    await wait(3000);
+    expect(overlay.remove).toHaveBeenCalled();
+    expect(said).toEqual(['stopped']);
+    expect(errors[0]).toContain('Failed to resolve import "./Rocks"');
+    await tell('vite:beforeFullReload', { path: '*', triggeredBy: '/game/src/Rocks.ts' });
+    fits(true); await wait(3000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Vite's own page in a browser of its own", async () => {
+    const { tell, overlay, wait } = await openVitePage(false);
+    await tell('vite:error', missing); await wait(3000);
+    expect(overlay.remove).not.toHaveBeenCalled();
   });
 });
 
@@ -363,6 +416,28 @@ describe('with a real Vite', () => {
     await writeFile(path.join(game, 'src', 'main.ts'), 'export const hero: string = "knight";\n');
     await vi.waitFor(async () => expect(await text(`${url}src/main.ts`)).toContain('"knight"'), { timeout: 10_000 });
     expect((await readdir(game)).sort()).toEqual(['index.html', 'node_modules', 'package.json', 'src', 'tsconfig.json']);
+  }, 90_000);
+
+  it('knows whether the files that are there now fit together', async () => {
+    const url = await start(), whole = async () => (await fetch(`${url}openpixo/whole?script=%2Fsrc%2Fmain.ts`)).ok;
+    const save = async (files: Record<string, string>) => {
+      for (const [file, code] of Object.entries(files)) await writeFile(path.join(game, 'src', file), code);
+      await new Promise(resolve => setTimeout(resolve, 700));
+    };
+    expect(await whole()).toBe(true);
+    await save({ 'main.ts': `import { Rocks, type Rock } from './rocks';\nimport hero, { SPEED as fast } from './hero';\nexport const rock: Rock = new Rocks(hero, fast);\n` });
+    expect(await whole(), 'files that are not there').toBe(false);
+    await save({ 'rocks.ts': 'export interface Rock {}\nexport class Rocks { constructor(..._: unknown[]) {} }\n', 'hero.ts': 'export default "knight";\nexport const SIZE = 1;\n' });
+    expect(await whole(), 'a name that is not there').toBe(false);
+    await save({ 'hero.ts': 'export default "knight";\nconst SPEED = 2;\nexport const SIZE = 1;\nexport { SPEED };\n' });
+    expect(await whole()).toBe(true);
+    await save({ 'rocks.ts': 'export interface Rock {}\nexport class Rocks { constructor(..._: unknown[]) {}\n' });
+    expect(await whole(), 'half a file').toBe(false);
+    await save({ 'rocks.ts': "export * from './stone';\n", 'stone.ts': 'export interface Rock {}\nexport class Rocks { constructor(..._: unknown[]) {} }\n' });
+    expect(await whole()).toBe(true);
+    // The page of a game says the same of files that nothing has read yet.
+    await save({ 'stone.ts': "import './moss';\nexport interface Rock {}\nexport class Rocks {}\n", 'moss.ts': 'export const green = ;\n' });
+    expect(await whole(), 'a fault two files away').toBe(false);
   }, 90_000);
 
   it('reports a change once, not again when the end of the agent run touches the file', async () => {

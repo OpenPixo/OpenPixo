@@ -43,12 +43,12 @@
   background: var(--bg-panel);
 }
 .draftPicture {
-  display: block;
-  width: 100%;
-  max-height: 46cqw;
+  /* The whole picture: it is what they say yes to. An upright one leaves room for the first words. */
+  align-self: flex-start;
+  max-width: 100%;
+  max-height: 64cqw;
   margin-bottom: 20px;
   border-radius: var(--shell-radius);
-  object-fit: cover;
 }
 .now {
   color: var(--text-strong);

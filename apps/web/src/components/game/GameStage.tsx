@@ -55,7 +55,7 @@ export function gameStageContent({ running, liveUrl, shot, engine, starterOnly }
  * game. A canvas engine's page never scrolls, whatever the project's own CSS
  * does; a page-based web game may need to.
  */
-export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, plan, lookSrc, playable, ring, keys, newVersion, onFix, bare, cover }: {
+export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, plan, lookSrc, playable, ring, keys, newVersion, aiWorks, onFix, bare, cover }: {
   content: GameStageContent;
   /**
    * Set while the game is installing or starting. The stage then says so, also over
@@ -80,6 +80,8 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   keys?: MutableRefObject<boolean>;
   /** Whether a newer version waits for somebody who plays this one. */
   newVersion?: NewVersion;
+  /** The AI is changing the game right now. */
+  aiWorks?: boolean;
   /** Has the AI repair the error that stopped the game. Absent while it builds the game, and where nobody can write. */
   onFix?: ((error: string) => void) | undefined;
   /** Nothing of ours lies over the game while its picture is taken. */
@@ -134,7 +136,8 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
       {notYet === 'building-notifies' || notYet === 'building-asks-soon'
         ? <p className={styles.body}>{t(notYet === 'building-notifies' ? 'panel.game.buildingNotice' : 'panel.game.asksSoonNotice')}</p> : null}
     </div> : null}
-    {content.kind === 'live' && newVersion && stopped !== null ? <div className={`${styles.starterNote} ${styles.newVersion}`} role="alert" data-testid="panel-game-stopped">
+    {content.kind === 'live' && stopped !== null && newVersion?.neverStarted && aiWorks ? <p className={styles.starterNote} role="status" data-testid="panel-game-mid-change">{t('panel.game.midChangeNote')}</p>
+    : content.kind === 'live' && newVersion && stopped !== null ? <div className={`${styles.starterNote} ${styles.newVersion}`} role="alert" data-testid="panel-game-stopped">
       <span>{t('panel.game.stoppedNote')}</span>
       <Button size="sm" variant="secondary" onClick={newVersion.take}>{t('panel.game.stoppedAgain')}</Button>
       {onFix && sent !== stopped ? <Button size="sm" variant="primary" onClick={() => { setSent(stopped); onFix(errorForAi(stopped)); }}>{t('panel.game.stoppedFix')}</Button> : null}

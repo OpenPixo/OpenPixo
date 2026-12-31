@@ -16,6 +16,8 @@ export interface NewVersion {
   waiting: boolean;
   /** The error that stopped the game on screen, for the AI. */
   stopped: string | null;
+  /** That error kept it from starting at all, as a version does that the AI has half changed. */
+  neverStarted: boolean;
   /** The user asks for it: the game is loaded again and gets the keys. */
   take: () => void;
   /** Every loading of the frame, also one the page did by itself. */
@@ -39,6 +41,7 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: 
   const [reloadKey, setReloadKey] = useState(0);
   const [waiting, setWaiting] = useState(false);
   const [stopped, setStopped] = useState<string | null>(null);
+  const [neverStarted, setNeverStarted] = useState(false);
   const loadedAt = useRef(0);
   const answeredAt = useRef(0);
   const onLoaded = useCallback(() => { loadedAt.current = Date.now(); setWaiting(false); setStopped(null); }, []);
@@ -50,7 +53,7 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: 
       const frame = gameFrame();
       if (!frame || source !== frame.contentWindow) return;
       const news = data?.openpixo;
-      if (news === 'stopped') setStopped(typeof data?.error === 'string' ? data.error : '');
+      if (news === 'stopped') { setStopped(typeof data?.error === 'string' ? data.error : ''); setNeverStarted(data?.neverStarted === true); }
       if (news === 'goes-on') setStopped(null);
       if (news !== 'waiting' && news !== 'taking') return;
       answeredAt.current = Date.now();
@@ -80,5 +83,5 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: 
     return () => window.clearInterval(timer);
   }, [url, refreshedAt, filesChangedAt, held, load]);
 
-  return { waiting, stopped, take, onLoaded, reloadKey, load };
+  return { waiting, stopped, neverStarted, take, onLoaded, reloadKey, load };
 }

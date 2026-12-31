@@ -3598,6 +3598,7 @@ export const en = {
   // While somebody plays, beside the game. The button starts the game anew.
   'panel.game.newVersionNote': "You are still playing the old version.",
   'panel.game.newVersionTake': "Start the new one",
+  'panel.game.midChangeNote': "The AI is in the middle of a change. The game comes back by itself in a moment.",
   'panel.game.stoppedNote': "The game hit an error and stopped.",
   'panel.game.stoppedAgain': "Start again",
   'panel.game.stoppedFix': "Let the AI fix it",

@@ -81,3 +81,16 @@ it('goes away when the game goes on, and believes only the page of the game', as
   await pageSays('goes-on');
   expect(note()).toBeNull();
 });
+
+// A first-time user of the same day took the page of code of a half-made change for something they had broken.
+it('says that the AI is in the middle of a change, and of a game left like that that it stopped', async () => {
+  await show({ agentRunning: true });
+  await act(async () => { window.dispatchEvent(new MessageEvent('message', { data: { openpixo: 'stopped', error: ERROR, neverStarted: true }, source: frame().contentWindow })); });
+  expect(screen.getByTestId('panel-game-mid-change').textContent).toBe('The AI is in the middle of a change. The game comes back by itself in a moment.');
+  expect(note()).toBeNull();
+  cleanup();
+  await show({ agentRunning: false });
+  await act(async () => { window.dispatchEvent(new MessageEvent('message', { data: { openpixo: 'stopped', error: ERROR, neverStarted: true }, source: frame().contentWindow })); });
+  expect(note()!.textContent).toContain('The game hit an error and stopped.');
+  expect(screen.queryByTestId('panel-game-mid-change')).toBeNull();
+});
