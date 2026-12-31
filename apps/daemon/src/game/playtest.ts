@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, checkedGameHeardReport, checkedGameReloads, checkedGameWatchReport, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameMomentClaims, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, isGameBlindPlayer, parseGamePlaytestRequest, type EngineProfile, type GameDrawing, type GamePlaytestReason,
-  type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
+import { GAME_COURSE, GAME_DRAWING_MAX_FAULTS, GAME_PLAYTEST_LIMITS, GAME_VISUAL_TIMEOUT_MS, GAME_VIEWPORT_DEFAULT, checkedGameHeardReport, checkedGameReloads, checkedGameWatchReport, evaluateGameAssertions, gameAssertionsFor, gameBurstOf, gameMomentClaims, gameDrawingFaults, gamePlaytestPreset, gameUrlWithQuery, isGameBlindPlayer, parseGamePlaytestRequest, type EngineProfile, type GameDrawing, type GamePlaytestReason,
+  gameCourseText, type GameCourse, type GamePlaytestRequest, type ParsedGamePlaytestRequest, type GamePlaytestResult, type GameVerifyStep, type GameWebCaptureResult, type GameWebPlaytestCapture } from '@openpixo/contracts';
 import { resolveGameCompareTarget, type GameWebCapture } from './verify.js';
 import { missingGameToolGuidance } from './verify-tools.js';
 import { resolveGameCommandTool } from './install-deps.js';
 import { executeGameProcess, GameCommandTimeout, VERIFY_LOG_LIMIT } from './verify-process.js';
 import { gamePictureDifferences } from './picture-match.js';
+import { courseStrip } from './course-picture.js';
+import { gameVersion, keepRound, roundPlayer } from './course-store.js';
 import { saveGameBurst, saveGameCloseups, saveGameComparison, saveGameFrame, saveGamePlaytestOverview } from './frame-store.js';
 import { godotMovieArgs, godotRunsAtRoot } from './playtest-godot.js';
 import { godotFastArgs } from './playtest-godot-fast.js';
@@ -49,6 +51,7 @@ const farApart = (frames: readonly { atMs: number }[]): string => {
   const apart = frames.length > 1 ? (frames.at(-1)!.atMs - frames[0]!.atMs) / (frames.length - 1) / 1000 : 0;
   return apart < 0.5 ? '' : `About ${apart < 10 ? apart.toFixed(1) : Math.round(apart)} s apart: this shows places, not how it plays. {"burst":"name"} in the script, or burst: "name" from the player, films a moment close up.`;
 };
+const playedAt = (at: number) => { const when = new Date(at); return `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`; };
 const reached = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 /** What ended a replay early. What was seen up to then stays in the report. */
 function assertNoProblem({ problem }: { problem?: string }): void {
@@ -139,11 +142,18 @@ export async function playtestGame(options: {
       if (image) (result.playtest.bursts ??= []).push({ name: burst.burst, atMs: pictures[0]!.atMs, durationMs: pictures.at(-1)!.atMs - pictures[0]!.atMs, pictures: pictures.length, image });
     }
     // It comes through the game's own page or process, so it is read field by field. It only tells: without it the round is as good.
-    const watch = capture.watch && checkedGameWatchReport(capture.watch);
-    if (watch) result.playtest.watch = watch;
+    const watch = capture.watch && checkedGameWatchReport(capture.watch), course = watch?.course;
+    if (watch) { delete watch.course; result.playtest.watch = watch; }
     const look = await lookAtPlaytest({ capture, bursts: filmed, ...(request.viewport ? { viewport: request.viewport } : {}) });
     if (look) result.playtest.look = look;
-    const overview = await saveGamePlaytestOverview(artifactDir, result.playtest.frames, (scriptInput || request.player) && !filmed.size ? farApart(result.playtest.frames) : '');
+    const before = course && await keepRound(artifactDir, roundPlayer(request), { version: await gameVersion(options.projectDir, !web), at: Date.now(), course }).catch(() => null);
+    if (course) {
+      const text = (one: GameCourse) => gameCourseText(one, { blind: watch?.round !== undefined });
+      const said = [text(course), before ? `In the version before, played ${playedAt(before.at)}: ${text(before.course)}` : ''].filter(Boolean).join('. ');
+      if (said) result.playtest.course = said.slice(0, GAME_COURSE.text);
+    }
+    const overview = await saveGamePlaytestOverview(artifactDir, result.playtest.frames, (scriptInput || request.player) && !filmed.size ? farApart(result.playtest.frames) : '',
+      course ? width => courseStrip(course, result.playtest.frames.map(({ atMs }) => atMs), width, before ? { course: before.course, at: `version of ${playedAt(before.at)}` } : null) : undefined);
     if (overview) result.playtest.overview = overview;
     for (const { step, target, file } of compared) {
       const shot = result.playtest.frames.find(({ label }) => label === step);

@@ -56,16 +56,17 @@ function caption(index: number, frame: GamePlaytestFrame): string {
 
 /**
  * Every frame of one playtest as numbered, labelled tiles in one JPEG, up to four
- * across. A playtest with one frame gets that frame at full width.
+ * across. A playtest with one frame gets that frame at full width. Below them, how the round went (`courseStrip`).
  */
-export async function saveGamePlaytestOverview(artifactDir: string, frames: GamePlaytestFrame[], note = ''): Promise<GameVerifyScreenshot | null> {
+export async function saveGamePlaytestOverview(artifactDir: string, frames: GamePlaytestFrame[], note = '', strip?: (width: number) => { svg: string; height: number }): Promise<GameVerifyScreenshot | null> {
   if (!frames.length) return null;
   const columns = Math.min(4, frames.length), rows = Math.ceil(frames.length / columns);
   const tileWidth = Math.floor((OVERVIEW_WIDTH - (columns - 1) * OVERVIEW_GAP) / columns);
   const first = frames[0]!;
   const tileHeight = Math.max(1, Math.round(tileWidth * (first.height || 9) / (first.width || 16)));
   const width = columns * tileWidth + (columns + 1) * OVERVIEW_GAP;
-  const tiles = rows * (tileHeight + OVERVIEW_CAPTION) + (rows + 1) * OVERVIEW_GAP, height = tiles + (note ? OVERVIEW_CAPTION + OVERVIEW_GAP : 0);
+  const tiles = rows * (tileHeight + OVERVIEW_CAPTION) + (rows + 1) * OVERVIEW_GAP, noted = tiles + (note ? OVERVIEW_CAPTION + OVERVIEW_GAP : 0);
+  const below = strip?.(width), height = noted + (below ? below.height + OVERVIEW_GAP : 0);
   const footer = note ? [{ left: OVERVIEW_GAP, top: tiles, input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width - 2 * OVERVIEW_GAP}" height="${OVERVIEW_CAPTION}">`
     + `<text x="4" y="16" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#ffd479">${escapeXml(note)}</text></svg>`) }] : [];
   const layers = await Promise.all(frames.map(async (frame, index) => {
@@ -80,7 +81,7 @@ export async function saveGamePlaytestOverview(artifactDir: string, frames: Game
   }));
   const ref = randomUUID(), file = path.resolve(artifactDir, `${ref}.jpg`);
   const data = await sharp({ create: { width, height, channels: 3, background: '#1b1b22' } })
-    .composite([...layers.flat(), ...footer]).jpeg({ quality: OVERVIEW_QUALITY, mozjpeg: true }).toBuffer();
+    .composite([...layers.flat(), ...footer, ...(below ? [{ input: Buffer.from(below.svg), left: 0, top: noted }] : [])]).jpeg({ quality: OVERVIEW_QUALITY, mozjpeg: true }).toBuffer();
   await writeFile(file, data);
   return { ref, width, height, path: file };
 }

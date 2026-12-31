@@ -556,6 +556,8 @@ export interface GamePlaytestReport extends Omit<GameWebPlaytestCapture, 'frames
   assertions?: GameAssertionReport;
   /** One image with every frame as a numbered, labelled tile: what an agent opens first. */
   overview?: GameVerifyScreenshot;
+  /** How the round went over its time, in words. The overview shows it drawn (`game-course.ts`). */
+  course?: string;
   /** The moments filmed close up, in the order they began. */
   bursts?: GamePlaytestFilm[];
   /** Named pictures beside the pictures their capture steps asked for, in script order. */

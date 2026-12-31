@@ -1,4 +1,5 @@
 import { gameBlindRoundText, checkedGameBlindRound, type GameBlindRound } from './game-blind-players.js';
+import { checkedGameCourse, GameCourseNotes, isHealthField, type GameCourse } from './game-course.js';
 import { checkedGameHeardReport, gameHeardLines, type GameHeardReport } from './game-heard.js';
 import { GAME_HIDDEN, gameHiddenLines, gameHiddenOf, isGameHidden, isGameHiddenMoment, type GameHidden, type GameHiddenMoment } from './game-hidden.js';
 import { GAME_WATCH_FLAGS, GAME_WATCH_MASK } from './game-watch-page.js';
@@ -46,6 +47,8 @@ export interface GameWatchReport {
   hidden?: GameHidden[];
   /** How one of the built-in players got on. */
   round?: GameBlindRound;
+  /** How it went over its time, to be drawn (`game-course.ts`). */
+  course?: GameCourse;
   /** What a player hears (`game-heard.ts`). */
   heard?: GameHeardReport;
 }
@@ -71,8 +74,6 @@ interface Hit { ms: number; field: string; figure: string; act: number; late: nu
 interface Input { ms: number; kind: 'click' | 'press'; on: string; busy: boolean; things: Set<number>; fields: Set<string>; births: Set<string>; answered: boolean }
 
 const N = GAME_WATCH_MASK, KEEP = 4500;
-/** State fields that sink when something is hurt. A game may call them something of its own, so what is beside a "max" counts too. */
-const HEALTHY = /(?:^|[._])(?:\w+_)?(?:hp|health|hearts?|lives|life|hull|integrity)$|(?:[a-z](?:Hp|Health|Hearts|Lives|Life))$/;
 const BUSY = /(?:^|[._])(?:is_?)?(?:busy|animating|locked|transition(?:ing)?|paused)$/i;
 /** Whole words only: a swing is no win, a soldier does not die and a snap is no nap. Whoever strikes on the run strikes. */
 const does = (words: string): ((name: string) => boolean) => { const word = new RegExp(`(?<![a-z])(?:${words})+(?:s|d|n?ed|n?ing|t?ing)?(?![a-z])`); return name => { const plain = name.replace(/(?<=[a-z])(?=[A-Z])/g, ' ').toLowerCase(); return word.test(plain) && !STRIKES.test(plain); }; };
@@ -116,6 +117,7 @@ export class GameWatcher {
   private shown: { ms: number; value: number }[] = [];
   private minus = false;
   private unseen: GameHiddenMoment[] = [];
+  private course = new GameCourseNotes();
   private now = 0;
   private looks = 0;
   /** Told by the built-in player, when one played. */
@@ -160,7 +162,7 @@ export class GameWatcher {
   private state(news: Record<string, unknown>): void {
     for (const [field, value] of Object.entries(news)) {
       if (!['number', 'string', 'boolean'].includes(typeof value)) continue;
-      const before = this.fields.get(field); this.fields.set(field, value as number);
+      const before = this.fields.get(field); this.fields.set(field, value as number); this.course.state(this.now, field, value);
       if (before !== undefined) for (const input of this.inputs) if (!input.fields.has(field)) input.answered = true;
       if (this.free()) this.fieldAt.set(field, this.now);
       if (typeof before === 'number' && typeof value === 'number' && value < before && this.healthy(field, before)) {
@@ -169,11 +171,7 @@ export class GameWatcher {
       }
     }
   }
-  private healthy(field: string, before: number): boolean {
-    if (HEALTHY.test(field)) return !/max|best|total/i.test(field);
-    const max = ['max_' + field, field.replace(/(^|\.)(\w)(\w*)$/, (_, dot: string, first: string, rest: string) => `${dot}max${first.toUpperCase()}${rest}`)].map(name => this.fields.get(name)).find(real);
-    return max !== undefined && before <= max && !/energy|mana|oil|ammo|stamina|time/i.test(field);
-  }
+  private healthy(field: string, before: number): boolean { return isHealthField(field, before, name => this.fields.get(name)); }
   private words(id: number, words: string): void {
     const thing = this.things.get(id); if (!thing) return;
     if (thing.words !== undefined && thing.words !== words) this.answer(thing.id);
@@ -353,6 +351,7 @@ export class GameWatcher {
     const on = kind === 'press' ? said(what) : words ? `"${words}"` : !drawn || big ? 'the background' : drawn.pic.kind.split(' ')[0]!;
     // What happens from here on may answer this one, so the time of the ones before it is over.
     for (const input of this.inputs.splice(0)) this.judge(input, ms);
+    this.course.press(ms);
     const before = ms - 3000, stirs = [...this.things.values()].filter(thing => (this.stirred.get(thing.id) ?? -1e9) > before).map(thing => thing.id); this.lastInput = ms;
     this.inputs.push({ ms, kind, on, answered: false, busy: [...this.fields].some(([field, value]) => value === true && BUSY.test(field)),
       things: new Set(stirs), fields: new Set([...this.fieldAt].filter(([, at]) => at > before).map(([field]) => field)), births: new Set(this.births.filter(one => one.free && one.ms > before).map(one => one.thing.pic.kind)) });
@@ -416,8 +415,8 @@ export class GameWatcher {
   }
 
   report(): GameWatchReport {
-    const hidden = gameHiddenOf(this.unseen);
-    return { looks: this.looks, blows: this.blows(), clicks: this.dead('click'), presses: this.dead('press'), numbers: this.counted(), stiff: this.stiffness(), late: this.lateness(), ...(hidden.length ? { hidden } : {}), ...(this.round ? { round: this.round } : {}) };
+    const hidden = gameHiddenOf(this.unseen), course = this.course.report(this.now);
+    return { looks: this.looks, blows: this.blows(), clicks: this.dead('click'), presses: this.dead('press'), numbers: this.counted(), stiff: this.stiffness(), late: this.lateness(), ...(hidden.length ? { hidden } : {}), ...(this.round ? { round: this.round } : {}), ...(course ? { course } : {}) };
   }
 }
 
@@ -443,6 +442,7 @@ export function checkedGameWatchReport(value: unknown): GameWatchReport | null {
   };
   if (input.hidden !== undefined) { if (Array.isArray(input.hidden) && input.hidden.length <= GAME_HIDDEN.things && input.hidden.every(isGameHidden)) report.hidden = input.hidden.map(({ name, seconds, times, at }) => ({ name, seconds, times, at })); else wrong = true; }
   if (input.round !== undefined) { const round = checkedGameBlindRound(input.round); if (round) report.round = round; else wrong = true; }
+  if (input.course !== undefined) { const course = checkedGameCourse(input.course); if (course) report.course = course; else wrong = true; }
   if (input.heard !== undefined) { const heard = checkedGameHeardReport(input.heard); if (heard) report.heard = heard; else wrong = true; }
   return wrong ? null : report;
 }

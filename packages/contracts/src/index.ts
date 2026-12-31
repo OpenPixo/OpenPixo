@@ -47,6 +47,7 @@ export * from './api/game-reload.js';
 export * from './api/game-hidden.js';
 export * from './api/game-hidden-page.js';
 export * from './api/game-blind-players.js';
+export * from './api/game-course.js';
 export * from './api/game-watch.js';
 export * from './api/game-watch-page.js';
 export * from './api/game-look.js';

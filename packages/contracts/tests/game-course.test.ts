@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { checkedGameCourse, checkedGameWatchReport, GAME_COURSE, gameCourseGap, gameCourseText, GameWatcher } from '../src/index.js';
+
+/** A round as its notes come in: `state` every tenth of a second, `presses` at these seconds. */
+function round(seconds: number, state: (second: number) => Record<string, unknown>, presses: number[]) {
+  const watcher = new GameWatcher({ width: 1280, height: 720 }), last = new Map<string, unknown>(); let next = 0;
+  for (let tick = 0; tick <= seconds * 10; tick++) {
+    const news = Object.fromEntries(Object.entries(state(tick / 10)).filter(([key, value]) => last.get(key) !== value));
+    for (const [key, value] of Object.entries(news)) last.set(key, value);
+    watcher.add([['s', tick * 100, [], []], ...(Object.keys(news).length ? [['f', news]] : [])]);
+    while (next < presses.length && presses[next]! * 1000 <= tick * 100) { watcher.add([['i', presses[next]! * 1000, 'press', 'KeyJ', []]]); next++; }
+  }
+  return watcher.report().course!;
+}
+
+// 2026-12-31: every test round had passed, and nobody saw that a player waits for seventeen seconds and is never in danger.
+describe('how a round went', () => {
+  const duel = round(40, second => ({ phase: second < 5 ? 'title' : second < 35 ? 'fight' : 'won', elapsed: second, hp: second < 20 ? 70 : 66, max_hp: 70, foe_hp: Math.max(0, 60 - Math.floor(second / 5) * 10),
+    x: second * 3, music: second < 1 ? 0 : 0.5, dug: Math.floor(second), target: 3 }), [6, 7, 9, 26, 27, 34]);
+
+  it('keeps what the game did, every press and the numbers that say most, health first', () => {
+    expect(duel.phases).toEqual([{ atMs: 0, name: 'title' }, { atMs: 5000, name: 'fight' }, { atMs: 35_000, name: 'won' }]);
+    expect(duel.presses).toEqual([6000, 7000, 9000, 26_000, 27_000, 34_000]);
+    // Not the clock that runs along with it, not where somebody stands, no setting and nothing that never changes.
+    expect(new Set(duel.numbers.slice(0, 2).map(({ field }) => field))).toEqual(new Set(['hp', 'foe_hp']));
+    expect(duel.numbers.map(({ field }) => field).slice(2)).toEqual(['dug']);
+    expect(duel.numbers.find(({ field }) => field === 'hp')!.points).toEqual([[0, 70], [20_000, 66]]);
+  });
+
+  it('says the longest time in which nobody did anything, and how low a number went', () => {
+    expect(gameCourseGap(duel)).toEqual({ atMs: 9000, ms: 17_000 });
+    expect(gameCourseText(duel)).toContain('longest time between two presses 17.0 s, from 9.0 s on');
+    expect(gameCourseText(duel)).toContain('hp 70 at first, 66 at its lowest, 66 at the end');
+    expect(gameCourseText(duel, { blind: true })).not.toContain('presses');
+  });
+
+  it('takes a clock that runs down for a danger, and a list of somebodies as one', () => {
+    const { numbers } = round(20, second => ({ time_left: Math.max(0, 15 - Math.floor(second)) + (second > 8 ? 4 : 0), 'team.0.hp': second < 4 ? 30 : 10, 'team.1.hp': second < 9 ? 20 : 0 }), [1, 2]);
+    expect(numbers.map(({ field }) => field)).toEqual(['team.*.hp', 'time_left']);
+    expect(numbers[0]!.points).toEqual([[0, 50], [4000, 30], [9000, 10]]);
+  });
+
+  it('is short whatever the game tells, and loses no fall', () => {
+    const long = round(600, second => Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`stat_${'abcdefghijkl'[i]}`, second === 300 && i === 0 ? -5 : Math.round(Math.sin(second + i) * 100)])), Array.from({ length: 5000 }, (_, i) => i / 10));
+    expect(long.numbers).toHaveLength(GAME_COURSE.numbers);
+    for (const { points } of long.numbers) expect(points.length).toBeLessThanOrEqual(GAME_COURSE.points);
+    for (const { points } of long.numbers) expect(Math.min(...points.map(([, value]) => value))).toBeLessThanOrEqual(-99);
+    expect(checkedGameCourse(JSON.parse(JSON.stringify(long)))).toEqual(long);
+  });
+
+  it('is nothing in a game that tells nothing and is not played', () => {
+    const watcher = new GameWatcher({ width: 1280, height: 720 }); watcher.add([['s', 0, [], []], ['s', 5000, [], []]]);
+    expect(watcher.report().course).toBeUndefined();
+  });
+
+  it('is taken from an agent\'s process only as what it is', () => {
+    expect(checkedGameCourse(duel)).toEqual(duel);
+    for (const wrong of [null, {}, { ...duel, ms: -1 }, { ...duel, presses: ['1'] }, { ...duel, phases: [{ atMs: 0, name: 'a\nb' }] }, { ...duel, numbers: [{ field: 'hp', points: [[0, 'x']] }] }, { ...duel, numbers: [{ field: 'hp', points: [] }] }]) expect(checkedGameCourse(wrong)).toBeNull();
+    const report = { looks: 1, blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [] };
+    expect(checkedGameWatchReport({ ...report, course: duel })).toEqual({ ...report, course: duel });
+    expect(checkedGameWatchReport({ ...report, course: { ...duel, ms: 'long' } })).toBeNull();
+  });
+});

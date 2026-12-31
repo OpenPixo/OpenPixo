@@ -1,4 +1,4 @@
-import { GAME_ASSERTION_LIMITS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, checkedGameFreezes, checkedGameLookReport, checkedGameMomentClaims, checkedGameReloads, checkedGameWatchReport, gameFastStateFields, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot,
+import { GAME_ASSERTION_LIMITS, GAME_BURST, GAME_COURSE, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_SEEDED_PRESETS, checkedGameFreezes, checkedGameLookReport, checkedGameMomentClaims, checkedGameReloads, checkedGameWatchReport, gameFastStateFields, isGamePlaytestPresetId, isGamePlaytestSeed, isGameSnapshot,
   parseGamePlayerPath, parseGameUrlQuery, parseGameViewport, type GameAssertionReport, type GameFastState, type GameSnapshot,
   type GamePlaytestComparison, type GamePlaytestReport, type GameVerifyScreenshot } from '@openpixo/contracts';
 
@@ -82,6 +82,7 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
   try { viewport = value.viewport === undefined ? undefined : parseGameViewport(value.viewport); } catch { return invalid(); }
   let query: string | undefined;
   try { query = value.query === undefined ? undefined : parseGameUrlQuery(value.query); } catch { return invalid(); }
+  if (value.course !== undefined && (value.fast !== true || typeof value.course !== 'string' || value.course.length > GAME_COURSE.text || /[\u0000-\u001f\u007f]/.test(value.course))) return invalid();
   if (value.fast !== true && (value.player !== undefined || value.states !== undefined || value.watch !== undefined)) return invalid();
   // Reports from before the watcher have none.
   const watch = value.watch === undefined ? undefined : checkedGameWatchReport(value.watch);
@@ -106,7 +107,7 @@ export function normalizeGamePlaytestReport(value: GamePlaytestReport, shots: Ga
     ...(typeof value.inputReplayed === 'boolean' ? { inputReplayed: value.inputReplayed && value.completed && value.inputSupported } : {}),
     ...(value.assertions !== undefined ? { snapshots, assertions: checkedAssertions(value.assertions, snapshots) } : {}),
     frames, console: messages, pageErrors: value.pageErrors, fps: fps ? { min: fps.min, avg: fps.avg, samples: fps.samples } : null, ...(freezes ? { freezes } : {}), ...(reloads?.length ? { reloads } : {}),
-    ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}), ...(bursts.length ? { bursts } : {}), ...(comparisons?.length ? { comparisons } : {}), ...(moments.length ? { moments } : {}), ...(watch ? { watch } : {}), ...(look ? { look } : {}),
+    ...(value.reasonCode ? { reasonCode: value.reasonCode } : {}), ...(overview ? { overview } : {}), ...(value.course === undefined ? {} : { course: value.course }), ...(bursts.length ? { bursts } : {}), ...(comparisons?.length ? { comparisons } : {}), ...(moments.length ? { moments } : {}), ...(watch ? { watch } : {}), ...(look ? { look } : {}),
     ...(value.preset !== undefined ? { preset: value.preset } : {}), ...(seeded ? { seed: value.seed! } : {}),
     ...(viewport ? { viewport } : {}), ...(query ? { query } : {}), ...fast };
 }

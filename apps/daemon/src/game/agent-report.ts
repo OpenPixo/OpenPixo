@@ -21,10 +21,10 @@ export function gameAgentReport<Result extends object>(result: Result): Record<s
 
 /** The pictures to open and what went wrong come first, the long lists last. */
 function briefPlaytest(playtest: GamePlaytestReport): Record<string, unknown> {
-  const { overview, bursts, comparisons, moments, pageErrors, console: messages, assertions, frames, snapshots, states, ...rest } = playtest as GamePlaytestReport & { states?: unknown };
+  const { overview, course, bursts, comparisons, moments, pageErrors, console: messages, assertions, frames, snapshots, states, ...rest } = playtest as GamePlaytestReport & { states?: unknown };
   // The overview shows every frame. Only the ones the script named are worth a line of their own.
   const named = overview ? frames?.filter(frame => frame.label) : frames;
-  return { ...rest, overview, bursts, comparisons, moments, assertions, pageErrors,
+  return { ...rest, overview, course, bursts, comparisons, moments, assertions, pageErrors,
     console: messages?.filter(message => !NOISE.test(message.text)), frames: named, snapshots, states };
 }
 
