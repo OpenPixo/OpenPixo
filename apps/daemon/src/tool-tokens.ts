@@ -46,6 +46,7 @@ export const CHAT_TOOL_ENDPOINTS = [
   '/api/projects/:id/game/maps',
   '/api/projects/:id/game/maps/reader',
   '/api/projects/:id/game/maps/:map/drawing',
+  '/api/projects/:id/game/effects/kit',
   '/api/projects/:id/game/picture/player',
   '/api/projects/:id/game/worker/:role',
   '/api/projects/:id/game/scaffold',

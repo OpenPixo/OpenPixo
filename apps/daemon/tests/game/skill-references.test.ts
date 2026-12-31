@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { composeOpenPixoGamePrompt, parseGamePlaytestRequest, renderProjectSkillIndex, type GamePlaytestStep } from '@openpixo/contracts';
+import { GAME_EFFECT_LAYER_KEYS, composeOpenPixoGamePrompt, parseGamePlaytestRequest, renderProjectSkillIndex, type GamePlaytestStep } from '@openpixo/contracts';
 import { skillCwdAliasSegment, stageActiveSkill } from '../../src/cwd-aliases.js';
 import { selectDefaultProjectSkills } from '../../src/game/default-skills.js';
 import { composeProjectSkillContext, listSkills, type SkillInfo } from '../../src/skills.js';
@@ -64,6 +64,19 @@ describe('shipped skill references', () => {
     const files = [...rule.matchAll(/`(references\/[^`]+\.md)`/g)].map((match) => match[1]!);
     expect(files).toEqual(['references/reward-moments.md']);
     for (const file of files) expect(existsSync(path.join(SKILLS_ROOT, 'game-feel-juice', file)), file).toBe(true);
+  });
+
+  it('sends an agent to game-effects before it makes an effect, with every key of a file explained there', async () => {
+    const catalog = await listSkills(['', SKILLS_ROOT]), ids = (engine: string) => selectDefaultProjectSkills({ catalog, engine }).map(({ id }) => id);
+    for (const engine of ['godot', 'phaser', 'web-generic']) expect(ids(engine), engine).toContain('game-effects');
+    for (const engine of ['unity', 'threejs']) expect(ids(engine), engine).not.toContain('game-effects');
+    for (const lean of [true, false]) {
+      expect(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' }, lean })).toMatch(/ game effect`[^\n]+`game-effects` skill/u);
+      expect(composeOpenPixoGamePrompt({ gamePlan: { status: 'planning' }, lean })).not.toContain('`game-effects`');
+      expect(composeOpenPixoGamePrompt({ gameSetup: { perspective: 'third-person-3d' }, lean })).not.toContain('`game-effects`');
+    }
+    const guide = readFileSync(path.join(SKILLS_ROOT, 'game-effects', 'SKILL.md'), 'utf8');
+    for (const key of GAME_EFFECT_LAYER_KEYS) expect(guide, key).toContain(`\`${key}\``);
   });
 
   it('offers the turn-based rules and feel review skills on every engine once a game is being built', async () => {

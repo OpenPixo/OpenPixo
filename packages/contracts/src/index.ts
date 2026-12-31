@@ -65,6 +65,7 @@ export * from './api/game-picture.js';
 export * from './api/game-map.js';
 export * from './api/game-side-map.js';
 export * from './api/game-map-over.js';
+export * from './api/game-effect.js';
 export * from './api/design-files.js';
 export * from './api/game-setup.js';
 export * from './api/game-art-plan.js';

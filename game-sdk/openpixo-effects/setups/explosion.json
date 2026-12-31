@@ -1,0 +1,22 @@
+{
+  "flat": 0.5,
+  "layers": [
+    { "name": "light in the air", "art": "glow", "place": "among", "light": true, "life": 0.26, "size": 520, "fade": [[0, 0.95], [0.3, 0.6], [1, 0]], "tint": [[0, "ffd9a0"], [1, "ff5a1e"]] },
+    { "name": "shockwave", "art": "ring", "place": "among", "light": true, "life": 0.3, "size": 350, "grow": [[0, 0.25], [0.4, 0.8], [1, 1]], "fade": [[0, 1], [0.5, 0.8], [1, 0]] },
+    { "name": "cloud", "art": ["cloud1", "cloud2", "cloud3"], "place": "among", "at": 0.01, "count": 8, "life": [0.4, 0.75], "size": [62, 92], "grow": [[0, 0.45], [0.14, 1.05], [0.45, 0.8], [1, 0]], "angle": [-200, 160], "ring": [10, 20], "speed": [350, 510], "drag": 7, "gravity": -60, "turn": [-25, 25], "spin": [-70, 70] },
+    { "name": "heat inside the cloud", "art": "glow", "place": "among", "light": true, "at": 0.03, "life": 0.3, "size": 220, "grow": [[0, 1], [1, 0.6]], "fade": [[0, 1], [0.4, 0.7], [1, 0]], "tint": [[0, "fff0d0"], [1, "ff7030"]] },
+    { "name": "what flies out", "art": ["bit1", "bit2", "bit3"], "count": 12, "life": [0.5, 0.85], "size": [18, 40], "grow": [[0, 1], [0.6, 0.9], [1, 0.25]], "angle": [-190, 10], "ring": 20, "speed": [320, 660], "drag": 1.2, "gravity": 1150, "turn": [0, 360], "spin": [-700, 700] },
+    { "name": "sparks", "art": "spark", "light": true, "count": 12, "life": [0.25, 0.5], "size": [22, 44], "angle": [0, 360], "ring": 20, "speed": [420, 820], "drag": 3.5, "gravity": 500, "face": true, "fade": [[0, 1], [0.6, 0.9], [1, 0]] },
+    { "name": "flash", "art": "flash", "life": 0.1, "size": 240, "turn": [0, 60], "grow": [[0, 0.85], [0.35, 1], [1, 0.25]], "fade": [[0, 1], [0.7, 1], [1, 0]] },
+    { "name": "left in the air", "art": "ember", "light": true, "at": 0.12, "over": 0.45, "count": 9, "life": [0.3, 0.6], "size": [8, 20], "grow": [[0, 0], [0.35, 1], [1, 0]], "angle": [0, 360], "ring": [35, 115], "speed": [5, 25], "gravity": -40 }
+  ],
+  "cues": [{ "do": "stop", "seconds": 0.05 }, { "do": "shake", "seconds": 0.24, "strength": 11 }],
+  "paint": {
+    "flash": "solid: the first instant from the front, nearly white in the middle, uneven rays in the colour of what blows up",
+    "cloud1": "solid: a thick puff of what comes out: fire and smoke, magic, gas, feathers", "cloud2": "solid: another puff", "cloud3": "solid: a third, smaller puff",
+    "bit1": "solid: a piece of what blew up", "bit2": "solid: another piece", "bit3": "solid: a small piece",
+    "spark": "light: one spark flying to the right, bright head on the right, thin tail",
+    "ember": "light: a tiny glowing speck or twinkle",
+    "ring": "light: a thin, uneven ring from the front"
+  }
+}

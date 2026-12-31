@@ -1,0 +1,14 @@
+{
+  "flat": 0.5,
+  "layers": [
+    { "name": "trail", "art": ["wisp1", "wisp2"], "place": "among", "every": 0.025, "life": [0.22, 0.36], "size": [26, 38], "from": [[-4, 4], [-4, 4]], "grow": [[0, 1], [1, 0.2]], "fade": [[0, 0.85], [1, 0]], "turn": [0, 360], "spin": [-160, 160] },
+    { "name": "specks that fall behind", "art": "ember", "light": true, "every": 0.045, "life": [0.25, 0.45], "size": [6, 13], "from": [[-8, 8], [-8, 8]], "angle": [120, 240], "aimed": true, "speed": [30, 110], "gravity": 120, "grow": [[0, 1], [1, 0]] },
+    { "name": "light around it", "art": "glow", "light": true, "follows": true, "size": 120, "grow": [[0, 1], [0.25, 1.12], [0.5, 1], [0.75, 0.9], [1, 1]], "fade": 0.55, "tint": [[0, "ffb45a"], [1, "ffb45a"]] },
+    { "name": "the thing itself", "art": "bolt", "follows": true, "aimed": true, "size": 58, "pivot": [0.72, 0.5], "tall": [[0, 1], [0.12, 1.14], [0.25, 0.94], [0.4, 1.1], [0.6, 0.96], [0.8, 1.08], [1, 1]] }
+  ],
+  "paint": {
+    "bolt": "solid: what flies, pointing right, head at the right, with a short tail",
+    "wisp1": "solid: a small puff of what it leaves behind", "wisp2": "solid: another puff",
+    "ember": "light: a tiny glowing speck"
+  }
+}
