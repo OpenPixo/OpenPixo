@@ -926,6 +926,7 @@ export function NewGameDialog({
               chosen={Boolean(pickedStarter && starter && starter.engine === pickedStarter.engine)} for3d={for3d} named={Boolean(namedStarters.length)} engines={engines} loading={loading}
               open={engineOpen} onOpen={setEngineOpen} onPick={pickStarter} disabled={settled}
               onAuto={() => { setRecheck('idle'); update({ templateId: '' }); }}>
+              {starter?.engine === 'godot' ? <p className={styles.engineWindow} data-testid="engine-window">{t('game.engine.ownWindow')}</p> : null}
               {replaced.length && pickedStarter && starter ? (
                 <Notice tone="warning" className={styles.engineNotice} data-testid="engine-replaced"
                   action={<Button size="sm" variant="ghost" onClick={() => pickStarter(pickedStarter)}>{t('game.engine.keep', { engine: templateLabel(pickedStarter) })}</Button>}>

@@ -276,6 +276,7 @@ export const en = {
   'game.engine.auto': 'Picked for you',
   'game.engine.autoFor3d': 'Picked for you, because you described a 3D game',
   'game.engine.autoNamed': 'You named it in your idea',
+  'game.engine.ownWindow': 'A Godot game opens in its own window, not inside OpenPixo.',
   'game.engine.yours': 'Your choice',
   'game.engine.change': 'Change',
   'game.engine.close': 'Hide engines',

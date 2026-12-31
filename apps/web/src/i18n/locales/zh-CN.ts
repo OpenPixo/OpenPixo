@@ -275,6 +275,7 @@ export const zhCN: Dict = {
   'game.engine.auto': '已为你选好',
   'game.engine.autoFor3d': '你描述的是 3D 游戏，已为你选好',
   'game.engine.autoNamed': '你在想法里写了它',
+  'game.engine.ownWindow': 'Godot 游戏会在单独的窗口里打开，不在 OpenPixo 里面。',
   'game.engine.yours': '你选的',
   'game.engine.change': '更换',
   'game.engine.close': '收起',
