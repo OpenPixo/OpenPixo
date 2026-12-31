@@ -4,6 +4,8 @@
 .root { display: flex; flex-direction: column; gap: 8px; padding: 6px var(--shell-gutter) 12px; min-width: 0; }
 
 .header { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
+/* Only the hint gives way: a button that shrinks cuts its word on both sides. */
+.header > button { flex-shrink: 0; }
 .header h2 { flex-shrink: 0; margin: 0; color: var(--text-strong); font-size: 13px; font-weight: 600; line-height: 20px; }
 .headerHint {
   flex: 1 1 auto;
