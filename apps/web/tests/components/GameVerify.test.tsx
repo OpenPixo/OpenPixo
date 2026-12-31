@@ -537,6 +537,13 @@ it.each([
   for (const line of lines) expect(asked).toContain(`- ${line}`);
 });
 
+it('says one thing, not "1 things"', async () => {
+  const latest: GameVerifyResult = { ...passed, shipping: [{ kind: 'working-files', count: 7, examples: [{ file: 'game/town.gd', line: 12, path: 'references/town.png' }] }] };
+  vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest') ? Response.json(latest) : undefined));
+  renderGameView({}, 'en');
+  expect((await screen.findByTestId('game-verify-summary')).textContent).toContain('1 thing to improve');
+});
+
 // First-time user, 2026-12-30: jam and honey were gone after the preview was enlarged, and the last check said it had passed.
 it.each([
   ['en', ['Gone when the game is enlarged while it runs, until it is started again: jam-jar, honey, flame (3) and 1 more.', 'In the wrong place or size when the game is enlarged while it runs: "Score", sky.'], '2 things to improve', 'Have the AI fix this'],

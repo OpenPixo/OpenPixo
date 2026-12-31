@@ -5346,6 +5346,7 @@ export const en = {
   'gameVerify.drawing.missingPart': '{name} is in the picture, but missing or changed on the screen.',
   'gameVerify.shipping': 'Players of the finished game would notice:',
   'gameVerify.shipping.count': '{count} things to improve',
+  'gameVerify.shipping.one': '1 thing to improve',
   'gameVerify.shipping.ask': 'Have the AI fix this',
   'gameVerify.shipping.prompt': 'Please fix what players of the finished game would notice. The game should look and play as it does now. Check again afterwards.\n{list}',
   'gameVerify.shipping.cutOff': 'On a {screen} screen {percent}% of the game is cut off.',

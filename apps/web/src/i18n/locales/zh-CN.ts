@@ -5325,6 +5325,7 @@ export const zhCN: Dict = {
   'gameVerify.drawing.missingPart': '原图里的 {name} 在画面上看不到，或者变了样。',
   'gameVerify.shipping': '玩家玩到成品时会注意到：',
   'gameVerify.shipping.count': '{count} 处可以改进',
+  'gameVerify.shipping.one': '1 处可以改进',
   'gameVerify.shipping.ask': '让 AI 改好',
   'gameVerify.shipping.prompt': '请改好玩家玩到成品时会注意到的这几处，画面和玩法保持现在的样子，改完再验证一次。\n{list}',
   'gameVerify.shipping.cutOff': '在 {screen} 的屏幕上，画面有 {percent}% 被切掉。',
