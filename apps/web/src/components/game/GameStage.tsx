@@ -133,10 +133,6 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
       <Button size="sm" variant="secondary" onClick={newVersion.take}>{t('panel.game.stoppedAgain')}</Button>
       {onFix && sent !== stopped ? <Button size="sm" variant="primary" onClick={() => { setSent(stopped); onFix(errorForAi(stopped)); }}>{t('panel.game.stoppedFix')}</Button> : null}
     </div> : null}
-    {content.kind === 'live' && newVersion?.waiting && stopped === null ? <div className={`${styles.starterNote} ${styles.newVersion}`} role="status" data-testid="panel-game-new-version">
-      <span>{t('panel.game.newVersionNote')}</span>
-      <Button size="sm" variant="secondary" onClick={newVersion.take}>{t('panel.game.newVersionTake')}</Button>
-    </div> : null}
     {notYet === 'planning' && !newVersion?.waiting && (content.kind === 'live' || content.kind === 'shot') ? <p className={styles.starterNote} role="note">{t('panel.game.starterNote')}</p> : null}
     {notYet && notYet !== 'planning' && content.kind === 'shot' && (playable || building) && onRun && !startingLabel
       ? <p className={styles.starterNote} role="note" data-half-done="true">{t(playable ? 'panel.game.halfDoneNote' : 'panel.game.stillBuildingNote')}</p> : null}

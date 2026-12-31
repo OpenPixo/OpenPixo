@@ -142,6 +142,7 @@ export function GameView({
   const unfinishedCheck = (notYet !== undefined || agentRunning === true) && !verify.fresh && !!verify.result && verify.result.status !== 'passed';
   const busy = playtest.busy || verify.busy || run.installing || run.run.status === 'starting';
   const calm = !busy && !mark.failed && ['idle', 'running', 'exited'].includes(run.run.status);
+  const newer = stage.kind === 'live' && version.waiting && version.stopped === null;
   const statusText = playtest.busy ? t('gamePlaytest.running') : verify.busy ? t('gameVerify.running') : mark.failed ? t('panel.game.markNoPicture') : run.statusLabel;
 
   const playtestItems: GameToolbarMenuItem[] = [
@@ -173,7 +174,12 @@ export function GameView({
         ) : null}
         {shareAvailable ? <ShareButton onClick={() => setShareOpen(true)} /> : null}
         <span className={toolbar.spacer} />
-        <span className={styles.status} role="status" aria-live="polite" data-calm={calm || undefined} data-testid="panel-game-status">
+        {/* Not over the game: there it covered the score and the pause button of an upright game for as long as somebody played. */}
+        {newer ? <>
+          <span className={styles.newer} role="status" title={t('panel.game.newVersionNote')} data-testid="panel-game-new-version">{t('panel.game.newVersionNote')}</span>
+          <Button size="sm" variant="primary" className={styles.take} title={t('panel.game.newVersionNote')} onClick={version.take}>{t('panel.game.newVersionTake')}</Button>
+        </> : null}
+        <span className={styles.status} hidden={newer && calm} role="status" aria-live="polite" data-calm={calm || undefined} data-testid="panel-game-status">
           {busy ? <LoaderCircle size={13} aria-hidden="true" className={styles.spinner} /> : null}
           <span className={styles.statusText}>{statusText}</span>
         </span>
