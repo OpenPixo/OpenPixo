@@ -446,7 +446,7 @@ export function checkedGameWatchReport(value: unknown): GameWatchReport | null {
   };
   if (input.hidden !== undefined) { if (Array.isArray(input.hidden) && input.hidden.length <= GAME_HIDDEN.things && input.hidden.every(isGameHidden)) report.hidden = input.hidden.map(({ name, seconds, times, at }) => ({ name, seconds, times, at })); else wrong = true; }
   if (input.round !== undefined) { const round = checkedGameBlindRound(input.round); if (round) report.round = round; else wrong = true; }
-  if (input.course !== undefined) { const course = checkedGameCourse(input.course); if (course) report.course = course; else wrong = true; }
+  if (input.course !== undefined) { const course = checkedGameCourse(input.course); if (course) report.course = course; } // Only a drawing: without it the notes still stand.
   if (input.heard !== undefined) { const heard = checkedGameHeardReport(input.heard); if (heard) report.heard = heard; else wrong = true; }
   return wrong ? null : report;
 }

@@ -45,6 +45,15 @@ describe('how a round went', () => {
     expect(watcher.report().course!.holds).toEqual([[1000, 5050], [9000, 30_000]]);
   });
 
+  // The game is looked at thirty times a second, and a key goes down between two looks. One round of 2026-12-31 was lost by it.
+  it('lasts as long as what was done in it', () => {
+    const watcher = new GameWatcher({ width: 1280, height: 720 });
+    watcher.add([['s', 0, [], []]]); watcher.input(500, 'press', 'KeyJ'); watcher.hand(900.4, true); watcher.hand(980, false); watcher.input(1010, 'press', 'KeyK'); watcher.hand(1020.6, true);
+    const { course } = watcher.report();
+    expect(course).toMatchObject({ ms: 1021, presses: [500, 1010], holds: [[900, 1021]] });
+    expect(checkedGameCourse(course)).toEqual(course);
+  });
+
   it('leaves out a clock that only starts again, and which way somebody looks', () => {
     const { numbers } = round(30, second => ({ elapsed: second < 2 ? second : second - 2, 'player.facing': second % 6 < 3 ? 1 : -1, gold: Math.floor(second / 5) }), [1, 2]);
     expect(numbers.map(({ field }) => field)).toEqual(['gold']);
@@ -74,6 +83,6 @@ describe('how a round went', () => {
     for (const wrong of [null, {}, { ...duel, ms: -1 }, { ...duel, presses: ['1'] }, { ...duel, holds: [[5, 2]] }, { ...duel, phases: [{ atMs: 0, name: 'a\nb' }] }, { ...duel, numbers: [{ field: 'hp', points: [[0, 'x']] }] }, { ...duel, numbers: [{ field: 'hp', points: [] }] }]) expect(checkedGameCourse(wrong)).toBeNull();
     const report = { looks: 1, blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [] };
     expect(checkedGameWatchReport({ ...report, course: duel })).toEqual({ ...report, course: duel });
-    expect(checkedGameWatchReport({ ...report, course: { ...duel, ms: 'long' } })).toBeNull();
+    expect(checkedGameWatchReport({ ...report, course: { ...duel, ms: 'long' } })).toEqual(report);
   });
 });

@@ -80,7 +80,9 @@ export class GameCourseNotes {
     const list = this.told.get(field);
     if (!list) this.told.set(field, [[at, value]]); else if (list.length < 40_000) list.push([at, value]);
   }
-  report(ms: number): GameCourse | null {
+  report(seen: number): GameCourse | null {
+    // A key goes down after the last look at the game, too.
+    const ms = Math.max(Math.round(seen), this.presses.at(-1) ?? 0, this.since ?? 0, this.holds.at(-1)?.[0] ?? 0);
     const first = (field: string) => this.told.get(field)?.[0]?.[1];
     const groups = new Map<string, string[]>();
     for (const field of this.told.keys()) { const name = together(field); groups.set(name, [...groups.get(name) ?? [], field]); }
@@ -105,7 +107,7 @@ export class GameCourseNotes {
     const numbers = lines.sort((a, b) => b.weight - a.weight).slice(0, GAME_COURSE.numbers).map(({ field, points }) => ({ field, points }));
     const phases = [...this.doing.values()].sort((a, b) => b.length - a.length)[0]?.slice(0, GAME_COURSE.phases) ?? [];
     if (this.presses.length < 2 && !numbers.length) return null;
-    return { ms: Math.round(ms), presses: this.presses.slice(0, GAME_COURSE.presses), holds: this.holds.map(([from, to]) => [from, Math.min(to, Math.round(ms))]), phases, numbers };
+    return { ms, presses: this.presses.slice(0, GAME_COURSE.presses), holds: this.holds.map(([from, to]) => [from, Math.min(to, ms)]), phases, numbers };
   }
 }
 
