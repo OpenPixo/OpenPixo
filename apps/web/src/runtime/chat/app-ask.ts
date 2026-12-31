@@ -23,6 +23,7 @@ const ASKS = [
   ['chat.nextStage.askRecord', 'chat.nextStage.finish'],
   ['chat.nextStage.askLacks', 'chat.nextStage.makeLacks'],
   ['chat.nextStage.askUnseen', 'chat.nextStage.makeSeen'],
+  ['chat.freshLook.playMessage', 'chat.freshLook.play'],
   ['assistant.cutShortOutputMessage', 'assistant.continueCutShort'],
   ['assistant.cutShortStepsMessage', 'assistant.continueCutShort'],
   ['assistant.continueRemainingMessage', 'assistant.continueRemaining'],
@@ -69,6 +70,11 @@ export function appAsk(content: string, t: Translate): AppAsk | null {
     if (found) return { title: t(title, found.groups), note: '' };
   }
   return null;
+}
+
+/** Whether the user already asked for a round of the AI's own (`chat.freshLook.play`) with this message. */
+export function asksForRound(content: string, t: Translate): boolean {
+  return appAsk(content, t)?.title === t('chat.freshLook.play');
 }
 
 /** A user message in a few words, for a list of them: the button pressed, or what was answered to a question. */

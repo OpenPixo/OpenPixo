@@ -101,14 +101,10 @@ describe('a build reply\'s stage label', () => {
     const en = renderFreshLookKickoff({ stage: 1, total: 3, locale: 'en' }), zh = renderFreshLookKickoff({ stage: 2, total: 2, locale: 'zh-CN' });
     expect(en).toMatch(/^Continuing in this new conversation: Stage 1 of 3 is built[^\n]+What did the game lose[^\n]+Keep what plays or reads better than the picture, and what the plan changed on purpose/u);
     expect(zh).toMatch(/^在这个新对话里继续：阶段 2 \/ 共 2 已经做好[^\n]+丢了什么[^\n]+都保留/u);
-    // How a round plays is on the same table: a round that wins itself was put off as polish (2026-12-31).
-    expect(en).toMatch(/^[^\n]+`pixo game playtest --fast`[^\n]+Repair it now, not in a later stage[^\n]+tell me at the end what plays differently/u);
-    expect(zh).toMatch(/^[^\n]+`pixo game playtest --fast`[^\n]+现在就修，不要留到后面的阶段[^\n]+玩起来哪里不一样/u);
-    // The plan's promise is the measure, so a game about resting is not given a danger nobody asked for.
-    expect(en).toMatch(/feeling the plan promises, up to its last moment\?[^\n]+as big a loss as a broken screen[^\n]+where it promises calm, it stays calm/u);
-    expect(zh).toMatch(/计划答应的感觉吗？[^\n]+和画面坏了一样严重[^\n]+计划要轻松的，就一直轻松/u);
+    // How the game plays is the user's: they ask for a round with a button of its own, and nothing here changes it unasked.
+    for (const words of [en, zh]) expect(words).not.toMatch(/playtest|whole round|一局|challenge|挑战/u);
     // Conversations opened with an earlier wording are still about that stage.
-    expect(kickoffStage('Continuing in this new conversation: Stage 2 of 3 is built and can be played. Now look at it with fresh eyes. Play up to every screen.', 3)).toBe(2);
+    expect(kickoffStage('Continuing in this new conversation: Stage 2 of 3 is built and can be played. Now look at it with fresh eyes. Play up to every screen. Then play the stage once from its start to its end.', 3)).toBe(2);
     // The turn it starts works on that stage, whatever its reply calls it.
     expect([kickoffStage(en, 3), kickoffStage(`${zh}\n\n慢慢来。`, 2), kickoffStage(renderNextStageKickoff({ stage: 3, total: 3, locale: 'en' }), 3), kickoffStage('Build it', 3)]).toEqual([1, 2, 3, null]);
     expect([en, `${zh}\n\n慢慢来。`, renderNextStageKickoff({ stage: 2, total: 3, locale: 'en' }), 'Now look at it with fresh eyes'].map(isFreshLookKickoff)).toEqual([true, true, false, false]);

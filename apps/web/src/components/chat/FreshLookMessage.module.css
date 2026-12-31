@@ -13,5 +13,7 @@
 .ask { line-height: 1.6; font-weight: 600; }
 .card p { margin: 0; line-height: 1.6; }
 .card .note { white-space: pre-wrap; }
+.offer { display: grid; justify-items: start; gap: 6px; }
+.offer p { font-size: var(--chat-t-mini); color: var(--chat-text-soft); }
 .card summary { cursor: pointer; font-size: var(--chat-t-mini); color: var(--chat-text-soft); }
 .card details p { margin-top: 6px; font-size: var(--chat-t-mini); color: var(--chat-text-soft); white-space: pre-wrap; }

@@ -10,6 +10,7 @@ import { ChatPane } from '../../src/components/ChatPane';
 import { refreshGamePlan } from '../../src/components/game-plan/useGamePlan';
 import { I18nProvider } from '../../src/i18n';
 import { en } from '../../src/i18n/locales/en';
+import { zhCN } from '../../src/i18n/locales/zh-CN';
 import { RUNS_CHANGED_EVENT } from '../../src/providers/daemon';
 import type { ChatMessage, ProjectMetadata } from '../../src/types';
 import { planChange, planFile, planView, waitingPlanView } from '../helpers/game-plan';
@@ -569,6 +570,66 @@ describe('the next stage from the plan', () => {
         await settle();
         expect(new Set(reached)).toEqual(new Set([expected]));
       }
+    });
+
+    describe('the round the user can have the AI play', () => {
+      const look = (stage = 3, locale: 'en' | 'zh-CN' = 'en'): ChatMessage => ({ id: 'ask', role: 'user', content: renderFreshLookKickoff({ stage, total: 4, locale }), createdAt: 1 });
+      const looking = [look(), building[1]!], looked = [look(), done[1]!];
+      const play = (locale: typeof en = en) => screen.queryByRole('button', { name: locale['chat.freshLook.play'] });
+
+      it.each([['while the look still works', looking, true], ['once the look is done', looked, false]])('waits for a click, %s, and says before it that the game may play differently', async (_name, messages, streaming) => {
+        plan = ready();
+        const onSend = vi.fn();
+        show({ messages, streaming, onSend });
+        await waitFor(() => expect(play()).toBeVisible());
+        expect(screen.getByTestId('fresh-look-message')).toHaveTextContent(en['chat.freshLook.playHint']);
+        await settle();
+        expect(onSend).not.toHaveBeenCalled();
+        fireEvent.click(play()!);
+        await settle();
+        expect(onSend.mock.calls).toEqual([[en['chat.freshLook.playMessage'].replace('{stage}', '3'), []]]);
+      });
+
+      it('asks in the language of the look, also while the AI works', async () => {
+        plan = ready();
+        const onSend = vi.fn();
+        show({ messages: [look(3, 'zh-CN'), building[1]!], streaming: true, onSend });
+        await waitFor(() => expect(play()).toBeVisible());
+        fireEvent.click(play()!);
+        await settle();
+        expect(onSend.mock.calls).toEqual([[zhCN['chat.freshLook.playMessage'].replace('{stage}', '3'), []]]);
+      });
+
+      const asked = en['chat.freshLook.playMessage'].replace('{stage}', '3');
+      it('is asked for once, and stands in the queue as the button that was pressed', async () => {
+        plan = ready();
+        const { update } = show({ messages: looking, streaming: true, queuedItems: [{ id: 'q', prompt: asked, attachments: [] }] } as never);
+        await settle();
+        expect(play()).toBeNull();
+        expect(screen.getByTestId('chat-queued-send-row')).toHaveTextContent(en['chat.freshLook.play']);
+        expect(screen.getByTestId('chat-queued-send-row')).not.toHaveTextContent('from its start to its end');
+        // Taken out of the queue again, it can be asked for again.
+        update({ queuedItems: [] } as never);
+        await waitFor(() => expect(play()).toBeVisible());
+        update({ messages: [...looked, { id: 'play', role: 'user', content: asked, createdAt: 4 }, { ...building[1]!, id: 'round', createdAt: 5, startedAt: 5, runId: 'run-2' }], queuedItems: [] } as never);
+        await settle();
+        expect(play()).toBeNull();
+        expect(screen.getByTestId('app-ask-message')).toHaveTextContent(en['chat.freshLook.play']);
+      });
+
+      it.each<[string, Partial<ComponentProps<typeof ChatPane>>, () => void]>([
+        ['the game is at another stage by now', { messages: [look(2), done[1]!] }, () => {}],
+        ['another conversation works on the game', { messages: looked }, () => { runs = [{ id: 'run-9', projectId: `rain-${project + 1}`, status: 'running', createdAt: 9, updatedAt: 9 }]; }],
+        ['somebody only looks on', { messages: looked, viewerOnly: true }, () => {}],
+      ])('is not offered when %s', async (_name, props, given) => {
+        plan = ready();
+        given();
+        show({ ...props });
+        await screen.findByTestId('fresh-look-message');
+        await settle();
+        await settle();
+        expect(play()).toBeNull();
+      });
     });
 
     // Going on there would have put a second agent to work on the same files.

@@ -15,6 +15,7 @@ describe('a message the app wrote', () => {
     expect(appAsk(zh('chat.gamePlan.fixMessage', { problems: '- 阶段没有编号' }), en)?.title).toBe(en('chat.gamePlan.fix'));
     expect(appAsk(en('chat.resumeRunMessage'), zh)?.title).toBe(zh('chat.resumeRunCta'));
     expect(appAsk(en('chat.nextStage.askUnseen', { stage: 2, list: 'the storm, the bridge' }), en)?.title).toBe(en('chat.nextStage.makeSeen'));
+    expect(appAsk(en('chat.freshLook.playMessage', { stage: 2 }), zh)?.title).toBe(zh('chat.freshLook.play'));
   });
 
   it('keeps what the user wrote beside the button as theirs', () => {
@@ -27,9 +28,18 @@ describe('a message the app wrote', () => {
     'The plan is approved by my daughter, go!',
     '请按已批准的计划，把桥修好',
     'Continue',
+    'Play stage 1 once and tell me if it is too easy',
     renderFreshLookKickoff({ stage: 1, total: 3, locale: 'en' }),
   ])('is not made of what somebody typed, or of the message with its own card: %s', (typed) => {
     expect(appAsk(typed, en)).toBeNull();
+  });
+});
+
+// The look beside the pictures runs by itself, so what it may do to the game is said here and not there (2027-01-01).
+describe('a round the user asks the AI to play', () => {
+  it('goes by the feeling the plan promises, and says what it changed', () => {
+    expect(en('chat.freshLook.playMessage', { stage: 2 })).toMatch(/^Play stage 2 once[^\n]+`pixo game playtest --fast`[^\n]+feeling the plan promises, up to its last moment\?[^\n]+where it promises calm, it stays calm[^\n]+tell me at the end what plays differently/u);
+    expect(zh('chat.freshLook.playMessage', { stage: 2 })).toMatch(/^把阶段 2 [^\n]+`pixo game playtest --fast`[^\n]+计划答应的感觉吗？[^\n]+计划要轻松的，就一直轻松[^\n]+玩起来哪里不一样/u);
   });
 });
 
