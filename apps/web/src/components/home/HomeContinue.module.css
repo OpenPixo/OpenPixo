@@ -4,6 +4,7 @@
 .link { color: var(--ink-2); gap: 6px; }
 .row { display: flex; align-items: center; gap: 20px; padding: 8px 18px 8px 8px; }
 .thumbnail { width: 196px; height: 104px; flex: none; border-radius: 11px; object-fit: cover; background: var(--violet-soft); }
+.noPicture { display: grid; place-items: center; color: var(--violet); }
 .identity { min-width: 100px; }
 .identity h3 { margin: 0; color: var(--ink); font: 600 18px/1.35 var(--sans); letter-spacing: -.02em; overflow-wrap: anywhere; }
 .subtitle { margin: 3px 0 0; color: var(--ink-2); font-size: 14px; }

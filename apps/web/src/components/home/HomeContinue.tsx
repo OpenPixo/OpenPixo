@@ -1,14 +1,13 @@
 import { useId, useState } from 'react';
 import { Button, Card } from '@openpixo/components';
 import type { GameTemplateSummary } from '@openpixo/contracts';
-import { ArrowRight, Play } from 'lucide-react';
+import { ArrowRight, Gamepad2, Play } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import { useProjectOpenIntent } from '../../hooks/useProjectOpenIntent';
 import { queueProjectGameStart } from '../../state/game-start-request';
 import type { Project } from '../../types';
 import { relativeTimeLong } from '../../utils/chatTime';
 import { useQuestProgress } from '../quest/useQuestProgress';
-import { templateCover } from './HomeTemplates';
 import { useHomeProjectFacts } from './useHomeProjectFacts';
 import styles from './HomeContinue.module.css';
 
@@ -38,8 +37,8 @@ export function HomeContinue({ projects, templates, loading, onOpenProject, onVi
   const styleCover = project.metadata?.artStyleId
     ? `/api/styles/${encodeURIComponent(project.metadata.artStyleId)}/previews/0`
     : undefined;
-  const fallbackCover = templateCover(template ?? { id: '', engine: project.metadata?.engineProfile?.engine ?? 'web-generic', name: '', description: '' });
-  const thumbnail = [facts.thumbnail, styleCover, fallbackCover]
+  // A template's own picture is what the game started as. A style preview nobody chose would be the picture of another game.
+  const thumbnail = [facts.thumbnail, styleCover, template?.coverUrl]
     .find((source): source is string => typeof source === 'string' && !failedImages.has(source));
   const verified = quest.data?.steps.some(step => step.id === 'verify' && step.status === 'done');
   // The project page starts it, so that it says so from the first moment. Asked for from here, that page read "not
@@ -57,7 +56,7 @@ export function HomeContinue({ projects, templates, loading, onOpenProject, onVi
     <Card interactive className={styles.row}>
       {thumbnail
         ? <img className={styles.thumbnail} src={thumbnail} alt="" onError={() => setFailedImages(previous => new Set(previous).add(thumbnail))} />
-        : <div className={styles.thumbnail} aria-hidden="true" />}
+        : <div className={`${styles.thumbnail} ${styles.noPicture}`} aria-hidden="true"><Gamepad2 size={28} strokeWidth={1.5} /></div>}
       <div className={styles.identity}>
         <h3>{project.name}</h3>
         <p className={styles.subtitle}>{templateName} · {relativeTimeLong(project.updatedAt, t)}</p>

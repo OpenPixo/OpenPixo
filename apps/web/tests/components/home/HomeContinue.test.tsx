@@ -10,10 +10,9 @@ import { takeProjectGameStart } from '../../../src/state/game-start-request';
 
 const progress = vi.hoisted(() => ({ data: null as ProjectNextStepsResponse | null }));
 vi.mock('../../../src/components/quest/useQuestProgress', () => ({ useQuestProgress: () => progress }));
-vi.mock('../../../src/components/home/HomeTemplates', () => ({ templateCover: () => '/api/styles/pixel-16-bit/previews/0' }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); progress.data = null; });
 const flush = async () => { await act(async () => {}); };
-const template: GameTemplateSummary = { id: 'sample', engine: 'phaser', name: 'Platformer', description: 'Jump into a game' };
+const template: GameTemplateSummary = { id: 'sample', engine: 'phaser', name: 'Platformer', description: 'Jump into a game', coverUrl: '/api/game-templates/sample/cover' };
 function project(id: string, updatedAt: number): Project {
   return { id, name: id, createdAt: 1, updatedAt, skillId: null, metadata: { kind: 'prototype', templateId: template.id } };
 }
@@ -82,7 +81,7 @@ it('keeps the last cover during refresh and never reuses it for a different proj
   expect(fetchMock).toHaveBeenCalledTimes(3);
   expect(document.querySelector('img')?.getAttribute('src')).toContain('path=new.png');
   rerender(home([project('changed game', 2)]));
-  expect(document.querySelector('img')?.getAttribute('src')).toBe('/api/styles/pixel-16-bit/previews/0');
+  expect(document.querySelector('img')?.getAttribute('src')).toBe('/api/game-templates/sample/cover');
   await flush();
   expect(document.querySelector('img')?.getAttribute('src')).toContain('path=cover.png');
 });
@@ -147,7 +146,21 @@ it('falls back when the project image cannot load', async () => {
   await flush();
   const image = document.querySelector('img')!;
   fireEvent.error(image);
-  expect(image.getAttribute('src')).toBe('/api/styles/pixel-16-bit/previews/0');
+  expect(image.getAttribute('src')).toBe('/api/game-templates/sample/cover');
+});
+
+// 2026-12-31: a castle game without a picture of its own stood there with a neon shooter, the preview of some art style.
+it('never shows another game for one that has no picture yet', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ assets: [], nextCursor: null })));
+  for (const templateId of ['phaser3-vite', undefined]) {
+    const game = project(`bare ${templateId}`, 1);
+    game.metadata!.templateId = templateId;
+    const { container, unmount } = render(home([game]));
+    await flush();
+    expect(screen.getByRole('heading', { name: `bare ${templateId}` })).toBeTruthy();
+    expect(container.querySelector('img')).toBeNull();
+    unmount();
+  }
 });
 
 it('survives a malformed assets response without crashing the project row', async () => {
@@ -168,7 +181,7 @@ it('falls back through the project thumbnail, selected style and template cover 
   fireEvent.error(image);
   expect(image.getAttribute('src')).toBe('/api/styles/monochrome-1-bit/previews/0');
   fireEvent.error(image);
-  expect(image.getAttribute('src')).toBe('/api/styles/pixel-16-bit/previews/0');
+  expect(image.getAttribute('src')).toBe('/api/game-templates/sample/cover');
   fireEvent.error(image);
   expect(document.querySelector('img')).toBeNull();
   expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy();
