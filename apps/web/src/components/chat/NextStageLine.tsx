@@ -40,6 +40,7 @@ export function NextStageLine({
   onLook,
   onStartHere,
   onAsk,
+  tAsk,
   onSeeLacks,
 }: {
   plan: GamePlanState | null | undefined;
@@ -62,10 +63,13 @@ export function NextStageLine({
   onStartHere?: ((message: string) => void | Promise<void>) | undefined;
   /** Sends the agent a message the app wrote, on the user's click. */
   onAsk?: ((message: string) => void | Promise<void>) | undefined;
+  /** `t` in the language of the conversation, for what is sent (`translateForAsk`). */
+  tAsk?: ReturnType<typeof useT> | undefined;
   /** Opens the Plan page at the stage's screens, each with what it lacks. */
   onSeeLacks?: (() => void) | undefined;
 }) {
   const t = useT();
+  const ask = tAsk ?? t;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const offer = onStart && !viewerOnly ? nextStageOffer(plan, latestReply, view) : null;
@@ -103,21 +107,21 @@ export function NextStageLine({
   const blocked = status !== null && status !== 'ready';
   // A stale first-screen proof says which screen and what changed, so the user knows what to ask the agent for.
   const stale = status === 'needs-comparison' && current?.firstScreen?.status === 'stale' ? current.firstScreen : null;
-  const staleWords = stale ? { screen: stale.screen ? t('chat.nextStage.screenName', { screen: stale.screen }) : '', changed: firstScreenChangedText(t, stale.changed) } : undefined;
+  const staleWords = (say: typeof t) => (stale ? { screen: stale.screen ? say('chat.nextStage.screenName', { screen: stale.screen }) : '', changed: firstScreenChangedText(say, stale.changed) } : undefined);
   const hint = incomplete ? stageLacksText(t, gaps, untried)
     : status === 'ready' ? t(onStartHere ? 'chat.nextStage.hintHere' : 'chat.nextStage.hint')
-    : stale ? t('chat.nextStage.compareStale', staleWords)
+    : stale ? t('chat.nextStage.compareStale', staleWords(t))
     : status === 'needs-comparison' ? t('chat.nextStage.compare')
     : status === 'needs-record' ? t('chat.nextStage.record')
     : status === 'needs-replay' ? t('chat.nextStage.replay') : status === 'missing' ? t('chat.nextStage.missing') : t('chat.nextStage.checking');
 
   /** What the agent still has to do, as the message that asks for it. */
-  const request = stale ? t('chat.nextStage.askCompareStale', staleWords)
-    : status === 'needs-comparison' ? t('chat.nextStage.askCompare')
-    : status === 'needs-record' ? t('chat.nextStage.askRecord')
-    : status === 'needs-replay' ? t('chat.nextStage.askReplay')
-    : incomplete ? [...(lacks ? [t('chat.nextStage.askLacks', { stage: stage!.number! })] : []),
-      ...(untried.length ? [t('chat.nextStage.askUnseen', { stage: stage!.number!, list: untried.join(t('gameVerify.listSeparator')) })] : [])].join('\n\n') : null;
+  const request = stale ? ask('chat.nextStage.askCompareStale', staleWords(ask))
+    : status === 'needs-comparison' ? ask('chat.nextStage.askCompare')
+    : status === 'needs-record' ? ask('chat.nextStage.askRecord')
+    : status === 'needs-replay' ? ask('chat.nextStage.askReplay')
+    : incomplete ? [...(lacks ? [ask('chat.nextStage.askLacks', { stage: stage!.number! })] : []),
+      ...(untried.length ? [ask('chat.nextStage.askUnseen', { stage: stage!.number!, list: untried.join(ask('gameVerify.listSeparator')) })] : [])].join('\n\n') : null;
 
   const asksAgent = Boolean(request && onAsk);
   const whole = blocked || failed || incomplete;
@@ -137,7 +141,7 @@ export function NextStageLine({
     setBusy(true);
     setFailed(false);
     try {
-      if (onStartHere && shown) await onStartHere(t('chat.nextStage.startHereMessage', { stage: shown.stage, total: shown.total ?? shown.stage }));
+      if (onStartHere && shown) await onStartHere(ask('chat.nextStage.startHereMessage', { stage: shown.stage, total: shown.total ?? shown.stage }));
       else if (!await onStart()) setFailed(true);
     } finally {
       setBusy(false);

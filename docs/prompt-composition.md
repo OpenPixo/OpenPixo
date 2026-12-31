@@ -60,9 +60,13 @@ planning-tool instructions.
 
 `renderLanguageRule` (in the base rules) says everything the user reads is in the user's language:
 replies, form copy, step and stage labels, plans and summaries. Until the user writes in another
-language that is the UI locale, Simplified Chinese for `zh-CN`. The prompt, Game setup values and
+language that is the language of the approved plan (`writtenLanguage`), because a stage starts in a
+new conversation with a message the app wrote. Before there is a plan it is the UI locale, Simplified
+Chinese for `zh-CN`. The prompt, Game setup values and
 tool output are English for the host, so the rule says they are no language signal and setup values
-are translated when shown. The per-turn follow-up protocol restates the locale for resumed turns.
+are translated when shown. The per-turn follow-up protocol restates the same language
+for resumed turns (`suggestionLocale`). What a button sends in the user's name follows the language of
+the conversation, and the chat shows it as that button (`apps/web/src/runtime/chat/app-ask.ts`).
 
 `GameProjectPromptInput.gameExperience` is app config `gameExperience` (`first`, `some`,
 `experienced`), passed by `composeDaemonSystemPrompt`. It renders `## Who you are helping` after Game

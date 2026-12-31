@@ -42,6 +42,7 @@ export function GamePlanBar({
   streaming,
   viewerOnly,
   onAsk,
+  tAsk,
   opensConversation = false,
   onApproved,
 }: {
@@ -54,11 +55,14 @@ export function GamePlanBar({
   viewerOnly?: boolean | undefined;
   /** Sends the agent a message the app wrote, on the user's click. */
   onAsk?: ((message: string) => void | Promise<void>) | undefined;
+  /** `t` in the language of the conversation, for what is sent (`translateForAsk`). */
+  tAsk?: ReturnType<typeof useT> | undefined;
   /** Stage 1 is built in a fresh conversation, leaving planning's long transcript behind. */
   opensConversation?: boolean;
   onApproved: (project: Project) => void | Promise<void>;
 }) {
   const t = useT();
+  const ask = tAsk ?? t;
   const [busy, setBusy] = useState(false);
   /** A refusal is about one plan: the next one starts without it. */
   const [failed, setFailed] = useState<{ messageId: string; reason: keyof Dict } | null>(null);
@@ -70,7 +74,7 @@ export function GamePlanBar({
   const failure = proposal && failed?.messageId === proposal.messageId ? failed.reason : null;
   const hintId = useId();
 
-  async function ask(message: string) {
+  async function send(message: string) {
     if (busy || !onAsk) return;
     setBusy(true);
     try {
@@ -117,7 +121,7 @@ export function GamePlanBar({
           {opensConversation && !problems.length && !outdated ? <p className={styles.hint} id={hintId}>{t('chat.nextStage.approveHint')}</p> : null}
           {outdated ? (
             <div className={styles.foot}>
-              <Button size="sm" variant="primary" disabled={busy || !onAsk} data-testid="game-plan-ask-again" onClick={() => { void ask(t('chat.gamePlan.askAgainMessage')); }}>
+              <Button size="sm" variant="primary" disabled={busy || !onAsk} data-testid="game-plan-ask-again" onClick={() => { void send(ask('chat.gamePlan.askAgainMessage')); }}>
                 {t('chat.gamePlan.askAgain')}
               </Button>
             </div>
@@ -136,7 +140,7 @@ export function GamePlanBar({
               </Button>
               {problems.length ? (
                 <Button size="sm" variant="primary" disabled={busy || !onAsk} data-testid="game-plan-fix"
-                  onClick={() => { void ask(t('chat.gamePlan.fixMessage', { problems: problems.map((problem) => `- ${problemText(t, problem)}`).join('\n') })); }}>
+                  onClick={() => { void send(ask('chat.gamePlan.fixMessage', { problems: problems.map((problem) => `- ${problemText(ask, problem)}`).join('\n') })); }}>
                   {t('chat.gamePlan.fix')}
                 </Button>
               ) : null}

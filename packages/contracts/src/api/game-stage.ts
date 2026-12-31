@@ -112,6 +112,15 @@ export function renderNextStageKickoff(next: NextGameStage): string {
   return `${NEXT_STAGE_KICKOFF_OPENINGS[1]}${done} Build ${label} of the approved plan.`;
 }
 
+/** The stage such a message asks for, and what the user wrote below it. Null for any other message, a fresh look included. */
+export function nextStageKickoffIn(message: string | null | undefined): Pick<NextGameStage, 'stage' | 'total'> & { note: string } | null {
+  const opening = NEXT_STAGE_KICKOFF_OPENINGS.find((words) => message?.startsWith(words));
+  if (!opening) return null;
+  const asked = /(?:请按已批准的计划制作阶段 (\d+)(?: \/ 共 (\d+))?。|Build stage (\d+)(?: of (\d+))? of the approved plan\.)/u.exec(message!);
+  if (!asked) return null;
+  return { stage: Number(asked[1] ?? asked[3]), total: Number(asked[2] ?? asked[4]) || null, note: message!.slice(asked.index + asked[0].length).trim() };
+}
+
 const FRESH_LOOK_WORDS = ['现在请用新的眼光看一遍', 'Now look at it with fresh eyes'] as const;
 
 /**

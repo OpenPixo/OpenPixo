@@ -4031,6 +4031,8 @@ export const en = {
   'assistant.unfinishedDetail': 'This task still has {n} unfinished item(s).',
   'assistant.unfinishedMore': '+{n} more',
   'assistant.continueRemaining': 'Continue remaining tasks',
+  // Sent for the user.
+  'assistant.continueRemainingMessage': 'Continue the remaining unfinished tasks from the previous run. Do not redo completed work. Focus only on these unfinished todos:\n\n{list}\n\nBefore making changes, inspect the current project files as needed. Update TodoWrite as you complete each remaining task.',
   /* A turn that a limit ended early. The two messages are what the continue button sends. */
   'assistant.cutShortLabel': 'Stopped early',
   'assistant.cutShortOutputDetail': 'It reached the length limit for one reply, so the work may not be finished.',
@@ -4039,6 +4041,8 @@ export const en = {
   'assistant.cutShortOutputMessage': 'Your last reply reached the length limit before the work was done. Carry on from where you stopped, in small steps: plan only the first change, make it right away, then go on one piece at a time.',
   'assistant.cutShortStepsMessage': 'Your last turn ran out of steps before the work was done. Carry on from where you stopped. Do not redo finished work or repeat checks that already passed. Make the remaining changes first.',
   'chat.resumeRunCta': 'Continue the run',
+  // Sent for the user.
+  'chat.resumeRunMessage': 'The previous turn was interrupted by a transient failure. If your last response was cut off, continue it from where you left off and keep any work already completed; otherwise complete the original request. Inspect the current project files as needed before making further changes.',
   'chat.runError.contactSupportCta': "Contact us",
   'chat.runError.exportLogsCta': "Export logs",
   'chat.runError.openSettingsCta': 'Open settings',
@@ -4621,6 +4625,7 @@ export const en = {
   'chat.nextStage.start': "Continue stage {stage} of {total} in a new conversation",
   'chat.nextStage.hintHere': "It is in the plan. The AI can start on it in this chat.",
   'chat.nextStage.startHere': "Build stage {stage} of {total}",
+  'chat.nextStage.startOne': "Build stage {stage}",
   // Sent for the user.
   'chat.nextStage.startHereMessage': "Build stage {stage} of {total} of the approved plan now.",
   'chat.nextStage.failed': "The new conversation could not be started. Try again, or continue here.",

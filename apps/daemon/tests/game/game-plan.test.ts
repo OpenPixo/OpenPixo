@@ -282,7 +282,7 @@ describe('the plan state at the daemon HTTP boundary', () => {
       const plan = (extra: string, target = 'references/ui/combat-hud.png') =>
         `第 4 步 / 共 5 步：计划\n画面目标：${target}\n阶段 1：棋盘\n阶段 2：经济\n阶段 3：潮汐\n${extra}\n等待批准。`;
       const read = async () => await (await fetch(`${base}/api/projects/${id}/game-plan`)).json() as GamePlanResponse;
-      const long = plan('说明'.repeat(8200), 'references/ui/combat-hud.png（战斗）');
+      const long = plan('说明'.repeat(GAME_PLAN_RECORD_MAX_CHARS / 2), 'references/ui/combat-hud.png（战斗）');
       expect((await put('long', long)).ok).toBe(true);
       expect(await read()).toMatchObject({ plan: { status: 'planning' }, proposalProblems: [
         { code: 'too-long', length: long.length, max: GAME_PLAN_RECORD_MAX_CHARS },

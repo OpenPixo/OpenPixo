@@ -86,6 +86,7 @@ import {
 } from '../runtime/chat/attachment-nav';
 import type { Dict } from '../i18n/types';
 import { copyToClipboard } from '../lib/copy-to-clipboard';
+import { AppAskMessage } from './chat/AppAskMessage';
 import { FreshLookMessage, StageEndContext, openAtAnswer, takeOpenAtAnswer } from './chat/FreshLookMessage';
 import { SteeredNote } from './chat/SteeredNote';
 import { UserMessageEditor } from './chat/UserMessageEditor';
@@ -126,6 +127,7 @@ import { useProjectRunActive } from '../hooks/useProjectRunStatuses';
 import { useRunSilentSince } from '../hooks/useRunSilentSince';
 import { lastArtRequest } from '../runtime/chat/art-request';
 import { currentGameStage, currentStageGaps, endsLastStage, nextStageOffer, planStageReview, questionGoesOn } from '../runtime/chat/next-stage';
+import { appAsk, translateForAsk, userMessageTitle } from '../runtime/chat/app-ask';
 import { earlierPlanIn, isSteeredMessage, latestReviewTurn, planApproval } from '../runtime/chat/review-turn';
 import { planQuestion } from '../runtime/chat/plan-question';
 import { conversationWaitsFor, deriveRunStatusLine } from '../runtime/chat/run-status';
@@ -792,16 +794,17 @@ export function ChatPane({
   const analytics = useAnalytics();
   const displayMessages = messages;
   /* What ↑ in an empty composer walks back through: the user's own typed
-     prompts, oldest first, without form answers (a payload they never typed)
-     or a prompt repeated straight after itself. */
+     prompts, oldest first, without form answers and what a button sent (words
+     they never typed) or a prompt repeated straight after itself. */
   const promptHistory = useMemo(() => {
     const prompts: string[] = [];
     for (const message of displayMessages) {
-      if (message.role !== 'user' || !message.content.trim() || isFormAnswersMessage(message.content)) continue;
+      if (message.role !== 'user' || !message.content.trim() || isFormAnswersMessage(message.content)
+        || appAsk(message.content, t) || freshLookStage(message.content)) continue;
       if (prompts[prompts.length - 1] !== message.content) prompts.push(message.content);
     }
     return prompts;
-  }, [displayMessages]);
+  }, [displayMessages, t]);
   /**
    * 转录**画得出来**的那一份 —— 正文、右侧导轨、钉顶三处共用这一个数组。
    *
@@ -3413,6 +3416,7 @@ export function ChatPane({
    * (signed out, no credits, no AI) waits in the message box, so that after putting that
    * right the user only has to press send.
    */
+  const tAsk = useMemo(() => (streaming ? t : translateForAsk(displayMessages, t)), [streaming, displayMessages, t]);
   const sendForUser = async (message: string): Promise<void> => {
     let outcome: ChatSendOutcome = 'restore-draft';
     try {
@@ -3552,11 +3556,12 @@ export function ChatPane({
       streaming={streaming}
       viewerOnly={viewerOnly}
       onAsk={sendDisabled ? undefined : sendForUser}
+      tAsk={tAsk}
       opensConversation={onStartNextStageConversation !== undefined}
       onApproved={async (project) => {
         onProjectMetadataChange?.(project);
         // Planning stays behind; stage 1 starts with only the plan and the notes. Here only when no new conversation opens.
-        if (!await onStartNextStageConversation?.()) void sendForUser(t('chat.gamePlan.startMessage'));
+        if (!await onStartNextStageConversation?.()) void sendForUser(tAsk('chat.gamePlan.startMessage'));
       }}
     />
     <GamePlanChangeLine
@@ -3565,7 +3570,7 @@ export function ChatPane({
       quiet={planHeld || nextStageOffered}
       onSeePlan={onRequestOpenFile ? () => onRequestOpenFile(PANEL_PLAN_ROOT) : undefined}
       // An art card waits for its own answer; "go on" would pass it over.
-      onGoOn={sendDisabled || viewerOnly || artAsks || !planKnown ? undefined : () => sendForUser(t('gamePlan.goOn'))}
+      onGoOn={sendDisabled || viewerOnly || artAsks || !planKnown ? undefined : () => sendForUser(tAsk('gamePlan.goOn'))}
     />
     <NextStageLine
       plan={planKnown ? projectMetadata?.gamePlan : null}
@@ -3583,6 +3588,7 @@ export function ChatPane({
       onLook={lookDue && onStartNextStageConversation ? () => onStartNextStageConversation(undefined, true) : undefined}
       onStartHere={chatHasBuilt || sendDisabled ? undefined : sendForUser}
       onAsk={sendDisabled ? undefined : sendForUser}
+      tAsk={tAsk}
       onSeeLacks={onRequestOpenFile ? () => onRequestOpenFile(PANEL_PLAN_SCREENS) : undefined}
     />
     {guideActive ? null : <ArtBudgetLine
@@ -4626,7 +4632,7 @@ function ChatMessageRail({
           role="tooltip"
         >
           <p>
-            {previewItem.message.content.trim() || t('chat.messageRail.empty')}
+            {userMessageTitle(previewItem.message.content, t) || t('chat.messageRail.empty')}
           </p>
         </div>
       ) : null}
@@ -5986,10 +5992,11 @@ const UserMessage = memo(UserMessageImpl);
      `[form answers — <id>]` 路由头 —— #5496 说的就是别把机器载荷摆到用户脸上。
      重发走的是 `message.content`(`handleResendUserMessage`),头一行原样保留。 */
   const displayContent = formAnswersDisplayBody(message.content);
+  const ask = useMemo(() => appAsk(message.content, t), [message.content, t]);
   const [editing, setEditing] = useState(false);
-  /* A form answer is sent as a payload the user never typed, and a failed send
-     already has its Retry; neither is offered for editing. */
-  const editable = Boolean(onEdit) && !message.sendFailed && displayContent === message.content;
+  /* A form answer and what a button sent are words the user never typed, and a failed
+     send already has its Retry; none is offered for editing. */
+  const editable = Boolean(onEdit) && !message.sendFailed && !ask && displayContent === message.content;
 
   useEffect(() => {
     return () => {
@@ -6046,7 +6053,8 @@ const UserMessage = memo(UserMessageImpl);
           />
         ) : message.content ? (
           <div className="user-text-wrap">
-            {freshLookStage(message.content) ? <FreshLookMessage content={displayContent} t={t} /> : <UserBubble content={displayContent} t={t} />}
+            {freshLookStage(message.content) ? <FreshLookMessage content={displayContent} t={t} />
+              : ask ? <AppAskMessage ask={ask} content={displayContent} t={t} /> : <UserBubble content={displayContent} t={t} />}
           </div>
         ) : null}
       </div>

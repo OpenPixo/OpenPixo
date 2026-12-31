@@ -1,5 +1,6 @@
 import { GAME_MEDIA_CONTRACT_HEADING, renderGameMediaGenerationContract, type GamePlanArtFacts } from './media-contract.js';
 import { normalizePromptLocale, promptLanguageName } from './ui-locale.js';
+import { writtenLanguage } from '../written-language.js';
 import { utf8Bytes } from './skill-index.js';
 import { INTEGRATIONS } from '../settings-nav.js';
 import { PRODUCT_CLI_NAME, PRODUCT_NAME } from '../product.js';
@@ -39,7 +40,7 @@ import { renderGamePlanEditRules, renderGamePlanFileRules } from './game-plan-pr
 import { renderGameFontRule } from './game-fonts.js';
 import { LEAN_PLAN_ART, LEAN_PLAN_SIZE, LEAN_PLAN_WHOLE_GAME, LEAN_SKILL_WRITE_BOUNDARY, renderLeanBaseRules, renderLeanBuildRules, renderLeanShapeBlock, renderLeanVerificationBlock } from './lean-game.js';
 import { GAME_WORKERS_BLOCK_HEADING, renderGameWaitingBlock, renderGameWorkersBlock, type GameWorkersPromptInput } from './game-workers.js';
-import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_RECORD_MAX_CHARS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
+import { GAME_PLAN_APPROVE_LABELS, GAME_PLAN_TARGET_CHARS, type GameEngineOption, type GamePlanArtStyle, type GamePlanPromptInput } from '../api/game-plan.js';
 import { GAME_PLAN_NOTES_HEADINGS, isPlanLabel } from '../api/game-plan-reply.js';
 import { GAME_STAGE_MAX } from '../api/game-stage.js';
 import { motionEngineWords } from '../api/pixo-motion-players.js';
@@ -182,9 +183,11 @@ export const GAME_VERIFICATION_BLOCK_HEADING = '## Verification';
  * Game setup values, tool output) is English, so without a firm rule a plan for a
  * Chinese-speaking user comes out in English.
  */
-export function renderLanguageRule(locale: string | undefined): string {
-  const normalized = normalizePromptLocale(locale);
-  const fallback = normalized ? `${promptLanguageName(normalized)} (the UI locale is "${normalized}")` : 'English (the UI locale is "en")';
+export function renderLanguageRule(locale: string | undefined, approvedPlan?: string): string {
+  // A stage starts with a message the app wrote, in a conversation the user has not written in yet. The plan is in their language.
+  const planned = writtenLanguage(approvedPlan);
+  const normalized = normalizePromptLocale(planned ?? locale);
+  const fallback = `${normalized ? promptLanguageName(normalized) : 'English'}${planned ? ', the language of the plan they approved' : ` (the UI locale is "${normalized ?? 'en'}")`}`;
   return [
     'Language: write everything the user reads in the user\'s language: replies, <question-form> titles, questions and options, step and stage labels, plans, stage summaries and follow-ups.',
     `The user's language is the one they write in; until they write in another language it is ${fallback}.`,
@@ -203,7 +206,7 @@ function renderGameBaseRules(input: GameProjectPromptInput): string[] {
     planning
       ? 'This is a new game: plan it with the user first, as "New game plan" below describes. For a question on any turn, emit an inline <question-form> with a JSON body as specified below; the host returns the answer as the next user message. Do not invent an AskUserQuestion tool or wait for stdin answers.'
       : 'Proceed with a concrete development request using reasonable assumptions, and do not interview the user about a game that already exists or has an approved plan. Ask only for essential missing information. For an essential question on any turn, emit an inline <question-form> with a JSON body as specified below; the host returns the answer as the next user message. Do not invent an AskUserQuestion tool or wait for stdin answers.',
-    renderLanguageRule(input.locale),
+    renderLanguageRule(input.locale, input.gamePlan?.approvedPlan),
     'Respect runtime sandbox and approval requests. Never bypass an approval or claim that a tool, provider, or file operation succeeded without evidence. Preserve unrelated work. For asset batches, preserve originals and write derived files to a separate project folder; report successful outputs and failures.',
     planning
       ? 'This run is read-only: the host keeps the project unchanged until the user approves the plan.'
@@ -1163,7 +1166,7 @@ export function renderGamePlanBlock(
     ...(threeDimensional ? ['- This game is 3D, so say how its characters and props are made: ready models, generated models, or shapes built in code with painted surfaces. Shapes built in code look simpler than the sample, so tell the user above the notes. Count only pictures the player will see, such as wall and floor textures, flat props, interface art and the title. A sheet of poses drawn as a guide is not game art.'] : []),
     `- What you worked out above, in numbers.${experience === 'experienced' ? '' : ' Leave pixel sizes, other file and folder names and version numbers to the build.'}`,
     '',
-    `Aim for well under ${groupedCount(GAME_PLAN_TARGET_CHARS)} characters in all; a reply over ${groupedCount(GAME_PLAN_RECORD_MAX_CHARS)} cannot be approved. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review.`,
+    `Aim for well under ${groupedCount(GAME_PLAN_TARGET_CHARS)} characters in all. End with the exact line "Ready for approval." or "等待批准。" only when the full proposal is ready for review.`,
   ];
 
   return [
@@ -1411,7 +1414,7 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
   const reviewOnly = input.sessionMode === 'plan' && !planning;
   // A text-only provider cannot look anything up, so it keeps the full rules.
   const lean = input.lean === true && input.streamFormat !== 'plain';
-  const parts = lean ? renderLeanBaseRules({ planning, reviewOnly, baseDir: input.baseDir, language: renderLanguageRule(input.locale), hostCli: GAME_HOST_CLI_RULE }) : renderGameBaseRules(input);
+  const parts = lean ? renderLeanBaseRules({ planning, reviewOnly, baseDir: input.baseDir, language: renderLanguageRule(input.locale, input.gamePlan?.approvedPlan), hostCli: GAME_HOST_CLI_RULE }) : renderGameBaseRules(input);
   const canBuild = input.streamFormat !== 'plain' && !planning && !reviewOnly;
   parts.push(QUESTION_FORM_CONTRACT);
   // Project extension skills can be appended by the host after composition.
@@ -1524,7 +1527,7 @@ export function composeOpenPixoStandingRules(input: OpenPixoStandingRulesInput):
     '# OpenPixo standing instructions',
     `OpenPixo, the game workbench the user works in, sent its complete instructions as the first message of this conversation. When the conversation is compacted, only the start of that message is kept; these rules stay. The complete instructions are saved in ${JSON.stringify(input.instructionsPath)}. Once a summary of earlier conversation has replaced the history, read from that file the sections the current work needs before you go on (for example ${sections}): they still apply. Leave that file and its folder unchanged.`,
     `The selected project folder is ${input.baseDir ? JSON.stringify(input.baseDir) : 'the runtime working directory'}. Work directly in it.`,
-    renderLanguageRule(input.locale),
+    renderLanguageRule(input.locale, input.gamePlan?.approvedPlan),
     planning
       ? `This run is read-only: the host keeps the project unchanged until the user approves the plan. Plan the game with the user as "${GAME_PLAN_BLOCK_HEADING}" in the complete instructions describes.`
       : reviewOnly

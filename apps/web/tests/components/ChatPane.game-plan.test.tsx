@@ -3,7 +3,7 @@
 // What the plan puts above the message box, with the chat around it: one question at a time,
 // nothing to decide during a turn, and no offer made from a plan read before the turn ended.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { freshLookConversationTitle, nextStageConversationTitle, renderFreshLookKickoff, type GamePlanView } from '@openpixo/contracts';
+import { freshLookConversationTitle, nextStageConversationTitle, renderFreshLookKickoff, renderNextStageKickoff, type GamePlanView } from '@openpixo/contracts';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatPane } from '../../src/components/ChatPane';
@@ -60,11 +60,11 @@ const reply = (content: string, runStatus: ChatMessage['runStatus'] = 'succeeded
 ];
 let project = 0;
 
-function show(props: Partial<ComponentProps<typeof ChatPane>> = {}) {
+function show(props: Partial<ComponentProps<typeof ChatPane>> = {}, locale: 'en' | 'zh-CN' = 'en') {
   const projectId = `rain-${project += 1}`;
   const onRequestOpenFile = vi.fn();
   const pane = (more: Partial<ComponentProps<typeof ChatPane>>) => (
-    <I18nProvider initial="en">
+    <I18nProvider initial={locale}>
       <ChatPane messages={reply('It rains.')} streaming={false} error={null} projectId={projectId} projectFiles={[]} projectMetadata={approved}
         onEnsureProject={async () => projectId} onSend={vi.fn()} onStop={vi.fn()} conversations={[]} activeConversationId="c1"
         onSelectConversation={vi.fn()} onDeleteConversation={vi.fn()} onRequestOpenFile={onRequestOpenFile}
@@ -214,6 +214,14 @@ describe('while the plan waits for approval', () => {
     // The plan came again: it can be approved, and only it.
     update({ messages: [...asked, said('again', 'send it again'), turn('plan-2', PLAN)] });
     expect(screen.getByTestId('game-plan-approve')).toBeEnabled();
+  });
+
+  it('asks in the language of the conversation, not of the window', async () => {
+    const onSend = vi.fn();
+    show({ projectMetadata: planning, messages: asked, onSend }, 'zh-CN');
+    fireEvent.click(screen.getByRole('button', { name: '让 AI 重发最新计划' }));
+    await settle();
+    expect(onSend.mock.calls).toEqual([[en['chat.gamePlan.askAgainMessage'], []]]);
   });
 
   it('waits for the answer to a form that came after the plan', () => {
@@ -489,6 +497,18 @@ describe('the next stage from the plan', () => {
       await settle();
       await settle();
       expect(onStartNextStageConversation).not.toHaveBeenCalled();
+    });
+
+    // A maker's English game in a Chinese window, 2026-12-31. "Continuing in this new conversation: The plan is approved…"
+    // stood there as if they had typed it.
+    it('shows a stage begun as the button they pressed, with their own words, and not to be edited', async () => {
+      const sent = `${renderNextStageKickoff({ stage: 2, total: 4, locale: 'en' })}\n\nMake the rain warmer.`;
+      show({ messages: [{ id: 'ask', role: 'user', content: sent, createdAt: 1 }, building[1]!], streaming: true, onEditUserMessage: vi.fn() }, 'zh-CN');
+      const message = await screen.findByTestId('app-ask-message');
+      expect(within(message).getByText('开始做阶段 2 / 共 4')).toBeVisible();
+      expect(within(message).getByText('Make the rain warmer.')).toBeVisible();
+      expect(within(message).getByText(/Continuing in this new conversation/).closest('details')).not.toHaveAttribute('open');
+      expect(screen.queryByTestId('user-message-edit')).toBeNull();
     });
 
     it('opens with the good news, and keeps the words for the AI folded', async () => {

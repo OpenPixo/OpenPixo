@@ -530,7 +530,7 @@ import { registerGameTemplateRoutes } from './routes/game-templates.js';
 import { registerGameSetupRoutes } from './routes/game-setup.js';
 import { registerGameMomentsRoutes } from './routes/game-moments.js';
 import { registerGamePlanRoutes } from './routes/game-plan.js';
-import { gameEngineOptions, gamePlanPromptInput, planArtStyles } from './game/plan.js';
+import { gameEngineOptions, gamePlanPromptInput, planArtStyles, suggestionLocale } from './game/plan.js';
 import { GamePlanKeeper } from './game/plan-keeper.js';
 import { listGameTemplates } from './game/templates.js';
 import { gameToolResolver } from './game/verify.js';
@@ -4832,7 +4832,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     const hostProtocol = renderChatTurnHostProtocolInstructions(
       typeof run.doneKey === 'string' ? run.doneKey : '',
       'ordinary',
-      typeof locale === 'string' ? locale : undefined,
+      suggestionLocale(projectRecord?.metadata, locale),
     );
     /*
      * This turn's follow-up suggestions.

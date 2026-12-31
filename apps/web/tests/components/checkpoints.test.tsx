@@ -170,6 +170,22 @@ describe('project snapshot UI', () => {
     expect(await screen.findByText('计划也会一起退回。')).toBeTruthy();
   });
 
+  // An undo point was called "[form answers — stage2-art-approval] - Generate these 6 pictures?: Yes [value: approve]".
+  it('names a turn by what the user answered', async () => {
+    const answered: ProjectCheckpoint = { ...checkpoint, summary: '[form answers — stage2-art-approval] - Generate these 6 pictures?: Yes [value: approve]' };
+    const api = mockApi();
+    api.fetcher.mockImplementation(async (input) => (String(input).endsWith('/checkpoints')
+      ? Response.json({ status: 'available', checkpoints: [answered], busy: false })
+      : Response.json({ checkpoint: answered, busy: false, scope: 'run', currentChanges: checkpoint.runChanges })));
+    render(<ProjectCheckpointHistory projectId={projectId} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Snapshot history' }));
+    expect(await screen.findByText('Generate these 6 pictures? Yes')).toBeTruthy();
+    cleanup();
+    render(<RunCheckpointUndo projectId={projectId} runId="run-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo this run’s changes' }));
+    expect(await within(await screen.findByRole('dialog')).findByText('Generate these 6 pictures? Yes')).toBeTruthy();
+  });
+
   it('names the files an undo shares with runs that went at the same time, and what it keeps', async () => {
     const overlapped: ProjectCheckpoint = { ...checkpoint, summary: 'Add attack effects',
       runChanges: [{ path: 'src/attackFx.ts', status: 'added' }, { path: 'src/clash.ts', status: 'modified' }],

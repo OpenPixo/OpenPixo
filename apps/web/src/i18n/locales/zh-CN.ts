@@ -3993,6 +3993,8 @@ export const zhCN: Dict = {
   "assistant.unfinishedDetail": "本次任务仍有 {n} 项内容未完成。",
   "assistant.unfinishedMore": "还有 {n} 个",
   "assistant.continueRemaining": "继续剩余任务",
+  // Sent for the user.
+  "assistant.continueRemainingMessage": "继续做上一轮没做完的任务。已经完成的不要重做，只做下面这些还没完成的：\n\n{list}\n\n改动之前，先按需要看一下项目里现在的文件。每做完一项就更新 TodoWrite。",
   "assistant.cutShortLabel": "提前停下了",
   "assistant.cutShortOutputDetail": "这次回复达到了长度上限，任务可能还没做完。",
   "assistant.cutShortStepsDetail": "这一轮能用的步数用完了，任务可能还没做完。",
@@ -4000,6 +4002,8 @@ export const zhCN: Dict = {
   "assistant.cutShortOutputMessage": "上一轮还没做完就达到了回复长度上限。请从停下的地方接着做，分小步来：先只想第一处改动，想好就直接动手，做完一块再做下一块。",
   "assistant.cutShortStepsMessage": "上一轮还没做完，步数就用完了。请从停下的地方接着做，已经完成的不要重做，通过的检查不要重复，先把剩下的改动做完。",
   "chat.resumeRunCta": "继续运行",
+  // Sent for the user.
+  "chat.resumeRunMessage": "上一轮因为临时故障中断了。如果你的上一条回复被截断，就从断开的地方接着做，已经完成的都保留；否则请把原来的要求做完。继续改动之前，先按需要看一下项目里现在的文件。",
   "chat.runError.contactSupportCta": "联系我们",
   "chat.runError.exportLogsCta": "导出日志",
   "chat.runError.openSettingsCta": "去设置",
@@ -4612,6 +4616,7 @@ export const zhCN: Dict = {
   'chat.nextStage.start': "在新对话中继续阶段 {stage} / 共 {total}",
   'chat.nextStage.hintHere': "已经写进计划了，AI 可以就在这个对话里开始做。",
   'chat.nextStage.startHere': "开始做阶段 {stage} / 共 {total}",
+  'chat.nextStage.startOne': "开始做阶段 {stage}",
   // Sent for the user.
   'chat.nextStage.startHereMessage': "请按已批准的计划开始做阶段 {stage} / 共 {total}。",
   'chat.nextStage.failed': "没能开始新对话。可以再试一次，或者在这里继续。",

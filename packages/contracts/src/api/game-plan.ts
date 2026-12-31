@@ -17,9 +17,10 @@ export type GamePlanStatus = (typeof GAME_PLAN_STATUSES)[number];
  * The longest proposal that can be approved, and the most the daemon records of it.
  * The recorded plan sits in the cached part of every build turn's prompt, so a long plan
  * costs little; the limit only stops a runaway reply from riding along in every turn.
- * 8,000 refused an ordinary 8,700-character plan for a six-stage game (2026-12-16).
+ * It must never refuse a plan the user wants: 8,000 refused an ordinary one for a six-stage game (2026-12-16),
+ * and 16,000 one that had grown by the four wishes the user had just added (2026-12-31).
  */
-export const GAME_PLAN_RECORD_MAX_CHARS = 16000;
+export const GAME_PLAN_RECORD_MAX_CHARS = 48000;
 
 /** The length the prompt asks a plan to stay well under, because the user reads all of it before approving. */
 export const GAME_PLAN_TARGET_CHARS = 8000;

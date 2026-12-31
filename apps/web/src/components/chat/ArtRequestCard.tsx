@@ -10,10 +10,10 @@
  */
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Button, Tag, VisuallyHidden } from '@openpixo/components';
-import type { ArtRequestCard as ArtRequestCardData } from '@openpixo/contracts';
+import { writtenLanguage, type ArtRequestCard as ArtRequestCardData } from '@openpixo/contracts';
 import type { Dict } from '../../i18n/types';
 import { useOpenPixoAccount, useOpenPixoCredits } from '../../hooks/useOpenPixoAccount';
-import { tInEveryLocale, useT } from '../../i18n';
+import { tForLanguageTag, tInEveryLocale, useT } from '../../i18n';
 import { artSpendingMode } from '../../runtime/chat/art-budget';
 import { artRequestStatus } from '../../runtime/chat/art-request';
 import { ArtBudgetRequestError, approveArt, setArtBudget, setArtSpendingMode } from '../../state/art-budget';
@@ -69,7 +69,7 @@ export function ArtRequestCard({
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<keyof Dict | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const approvalMessage = t('chat.artRequest.message', { credits: card.credits });
+  const approvalMessage = (tForLanguageTag(writtenLanguage(card.items.join('\n')) ?? undefined) ?? t)('chat.artRequest.message', { credits: card.credits });
   const approvalMessages = useMemo(() => tInEveryLocale('chat.artRequest.message', { credits: card.credits }), [card.credits]);
   // A card can still be the latest reply in another conversation after planning ends.
   const currentPhase = state?.planApprovedAt === undefined || (assistantStartedAt !== undefined && assistantStartedAt > state.planApprovedAt);

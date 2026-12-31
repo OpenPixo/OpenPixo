@@ -318,9 +318,9 @@ describe('a new game is planned before it is built', () => {
     expect([english, chinese].map(body => gameStagePictures({ body: `A tree and an owl.\n\n${body}` }))).toEqual([8, 8]);
   });
 
-  it('aims the plan well under 8,000 characters and states the hard limit the host enforces', () => {
-    expect(GAME_PLAN_RECORD_MAX_CHARS).toBe(16000);
-    expect(block).toContain('Aim for well under 8,000 characters in all; a reply over 16,000 cannot be approved.');
+  it('aims the plan well under 8,000 characters, and takes one that grew by the user's own wishes', () => {
+    expect(GAME_PLAN_RECORD_MAX_CHARS).toBeGreaterThan(16462);
+    expect(block).toContain('Aim for well under 8,000 characters in all.');
     expect(block).not.toContain('at most 8000 characters');
   });
 

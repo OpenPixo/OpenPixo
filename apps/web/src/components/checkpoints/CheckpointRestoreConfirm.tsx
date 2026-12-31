@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@openpixo/components';
 import type { CheckpointRestoreScope, GetProjectCheckpointResponse, ProjectCheckpoint, RestoreProjectCheckpointResponse } from '@openpixo/contracts';
 import { useT } from '../../i18n';
+import { userMessageTitle } from '../../runtime/chat/app-ask';
 import { useShownGamePlan } from '../game-plan/useGamePlan';
 import { CheckpointRequestError, getProjectCheckpoint, restoreProjectCheckpoint } from './client';
 import styles from './Checkpoints.module.css';
@@ -17,7 +18,7 @@ export function CheckpointOverlapNotes({ preview }: { preview: GetProjectCheckpo
   const files = preview.overlapFiles ?? [];
   const kept = (preview.keptFiles ?? []).filter(file => file.reason === 'other_run');
   if (!files.length && !kept.length) return null;
-  const summaries = new Map((preview.checkpoint.overlap?.runs ?? []).map(run => [run.runId, run.summary.replace(/\s+/gu, ' ').trim()]));
+  const summaries = new Map((preview.checkpoint.overlap?.runs ?? []).map(run => [run.runId, userMessageTitle(run.summary, t).replace(/\s+/gu, ' ').trim()]));
   const names = (ids: readonly string[]) => [...new Set(ids)].map(id => {
     const summary = summaries.get(id);
     return summary ? t('checkpoint.overlapRunName', { summary: summary.length > 40 ? `${summary.slice(0, 39)}…` : summary }) : t('checkpoint.overlapRunUnnamed');
@@ -179,7 +180,7 @@ export function CheckpointRestoreConfirm({ projectId, checkpoint, open, onClose,
       <p>{t(ofRun ? 'checkpoint.undoDescription' : 'checkpoint.restoreDescription')}</p>
       {ofRun && !checkpoint.unknownChanges ? <p>{t('checkpoint.undoNotNoted')}</p> : null}
       {plan ? <p>{t('gamePlan.goesBack')}</p> : null}
-      <p className={styles.summary} title={checkpoint.summary}>{checkpoint.summary || t('checkpoint.noSummary')}</p>
+      <p className={styles.summary} title={checkpoint.summary}>{userMessageTitle(checkpoint.summary, t) || t('checkpoint.noSummary')}</p>
       {!preview && !error ? <p role="status">{t('checkpoint.loading')}</p> : null}
       {preview ? <>
         {ofRun ? <RunUndoFiles preview={preview} includeUnknown={includeUnknown} onIncludeUnknown={setIncludeUnknown} /> : <>

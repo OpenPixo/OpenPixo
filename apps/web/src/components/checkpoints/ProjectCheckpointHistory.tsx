@@ -4,6 +4,7 @@ import type { CheckpointUnavailableReason, ProjectCheckpoint } from '@openpixo/c
 import { History } from 'lucide-react';
 import { useI18n, useT } from '../../i18n';
 import type { Dict } from '../../i18n/types';
+import { userMessageTitle } from '../../runtime/chat/app-ask';
 import { CHECKPOINT_RESTORED, enableProjectCheckpoints } from './client';
 import { CheckpointRestoreConfirm, checkpointErrorKey } from './CheckpointRestoreConfirm';
 import { useProjectCheckpoints } from './useProjectCheckpoints';
@@ -70,7 +71,7 @@ export function ProjectCheckpointHistory({ projectId, disabled = false, onRestor
           {data.checkpoints.length === 0 ? <p>{t('checkpoint.empty')}</p> : null}
           <ol className={styles.history}>{data.checkpoints.map(checkpoint => <li key={checkpoint.id}>
             <div className={styles.entry}>
-              <strong>{checkpoint.kind === 'before_restore' ? `${t('checkpoint.beforeRestore')} · ` : ''}{checkpoint.summary || t('checkpoint.noSummary')}</strong>
+              <strong>{checkpoint.kind === 'before_restore' ? `${t('checkpoint.beforeRestore')} · ` : ''}{userMessageTitle(checkpoint.summary, t) || t('checkpoint.noSummary')}</strong>
               <time dateTime={checkpoint.createdAt} title={new Date(checkpoint.createdAt).toLocaleString(locale)}>{relativeTime(checkpoint.createdAt, locale)}</time>
               <span>{t('checkpoint.changedSincePrevious', { count: checkpoint.changedFileCount })}</span>
               {checkpoint.runChanges ? <span>{t('checkpoint.runChanges', { count: checkpoint.runChanges.length })}</span> : null}

@@ -161,7 +161,7 @@ import {
   type DesignDeliveryOutcome,
 } from '../runtime/design-delivery';
 import { notifyArtifactDelivered } from './experience-survey-trigger';
-import { RESUME_CONTINUE_PROMPT } from '../runtime/resume';
+import { translateForAsk } from '../runtime/chat/app-ask';
 
 
 import { markHistoryReplayLanded } from './chat/useCharReveal';
@@ -7304,10 +7304,11 @@ export function ProjectView({
   // prior turn from scratch. Tagged `entryFrom: 'resume_continue'` so
   // run_created / run_finished can quantify how often resume fires and whether
   // it recovers (the whole point is to show the mechanism lowers failure rate).
+  // The words are deliberately not the original request again: a resume must not ask for the work twice.
   const handleResumeRun = useCallback(
     (assistantMessage: ChatMessage) => {
       if (currentConversationActionDisabled) return;
-      void handleSend(RESUME_CONTINUE_PROMPT, [], {
+      void handleSend(translateForAsk(messages, t)('chat.resumeRunMessage'), [], {
         entryFrom: 'resume_continue',
         taskAnalytics: buildRecoveryTaskAnalytics(
           messages,
@@ -7316,7 +7317,7 @@ export function ProjectView({
         ),
       });
     },
-    [currentConversationActionDisabled, handleSend, messages],
+    [currentConversationActionDisabled, handleSend, messages, t],
   );
 
   // OPEND-3205 supersedes the Settings-return automatic retry for this action.
@@ -7337,10 +7338,10 @@ export function ProjectView({
   const handleContinueRemainingTasks = useCallback(
     async (assistantMessage: ChatMessage, todos: TodoItem[]) => {
       if (currentConversationActionDisabled) return false;
-      const prompt = continueTurnPrompt(assistantMessage, todos, t);
+      const prompt = continueTurnPrompt(assistantMessage, todos, translateForAsk(messages, t));
       return prompt ? handleSend(prompt, [],) : false;
     },
-    [currentConversationActionDisabled, handleSend, t],
+    [currentConversationActionDisabled, handleSend, messages, t],
   );
 
   const selectedPluginActionAgent =
