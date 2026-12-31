@@ -78,6 +78,15 @@ export interface GameScreenView extends GameScreenTarget {
   lacksOld?: true;
   /** Where that is something: its place among the stage's gaps as the agent ordered them, the biggest first. */
   gap?: number;
+  /** The URL parameters with which the agent opened the web game right at this screen. The user can start there too. */
+  opensAt?: string;
+}
+
+/** The moments of the game somebody can start from, in the order of the plan. */
+export function gameStartPoints(view: Pick<GamePlanView, 'stages'> | null | undefined): Array<Pick<GameScreenView, 'name' | 'target'> & { opensAt: string }> {
+  const seen = new Set<string>();
+  return (view?.stages ?? []).flatMap(stage => stage.screens).flatMap(({ name, target, opensAt }) =>
+    opensAt === undefined || seen.has(opensAt) ? [] : (seen.add(opensAt), [{ name, target, opensAt }]));
 }
 
 export interface GameStageView {

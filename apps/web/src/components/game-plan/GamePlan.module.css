@@ -221,6 +221,10 @@ button.screenPicture:hover {
   color: var(--text-strong);
   overflow-wrap: anywhere;
 }
+.startHere {
+  align-self: flex-start;
+  margin: 2px 0 0 -10px;
+}
 .screens li[data-check='faults'] .quiet {
   color: var(--text-strong);
 }

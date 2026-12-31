@@ -21,6 +21,22 @@
   overflow: auto;
 }
 
+.startedAt {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 2px 4px 2px var(--shell-gutter);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-panel);
+  color: var(--text-strong);
+  font-size: 13px;
+  line-height: 18px;
+}
+.startedAt > button { flex-shrink: 0; }
+
 .bottom {
   flex: 0 1 auto;
   min-height: 0;

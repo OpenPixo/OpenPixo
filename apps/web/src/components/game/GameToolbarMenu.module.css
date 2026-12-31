@@ -50,6 +50,16 @@
   text-align: start;
   cursor: pointer;
 }
+.heading {
+  margin: 0;
+  padding: 6px 10px 2px;
+  color: var(--text-faint);
+  font: var(--shell-meta-font);
+}
+.heading[data-separated] {
+  margin-top: 5px;
+  border-top: 1px solid var(--line);
+}
 .item[data-separated] {
   position: relative;
   margin-top: 9px;

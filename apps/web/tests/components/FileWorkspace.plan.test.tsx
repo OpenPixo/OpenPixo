@@ -170,6 +170,25 @@ describe('opening the plan', () => {
     expect(panelShownItem()).toBeNull();
   });
 
+  it('starts the game at a screen of the plan, in the game view', async () => {
+    const view = planView();
+    const screen_ = (name: string, opensAt?: string) => ({ name, target: `concept/${name}.png`, check: 'compared' as const, faults: 0, ...(opensAt ? { opensAt } : {}) });
+    plan = { ...view, stages: view.stages.map((item) => (item.id === view.currentStageId ? { ...item, screens: [screen_('Town'), screen_('Storm', 'at=storm')] } : item)) };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/game-plan')) return Response.json({ plan: null, view: plan });
+      if (url.endsWith('/game/run')) return Response.json({ status: 'running', url: 'http://127.0.0.1:5199/' });
+      return Response.json(url.startsWith('/api/runs') ? { runs } : {});
+    });
+    render(<Harness gameControls={{ verifyAvailable: true, startRequest: null }} />);
+    fireEvent.click(await ready());
+    const starts = await screen.findAllByRole('button', { name: /^Start the game here/ });
+    expect(starts.map((button) => button.getAttribute('aria-label'))).toEqual(['Start the game here: Storm']);
+    fireEvent.click(starts[0]!);
+    expect(current()).toBe('game');
+    await waitFor(() => expect(screen.getByTestId('panel-game-frame').getAttribute('src')).toMatch(/^http:\/\/start-\d+\.localhost:5199\/\?at=storm$/));
+  });
+
   it('goes to Plan from the file list', async () => {
     render(<Harness />);
     await ready();

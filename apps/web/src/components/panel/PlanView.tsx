@@ -35,6 +35,8 @@ export interface PlanViewProps {
   onAsk?: ((message: string) => void | Promise<void>) | undefined;
   /** Goes up when the chat asks to see the current stage's screens. */
   screensRequest?: number;
+  /** Starts the game at one of its screens, in the game view. */
+  onStartAt?: ((point: { name: string; opensAt: string }) => void) | undefined;
 }
 
 /**
@@ -42,7 +44,7 @@ export interface PlanViewProps {
  * next, the stages, the changes with the message each came from, and what only the user
  * decides. The daemon keeps all of it (`GamePlanView`); nothing here is worked out twice.
  */
-export function PlanView({ projectId, hidden, plan, running, viewerOnly = false, files = EMPTY_FILES, resolvedDir, onOpenItem, onGoOn, onAsk, screensRequest = 0 }: PlanViewProps) {
+export function PlanView({ projectId, hidden, plan, running, viewerOnly = false, files = EMPTY_FILES, resolvedDir, onOpenItem, onGoOn, onAsk, screensRequest = 0, onStartAt }: PlanViewProps) {
   const t = useT();
   const nextId = useId();
   const [sending, setSending] = useState(false);
@@ -95,7 +97,7 @@ export function PlanView({ projectId, hidden, plan, running, viewerOnly = false,
             <PlanDisclosure label={t('gamePlan.about')} testId="game-plan-about"><PlanText text={view.about} scope={scope} /></PlanDisclosure>
           ) : null}
           {/* One filled button on the page: what to do about the file comes before the first change. */}
-          <PlanStages {...shared} running={running} screensRequest={screensRequest} onAsk={onAsk ? (message) => { void say(() => onAsk(message)); } : undefined} primaryChangeId={fileFirst ? null : view.stages.find((stage) => stage.waiting)?.waiting?.changeId ?? null} />
+          <PlanStages {...shared} running={running} onStartAt={onStartAt} screensRequest={screensRequest} onAsk={onAsk ? (message) => { void say(() => onAsk(message)); } : undefined} primaryChangeId={fileFirst ? null : view.stages.find((stage) => stage.waiting)?.waiting?.changeId ?? null} />
           {view.rest.trim() ? (
             <PlanDisclosure label={t('gamePlan.rest')} testId="game-plan-rest"><PlanText text={view.rest} scope={scope} /></PlanDisclosure>
           ) : null}

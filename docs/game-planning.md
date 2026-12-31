@@ -421,6 +421,19 @@ shown at 259×324 where the design has about 184×230, and nothing that was not 
 two thirds as wide as the one in the design, but as tall and in another pose, so that stayed for the
 eye.
 
+### Start here
+
+An agent opens a web game right at a screen to put it beside its picture (`--query at=finale`). The user had no such way in and
+played whole rounds to see one repaired moment again (2026-12-31). So the daemon keeps, for each picture, the parameters of the
+last comparison that needed some (`keepScreenOpenings`), and the plan's view names them (`GameScreenView.opensAt`). A seed alone
+opens the start, and a screen first reached ten seconds in is not where the parameters lead, so neither counts.
+
+The user finds them as “Start here”: in the Playtest menu, above what the computer plays, and under each picture of the Plan
+page. The game then runs under an address of its own for every start (`gameStartUrl`), so a moment such as the result never
+writes into the user's saved game, and is the one the agent saw. A line above the game says where it started and leads back to
+the beginning. When the AI changes the game, the same moment is loaded again. Agents are asked for nothing: a game without such
+parameters shows no entry, and Godot games have none yet.
+
 ### One place to go on
 
 A first-time user (2026-12-30) had four things to press for one step when stage 1 was done: the question under the

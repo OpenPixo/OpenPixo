@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from '@openpixo/components';
+import { gameStartPoints, gameStartUrl } from '@openpixo/contracts';
 import { LoaderCircle } from 'lucide-react';
 import { useT } from '../../i18n';
 import { projectRawUrl } from '../../providers/registry';
@@ -24,6 +25,9 @@ import { GAME_SPLIT_PROPERTY, GameSplitHandle } from './GameSplitHandle';
 import { clampGameSplit, GAME_SPLIT_DEFAULT, readGameSplit, writeGameSplit } from './game-split';
 import toolbar from './ViewToolbar.module.css';
 import styles from './GameView.module.css';
+
+/** A moment of the game the user starts from. Another `start` is another start, also at the same moment. */
+export interface GameStart { name: string; opensAt: string; start: number }
 
 /** What ProjectView tells the 游戏 view about the project's game controls. */
 export interface GameViewControls {
@@ -60,6 +64,9 @@ export function GameView({
   notYet,
   plan,
   look,
+  startPoints = NO_POINTS,
+  startAt = null,
+  onStartAt,
   onShowAi,
   onOpenEngineSettings,
   onOpenAccount,
@@ -85,6 +92,11 @@ export function GameView({
   plan?: ReactNode;
   /** The picture the user approved with the plan, by its path in the project. */
   look?: string | undefined;
+  /** The moments of the game it can be started at (`gameStartPoints`). */
+  startPoints?: ReturnType<typeof gameStartPoints>;
+  startAt?: GameStart | null;
+  /** Null: from the beginning. */
+  onStartAt?: ((point: Pick<GameStart, 'name' | 'opensAt'> | null) => void) | undefined;
   /** Sends the AI a picture of the game that the user drew on, with their words. */
   onShowAi?: ShowAi | undefined;
   onOpenEngineSettings?: () => void;
@@ -104,9 +116,18 @@ export function GameView({
   // The game gets the keys when the user asks for it. The walkthrough waits for their own click into it, as a sign that they play.
   const keys = useRef(false);
   const guided = Boolean(controls?.guide);
-  const play = () => { keys.current = !guided; run.start(); };
+  const play = () => { keys.current = !guided; onStartAt?.(null); run.start(); };
+  const starts = useRef(startAt);
+  useEffect(() => {
+    if (!startAt || starts.current === startAt) return;
+    starts.current = startAt;
+    keys.current = !guided;
+    if (!run.url && runEnabled) run.start();
+  });
+  const liveUrl = run.url && startAt ? gameStartUrl(run.url, startAt.opensAt, startAt.start) : run.url;
   const playRequest = start?.kind === 'run-game' ? start.nonce : 0;
   useEffect(() => { if (playRequest && !guided && !giveKeysToGame()) keys.current = true; }, [playRequest, guided]);
+  useEffect(() => { if (playRequest) onStartAt?.(null); }, [playRequest, onStartAt]);
   // Playtests own the chosen screen size; Run + screenshot uses the same one.
   const playtest = useGamePlaytest({ projectId, enabled: verifyEnabled });
   const verify = useGameVerify({ projectId, replayAt: playtest.completedAt, filesKey: refreshKey, watch: !!agentRunning && !hidden, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
@@ -122,7 +143,7 @@ export function GameView({
   const [tuningOpen, setTuningOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const marking = useRef(false);
-  const version = useNewVersion({ url: run.url, refreshedAt: run.run.refreshedAt, filesChangedAt: run.run.filesChangedAt, keys, held: marking });
+  const version = useNewVersion({ url: liveUrl, refreshedAt: run.run.refreshedAt, filesChangedAt: run.run.filesChangedAt, keys, held: marking });
   const guide = controls?.guide;
   // A step that points at a setting opens 调参 for it; the user can still close it.
   const guideTuningKey = guide?.tuning?.key ?? null;
@@ -134,7 +155,7 @@ export function GameView({
 
   const stage = gameStageContent({
     running: run.run.status === 'running' || run.url !== null,
-    liveUrl: run.url,
+    liveUrl,
     shot: newestShot(verify, playtest, t),
     engine: run.run.engine,
     starterOnly: notYet !== undefined && notYet !== 'planning' && run.run.starterOnly === true,
@@ -148,9 +169,18 @@ export function GameView({
   const newer = stage.kind === 'live' && version.waiting && version.stopped === null;
   const statusText = playtest.busy ? t('gamePlaytest.running') : verify.busy ? t('gameVerify.running') : mark.failed ? t('panel.game.markNoPicture') : run.statusLabel;
 
+  const points = onStartAt && runEnabled ? startPoints : NO_POINTS;
   const playtestItems: GameToolbarMenuItem[] = [
-    ...GAME_PLAYTEST_PRESETS.map((info) => ({
+    ...points.map((point, i) => ({
+      id: `start-${i}`,
+      label: point.name,
+      ...(i ? {} : { heading: t('panel.game.startHere') }),
+      disabled: run.installing || !!run.busy,
+      onSelect: () => onStartAt!(point),
+    })),
+    ...GAME_PLAYTEST_PRESETS.map((info, i) => ({
       id: info.id,
+      ...(i ? {} : { heading: t('panel.game.computerPlays'), separated: points.length > 0 }),
       label: t(PLAYTEST_PRESET_COPY[info.id].name),
       hint: t('gamePlaytest.presetSeconds', { s: info.durationMs / 1000 }),
       onSelect: () => { void playtest.runPreset(info.id); },
@@ -198,6 +228,10 @@ export function GameView({
           {runEnabled ? <GameRunNotice controller={run} onOpenSettings={onOpenEngineSettings} /> : null}
           {verifyEnabled ? <GameVerifyNotice verify={verify} onOpenSettings={onOpenEngineSettings} /> : null}
           {verifyEnabled ? <GamePlaytestNotice playtest={playtest} onOpenSettings={onOpenEngineSettings} /> : null}
+          {startAt && stage.kind === 'live' ? <p className={styles.startedAt} role="note" data-testid="panel-game-started-at">
+            <span>{t('panel.game.startedAt', { name: startAt.name })}</span>
+            <Button size="sm" variant="ghost" onClick={() => { keys.current = !guided; onStartAt?.(null); }}>{t('panel.game.fromStart')}</Button>
+          </p> : null}
           <GameStage content={stage} keys={keys} onRun={showRun ? play : undefined} runDisabled={!runEnabled || run.installing || !!run.busy}
             reloadKey={version.reloadKey} newVersion={version} aiWorks={agentRunning === true}
             onFix={onShowAi && runEnabled && !viewerOnly && notYet === undefined ? error => { void onShowAi(t('panel.game.stoppedPrompt', { error }), []); } : undefined}
@@ -256,6 +290,8 @@ export function GameView({
     </div>
   );
 }
+
+const NO_POINTS: ReturnType<typeof gameStartPoints> = [];
 
 /** The stage's fallback picture: the newest one any check took, or the frame selected in the user's own playtest when that is newer. */
 function newestShot(

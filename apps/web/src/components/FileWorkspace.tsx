@@ -28,7 +28,7 @@ import { deleteProjectFile, fetchProjectFolders, renameProjectFile, type UploadP
 import type { Dict } from '../i18n/types';
 
 import { type AgentInfo, type AppConfig, type Conversation, conversationIdFromSideChatTabId, isSideChatTabId, isTerminalTabId, terminalIdFromTabId, type OpenTabsState, type ProjectFile, type ProjectFolder, terminalTabId } from '../types';
-import { GAME_PLAN_FILE, type ChatSessionMode, type WorkspaceContextItem } from '@openpixo/contracts';
+import { GAME_PLAN_FILE, gameStartPoints, type ChatSessionMode, type WorkspaceContextItem } from '@openpixo/contracts';
 
 
 import { createTerminal, killTerminal, } from '../state/projects';
@@ -43,7 +43,7 @@ import { useGamePlan } from './game-plan/useGamePlan';
 import { ChangesView } from './panel/ChangesView';
 import { ChangeDiffViewer } from './changes/ChangeDiffViewer';
 import type { ShowAi } from './game/GameMark';
-import { GameView, type GameViewControls } from './panel/GameView';
+import { GameView, type GameStart, type GameViewControls } from './panel/GameView';
 import { LibraryView } from './panel/LibraryView';
 import { PlanDraft } from './game-plan/PlanDraft';
 import { latestPlanDraft } from '../runtime/chat/review-turn';
@@ -703,6 +703,12 @@ export function FileWorkspace({
   const sourceLineNonce = useRef(0);
   /** Counts the chat's requests to see the screens on 计划. */
   const [planScreensRequest, setPlanScreensRequest] = useState(0);
+  const startPoints = useMemo(() => gameStartPoints(planView), [planView]);
+  const [startAt, setStartAt] = useState<GameStart | null>(null);
+  const onStartAt = useCallback((point: Pick<GameStart, 'name' | 'opensAt'> | null) => {
+    setStartAt(point && { name: point.name, opensAt: point.opensAt, start: Date.now() });
+    if (point) updatePanelNav((nav) => showPanelRoot(nav, 'game'));
+  }, [updatePanelNav]);
 
   /** Open an item from inside the panel: onto `view`'s stack (default: the current view). */
   function openInPanel(name: string, view: PanelView = panelNavRef.current.view) {
@@ -1573,6 +1579,9 @@ export function FileWorkspace({
               notYet={notYet}
               plan={planDraft ? <PlanDraft key={planDraft.id} draft={planDraft.draft} projectId={projectId} fileNames={draftFileNames} resolvedDir={resolvedDir ?? null} onOpenItem={stableOpenFromDraft} /> : null}
               look={newGame?.look}
+              startPoints={startPoints}
+              startAt={startAt}
+              onStartAt={onStartAt}
               onShowAi={onShowAi}
               onOpenFileAtLine={(path, line) => openFileAtLine(path, line)}
               onRefreshFiles={refreshFilesWithoutResult}
@@ -1591,6 +1600,7 @@ export function FileWorkspace({
                 onGoOn={onPlanGoOn}
                 onAsk={onPlanAsk}
                 screensRequest={planScreensRequest}
+                onStartAt={gameControls && !viewerOnly ? onStartAt : undefined}
               />
             ) : null}
             {/* Even while hidden, ChangesView counts its badge. */}

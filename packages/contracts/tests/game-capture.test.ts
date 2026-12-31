@@ -5,7 +5,9 @@ import {
   gameCaptureWaitFailure,
   gameLoadFailure,
   gamePageErrorText,
+  gameStartUrl,
   gameUrlWithQuery,
+  opensLater,
   parseGameCaptureCondition,
   parseGameCaptureConditionText,
   parseGameCaptureDelayText,
@@ -15,6 +17,14 @@ import {
 } from '../src/api/game-capture.js';
 import { parseGamePlaytestRequest } from '../src/api/game-project.js';
 import { renderFirstScreenProofTurnNote } from '../src/prompts/openpixo-game.js';
+
+describe('starting at a moment', () => {
+  it('has an address of its own for every start, on this computer', () => {
+    expect(gameStartUrl('http://127.0.0.1:5199/?lang=en', 'at=storm&seed=7', 3)).toBe('http://start-3.localhost:5199/?lang=en&at=storm&seed=7');
+    expect(opensLater('at=storm&seed=7')).toBe(true);
+    for (const query of [undefined, '', 'seed=7']) expect(opensLater(query)).toBe(false);
+  });
+});
 
 describe('capturing after an intro', () => {
   it('reads --wait-for as a state field and an optional value that keeps its JSON type', () => {

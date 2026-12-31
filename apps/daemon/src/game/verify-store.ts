@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
-import { checkedGameDrawingFaults, checkedGameEnlargedReport, checkedGameShippingNotes, GAME_BURST, GAME_PLAYTEST_LIMITS, parseGameCaptureSettings, parseGameCompareTarget, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
+import { checkedGameDrawingFaults, checkedGameEnlargedReport, checkedGameShippingNotes, GAME_BURST, GAME_PLAYTEST_LIMITS, opensLater, parseGameCaptureSettings, parseGameCompareTarget, parseGameUrlQuery, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
   type GameVerifyScreenshot } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
 import { auditVisualScreen, checkedVisualReport } from './visual-check.js';
@@ -152,6 +152,7 @@ export async function registerGameVerifyResult(dir: string, input: unknown, runI
     // It keeps who put the two beside each other last (`picturesComparedBy`).
     else if (runId) await writePrivateFileAtomic(file, JSON.stringify({ ...last, runId }));
   }
+  await keepScreenOpenings(dir, result);
   await writePrivateFileAtomic(path.join(dir, value.playtest ? 'latest-playtest.json' : 'latest.json'), data);
   if (result.screenshots.length) await writePrivateFileAtomic(path.join(dir, 'latest-picture.json'), data);
   // Only another input replay of an agent run replaces the one a stage counts: watching the game
@@ -182,6 +183,26 @@ export async function withLatestPicture(dir: string, result: GameVerifyResult): 
 /** The last comparison with one picture. A later one of another screen leaves it alone. */
 const screenProofFile = (target: string) => `screen-${createHash('sha256').update(target).digest('hex').slice(0, 32)}.json`;
 
+/** The parameters that open the game at one screen, from the last comparison that needed them (`GameScreenView.opensAt`). */
+const screenOpensFile = (target: string) => screenProofFile(target).replace('screen-', 'opens-');
+/** A screen the agent only reached by playing on for a while is not where the parameters lead. */
+const OPENS_WITHIN_MS = 10_000;
+
+async function keepScreenOpenings(dir: string, { capture, comparison, playtest }: GameVerifyResult): Promise<void> {
+  const seen = playtest ? (playtest.comparisons ?? []).filter(({ step }) => playtest.frames.some(({ label, atMs }) => label === step && atMs <= OPENS_WITHIN_MS)) : comparison ? [comparison] : [];
+  const opensAt = playtest ? playtest.query : capture?.query;
+  if (opensLater(opensAt)) await Promise.all(seen.map(({ target }) => writePrivateFileAtomic(path.join(dir, screenOpensFile(target)), JSON.stringify({ target, opensAt }))));
+}
+
+async function screenOpensAt(dir: string, target: string, proof: GameVerifyResult | null): Promise<string | undefined> {
+  // A game from before this was kept has it where the comparison was one picture and no replay.
+  const kept = await readFile(path.join(dir, screenOpensFile(target)), 'utf8').then(text => JSON.parse(text) as { opensAt?: unknown }, () => null);
+  try {
+    const opensAt = parseGameUrlQuery(kept?.opensAt ?? proof?.capture?.query);
+    return opensLater(opensAt) ? opensAt : undefined;
+  } catch { return undefined; }
+}
+
 /** How each picture of the plan stands beside the game. A comparison that cannot be read counts as none. */
 export async function gameScreenStates(dir: string, projectDir: string, targets: readonly string[]): Promise<Map<string, GameScreenState>> {
   const state = async (target: string): Promise<GameScreenState> => {
@@ -190,8 +211,8 @@ export async function gameScreenStates(dir: string, projectDir: string, targets:
       const proof = JSON.parse(await readFile(path.join(dir, screenProofFile(target)), 'utf8')) as GameVerifyResult;
       if (proof.comparison?.target !== target) return { check: 'none', faults: 0 };
       // A run that failed for another reason, such as an error in the game, is one thing to put right too.
-      const faults = proof.drawing?.length || (proof.status === 'passed' ? 0 : 1);
-      return { check: faults ? 'faults' : 'compared', faults };
+      const faults = proof.drawing?.length || (proof.status === 'passed' ? 0 : 1), opensAt = await screenOpensAt(dir, target, proof);
+      return { check: faults ? 'faults' : 'compared', faults, ...(opensAt ? { opensAt } : {}) };
     } catch { return { check: 'none', faults: 0 }; }
   };
   return new Map(await Promise.all([...new Set(targets)].map(async target => [target, await state(target)] as const)));

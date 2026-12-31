@@ -688,7 +688,7 @@ export function stageToLookAt(record: GamePlanRecord): string | null {
 }
 
 /** How a screen's picture stands, by the picture's path. */
-export type GameScreenState = Pick<GameScreenView, 'check' | 'faults'>;
+export type GameScreenState = Pick<GameScreenView, 'check' | 'faults' | 'opensAt'>;
 
 /** Everything the page, the CLI and the turn note show. */
 export function planView(record: GamePlanRecord, facts: { file: GamePlanFileState; checkedByUser: boolean; screens?: ReadonlyMap<string, GameScreenState> }): GamePlanView {
