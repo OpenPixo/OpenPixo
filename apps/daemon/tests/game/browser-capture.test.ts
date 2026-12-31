@@ -86,23 +86,6 @@ it('says when the game stood still while it was played, but not while it started
   expect((await capture({ playtest: { durationMs: 100, script: [] } }) as { playtest: object }).playtest).not.toHaveProperty('freezes');
 });
 
-it('lets a walk see the pictures of the game, and hands back what it wrote down', async () => {
-  let now = 0;
-  Object.assign(page, { keyboard: { down: async () => {}, up: async () => {} }, evaluate: async (code: string) => {
-    if (code.includes('__pixoWalk.trace()')) return '{"ended":"time"}';
-    if (code.includes('__pixoWalk.play') || code.includes('.start()')) return undefined;
-    if (code.includes('ready()')) return true;
-    if (!code.includes('.run(')) return null;
-    now = Math.min(Number(/run\(([\d.]+)/.exec(code)![1]), now + 60_000);
-    return JSON.stringify({ now });
-  } });
-  expect(await capture({ playtest: { walk: true, durationMs: 180_000, script: [] }, timeoutMs: 60_000 })).toMatchObject({ status: 'passed', playtest: { walk: '{"ended":"time"}' } });
-  expect(scripts).toContain(GAME_DRAWING_HOOK);
-  scripts = [];
-  await capture({ playtest: { fast: true, durationMs: 1000, script: [] }, timeoutMs: 60_000 });
-  expect(scripts).not.toContain(GAME_DRAWING_HOOK);
-});
-
 it('does not blame the game for a file it does not need, and names one it does', async () => {
   load = () => page.emit('console', said('error', 'Failed to load resource: net::ERR_FAILED', 'https://fonts.example.com/title.woff2'));
   expect(await capture()).not.toHaveProperty('errorText');

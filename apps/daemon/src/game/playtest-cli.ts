@@ -1,7 +1,6 @@
 import { open } from 'node:fs/promises';
-import { parseArgs } from 'node:util';
-import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BLIND_PLAYERS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, GAME_RELOAD, gameDrawingFaultText, gameFreezeText, gameOpenFaultLines, gameReloadLines, gamePlaytestPreset,
-  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, gameLookLines, gameWalkLines, gameWalkShortLines, gameWatchLines, GAME_WALK_LIMITS, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
+import { PRODUCT_CLI_NAME, GAME_ASSERTION_GENRES, GAME_BLIND_PLAYERS, GAME_BURST, GAME_PLAYTEST_LIMITS, GAME_PLAYTEST_PRESET_IDS, GAME_PLAYTEST_PRESETS, GAME_RELOAD, gameDrawingFaultLines, gameFreezeText, gameReloadLines, gamePlaytestPreset,
+  gamePlaytestPresetInfo, gameStarterPlaytest, gameViewportText, gameLookLines, gameWatchLines, isGamePlaytestPresetId, isGamePlaytestSeed, parseGamePlaytestRequest, parseGameViewportText,
   randomGamePlaytestSeed, type GamePlaytestReport, type GameViewport, type GameVerifyContext, type GamePlaytestResult, type GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { decodeAgentTextBytes } from '../text-file-decoding.js';
@@ -10,11 +9,11 @@ import { playtestGame } from './playtest.js';
 import { frozenGameDir } from './frozen-copy.js';
 import { gameMomentNotes } from './moments-cli.js';
 import { gameReportJson } from './agent-report.js';
-import { gameReportPathFromArgs, withPlayerNotes, writeGameErrorReport, writeGameReport } from './cli-report.js';
+import { gameCheckOptions, gameReportPathFromArgs, withPlayerNotes, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
 const starterGenres = GAME_ASSERTION_GENRES.filter(genre => gameStarterPlaytest(genre)).join(', ');
 export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project <id>] [--starter-inputs <genre> | --script <file|-> [--assert-genre <genre> | --assertions-file <file|->] | --preset <'
-  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30, up to 3600 with --fast>] [--fast [--player <project file|' + Object.keys(GAME_BLIND_PLAYERS).join('|') + '>]] [--walk [--health <state field>]] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--query <name=value&…>] [--keep-saves] [--frozen <id>] [--json] [--report <file>]\n'
+  + GAME_PLAYTEST_PRESET_IDS.join('|') + '> [--seed <0..4294967295>]] [--duration <seconds: 0.1..30, up to 3600 with --fast>] [--fast [--player <project file|' + Object.keys(GAME_BLIND_PLAYERS).join('|') + '>]] [--viewport <WIDTHxHEIGHT, default 1280x720>] [--query <name=value&…>] [--keep-saves] [--frozen <id>] [--json] [--report <file>]\n'
   + PRODUCT_CLI_NAME + ' game playtest --list-presets [--json]\n'
   + '    --starter-inputs runs the default Phaser controls and gameplay checks for ' + starterGenres + '.\n'
   + '    Use named capture steps in --script for gameplay checks. {"capture":"bag","compare":"concept/screen-bag.png"} also puts that moment beside a picture of the project. Supported genres include ' + GAME_ASSERTION_GENRES.join(', ') + '.\n'
@@ -28,11 +27,8 @@ export const GAME_PLAYTEST_USAGE = PRODUCT_CLI_NAME + ' game playtest [--project
   + '    It may also answer burst: "crowd" (with seconds, around, zoom and moment) when the state shows a moment worth seeing. The first answer with a name films it, later ones with the same name do nothing.\n'
   + '    For a Godot game it is a .gd file with func play(state: Dictionary, ms: int, seen: RefCounted) -> Dictionary, and the same fields. seen may be left out. "button": "right" beside click presses the right button.\n'
   + '    Players that see nothing come with it: ' + Object.entries(GAME_BLIND_PLAYERS).map(([name, does]) => name + ' ' + does).join(', ') + '. They get through titles and choices by themselves. A round that one of them wins, or in which it lives as long as a player who tries, asks nothing of a player.\n'
-  + '    A fast round that somebody plays is also watched from outside, and "Seen from outside" says where it looked different from what counted: things that went through one another, blows and clicks without an answer, wrong numbers, figures that stand still while they act, and what a player could not see the hero behind. "Sound:" says what a player hears: how often each file played, what happened without a sound, what covers the music, repeats, crackling and silence. Nothing is played aloud. It reports and never fails the check.\n'
-  + '    It also names what a player sees at first sight in the pictures: a background that repeats with a hard line, a picture that ends in a straight cut, art that is loaded and never shown, and a burst in which nothing changes.\n'
-  + '    --walk sends the hero everywhere with the real keys and draws onto the game\'s own picture where its feet went, what stopped them and where it was lost. So you see what is solid, and what only looks it. It names the pictures its feet went through and those that touched it, with the health that cost, and what a player cannot see the hero behind. A walk that saw only a small part of the place fails and says where it got no further: bring the hero past that spot with --script.\n'
-  + '    For Phaser and 2D Godot games with a hero on WASD or the arrow keys. It starts after the script, on the clock of --fast, for ' + GAME_WALK_LIMITS.durationMs / 1000 + ' s of game time unless --duration says otherwise. A --player then only answers menus.\n'
-  + '    --health names the state field with the hero\'s health for --walk, such as player.oxygen, when its name does not say so.\n'
+  + '    A fast round that somebody plays is also watched from outside, and "Seen from outside" says where it looked different from what counted: blows and clicks without an answer, wrong numbers, figures that stand still while they act, and what a player could not see the hero behind. "Sound:" says what a player hears: how often each file played, what happened without a sound, what covers the music, repeats, crackling and silence. Nothing is played aloud. It reports and never fails the check.\n'
+  + '    It also names what a player sees at first sight in the pictures: words that cannot be read cleanly, and a burst in which nothing changes.\n'
   + '    --query opens a web game with these URL parameters, for example --query layout=example, instead of a switch built into the game.\n'
   + '    --keep-saves continues a Godot game with what the replay before it saved. Without it every replay starts as a new player, with no saves and no changed settings.\n'
   + '    --frozen plays a copy made with `game freeze` instead of the game\'s own folder. A --player file is then read from that copy.';
@@ -96,17 +92,17 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
   const reportFile = gameReportPathFromArgs(args);
   try {
     if (args.includes('--help') || args.includes('-h')) { console.log(GAME_PLAYTEST_USAGE); return; }
-    const { values } = parseArgs({ args: args.slice(1), options: {
+    const values = gameCheckOptions('playtest', args.slice(1), {
       project: { type: 'string' }, script: { type: 'string' }, duration: { type: 'string' },
       'assert-genre': { type: 'string' }, 'assertions-file': { type: 'string' }, 'starter-inputs': { type: 'string' },
       preset: { type: 'string' }, seed: { type: 'string' }, 'list-presets': { type: 'boolean' }, viewport: { type: 'string' },
       json: { type: 'boolean' }, report: { type: 'string' }, 'daemon-url': { type: 'string' }, query: { type: 'string' },
-      fast: { type: 'boolean' }, player: { type: 'string' }, walk: { type: 'boolean' }, health: { type: 'string' }, frozen: { type: 'string' }, 'keep-saves': { type: 'boolean' },
-    } });
+      fast: { type: 'boolean' }, player: { type: 'string' }, frozen: { type: 'string' }, 'keep-saves': { type: 'boolean' },
+    });
     const starter = values['starter-inputs'];
     if (starter !== undefined && (values.script !== undefined || values.preset !== undefined || values.seed !== undefined
-      || values['list-presets'] || values['assert-genre'] !== undefined || values['assertions-file'] !== undefined || values.walk)) {
-      throw new Error('--starter-inputs supplies its own script and gameplay checks. Omit other input, preset, walk and assertion flags.');
+      || values['list-presets'] || values['assert-genre'] !== undefined || values['assertions-file'] !== undefined)) {
+      throw new Error('--starter-inputs supplies its own script and gameplay checks. Omit other input, preset and assertion flags.');
     }
     const inputs = starter === undefined ? undefined : gameStarterPlaytest(starter);
     if (starter !== undefined && !inputs) throw new Error('No starter inputs for that genre. Choose one of ' + starterGenres + '.');
@@ -132,7 +128,6 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       ...(values.query !== undefined ? { query: values.query } : {}),
       ...(values['keep-saves'] ? { keepSaves: true } : {}),
       ...(values.fast ? { fast: true } : {}), ...(values.player !== undefined ? { player: values.player } : {}),
-      ...(values.walk ? { walk: true } : {}), ...(values.health !== undefined ? { health: values.health } : {}),
     });
     const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/, '');
     const prefix = base + '/api/projects/' + encodeURIComponent(projectId) + '/game/';
@@ -166,7 +161,6 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       console.log('Playtest: ' + result.status + ' (' + result.playtest.durationMs + (result.playtest.fast ? ' ms game time' : ' ms')
         + (result.playtest.viewport ? ', ' + gameViewportText(result.playtest.viewport) : '')
         + (result.playtest.query ? ', ?' + result.playtest.query : '') + ')');
-      if (result.playtest.walk) for (const line of gameWalkShortLines(result.playtest.walk)) console.log(line);
       const replay = gamePlaytestReplayHint(result.playtest);
       if (replay) console.log(replay);
       if (result.playtest.reasonCode) console.log(result.playtest.reasonCode);
@@ -180,26 +174,22 @@ export async function runGamePlaytestCli(args: string[]): Promise<void> {
       for (const line of gameReloadLines(result.playtest.reloads ?? [])) console.log(line);
       if (result.playtest.fps) console.log('FPS avg/min: ' + result.playtest.fps.avg.toFixed(1) + '/' + result.playtest.fps.min.toFixed(1));
       if (result.playtest.freezes?.length) console.log(gameFreezeText(result.playtest.freezes));
-      const { look, walk, watch } = result.playtest, seen = [...look ? gameLookLines(look) : [], ...watch ? gameWatchLines(watch) : []];
+      const { look, watch } = result.playtest, seen = [...look ? gameLookLines(look) : [], ...watch ? gameWatchLines(watch) : []];
       if (seen.length) console.log(['Seen from outside:', ...seen].join('\n- '));
-      if (walk) {
-        console.log(['Walk:', ...gameWalkLines(walk), ...walk.maps ?? []].join('\n- '));
-        if (walk.image) console.log((walk.hero ? 'Where its feet went (yellow), were stopped (red) and it was lost (pink): ' : 'What the game showed: ') + walk.image.path);
-        if (walk.hits) console.log('What cost it health, pushed it or hid it: ' + walk.hits.path);
-      }
       if (result.playtest.overview) console.log('Overview (every frame in one image): ' + result.playtest.overview.path);
       for (const { name, atMs, durationMs, pictures, image } of result.playtest.bursts ?? []) {
         console.log('Burst ' + name + ' (' + pictures + ' pictures from ' + (atMs / 1000).toFixed(1) + ' s over ' + (durationMs / 1000).toFixed(1) + ' s, close up in one image): ' + image.path);
       }
       for (const { step, target, image, closeups, drawing } of result.playtest.comparisons ?? []) {
         console.log(step + ' beside ' + target + ': ' + image.path + (closeups ? ' (close up: ' + closeups.path + ')' : ''));
-        if (drawing?.length) console.log(['Measured there:', ...drawing.map(gameDrawingFaultText)].join('\n- '));
+        const measured = gameDrawingFaultLines(drawing ?? []);
+        if (measured.length) console.log(['Measured there:', ...measured].join('\n- '));
       }
       for (const frame of result.playtest.frames) console.log('Frame: ' + frame.path + ' (' + frame.atMs + ' ms)');
       for (const error of result.playtest.pageErrors) console.log(error);
       for (const message of result.playtest.console) console.log(message.level + ': ' + message.text);
       for (const step of result.steps) console.log('Log: ' + step.logRef + (step.message ? '\n' + step.message : ''));
-      for (const line of [...gameOpenFaultLines(result.open ?? []), ...moments?.lines ?? []]) console.log(line);
+      for (const line of moments?.lines ?? []) console.log(line);
       if (saved) console.log('Report: ' + saved);
     }
     if (result.status !== 'passed') process.exitCode = result.status === 'unavailable' ? 2 : 1;

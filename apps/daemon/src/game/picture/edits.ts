@@ -1,7 +1,8 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Alike, Flaws } from './flaws.js';
-import type { Painter } from './painter.js';
+import { PaintFailed, type Painter } from './painter.js';
 import type { Size } from './raster.js';
 
 /** The time was up before every edit was there. What was asked for goes on, and is picked up next time. */
@@ -11,9 +12,9 @@ export class EditMissing extends Error {}
 
 /** One saved edit: what it was made from, and the task that is painting it. `flaws` is there once somebody looked, `taken` is what the second try took away besides. */
 export interface EditRecord { from: string; done?: true; task?: string; second?: true; flaws?: Flaws; taken?: Alike[] }
-export interface EditOptions { painter: Painter | null; until: number; say?: (line: string) => void }
+export interface EditOptions { painter: Painter | null; until: number; say?: (line: string) => void; /** How long to wait before a failed edit is asked for once more. */ rest?: number }
 
-const AT_ONCE = 4;
+const AT_ONCE = 4, REST_MS = 5000;
 export const exists = (file: string): Promise<boolean> => stat(file).then(found => found.isFile(), () => false);
 
 /** A folder of edits an image model makes. Each is asked for once, and a command that was stopped goes on where it was. */
@@ -39,19 +40,27 @@ export class EditFolder {
     if (this.#busy >= AT_ONCE) await new Promise<void>(go => this.#queue.push(go));
     this.#busy++;
     try {
-      if (!record.task) {
-        if (Date.now() >= until) throw new StillPainting();
-        record.task = await painter.order({ prompt, input: `${this.folder}/${input}`, output: `${this.folder}/${output}`, width: size.w, height: size.h });
-        this.options.say?.(`Painting ${key}`);
-        await this.save();
+      for (let tries = 1; ; tries++) {
+        if (!record.task) {
+          if (Date.now() >= until) throw new StillPainting();
+          record.task = await painter.order({ prompt, input: `${this.folder}/${input}`, output: `${this.folder}/${output}`, width: size.w, height: size.h });
+          this.options.say?.(`Painting ${key}`);
+          await this.save();
+        }
+        try {
+          if (!await painter.finished(record.task, until)) throw new StillPainting();
+          break;
+        } catch (error) {
+          if (error instanceof StillPainting) throw error;
+          // Forgotten, so that the next run asks again instead of waiting for a task that failed.
+          delete record.task;
+          await this.save();
+          const rest = this.options.rest ?? REST_MS;
+          if (tries > 1 || !(error instanceof PaintFailed && error.again) || Date.now() + rest >= until) throw error;
+          this.options.say?.(`${key} did not come: ${error.message} Once more`);
+          await delay(rest);
+        }
       }
-      const there = await painter.finished(record.task, until).catch(async (error: unknown) => {
-        // Forgotten, so that the next run asks again instead of waiting for a task that failed.
-        delete record.task;
-        await this.save();
-        throw error;
-      });
-      if (!there) throw new StillPainting();
       delete record.task;
       if (!await exists(this.file(output))) throw new Error(`${key}: the picture was painted for another folder than ${this.root}`);
       await this.save();

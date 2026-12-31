@@ -112,7 +112,7 @@ it.each([
   vi.stubGlobal('fetch', request);
   renderGameView({}, locale);
   openMenu(open);
-  expect(screen.getAllByRole('menuitem')).toHaveLength(GAME_PLAYTEST_PRESETS.length + 3);
+  expect(screen.getAllByRole('menuitem')).toHaveLength(GAME_PLAYTEST_PRESETS.length + 2);
   for (const [preset, durationMs] of [[random, 10000], [runJump, 5000], [observe, 5000]] as const) {
     if (!screen.queryByRole('menu')) openMenu(open);
     await act(async () => { fireEvent.click(menuItem(preset)); });
@@ -318,30 +318,24 @@ it.each([['en', 'At 0:12 the game was closed and opened again as the same player
   for (const line of lines) expect(within(screen.getByTestId('game-playtest-summary')).getByText(line)).toBeTruthy();
 });
 
-it('sends the hero everywhere from the menu and shows where it went, without touching the script', async () => {
-  const shot = (ref: string) => ({ ref, width: 32, height: 32 }), sent: unknown[] = [];
-  const walk = { ended: 'everywhere', hero: { name: 'tina', size: [40, 80] }, way: 'all', crossed: [{ name: 'table1', count: 4 }, { name: 'counter', count: 1 }], stoppedBy: [], touched: [], lostApart: 0, unseen: 0, steps: 9, stops: 2, lost: 0, image: shot('walk'), hits: shot('hits') };
-  vi.stubGlobal('fetch', playtestFetch(body => { sent.push(body); return Response.json({ status: 'passed', steps: [], screenshots: [], missingTools: [],
-    playtest: report({ fast: true, frames: [{ ...shot('a.png'), atMs: 0 }], walk: walk as never }) }); }));
+// Builds of late December 2026 also stored what a walk of the hero found and more kinds of findings.
+it('opens a saved result of a build that wrote more fields, without what is gone', async () => {
+  const shot = (ref: string) => ({ ref, width: 32, height: 32 }), still = [{ burst: 'jump', pictures: 12, atMs: 300 }];
+  const watch = { looks: 90, blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [] };
+  const older = { status: 'passed', steps: [], screenshots: [shot('garden.png')], missingTools: [],
+    open: [{ place: 'garden', file: 'maps/garden.json', again: 'look', faults: [{ kind: 'hero-through', count: 1, names: [], since: 1 }] }],
+    playtest: report({ fast: true, states: [], frames: [{ ...shot('garden.png'), atMs: 0 }],
+      walk: { way: 'all', ended: 'everywhere', hero: { name: 'fox', size: [40, 60] }, steps: 9, stops: 1, lost: 0, crossed: [{ name: 'bench', count: 1 }], stoppedBy: [], touched: [], lostApart: 0, unseen: 0, places: ['garden'], image: shot('walk.png'), hits: shot('hits.png') },
+      watch: { ...watch, touches: [{ mover: 'ball', other: 'gate', times: 12, unanswered: 5, answers: [], bounces: 5, inside: 17, size: 40 }], clocked: [{ what: 'spark', times: 3, of: 4, ms: 900, x: 10, y: 10 }] },
+      look: { still, seams: [{ name: 'hills', axis: 'x', at: 440, atMs: 900, seen: 3, of: 4 }], cuts: [{ name: 'wave', side: 'left', at: 206, atMs: 900, seen: 3, of: 4 }], wraps: [{ name: 'veil', side: 'right', at: 305, atMs: 900, seen: 1, of: 1, size: [256, 64] }],
+        unplaced: [{ name: 'gate', picture: 'art/gate.png', file: 'src/assets.ts', line: 2 }] } }) };
+  vi.stubGlobal('fetch', routeFetch(path => /\/game\/(?:verify\/latest|playtest)$/u.test(path) ? Response.json(older) : undefined));
   renderGameView();
+  expect(await screen.findByTestId('game-verify-summary')).toBeTruthy();
   openMenu();
-  await act(async () => { fireEvent.click(menuItem('See where the hero can walk')); });
-  expect(sent).toEqual([expect.objectContaining({ walk: true, fast: true, script: [], durationMs: 180_000 })]);
-  const shown = within(screen.getByTestId('game-playtest-summary')).getByTestId('game-playtest-walk');
-  expect(shown.textContent).toContain('It walked through: table1, counter.');
-  expect([...shown.querySelectorAll('img')].map(image => image.getAttribute('src')?.split('/').at(-1))).toEqual(['walk', 'hits']);
-});
-
-it('says at the top that a walk saw only a part of the place, and blames no error for it', async () => {
-  const walk = { ended: 'keys-stopped', hero: { name: 'fox', size: [87, 74] }, way: 'sides', crossed: [], stoppedBy: [], touched: [], lostApart: 0, unseen: 0, steps: 433, stops: 0, lost: 21, short: { part: 0.03, at: [551, 674], times: 21, fell: true } };
-  vi.stubGlobal('fetch', playtestFetch(() => Response.json({ status: 'failed', steps: [], screenshots: [], missingTools: [],
-    playtest: report({ fast: true, frames: [], walk: walk as never }) })));
-  renderGameView();
-  openMenu();
-  await act(async () => { fireEvent.click(menuItem('See where the hero can walk')); });
-  const shown = screen.getByTestId('game-playtest-summary').textContent!;
-  expect(shown).toContain('The hero got through only 3% of this place');
-  expect(shown).not.toContain('Playtesting found errors');
+  await act(async () => { fireEvent.click(menuItem('Observe for 5 seconds')); });
+  expect(screen.getByTestId('game-playtest-summary').textContent).toMatch(/Passed · Played 0:05 of game time.*Captured frames \(1\)/u);
+  for (const gone of ['bench', 'spark', 'hills', 'wave', 'veil', 'gate.png']) expect(document.body.textContent).not.toContain(gone);
 });
 
 it('shows a named picture beside the picture its script compares it with', async () => {

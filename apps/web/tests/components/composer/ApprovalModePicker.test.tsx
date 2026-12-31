@@ -63,6 +63,22 @@ describe('composer approval mode', () => {
     expect(onChange).toHaveBeenCalledWith('skip');
   });
 
+  // 2026-12-31: it said "Asks you before the agent edits files or runs commands", and Codex did both for an hour without a question.
+  // Claude Code asks for each. Codex asks only for what its sandbox does not allow by itself.
+  it('says what Codex and Claude Code really ask about', async () => {
+    serveConfig();
+    render(<ApprovalModePicker agentId="codex" />);
+    await settle();
+    expect(chip().textContent).toBe('Ask when needed');
+    expect(screen.getByTestId('approval-mode-picker').title).toMatch(/by itself.*outside/);
+    cleanup();
+    serveConfig();
+    render(<ApprovalModePicker agentId="claude" />);
+    await settle();
+    expect(chip().textContent).toBe('Ask before actions');
+    expect(screen.getByTestId('approval-mode-picker').title).toContain('before the agent edits files');
+  });
+
   it('disables unsupported runtimes with an explanatory tooltip and no config request', async () => {
     const fetchMock = serveConfig();
     render(<ApprovalModePicker agentId="opencode" unsupported />);

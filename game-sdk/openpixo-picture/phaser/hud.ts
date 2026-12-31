@@ -5,6 +5,7 @@ import type { Motion } from './motion.js';
 import type { Picture } from './picture.js';
 import type { Stage } from './stage.js';
 import { tiled } from './build.js';
+import { onLetters } from './letters.js';
 import type { Box, Image, Part, Pt, XY } from './types.js';
 
 const { hypot, abs, min, max, round, floor } = Math;
@@ -103,6 +104,7 @@ export class Hud {
     if (ink && !style.fontSize && label.width > ink.w * 1.06) {
       label.setFontSize(floor(parseFloat(String(label.style.fontSize)) * max(0.6, ink.w * 1.04 / label.width)));
     }
+    onLetters(label);
     const panel = data.parts.find(p => this.pins.has(this.picture.image(p.id)) &&
       x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h);
     return panel ? this.pin(label, ...this.anchor(this.holder(panel) ?? panel)) : label;

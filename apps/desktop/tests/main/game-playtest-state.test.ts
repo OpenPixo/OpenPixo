@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import type { WebContents } from 'electron';
-import { GAME_DRAWING_HOOK, GAME_POINTER_LOCK, parseGamePlaytestRequest } from '@openpixo/contracts';
+import { GAME_POINTER_LOCK, parseGamePlaytestRequest } from '@openpixo/contracts';
 import { expect, it, vi } from 'vitest';
 import { captureGamePlaytest } from '../../src/main/game-capture-playtest.js';
 
@@ -77,15 +77,8 @@ it('plays a whole round on the fast clock through the debugger, muted, and gives
   expect(installed).toEqual([GAME_POINTER_LOCK, expect.stringContaining('__openpixoClock')]);
   expect(result.playtest).toMatchObject({ completed: true, durationMs: 480_000, fps: null, played: true });
   // What the page's watcher noted down reaches the report.
-  expect(result.playtest!.watch).toMatchObject({ touches: [], clicks: [] }); expect(result.playtest!.watch!.looks).toBeGreaterThan(5);
+  expect(result.playtest!.watch).toMatchObject({ blows: [], clicks: [] }); expect(result.playtest!.watch!.looks).toBeGreaterThan(5);
   expect(result.playtest!.states!.at(-1)).toEqual({ atMs: 480_000, state: { hp: 60 } });
   expect(result.playtest!.frames.at(-1)).toMatchObject({ atMs: 480_000, label: 'final' });
   expect(commands.filter(([method]) => method === 'Input.dispatchKeyEvent').map(([, params]) => [params.type, params.key])).toEqual([['keyDown', 'D'], ['keyUp', 'D']]);
-
-  // A walk looks at the pictures of the game, which only a script from before the game's first line can reach.
-  commands.length = 0;
-  const walked = await captureGamePlaytest(contents as unknown as WebContents, parseGamePlaytestRequest({ walk: true }), async () => {}, () => 60_000);
-  expect(commands.filter(([method]) => method === 'Page.addScriptToEvaluateOnNewDocument').map(([, params]) => params.source)).toContain(GAME_DRAWING_HOOK);
-  expect(walked).toMatchObject({ status: 'passed', playtest: { completed: true, durationMs: 180_000, walk: '{"ended":"time"}' } });
-  expect(walked.status === 'passed' && walked.playtest).not.toHaveProperty('watch');
 });

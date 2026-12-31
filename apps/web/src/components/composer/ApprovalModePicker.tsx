@@ -105,9 +105,13 @@ function RuntimeApprovalModePicker({ agentId, unsupported, mode: initialMode = '
     savingRef.current = false;
   }
 
+  // Codex works freely inside its sandbox and asks for the rest. Claude Code asks for every edit and command.
+  const asksForTheRest = agentId === 'codex';
+  const askLabel = t(asksForTheRest ? 'composer.approvals.askWhenNeeded' : 'composer.approvals.ask');
+  const askHint = t(asksForTheRest ? 'settings.approvalMode.whenNeededHint' : 'settings.approvalMode.inAppHint');
   const modeHint = mode === 'skip'
     ? `${t('composer.approvals.autoHint')} ${t('settings.approvalMode.skipWarning')}`
-    : t('settings.approvalMode.inAppHint');
+    : askHint;
   const hint = unavailable ? t('settings.approvalMode.unsupported')
     : `${t('composer.approvals.nextTurn')} ${modeHint}`;
   const errorNote = error
@@ -130,9 +134,9 @@ function RuntimeApprovalModePicker({ agentId, unsupported, mode: initialMode = '
           options={[
             {
               id: 'in-app',
-              label: t('composer.approvals.ask'),
-              description: t('settings.approvalMode.inAppHint'),
-              leading: <Icon name="help-circle" size={14} />,
+              label: askLabel,
+              description: askHint,
+              leading: <Icon name="lock" size={14} />,
             },
             {
               id: 'skip',
@@ -160,7 +164,7 @@ function RuntimeApprovalModePicker({ agentId, unsupported, mode: initialMode = '
         onChange={(event) => void save(event.target.value === 'skip' ? 'skip' : 'in-app')}
       >
         {unavailable ? <option value="unsupported">{t('composer.approvals.unavailable')}</option> : <>
-          <option value="in-app">{t('composer.approvals.ask')}</option>
+          <option value="in-app">{askLabel}</option>
           <option value="skip">{t('composer.approvals.auto')}</option>
         </>}
       </Select>

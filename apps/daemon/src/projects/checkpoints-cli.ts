@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { PRODUCT_CLI_NAME } from '@openpixo/contracts';
-import type { CheckpointDiffTarget, CheckpointFileChange, GetProjectCheckpointResponse, ProjectCheckpoint, ProjectCheckpointFileDiff } from '@openpixo/contracts';
+import type { CheckpointDiffTarget, CheckpointKeptFile, GetProjectCheckpointResponse, ProjectCheckpoint, ProjectCheckpointFileDiff } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 
 const USAGE = `Usage:
@@ -9,15 +9,18 @@ const USAGE = `Usage:
   ${PRODUCT_CLI_NAME} project checkpoint show <projectId> <checkpointId> [--run] [--json]
   ${PRODUCT_CLI_NAME} project checkpoint diff <projectId> <checkpointId> [--path <rel>] [--json]
   ${PRODUCT_CLI_NAME} project checkpoint file <projectId> <checkpointId> --path <rel> --side before|after --out <file|->
-  ${PRODUCT_CLI_NAME} project checkpoint restore <projectId> <checkpointId> [--run] --yes [--json]
+  ${PRODUCT_CLI_NAME} project checkpoint restore <projectId> <checkpointId> [--run [--include-unknown|--keep-unknown]] --yes [--json]
   ${PRODUCT_CLI_NAME} project checkpoint enable <projectId> --yes [--json]
 
 Options: --project <projectId> (instead of the positional project), --daemon-url <url>
 Diff shows the run's own change: the project when the run started against the run's end
 (or the current files while the run is still going). File writes one side of a changed file.
 Restore saves another checkpoint first. Enable creates a local Git repository and initial commit.
---run undoes only that checkpoint's run: files that only runs going at the same time changed are
-kept. Show --run lists what it would put back, what it keeps, and which files those runs changed too.
+--run undoes only that checkpoint's run and the runs after it. What the user changed, and what only
+runs going at the same time changed, is kept. A file that changed during the run and that none of its
+steps names goes back too in a game that OpenPixo began, and stays (reason "unknown") in a folder
+that already held a game. --include-unknown and --keep-unknown say it for both.
+Show --run lists what it would put back, what it keeps and why.
 `;
 
 const ACTIONS = ['list', 'show', 'diff', 'file', 'restore', 'enable'] as const;
@@ -32,7 +35,7 @@ export async function runProjectCheckpointCli(args: string[]): Promise<void> {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       json: { type: 'boolean' }, yes: { type: 'boolean', short: 'y' },
       help: { type: 'boolean', short: 'h' }, project: { type: 'string' }, 'daemon-url': { type: 'string' },
-      path: { type: 'string' }, side: { type: 'string' }, out: { type: 'string' }, run: { type: 'boolean' },
+      path: { type: 'string' }, side: { type: 'string' }, out: { type: 'string' }, run: { type: 'boolean' }, 'include-unknown': { type: 'boolean' }, 'keep-unknown': { type: 'boolean' },
     } });
     json = values.json === true;
     if (values.help || !positionals.length) { process.stdout.write(USAGE); return; }
@@ -45,6 +48,7 @@ export async function runProjectCheckpointCli(args: string[]): Promise<void> {
       || (needsCheckpoint ? !checkpointId : Boolean(checkpointId)) || targets.length) throw new Error(USAGE.trim());
     if (values.path !== undefined && action !== 'diff' && action !== 'file') throw new Error(USAGE.trim());
     if (values.run && action !== 'show' && action !== 'restore') throw new Error(USAGE.trim());
+    if ((values['include-unknown'] || values['keep-unknown']) && !(values.run && action === 'restore' && !(values['include-unknown'] && values['keep-unknown']))) throw new Error(USAGE.trim());
     if (action === 'file' && (!values.path || (values.side !== 'before' && values.side !== 'after') || !values.out)) {
       throw Object.assign(new Error('file needs --path <rel>, --side before|after and --out <file|->'), { code: 'CHECKPOINT_PATH_INVALID' });
     }
@@ -63,7 +67,7 @@ export async function runProjectCheckpointCli(args: string[]): Promise<void> {
       method: writes ? 'POST' : 'GET', headers: { Accept: action === 'file' ? '*/*' : 'application/json', Origin: new URL(base).origin,
         ...(process.env.PIXO_TOOL_TOKEN ? { authorization: `Bearer ${process.env.PIXO_TOOL_TOKEN}` } : {}),
         ...(writes ? { 'Content-Type': 'application/json' } : {}) },
-      ...(writes ? { body: JSON.stringify({ confirmed: true, ...(values.run ? { scope: 'run' } : {}) }) } : {}), signal: AbortSignal.timeout(60_000),
+      ...(writes ? { body: JSON.stringify({ confirmed: true, ...(values.run ? { scope: 'run' } : {}), ...(values['include-unknown'] || values['keep-unknown'] ? { includeUnknown: !values['keep-unknown'] } : {}) }) } : {}), signal: AbortSignal.timeout(60_000),
     });
     if (action === 'file' && response.ok) {
       const bytes = Buffer.from(await response.arrayBuffer());
@@ -85,7 +89,7 @@ export async function runProjectCheckpointCli(args: string[]): Promise<void> {
     else if (action === 'diff') process.stdout.write(formatCheckpointDiff(result));
     else {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-      const notes = overlapNotes(result);
+      const notes = undoNotes(result);
       if (notes) process.stderr.write(notes);
     }
   } catch (error) {
@@ -96,11 +100,17 @@ export async function runProjectCheckpointCli(args: string[]): Promise<void> {
   }
 }
 
+const KEPT: Record<CheckpointKeptFile['reason'], string> = {
+  user: 'Kept as they are (changed while no run was going)',
+  unknown: 'Kept as they are (changed during a run, but none of its steps names them; restore --run --include-unknown puts them back too)',
+  other_run: 'Kept as they are (only runs going at the same time changed them)',
+};
+
 /**
- * For a run that ran alongside others: which files undoing it also puts back that those runs changed
- * too, and which it keeps. Empty when there is nothing to say.
+ * For undoing one run: which files it puts back that someone else changed too, and which it keeps
+ * and why. Empty when there is nothing to say.
  */
-export function overlapNotes(result: Record<string, unknown>): string {
+export function undoNotes(result: Record<string, unknown>): string {
   const checkpoint = result.checkpoint as ProjectCheckpoint | undefined;
   const runs = new Map((checkpoint?.overlap?.runs ?? []).map(run => [run.runId, run.summary.trim() || run.runId]));
   const name = (ids: readonly string[]) => ids.map(id => `"${runs.get(id) ?? id}"`).join(', ');
@@ -111,8 +121,13 @@ export function overlapNotes(result: Record<string, unknown>): string {
       ? `Also changed by ${name(file.runIds)}; undoing puts it back to before this run and drops that change too: ${file.path}`
       : `Changed while ${name(file.runIds)} was running, by no run that said so; undoing puts it back too: ${file.path}`);
   }
-  const kept = Array.isArray(result.keptFiles) ? result.keptFiles as CheckpointFileChange[] : [];
-  if (kept.length) out.push(`Kept as they are (only runs going at the same time changed them): ${kept.map(file => file.path).join(', ')}`);
+  if (Array.isArray(result.editedFiles) && result.editedFiles.length) out.push(`Changed again while no run was going; undoing drops that change too: ${result.editedFiles.join(', ')}`);
+  if (Array.isArray(result.unknownFiles) && result.unknownFiles.length) out.push(`Changed during a run, but none of its steps names them; undoing puts them back too unless restore --run --keep-unknown is used: ${result.unknownFiles.join(', ')}`);
+  const kept = Array.isArray(result.keptFiles) ? result.keptFiles as CheckpointKeptFile[] : [];
+  for (const [reason, says] of Object.entries(KEPT)) {
+    const files = kept.filter(file => file.reason === reason);
+    if (files.length) out.push(`${says}: ${files.map(file => file.path).join(', ')}`);
+  }
   return out.length ? `${out.join('\n')}\n` : '';
 }
 

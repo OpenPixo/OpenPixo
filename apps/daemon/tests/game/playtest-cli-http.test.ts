@@ -26,6 +26,17 @@ it('normal CLI uses the UI playtest endpoint with file input and duration, and e
     expect.objectContaining({ method: 'POST', body: JSON.stringify({ durationMs: 100, captureIntervalMs: 1000, script: [{ key: 'Space', press: true, holdMs: 80 }] }) })]);
   expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject({ status: 'passed', playtest: report });
 });
+it.each([[['playtest', '--fast', '--walk', '--script', 'inputs.json'], 'Nothing was played: `pixo game playtest` has no option --walk. Leave it out and run the command again, or see all its options with --help.'],
+  [['verify', '--steps=check', '--compared', 'art/play.png', '-v'], 'Nothing was checked: `pixo game verify` has no option --compared or -v. Leave them out and run the command again, or see all its options with --help.']])('says what to do about an option it does not have: %j', async (args, message) => {
+  const request = vi.fn<typeof fetch>(); vi.stubGlobal('fetch', request);
+  const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true), error = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  await runGameCli([...args, '--project', 'game', '--daemon-url', 'http://127.0.0.1:7456']);
+  expect(error.mock.calls).toEqual([[`${message}\n`]]); expect(process.exitCode).toBe(1);
+  await runGameCli([...args, '--project', 'game', '--json']);
+  expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toEqual({ error: { message } });
+  expect(request).not.toHaveBeenCalled();
+});
+
 it('sends genre checks with a labelled script and preserves gameplay failures in JSON and on disk', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'pixo-playtest-cli-')); roots.push(root);
   const file = path.join(root, 'steps.json'), saved = path.join(root, 'result.json');

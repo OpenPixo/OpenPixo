@@ -2,7 +2,7 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
   gameComparisonLines,
-  checkedGameDrawingFaults, GAME_CLOSEUP_COUNT, GAME_CLOSEUP_SIZE, GAME_DRAWING_HOOK, GAME_DRAWING_MAX_CHARS, GAME_DRAWING_PROBE, gameCloseups, gameDrawingFaults, gameDrawingFaultText,
+  checkedGameDrawingFaults, GAME_CLOSEUP_COUNT, GAME_CLOSEUP_SIZE, GAME_DRAWING_HOOK, GAME_DRAWING_MAX_CHARS, GAME_DRAWING_PROBE, gameCloseups, gameDrawingFaults, gameDrawingFaultLines, gameDrawingFaultText,
   parseGameDrawing, type GameDrawing, type GameDrawingFault, type GameDrawnItem,
 } from '../src/index.js';
 
@@ -61,6 +61,14 @@ describe('what a player would see as wrong', () => {
     expect(lines[0]).toMatch(/^2 texts are too small to read, such as "需 18 星": letters of 21 px, where 27 px is the least\./u);
     expect(lines).toHaveLength(2); expect(lines[1]).toMatch(/^sign .*squeezed/u);
     expect(gameComparisonLines([{ drawing: [{ kind: 'size', name: 'owl', shown: [40, 40], wanted: [50, 50] }] }])).toEqual([]);
+  });
+
+  it('keeps art that is drawn larger than painted in the report and out of what the agent is told', () => {
+    const faults = gameDrawingFaults(drawing(picture('backdrop', [0, 0, 1, 1], [1.8, 1.8]), picture('sign', [0.3, 0.6, 0.15, 0.15], [1, 0.6])));
+    expect(faults.map(({ kind }) => kind)).toEqual(['enlarged', 'stretched']);
+    for (const lines of [gameComparisonLines([{ drawing: faults }]), gameDrawingFaultLines(faults)]) expect(lines).toEqual([expect.stringMatching(/^sign .*squeezed/u)]);
+    // Of many alike the first five are enough.
+    expect(gameComparisonLines([{ drawing: Array.from({ length: 7 }, (_, i) => ({ ...faults[1]!, name: `sign-${i}` })) }])).toHaveLength(5);
   });
 
   it('names a font the game never loaded and a missing picture, each once and the worst first', () => {

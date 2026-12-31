@@ -15,9 +15,9 @@ import { EngineBadge } from './game/EngineBadge';
 import { markConversationSeen } from '../state/conversation-seen';
 import { ProjectCheckpointHistory } from './checkpoints/ProjectCheckpointHistory';
 import { useProjectCheckpoints } from './checkpoints/useProjectCheckpoints';
-import { checkpointsChanged, lastProjectCheckpoints } from './checkpoints/client';
+import { checkpointsChanged, hasRunChanges, lastProjectCheckpoints } from './checkpoints/client';
+import { CheckpointRestoreConfirm, undoneMessage } from './checkpoints/CheckpointRestoreConfirm';
 import { projectFileChanged } from './changes/client';
-import { UndoLastTurnDialog } from './chat/UndoLastTurnDialog';
 import { lastTurnFirstRunId } from '../runtime/chat/last-turn-run';
 import { continueTurnPrompt } from '../runtime/chat/continue-turn-prompt';
 import { closingWords } from '../runtime/chat/closing-words';
@@ -85,7 +85,7 @@ import { followNewRun, followRun, type FollowedRun, type RunRetryCounts } from '
 import { listNamesConversation, routedConversationVerdict } from '../runtime/chat/routed-conversation';
 import { loadConversationTranscript } from '../state/load-conversation-transcript';
 import { agentSupportsMidTurnSteering, CONVERSATION_COMPACT_COMMAND, GAME_PLAN_FILE, gamePlanIsPending, nativeCodexProviderForConfig, turnAskedUserFor, turnCutShortReason, withoutTrailingText, type ChatRunPurpose } from '@openpixo/contracts';
-import type { ChatRunStatusResponse, ProjectCheckpoint, RewindConversationResponse } from '@openpixo/contracts';
+import type { ChatRunStatusResponse, RewindConversationResponse } from '@openpixo/contracts';
 import { watchedRunId } from '../runtime/chat/stale-run';
 import { useStaleRunWatchdog } from '../hooks/useStaleRunWatchdog';
 import { ConversationRewindError, rewindConversation, type EditUserMessageOutcome } from '../state/conversation-rewind';
@@ -104,6 +104,7 @@ import {
   runAgentProviderId,
 } from '../analytics/run-task';
 import { useCoalescedCallback } from '../hooks/useCoalescedCallback';
+import { useProjectRunActive } from '../hooks/useProjectRunStatuses';
 import { useProjectTitle } from '../hooks/useProjectTitle';
 
 import { isTodoWriteToolName, type ByokChatProviderConfig, type ByokMediaDefaults, type ByokChatProtocol, type ChatTaskExecutionAnalytics } from '@openpixo/contracts';
@@ -195,7 +196,7 @@ import type {
 import { startNextStageConversation } from '../state/game-plan';
 import { readQueuedChatSends, writeQueuedChatSends } from '../state/queued-chat-sends';
 import { composerDraftKey, saveComposerDraft } from '../runtime/chat/composer-draft';
-import { queueHold, replyBeingAnswered } from '../runtime/chat/queue-hold';
+import { queueHold, replyBeingAnswered, reportsStage } from '../runtime/chat/queue-hold';
 import { historyWithApiAttachmentContext } from '../api-attachment-context';
 import { InlineModelSwitcher } from './InlineModelSwitcher';
 import { AgentImageModelChip } from './agent-image-model/AgentImageModelPicker';
@@ -2127,10 +2128,14 @@ export function ProjectView({
   const planBeingRead = planApproved && (!planStore.settled || planStore.behind);
   const planToDecide = planApproved && !planBeingRead ? planStore.view : null;
   const stageKickoffUnderWay = messages.length === 0 && pendingStageKickoff === activeConversationId;
+  const projectRunActive = useProjectRunActive(project.id, { enabled: planApproved });
+  /** Sent now, a message would put a second agent to work on the files of the one that goes over this stage or builds the next. */
+  const stageWorkedOnElsewhere = projectRunActive && planApproved && !currentConversationBusy && reportsStage(messages);
   /** Why queued messages wait for the user instead of following the last turn. */
   const currentConversationQueueHold = useMemo(
-    () => (currentConversationBusy || stageKickoffUnderWay ? null : queueHold(messages, currentGamePlan, planToDecide)),
-    [currentConversationBusy, stageKickoffUnderWay, messages, currentGamePlan, planToDecide],
+    () => (currentConversationBusy || stageKickoffUnderWay ? null
+      : stageWorkedOnElsewhere ? 'elsewhere' : queueHold(messages, currentGamePlan, planToDecide)),
+    [currentConversationBusy, stageKickoffUnderWay, stageWorkedOnElsewhere, messages, currentGamePlan, planToDecide],
   );
   const currentConversationAwaitingActiveRunAttach =
     currentConversationHasActiveRun
@@ -5558,7 +5563,7 @@ export function ProjectView({
         // remains `false`. The comment itself is never deleted by a send.
         return true;
       }
-      if (currentConversationBusy) {
+      if (currentConversationBusy || (stageWorkedOnElsewhere && !meta?.queueDrain && !retryTarget)) {
         queueChatSendForCurrentConversation({
           conversationId: activeConversationId,
           prompt,
@@ -6828,7 +6833,7 @@ export function ProjectView({
       }
       return true;
     },
-    [ rememberConversationAgent, consumeConversationAgentChoice, supersedeRetriedError, activeConversationId, activeSessionMode, currentConversationBusy, queueChatSendForCurrentConversation, messages, config, locale, agentsById, onTouchProject, project.id, project.name, projectFiles, refreshProjectFiles, readProjectHtml, requestOpenFile, requestOpenTurnArtifacts, persistMessage, persistMessageById, updateMessageById, markStreamingConversation, clearStreamingMarker, clearCurrentRunStreamingMarker, clearProjectTimeout, scheduleConversationMessageRefresh, scheduleProjectTimeout, onProjectsRefresh, onProjectChange, onOpenSettings, byokImageModelOverride, byokVideoModelOverride, byokSpeechModelOverride, byokSpeechVoiceOverride, byokImageModelOptionsPV, byokVideoModelOptionsPV, byokSpeechModelOptionsPV, projectRunAuthorityKey, registerManualFileWrites, null, null, true, false],
+    [ rememberConversationAgent, consumeConversationAgentChoice, supersedeRetriedError, activeConversationId, activeSessionMode, currentConversationBusy, stageWorkedOnElsewhere, queueChatSendForCurrentConversation, messages, config, locale, agentsById, onTouchProject, project.id, project.name, projectFiles, refreshProjectFiles, readProjectHtml, requestOpenFile, requestOpenTurnArtifacts, persistMessage, persistMessageById, updateMessageById, markStreamingConversation, clearStreamingMarker, clearCurrentRunStreamingMarker, clearProjectTimeout, scheduleConversationMessageRefresh, scheduleProjectTimeout, onProjectsRefresh, onProjectChange, onOpenSettings, byokImageModelOverride, byokVideoModelOverride, byokSpeechModelOverride, byokSpeechVoiceOverride, byokImageModelOptionsPV, byokVideoModelOptionsPV, byokSpeechModelOptionsPV, projectRunAuthorityKey, registerManualFileWrites, null, null, true, false],
   );
 
   const handleResendUserMessage = useCallback(
@@ -8798,13 +8803,13 @@ export function ProjectView({
   const [gameRequest, setGameRequest] = useState<{
     projectId: string; kind: 'run-game' | 'verify' | 'playtest'; nonce: number;
   } | null>(null);
-  const [undoCheckpoint, setUndoCheckpoint] = useState<ProjectCheckpoint | null>(null);
+  const [undoLastTurnOpen, setUndoLastTurnOpen] = useState(false);
   const { data: checkpointList } = useProjectCheckpoints(project.id, !projectReadsHeld, { poll: false, refreshKey: activeConversationId });
   const lastTurnCheckpoint = useMemo(() => {
     if (checkpointList?.status !== 'available') return null;
     const runId = lastTurnFirstRunId(messages);
     const checkpoint = runId ? checkpointList.checkpoints.find((item) => item.kind === 'run' && item.runId === runId) : undefined;
-    return checkpoint && checkpoint.runChanges?.length !== 0 ? checkpoint : null;
+    return checkpoint && hasRunChanges(checkpoint) ? checkpoint : null;
   }, [checkpointList, messages]);
   const requestGameAction = useCallback((kind: 'run-game' | 'verify' | 'playtest') => {
     revealPanel();
@@ -8837,7 +8842,7 @@ export function ProjectView({
     }
     actions.push({ id: 'model', label: '/model', descKey: 'composer.slashModel', icon: 'sliders', run: () => setModelPickerOpenSignal((n) => n + 1) });
     if (lastTurnCheckpoint && !streaming) {
-      actions.push({ id: 'undo', label: '/undo', descKey: 'composer.slashUndo', icon: 'reload', run: () => setUndoCheckpoint(lastTurnCheckpoint) });
+      actions.push({ id: 'undo', label: '/undo', descKey: 'composer.slashUndo', icon: 'reload', run: () => setUndoLastTurnOpen(true) });
     }
     if (!streaming && messages.some((message) => message.role === 'assistant' && message.content.trim().length > 0)) {
       actions.push({ id: 'compact', label: CONVERSATION_COMPACT_COMMAND, descKey: 'composer.slashCompact', icon: 'minimize',
@@ -9349,9 +9354,12 @@ export function ProjectView({
         <GameSetupDialog projectId={project.id} setup={project.metadata?.gameSetup ?? null} projectName={project.name}
           onClose={finishSetupGate} onSaved={() => {}} />
       ) : null}
-      <UndoLastTurnDialog projectId={project.id} checkpoint={undoCheckpoint}
-        onClose={() => setUndoCheckpoint(null)}
-        onRestored={() => { void refreshFileWorkspace({ fresh: true }); }} />
+      {lastTurnCheckpoint ? <CheckpointRestoreConfirm projectId={project.id} checkpoint={lastTurnCheckpoint} scope="run"
+        open={undoLastTurnOpen} onClose={() => setUndoLastTurnOpen(false)}
+        onRestored={(result) => {
+          setProjectActionsToast({ message: undoneMessage(t, result), details: null, tone: 'success', ttlMs: 8000, scope: 'chat-pane' });
+          void refreshFileWorkspace({ fresh: true });
+        }} /> : null}
     </ProjectPreviewProvider>
   );
 }

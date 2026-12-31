@@ -207,7 +207,7 @@ describe('measuring a file outside a browser', () => {
 describe('a report of sound from outside', () => {
   const heard = (): GameHeardReport => { const round = music(); for (const [i, ms] of times(12, 4000).entries()) round.state(ms, { hp: 99 - i }); for (const ms of times(16, 250, 50_000)) round.play('gem.mp3', ms, { gain: 1.3 }); return round.report(60_000, ['horn.mp3']); };
   it('goes with the report of the watcher, field by field', () => {
-    const watch = { looks: 3, touches: [], blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [], heard: { ...heard(), extra: 1 } };
+    const watch = { looks: 3, blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [], heard: { ...heard(), extra: 1 } };
     expect(checkedGameWatchReport(JSON.parse(JSON.stringify(watch)))).toEqual({ ...watch, heard: heard() });
     expect(gameWatchLines({ ...watch, heard: heard() })).toEqual(gameHeardLines(heard())); expect(gameHeardLines(heard()).length).toBeGreaterThan(3);
   });
@@ -215,7 +215,7 @@ describe('a report of sound from outside', () => {
   it('leaves the plain lists out where only what is wrong is said', () => {
     const all = gameHeardLines(heard()), wrong = gameHeardLines(heard(), { wrong: true });
     expect(wrong).toEqual(all.slice(1).filter(line => !line.includes('loaded but not heard'))); expect(wrong.length).toBeGreaterThan(1);
-    expect(gameWatchLines({ looks: 3, touches: [], blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [], heard: heard() }, { wrong: true })).toEqual(wrong);
+    expect(gameWatchLines({ looks: 3, blows: [], clicks: [], presses: [], numbers: [], stiff: [], late: [], heard: heard() }, { wrong: true })).toEqual(wrong);
     expect(gameHeardLines({ ...heard(), music: [], sounds: [], more: 0 }, { wrong: true })).toContain('Sound: nothing was heard in the whole round.');
     expect(gameHeardLines({ ...heard(), music: [] }, { wrong: true })[0]).toBe('Sound: no music and no sound of the place.');
   });

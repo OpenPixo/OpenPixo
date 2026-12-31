@@ -9,6 +9,8 @@ export interface Painter {
   /** True when the output is there, false when the time was up first. Throws when it failed. */
   finished(task: string, until: number): Promise<boolean>;
 }
+/** An edit that did not come. `again`: asking for the same once more can help, and costs nothing by itself. */
+export class PaintFailed extends Error { constructor(message: string, readonly again = false) { super(message); } }
 export interface MediaPainterOptions { base: string; projectId: string; model: string; headers: Record<string, string>; /** An agent's requests are paid from the art budget, which only the daemon counts. */ agent: boolean }
 
 /** Paints through the same route as `pixo media generate`, so approvals, limits and the art budget hold. */
@@ -33,13 +35,15 @@ export function mediaPainter({ base, projectId, model, headers, agent }: MediaPa
     async finished(task, until) {
       for (let since = 0; ;) {
         const left = until - Date.now();
-        const state = await send<{ status: string; nextSince?: number; error?: { message?: string }; file?: { providerError?: string } }>(`/api/media/tasks/${encodeURIComponent(task)}/wait`, { since, timeoutMs: Math.max(0, Math.min(10_000, left)) });
+        const state = await send<{ status: string; nextSince?: number; error?: { message?: string; retryable?: boolean }; file?: { providerError?: string } }>(`/api/media/tasks/${encodeURIComponent(task)}/wait`, { since, timeoutMs: Math.max(0, Math.min(10_000, left)) });
         since = state.nextSince ?? since;
         if (state.status === 'done') {
-          if (state.file?.providerError) throw new Error(state.file.providerError);
+          if (state.file?.providerError) throw new PaintFailed(state.file.providerError);
           return true;
         }
-        if (state.status === 'failed' || state.status === 'interrupted') throw new Error(state.error?.message ?? `The image request was ${state.status}.`);
+        if (state.status === 'failed' || state.status === 'interrupted') throw new PaintFailed(state.error?.message ?? `The image request was ${state.status}.`,
+          // Codex draws on the user's own allowance. Any other model may have been paid for the first try already, so that is asked again only by whoever counts it.
+          model === 'codex-image' && (state.error?.retryable === true || state.status === 'interrupted'));
         if (Date.now() >= until) return false;
         await delay(200);
       }

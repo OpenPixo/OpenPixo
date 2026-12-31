@@ -5,6 +5,7 @@
 // (0xC0000005) while the agent kept writing (C23, 2026-11-21). No agent or model runs here.
 
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -170,6 +171,32 @@ describe.each(layouts)('%s', (_name, prepare) => {
     expect(await read('scripts/player.gd')).toBe('extends Node\nvar speed = 1\n');
     await checkpoints().restore(undone.backupCheckpoint.id);
     expect(await read('scripts/player.gd')).toBe('extends Node\nvar speed = 2\n');
+  });
+
+  it.each([['no settings of its own', null], ['a .gitattributes that lets Git choose', '* text=auto\n']])('gives every file the line endings it had, by an undo and by taking that back, with %s', async (_name, attributes) => {
+    const old: Record<string, string> = { 'tools/windows.py': 'a = 1\r\nb = 1\r\n', 'tools/unix.py': 'a = 1\nb = 1\n', 'tools/mixed.py': 'a = 1\r\nb = 1\nc = 1\r\n', 'notes/gone.txt': 'one\r\ntwo\r\n' };
+    const made: Record<string, string> = { 'tools/windows.py': 'a = 2\nb = 1\n', 'tools/unix.py': 'a = 2\r\nb = 1\r\n', 'tools/mixed.py': 'a = 2\nb = 1\r\nc = 1\r\n', 'notes/new.txt': 'three\r\nfour\n' };
+    const now = async () => Object.fromEntries(await Promise.all([...new Set([...Object.keys(old), ...Object.keys(made)])]
+      .map(async file => [file, await read(file).catch(() => undefined)] as const)));
+    if (attributes) await write('.gitattributes', attributes);
+    for (const [file, content] of Object.entries(old)) await write(file, content);
+    if (existsSync(path.join(folder, '.git'))) {
+      git(folder, 'config', 'core.autocrlf', 'true');
+      git(folder, 'add', 'tools');
+      git(folder, 'commit', '-qm', 'Add tools');
+    }
+    const checkpoint = (await checkpoints().snapshot(input))!;
+    for (const [file, content] of Object.entries(made)) await write(file, content);
+    await rm(path.join(folder, 'notes/gone.txt'));
+    await checkpoints().finish(checkpoint.id);
+    const undone = await checkpoints().restore(checkpoint.id, { scope: 'run' });
+    expect(await now()).toEqual({ ...old, 'notes/new.txt': undefined });
+    await checkpoints().restore(undone.backupCheckpoint.id);
+    expect(await now()).toEqual({ ...made, 'notes/gone.txt': undefined });
+    // Only the line endings differ now: the snapshot is of every byte.
+    await write('tools/unix.py', made['tools/unix.py']!.replaceAll('\r\n', '\n'));
+    await checkpoints().restore(undone.backupCheckpoint.id);
+    expect(await now()).toEqual({ ...made, 'notes/gone.txt': undefined });
   });
 
   it.runIf(process.platform === 'win32')('goes on when a file is named like a Windows device, which Git cannot read', async () => {

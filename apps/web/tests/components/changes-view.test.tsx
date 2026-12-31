@@ -138,13 +138,48 @@ describe('改动 view lists', () => {
     expect(screen.queryByTestId('panel-changes-undo')).toBeNull();
   });
 
-  it('offers 撤销这一轮 through the existing restore confirmation', async () => {
+  it('undoes only this turn, and says in the view what went back and what stayed', async () => {
     const fetcher = mockApi({ current: () => [{ path: 'scripts/player.gd', status: 'modified' }] });
+    const answer = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (input, init) => init?.method === 'POST' ? Response.json({ checkpoint: RUN_1, backupCheckpoint: RUN_1,
+      restoredFiles: [{ path: 'scripts/player.gd', status: 'modified' }], keptFiles: [{ path: 'notes.txt', status: 'modified', reason: 'user' }] }) : answer(input, init));
     render(<ChangesView projectId={`changes-${sequence++}`} hidden={false} conversationId="conv-1" messages={[assistant('run-1')]} />);
     fireEvent.click(await screen.findByTestId('panel-changes-undo'));
-    const popover = await screen.findByRole('dialog', { name: 'Restore this snapshot?' });
+    const popover = await screen.findByRole('dialog', { name: 'Undo the AI’s changes?' });
     expect(await within(popover).findByText('scripts/player.gd')).toBeInTheDocument();
-    expect(fetcher.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST')).toBe(false);
+    const sent = () => fetcher.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(String(init!.body)));
+    expect(sent()).toEqual([]);
+    expect(fetcher.mock.calls.some(([input]) => String(input).endsWith(`/checkpoints/${RUN_1.id}?scope=run`))).toBe(true);
+    fireEvent.click(within(popover).getByRole('button', { name: 'Undo changes' }));
+    expect(await screen.findByText('Undone. Files put back: 1. Left as they are: 1.')).toBeVisible();
+    expect(sent()).toEqual([{ confirmed: true, scope: 'run' }]);
+  });
+
+  it('keeps files that none of the AI’s steps mentions apart from what the AI changed', async () => {
+    const first: ProjectCheckpoint = { ...RUN_1, unknownChanges: [{ path: 'art/cloud.png', status: 'deleted' }, { path: 'scripts/enemy.gd', status: 'modified' }] };
+    const second: ProjectCheckpoint = { ...RUN_2, unknownChanges: [{ path: 'notes.txt', status: 'modified' }] };
+    mockApi({ list: { status: 'available', busy: false, checkpoints: [second, first] } });
+    const badge = vi.fn();
+    render(<ChangesView projectId={`changes-${sequence++}`} hidden={false} conversationId="conv-1"
+      messages={[assistant('run-1'), assistant('run-2')]} onBadgeChange={badge} />);
+    await waitFor(() => expect(rowPaths()).toEqual(['scripts/player.gd', 'scripts/enemy.gd']));
+    expect(screen.getByText('Files changed: 2')).toBeInTheDocument();
+    const unknown = () => screen.getByRole('region', { name: 'Perhaps your own changes: 1' });
+    expect(within(unknown()).getByTitle('notes.txt')).toBeInTheDocument();
+    // Across the session, a file the AI changed in any turn is listed once, as the AI's.
+    fireEvent.click(scopeTab('This session'));
+    expect(rowPaths()).not.toContain('notes.txt');
+    expect(within(screen.getByRole('region', { name: 'Perhaps your own changes: 2' })).getAllByRole('button').map((row) => row.getAttribute('title')))
+      .toEqual(['art/cloud.png', 'notes.txt']);
+  });
+
+  it('lists a file once, as the AI’s, that counts as the AI’s though none of its steps mentions it', async () => {
+    // A game that OpenPixo began: nobody else works in most of those.
+    const run: ProjectCheckpoint = { ...RUN_2, unknownChanges: [RUN_2.runChanges![0]!] };
+    mockApi({ list: { status: 'available', busy: false, checkpoints: [run] } });
+    render(<ChangesView projectId={`changes-${sequence++}`} hidden={false} conversationId="conv-1" messages={[assistant('run-2')]} />);
+    await waitFor(() => expect(rowPaths()).toEqual(run.runChanges!.map((change) => change.path)));
+    expect(screen.queryByText(/Perhaps your own changes/u)).toBeNull();
   });
 });
 

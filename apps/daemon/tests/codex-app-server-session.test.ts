@@ -118,6 +118,32 @@ describe('OpenPixo Codex permissions', () => {
     expect(h.child.sent('turn/interrupt')).toBeUndefined();
   });
 
+  // An agent asked twice whether it may look for a program on the web and was refused twice. Codex reads only "rejected by user",
+  // so a few seconds later it fetched the same program with a command its sandbox allows.
+  it('tells the agent that a no is about the thing and not only about this command', () => {
+    const h = harness();
+    completeHandshake(h.child);
+    h.child.say({ id: 'approval-1', method: 'item/commandExecution/requestApproval', params: {
+      threadId: 'th-1', turnId: 'tu-1', itemId: 'cmd-1', command: 'curl.exe -I https://example.com/tool.zip', reason: 'May I check whether the tool can be downloaded?',
+    } });
+    h.session.respondApproval(h.session.listApprovals()[0]!.requestId, 'decline');
+    const said = JSON.stringify(h.child.sent('turn/steer')?.params);
+    expect(said).toContain('May I check whether the tool can be downloaded?');
+    expect(said).toContain('another way');
+    expect(said).toContain('what is missing');
+    expect(said).toContain('own files goes on as usual');
+    expect(said).not.toContain('No one answered');
+    expect(h.child.sent('turn/interrupt')).toBeUndefined();
+  });
+
+  it.each(['accept', 'cancel'] as const)('says nothing more after %s', (decision) => {
+    const h = harness();
+    completeHandshake(h.child);
+    approval(h.child);
+    h.session.respondApproval(h.session.listApprovals()[0]!.requestId, decision);
+    expect(h.child.sent('turn/steer')).toBeUndefined();
+  });
+
   it('takes a request nobody answers as refused, tells the agent why and goes on', async () => {
     vi.useFakeTimers();
     try {

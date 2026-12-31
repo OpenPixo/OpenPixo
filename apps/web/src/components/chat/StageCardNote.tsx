@@ -15,10 +15,12 @@ export interface StageCard {
   note: string | null;
   /** How long the next stage takes, where the card goes on to one: said before the user decides (user2, 2026-12-30: 40 minutes without any time). */
   takes?: string | undefined;
-  /** The plan asks something above the message box, and that comes first. */
+  /** Something comes first: the plan asks above the message box, or another conversation still works on the game. */
   held: boolean;
   /** Opens the Plan page at the stage's screens. Only with a note about them. */
   onSeeLacks?: (() => void) | undefined;
+  /** Opens the conversation that still works on the game. */
+  onWatch?: (() => void) | undefined;
 }
 
 export const StageCardContext = createContext<StageCard | null>(null);
@@ -30,6 +32,7 @@ export function StageCardNote({ card }: { card: StageCard }) {
     <p className={styles.note} data-testid="stage-card-note">
       {card.note}
       {card.onSeeLacks ? <>{' '}<button type="button" className={styles.see} onClick={card.onSeeLacks}>{t('chat.nextStage.seeLacks')}</button></> : null}
+      {card.onWatch ? <>{' '}<button type="button" className={styles.see} onClick={card.onWatch}>{t('chat.nextStage.watch')}</button></> : null}
       {card.takes ? <>{card.note ? ' ' : null}{card.takes}</> : null}
     </p>
   );

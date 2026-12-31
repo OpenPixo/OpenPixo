@@ -87,7 +87,8 @@ export async function rewindConversation(
  * Restores the checkpoint taken when the first run after the message started:
  * the project as it was before the agent answered it. Later runs, in this
  * conversation or another, are undone with it, as the turn undo button does.
- * Files that only runs overlapping that first run changed are kept.
+ * What the user changed, or may have changed, is kept, and so are files that
+ * only runs overlapping that first run changed.
  */
 async function restoreBefore({ checkpoints, starters, restored }: RewindConversationDeps, removed: readonly MessageRow[]): Promise<RewindConversationFiles> {
   const firstRunId = removed.find(row => row.role === 'assistant' && row.runId)?.runId;

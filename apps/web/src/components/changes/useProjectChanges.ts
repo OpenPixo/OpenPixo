@@ -3,7 +3,7 @@ import type { CheckpointFileChange, ListProjectCheckpointsResponse, ProjectCheck
 import type { ChatMessage } from '../../types';
 import { BUSY_LIST_REFRESH_MS, CHECKPOINTS_CHANGED, getProjectCheckpoint, listProjectCheckpoints } from '../checkpoints/client';
 import { fetchCheckpointDiff, PROJECT_FILE_CHANGED, type ProjectFileChange } from './client';
-import { checkpointForRun, latestRunMessage, runRows, sessionRows, withWrittenPath, type ChangeRow, type WrittenPaths } from './changes-model';
+import { checkpointForRun, latestRunMessage, runRows, runUnknownRows, sessionRows, sessionUnknownRows, withWrittenPath, type ChangeRow, type WrittenPaths } from './changes-model';
 
 export interface ProjectChangesInput {
   projectId: string;
@@ -30,6 +30,9 @@ export interface ProjectChanges {
   liveUnread: boolean;
   runRows: ChangeRow[];
   sessionRows: ChangeRow[];
+  /** Files that changed meanwhile and that none of the AI's steps names, for the two lists above. */
+  runUnknownRows: ChangeRow[];
+  sessionUnknownRows: ChangeRow[];
   /** Line counts of the selected run's files, once its end state is frozen. */
   counts: ReadonlyMap<string, LineCounts>;
   /** Paths the latest run changed so far (the badge's universe). */
@@ -147,6 +150,8 @@ export function useProjectChanges({ projectId, conversationId, messages, runInFl
 
   const selectedRunRows = useMemo(() => runRows(runCheckpoint, live?.changes ?? null), [runCheckpoint, live]);
   const conversationRows = useMemo(() => sessionRows(checkpoints, conversationId, live), [checkpoints, conversationId, live]);
+  const selectedUnknownRows = useMemo(() => runUnknownRows(runCheckpoint), [runCheckpoint]);
+  const conversationUnknownRows = useMemo(() => sessionUnknownRows(checkpoints, conversationId, conversationRows), [checkpoints, conversationId, conversationRows]);
   const runPaths = useMemo(() => {
     if (!runCheckpoint) return EMPTY_PATHS;
     if (runCheckpoint.runChanges) return runCheckpoint.runChanges.map((change) => change.path);
@@ -161,6 +166,8 @@ export function useProjectChanges({ projectId, conversationId, messages, runInFl
     liveUnread: liveMissing && !liveFailed,
     runRows: selectedRunRows,
     sessionRows: conversationRows,
+    runUnknownRows: selectedUnknownRows,
+    sessionUnknownRows: conversationUnknownRows,
     counts: countsState && countsState.key === countsKey ? countsState.counts : EMPTY_COUNTS,
     runPaths,
   };

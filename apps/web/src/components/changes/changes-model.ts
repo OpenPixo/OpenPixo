@@ -45,6 +45,12 @@ export function runRows(checkpoint: ProjectCheckpoint | null, live: readonly Che
   return (runChangeList(checkpoint, live) ?? []).map((change) => ({ ...change, checkpointId: checkpoint.id }));
 }
 
+/** Files that changed during the run and that none of its steps names, listed apart unless they count as the AI's. */
+export function runUnknownRows(checkpoint: ProjectCheckpoint | null): ChangeRow[] {
+  const known = new Set(checkpoint?.runChanges?.map((change) => change.path));
+  return (checkpoint?.unknownChanges ?? []).filter((change) => !known.has(change.path)).map((change) => ({ ...change, checkpointId: checkpoint!.id }));
+}
+
 /**
  * 本会话: every run of the conversation, one row per path. A path's status is
  * its net change across the session — added then edited is still added, added
@@ -58,6 +64,20 @@ export function sessionRows(
   conversationId: string | null | undefined,
   live: { checkpointId: string; changes: readonly CheckpointFileChange[] } | null,
 ): ChangeRow[] {
+  return netRows(checkpoints, conversationId, (checkpoint) => checkpoint.runChanges ?? (live?.checkpointId === checkpoint.id ? live.changes : null));
+}
+
+/** 本会话, for `runUnknownRows`: without the files the AI is known to have changed in some turn. */
+export function sessionUnknownRows(checkpoints: readonly ProjectCheckpoint[], conversationId: string | null | undefined, aiRows: readonly ChangeRow[]): ChangeRow[] {
+  const known = new Set(aiRows.map((row) => row.path));
+  return netRows(checkpoints, conversationId, (checkpoint) => checkpoint.unknownChanges).filter((row) => !known.has(row.path));
+}
+
+function netRows(
+  checkpoints: readonly ProjectCheckpoint[],
+  conversationId: string | null | undefined,
+  changesOf: (checkpoint: ProjectCheckpoint) => readonly CheckpointFileChange[] | null | undefined,
+): ChangeRow[] {
   if (!conversationId) return [];
   const runs = checkpoints
     .filter((checkpoint) => checkpoint.kind === 'run' && checkpoint.conversationId === conversationId)
@@ -65,8 +85,7 @@ export function sessionRows(
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   const byPath = new Map<string, { first: CheckpointFileChange['status']; last: CheckpointFileChange['status']; checkpointId: string }>();
   for (const checkpoint of runs) {
-    const changes = checkpoint.runChanges ?? (live?.checkpointId === checkpoint.id ? live.changes : null);
-    for (const change of changes ?? []) {
+    for (const change of changesOf(checkpoint) ?? []) {
       const seen = byPath.get(change.path);
       if (seen) { seen.last = change.status; seen.checkpointId = checkpoint.id; }
       else byPath.set(change.path, { first: change.status, last: change.status, checkpointId: checkpoint.id });

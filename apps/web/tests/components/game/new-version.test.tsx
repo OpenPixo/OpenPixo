@@ -67,6 +67,9 @@ describe('a newer version of the game', () => {
     await wait(5_000);
     expect(frame()).toBe(played);
     expect(note()!.textContent).toContain(text);
+    // Over an upright game it lay on the score and the pause button for whole evenings (2026-12-31).
+    expect(screen.getByTestId('panel-game-stage').contains(note())).toBe(false);
+    expect(screen.getByRole('toolbar').contains(screen.getByRole('button', { name: button }))).toBe(true);
     const take = screen.getByRole('button', { name: button });
     take.focus();
     fireEvent.click(take);

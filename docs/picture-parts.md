@@ -30,7 +30,8 @@ All in `apps/daemon/src/game/picture/`. Each knows only the ones before it.
   one who runs the command), `edits` (a folder of paintings, each asked for once), `workshop` (every edit of one
   picture with what it was made from, so a changed list repaints only what it changes). Live words go
   first: the edits without panels start from `clean.png`, the picture without its words. Painted from the picture
-  itself they brought the words back onto the empty stage. Whole figures can go this way too, when the game puts
+  itself they brought the words back onto the empty stage. What a list takes out besides words, such as a dotted path or a flash,
+  has its own colour in that map: it goes as well and leaves no place for words. Whole figures can go this way too, when the game puts
   its own there. What the edit painted anew around them, such as the road they stood on, then comes along, each
   change whole or not at all.
 - **Looking at an answer**: `scenery` (did the place between the removed things become another one), `leftover` (what
@@ -61,6 +62,10 @@ better of both answers stays. That edit goes on from the first answer, so what w
 | One wide road became two narrow ones | Between the removed things, where the picture shows the place, a large area with an outline of its own changed | It gets the first answer with that place put back as the picture shows it, and only cleans the smears where things stood. Told in words to keep the road, the model painted two again |
 | A listed thing stands there still, or its frame does | All four sides of its outline are on the empty stage | To remove it whole |
 | Another one like a listed thing stands there | Its lines fit somewhere else on the stage | To remove that one too, with its place in percent |
+
+An edit that never came, because the painter could not start or was cut off, is asked for once more by itself where that
+costs nothing. If it still does not come, the command says how many edits are there, that they stay, and that running it
+again asks only for the rest.
 
 The others of a kind become parts called `<id>2`, `<id>3` and so on. One that stood on a listed panel stays painted on
 that panel, because no picture shows what is under it, and the command says so.

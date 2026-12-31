@@ -46,7 +46,7 @@ export const GAME_HIDER = `(() => {
     return from ? from.cells[Math.floor(v * from.high) * from.wide + Math.floor(u * from.wide)] * thing.alpha : 0;
   };
   Object.defineProperty(window, '__pixoHidden', { configurable: true, value: {
-    /** Of the figure made of these game objects: the hidden part from 0 to 1, what hides most of it, and its box. Null when nobody can tell. */
+    /** Of the figure made of these game objects: the hidden part from 0 to 1 and what hides most of it. Null when nobody can tell. */
     see(ms, own) {
       const { order, boxOf } = window.__pixoWatch.drawn(ms), W = innerWidth, H = innerHeight;
       // Somebody's bar, ring or shadow is not the figure.
@@ -88,9 +88,9 @@ export const GAME_HIDER = `(() => {
       const [name] = [...shares].reduce((a, b) => b[1] > a[1] ? b : a, ['', 0]);
       if (part >= ${GAME_HIDDEN.back}) {
         const cover = covers.filter(one => one.name === name).reduce((a, b) => (b.share || 0) > (a.share || 0) ? b : a);
-        if (cover.still && cover.thing.layer === tallest.thing.layer && picture(cover.thing) && !this.room(ms, own, cover.thing.it)) return { part: 0, name, box: whole };
+        if (cover.still && cover.thing.layer === tallest.thing.layer && picture(cover.thing) && !this.room(ms, own, cover.thing.it)) return { part: 0, name };
       }
-      return { part, name, box: whole };
+      return { part, name };
     },
     /** In a round nobody says who the hero is: the figure that goes where the held keys point, more than one way, and stands while none is held. */
     follow(ms, hold) {
@@ -113,27 +113,26 @@ export const GAME_HIDER = `(() => {
     /** Whether something is wide enough to stay behind it. In one pose it may be and in another not, so a no is asked again. */
     room(ms, own, it) {
       const last = rooms.get(it); if (last && (last.yes || ms - last.ms < 300)) return last.yes;
-      const yes = Boolean(this.behind(ms, own, it)); rooms.set(it, { ms, yes }); return yes;
+      const yes = this.wide(ms, own, it); rooms.set(it, { ms, yes }); return yes;
     },
-    /** How far it is, in the world, to where the figure would be gone behind a thing: halfway up and as far up as it goes, as its foot may be solid. Null where half a step aside would show it again. */
-    behind(ms, own, it) {
-      const { order, boxOf } = window.__pixoWatch.drawn(ms), cover = order.find(thing => thing.it === it); if (!cover || !picture(cover) || !plain(it)) return null;
+    /** Whether the figure could stand behind a thing and stay gone there, where half a step aside does not show it again. */
+    wide(ms, own, it) {
+      const { order, boxOf } = window.__pixoWatch.drawn(ms), cover = order.find(thing => thing.it === it); if (!cover || !picture(cover) || !plain(it)) return false;
       const body = order.filter(thing => mine(thing.it, own) && picture(thing) && thing.layer === cover.layer).map(thing => ({ thing, box: boxOf(thing) })).filter(({ box }) => box[3] - box[1] > (box[2] - box[0]) * 0.5).sort((a, b) => b.box[3] - b.box[1] - a.box[3] + a.box[1])[0];
-      if (!body || masked(body.thing.it)) return null;
+      if (!body || masked(body.thing.it)) return false;
       const box = boxOf(cover), [a, b, c, d, e, f] = body.thing.at, [kx, ox, ky, oy] = cover.layer.at, across = Math.hypot(a * kx, b * ky), down = Math.hypot(c * kx, d * ky), cells = value => Math.max(3, Math.round(${GAME_HIDDEN_PAGE.figure} * value / Math.max(across, down)));
-      const from = grid(body.thing.it.frame, cells(across), cells(down)); if (!from) return null;
+      const from = grid(body.thing.it.frame, cells(across), cells(down)); if (!from) return false;
       const points = []; let all = 0, left = Infinity, right = -Infinity; for (let v = 0; v < from.high; v++) for (let u = 0; u < from.wide; u++) { const ink = from.cells[v * from.wide + u], s = (u + 0.5) / from.wide, t = (v + 0.5) / from.high; if (ink >= 0.35) { const x = (a * s + c * t + e) * kx + ox; points.push([x, (b * s + d * t + f) * ky + oy, ink]); all += ink; left = Math.min(left, x); right = Math.max(right, x); } }
-      const wide = right - left, step = Math.max(2, wide / 12), rows = [];
+      const wide = right - left, step = Math.max(2, wide / 12);
       // Nobody stands behind something with the feet in front of its own.
       for (let low = box[3] - (box[3] - box[1]) * 0.2; low > box[1] + (body.box[3] - body.box[1]) * 0.6; low -= step * 2) {
-        let run = 0, start = 0, best = null;
+        let run = 0;
         for (let x = box[0] - wide / 2; x <= box[2] + wide / 2; x += step) {
           const dx = x - (left + right) / 2, dy = low - body.box[3]; let shows = 0; for (const [px, py, ink] of points) if ((shows += (1 - at(cover, px + dx, py + dy)) * ink) > all * (1 - ${GAME_HIDDEN.gone})) break;
-          if (shows <= all * (1 - ${GAME_HIDDEN.gone})) { if (!run) start = dx; run++; if (!best || run * step > best.room) best = { room: run * step, by: [(start + dx) / 2 / kx, dy / ky] }; } else run = 0;
+          if (shows <= all * (1 - ${GAME_HIDDEN.gone})) { if (++run * step >= wide * ${GAME_HIDDEN.room}) return true; } else run = 0;
         }
-        if (best && best.room >= wide * ${GAME_HIDDEN.room}) rows.push(best.by);
       }
-      return rows.length ? { name: cover.one.kind, by: [...new Set([rows[rows.length >> 1], rows.at(-1)])] } : null;
+      return false;
     },
   } });
 })()`;

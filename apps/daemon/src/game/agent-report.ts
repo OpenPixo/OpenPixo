@@ -8,8 +8,8 @@ import type { GamePlaytestReport, GameVerifyResult, GameVerifyScreenshot } from 
  * `--report <file>` and commands outside a run keep everything.
  */
 export function gameAgentReport<Result extends object>(result: Result): Record<string, unknown> {
-  // The notes say what the enlarged game lost, with its picture, and what is still open.
-  const { steps, screenshots, playtest, enlarged: _enlarged, open: _open, ...rest } = result as Partial<GameVerifyResult> & { playtest?: GamePlaytestReport };
+  // The notes say what the enlarged game lost, with its picture.
+  const { steps, screenshots, playtest, enlarged: _enlarged, ...rest } = result as Partial<GameVerifyResult> & { playtest?: GamePlaytestReport };
   const listed = new Set(playtest?.frames?.map(frame => frame.ref));
   return brief({
     ...rest,
@@ -21,10 +21,10 @@ export function gameAgentReport<Result extends object>(result: Result): Record<s
 
 /** The pictures to open and what went wrong come first, the long lists last. */
 function briefPlaytest(playtest: GamePlaytestReport): Record<string, unknown> {
-  const { overview, bursts, comparisons, walk, moments, pageErrors, console: messages, assertions, frames, snapshots, states, ...rest } = playtest as GamePlaytestReport & { states?: unknown };
+  const { overview, bursts, comparisons, moments, pageErrors, console: messages, assertions, frames, snapshots, states, ...rest } = playtest as GamePlaytestReport & { states?: unknown };
   // The overview shows every frame. Only the ones the script named are worth a line of their own.
   const named = overview ? frames?.filter(frame => frame.label) : frames;
-  return { ...rest, overview, bursts, comparisons, walk, moments, assertions, pageErrors,
+  return { ...rest, overview, bursts, comparisons, moments, assertions, pageErrors,
     console: messages?.filter(message => !NOISE.test(message.text)), frames: named, snapshots, states };
 }
 

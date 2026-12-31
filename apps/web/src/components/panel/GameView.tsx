@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from '@openpixo/components';
-import { canWalkGame } from '@openpixo/contracts';
 import { LoaderCircle } from 'lucide-react';
 import { useT } from '../../i18n';
 import { projectRawUrl } from '../../providers/registry';
@@ -107,7 +106,7 @@ export function GameView({
   useEffect(() => { if (playRequest && !guided && !giveKeysToGame()) keys.current = true; }, [playRequest, guided]);
   // Playtests own the chosen screen size; Run + screenshot uses the same one.
   const playtest = useGamePlaytest({ projectId, enabled: verifyEnabled });
-  const verify = useGameVerify({ projectId, replayAt: playtest.completedAt, watch: !!agentRunning && !hidden, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
+  const verify = useGameVerify({ projectId, replayAt: playtest.completedAt, filesKey: refreshKey, watch: !!agentRunning && !hidden, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
   const maps = useGameMaps(projectId, verifyEnabled && !hidden, refreshKey ?? 0);
   const [editorOpen, setEditorOpen] = useState(false);
   const shareAvailable = useShareAvailable(projectId, runEnabled && !viewerOnly, refreshKey ?? 0);
@@ -138,11 +137,12 @@ export function GameView({
     starterOnly: notYet !== undefined && notYet !== 'planning' && run.run.starterOnly === true,
   });
   const mark = useGameMark({ projectId, content: stage, held: marking, onShowAi: runEnabled && !viewerOnly && notYet !== 'planning' ? onShowAi : undefined });
-  // While a new game is built for the first time the agent checks it halfway, and a red "failed" then is no verdict on
-  // the game. Its last check stands once the turn ends. A check the user started shows at once.
-  const unfinishedCheck = notYet !== undefined && !verify.fresh && !!verify.result && verify.result.status !== 'passed';
+  // The agent checks its work halfway, on a new game as on a change, and a red "failed" then is no verdict on the game.
+  // Its last check stands once the turn ends. A check the user started shows at once.
+  const unfinishedCheck = (notYet !== undefined || agentRunning === true) && !verify.fresh && !!verify.result && verify.result.status !== 'passed';
   const busy = playtest.busy || verify.busy || run.installing || run.run.status === 'starting';
   const calm = !busy && !mark.failed && ['idle', 'running', 'exited'].includes(run.run.status);
+  const newer = stage.kind === 'live' && version.waiting && version.stopped === null;
   const statusText = playtest.busy ? t('gamePlaytest.running') : verify.busy ? t('gameVerify.running') : mark.failed ? t('panel.game.markNoPicture') : run.statusLabel;
 
   const playtestItems: GameToolbarMenuItem[] = [
@@ -152,9 +152,6 @@ export function GameView({
       hint: t('gamePlaytest.presetSeconds', { s: info.durationMs / 1000 }),
       onSelect: () => { void playtest.runPreset(info.id); },
     })),
-    // The engine is known once the game ran. Until then the daemon says when it cannot walk this one.
-    ...(!run.run.engine || canWalkGame(run.run.engine)
-      ? [{ id: 'walk', label: t('gamePlaytest.walkMenu'), separated: true, onSelect: () => { void playtest.runWalk(); } }] : []),
     { id: 'edit', label: t('panel.game.editScript'), separated: true, onSelect: () => setEditorOpen(true) },
     { id: 'capture', label: t('gameVerify.capture'), disabled: verify.busy, onSelect: () => { void verify.verify(true); } },
   ];
@@ -177,7 +174,12 @@ export function GameView({
         ) : null}
         {shareAvailable ? <ShareButton onClick={() => setShareOpen(true)} /> : null}
         <span className={toolbar.spacer} />
-        <span className={styles.status} role="status" aria-live="polite" data-calm={calm || undefined} data-testid="panel-game-status">
+        {/* Not over the game: there it covered the score and the pause button of an upright game for as long as somebody played. */}
+        {newer ? <>
+          <span className={styles.newer} role="status" title={t('panel.game.newVersionNote')} data-testid="panel-game-new-version">{t('panel.game.newVersionNote')}</span>
+          <Button size="sm" variant="primary" className={styles.take} title={t('panel.game.newVersionNote')} onClick={version.take}>{t('panel.game.newVersionTake')}</Button>
+        </> : null}
+        <span className={styles.status} hidden={newer && calm} role="status" aria-live="polite" data-calm={calm || undefined} data-testid="panel-game-status">
           {busy ? <LoaderCircle size={13} aria-hidden="true" className={styles.spinner} /> : null}
           <span className={styles.statusText}>{statusText}</span>
         </span>
@@ -195,6 +197,7 @@ export function GameView({
           {verifyEnabled ? <GamePlaytestNotice playtest={playtest} onOpenSettings={onOpenEngineSettings} /> : null}
           <GameStage content={stage} keys={keys} onRun={showRun ? play : undefined} runDisabled={!runEnabled || run.installing || !!run.busy}
             reloadKey={version.reloadKey} newVersion={version}
+            onFix={onShowAi && runEnabled && !viewerOnly && notYet === undefined ? error => { void onShowAi(t('panel.game.stoppedPrompt', { error }), []); } : undefined}
             startingLabel={runEnabled && (run.installing || run.run.status === 'starting') ? run.statusLabel : undefined}
             notYet={notYet} lookSrc={look ? projectRawUrl(projectId, look) : undefined} playable={verify.result?.status === 'passed'}
             ring={stage.kind === 'live' && !mark.taking && !mark.picture ? guide?.stageRing ?? undefined : undefined}

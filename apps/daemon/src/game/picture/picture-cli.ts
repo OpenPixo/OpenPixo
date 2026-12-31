@@ -6,6 +6,7 @@ import { GAME_PICTURE_ASSET_DIR, GAME_PICTURE_GODOT_DIR, GAME_PICTURE_LIST_DIR, 
 import { webProjectCwd } from '../../publish/web-project.js';
 import { callerOf } from './caller.js';
 import { StillPainting } from './edits.js';
+import { PaintFailed } from './painter.js';
 import { peel } from './peel.js';
 import { installGodotPicture, installPicturePlayer } from './player.js';
 import { EXTEND, cutLayers, pictureEditCount, pictureEdits, walkPrompt } from './requests.js';
@@ -49,8 +50,9 @@ export async function runGamePictureCli(args: string[]): Promise<void> {
     await workshop.open();
     let cut;
     try { await workshop.paint(); say('Cutting'); cut = await peel(list, workshop); } catch (error) {
-      if (!(error instanceof StillPainting)) throw error;
       const edits = workshop.progress();
+      if (error instanceof PaintFailed) throw new Error(pictureStopped(error, edits));
+      if (!(error instanceof StillPainting)) throw error;
       if (json) print({ name, status: 'painting', edits });
       else console.log(`${edits.done} of ${edits.total} picture edits are there, more are being painted. Run the same command again to go on.`);
       process.exitCode = 2;
@@ -81,6 +83,9 @@ async function readList(projectDir: string, name: string): Promise<GamePictureLi
   if (text === null) throw new Error(`Write the list of what is in the picture first: ${file}`);
   try { return parseGamePictureList(JSON.parse(text.replace(/^\uFEFF/u, ''))); } catch (error) { throw new Error(`${file}: ${error instanceof Error ? error.message : String(error)}`); }
 }
+/** One edit did not come. A caller who only reads that it failed takes the whole picture for lost, and patches the scene together by hand. */
+export const pictureStopped = ({ message, again }: PaintFailed, { done, total }: { done: number; total: number }): string =>
+  `${message.replace(/(?<![.!?])$/u, '.')} ${done} of ${total} picture edits are there and stay.${again ? ' Run the same command again, now or later: it asks only for what is missing.' : ' Once that is put right, the same command asks only for what is missing.'}`;
 const describe = (list: GamePictureList): string[] => [
   ...pictureEdits(list).map(edit => `- ${edit.key}, from ${edit.from}: ${edit.prompt}`),
   ...cutLayers(list).flatMap(layer => layer.parts!).flatMap(part => part.walks ? [`- walk-${part.id}: ${walkPrompt(part.walks)}`] : []),

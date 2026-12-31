@@ -183,7 +183,7 @@ export function createFolderImporter(
         return sendApiError(res, 400, 'BAD_REQUEST', 'path must be a directory');
       }
       const rejection = await rootRejectionReason(normalizedPath, trustedPickerImport, normalizedOrchestratorWorkspace);
-      if (rejection) return sendApiError(res, 400, 'BAD_REQUEST', rejection);
+      if (rejection) return sendApiError(res, 400, 'PROTECTED_FOLDER', rejection);
       // People told Godot is missing pick Godot's own folder here; as a game it
       // would skip setup and let the agent write into the engine's folder.
       const engineExecutable = godotInstallFolderExecutable(normalizedPath);

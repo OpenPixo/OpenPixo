@@ -102,6 +102,17 @@
   color: var(--text-muted);
   font: var(--shell-meta-font);
 }
+.status[hidden] { display: none; }
+.newer {
+  flex-shrink: 1000;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-strong);
+  font: var(--shell-meta-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.take { flex: none; }
 .statusText {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -112,7 +123,7 @@
    What the user waits for, or what failed, stays. */
 @container (max-width: 600px) {
   .viewport { display: none; }
-  .status[data-calm] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .newer, .status[data-calm] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .spinner { flex-shrink: 0; animation: game-view-spin 1s linear infinite; }
 @keyframes game-view-spin { to { transform: rotate(360deg); } }

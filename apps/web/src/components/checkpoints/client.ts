@@ -1,4 +1,4 @@
-import type { CheckpointRestoreScope, EnableProjectCheckpointsResponse, GetProjectCheckpointResponse, ListProjectCheckpointsResponse, RestoreProjectCheckpointResponse } from '@openpixo/contracts';
+import type { CheckpointRestoreScope, EnableProjectCheckpointsResponse, GetProjectCheckpointResponse, ListProjectCheckpointsResponse, ProjectCheckpoint, RestoreProjectCheckpointResponse } from '@openpixo/contracts';
 
 export const CHECKPOINTS_CHANGED = 'pixo:checkpoints-changed';
 export const CHECKPOINT_RESTORED = 'pixo:checkpoint-restored';
@@ -58,6 +58,11 @@ export function lastProjectCheckpoints(projectId: string): ListProjectCheckpoint
   return lastLists.get(projectId);
 }
 
+/** False for a run that changed nothing, such as a planning reply. One can own no file and still have changed some that none of its steps names. */
+export function hasRunChanges({ runChanges, unknownChanges, overlap }: ProjectCheckpoint) {
+  return runChanges?.length !== 0 || Boolean(unknownChanges?.length || overlap?.unattributed.length);
+}
+
 /** `run`: what undoing only this checkpoint's run would put back (see `CheckpointRestoreScope`). */
 export function getProjectCheckpoint(projectId: string, id: string, signal?: AbortSignal, scope: CheckpointRestoreScope = 'project') {
   const query = scope === 'run' ? '?scope=run' : '';
@@ -71,10 +76,11 @@ export function checkpointsChanged(projectId: string, restored = false) {
   if (restored) window.dispatchEvent(new CustomEvent(CHECKPOINT_RESTORED, { detail: { projectId } }));
 }
 
-export async function restoreProjectCheckpoint(projectId: string, id: string, scope: CheckpointRestoreScope = 'project') {
+/** `includeUnknown`, for the `run` scope: whether files go back that none of the run's steps names. */
+export async function restoreProjectCheckpoint(projectId: string, id: string, scope: CheckpointRestoreScope = 'project', includeUnknown?: boolean) {
   const result = await request<RestoreProjectCheckpointResponse>(`${base(projectId)}/${encodeURIComponent(id)}/restore`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(scope === 'run' ? { confirmed: true, scope } : { confirmed: true }),
+    body: JSON.stringify({ confirmed: true, ...scope === 'run' ? { scope } : {}, ...includeUnknown === undefined ? {} : { includeUnknown } }),
   });
   checkpointsChanged(projectId, true);
   return result;

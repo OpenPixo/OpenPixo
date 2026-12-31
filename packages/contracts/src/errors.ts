@@ -108,6 +108,9 @@ export const API_ERROR_CODES = [
   // folder (an editor .exe and no project.godot), not a game. `details.executable`
   // names the Godot program found there, for Settings -> Game engines.
   'ENGINE_INSTALL_FOLDER',
+  // A folder import or working-folder change picked a folder no game may live in:
+  // a hidden or system folder, a drive's root, or OpenPixo's own data folder.
+  'PROTECTED_FOLDER',
   // Agent-facing tool endpoint authorization failures.
   'TOOL_TOKEN_MISSING',
   'TOOL_TOKEN_INVALID',

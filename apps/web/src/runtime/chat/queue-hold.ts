@@ -1,11 +1,11 @@
-import { finishedGameStage, gamePlanIsPending, gamePlanProposalCheck, lastLiveArtRequest, turnAskedUserFor, type GamePlanState, type GamePlanView } from '@openpixo/contracts';
+import { finishedGameStage, gamePlanIsPending, gamePlanProposalCheck, lastLiveArtRequest, parseGameStageLabel, turnAskedUserFor, type GamePlanState, type GamePlanView } from '@openpixo/contracts';
 import type { ChatMessage } from '../../types';
 import { assistantMessageNeverHadARun } from './host-authored-message';
 import { planQuestion } from './plan-question';
 import { earlierPlanIn, latestReviewTurn, planApproval } from './review-turn';
 
-/** `unfinished`: the turn was stopped or failed, or never began. `asked`: it waits for an answer or an approval. `plan`: the approved plan asks something. */
-export type QueueHold = 'unfinished' | 'asked' | 'plan';
+/** `unfinished`: the turn was stopped or failed, or never began. `asked`: it waits for an answer or an approval. `plan`: the approved plan asks something. `elsewhere`: another chat works on the stage this one reported. */
+export type QueueHold = 'unfinished' | 'asked' | 'plan' | 'elsewhere';
 
 const withoutNotices = (messages: readonly ChatMessage[]) => messages.filter((message) => !assistantMessageNeverHadARun(message));
 
@@ -17,6 +17,12 @@ function latestTurn(turns: readonly ChatMessage[]): ChatMessage | undefined {
   const reply = latestReviewTurn(turns.filter((message) => message.role === 'assistant'));
   const began = reply?.startedAt ?? reply?.createdAt ?? -Infinity;
   return latestReviewTurn(turns.filter((message) => message.role === 'assistant' || (message.createdAt ?? Infinity) > began));
+}
+
+/** Whether the latest reply reported a stage: what is written under it is about files that another chat may be working on. */
+export function reportsStage(messages: readonly ChatMessage[]): boolean {
+  const reply = latestReviewTurn(withoutNotices(messages).filter((message) => message.role === 'assistant'));
+  return reply !== undefined && parseGameStageLabel(reply.content) !== null;
 }
 
 /**

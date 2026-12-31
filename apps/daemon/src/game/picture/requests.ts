@@ -44,6 +44,17 @@ export const mapPrompt = (parts: ReadonlyArray<Pick<GamePicturePart, 'what' | 'c
   + 'no shading, no texture, no glow, no lines inside, no text, no blur, hard edges. '
   + parts.map((part, i) => `${capital(told(part))}: ${MAP_COLOURS[i]![0]} #${MAP_COLOURS[i]![1]}.`).join(' ') + ' Everything else: black #000000.';
 /**
+ * The map of what goes for good. 55 of 121 lists also named what the game draws itself, such as a dotted path, a flash or a pointer. Asked for the
+ * letters alone, the map left a dotted path out, and it came back into the sky for the whole game (a slingshot game, 2026-12-31). When it did mark
+ * such a thing, that became a line of words. So it has a colour of its own.
+ */
+export const writingMapPrompt = (words: string): string =>
+  `Edit image 1 into a colour map, for taking things out of it. ${SAME} Every marked thing is one single flat colour right up to its outer edge, outline included: `
+  + `no shading, no texture, no glow, no lines inside, no text, no blur, hard edges. This list says what will be taken out: "${words}" `
+  + `Of all this, the letters and digits themselves, not the panel behind them: ${MAP_COLOURS[0]!.join(' #')}. `
+  + `Of all this, whatever is no writing, such as a dotted line, an arrow, a flash or a figure, each whole and to its last dot: ${MAP_COLOURS[1]!.join(' #')}. `
+  + 'What the list keeps, and everything it does not name: black #000000.';
+/**
  * `whole` is for things that become parts. Without these words the model took the filling out of a card and left its frame (tower-path, 2026-12-30).
  * `stays` is what the list takes away later. Without it the ring around a bowl went with the bowl, and two plates became one (camp-day, 2026-12-31).
  */
@@ -70,7 +81,7 @@ export const thrownLights = (list: GamePictureList) => cutLayers(list).flatMap(l
 export function pictureEdits(list: GamePictureList): PictureEdit[] {
   const layers = cutLayers(list), words = liveWriting(list), lights = thrownLights(list), edits: PictureEdit[] = [];
   if (words) {
-    edits.push({ from: 'plate0', key: 'writing-map', prompt: mapPrompt([{ what: words + ' (only the letters and digits themselves, not the panel behind them)' }]), steady: false },
+    edits.push({ from: 'plate0', key: 'writing-map', prompt: writingMapPrompt(words), former: mapPrompt([{ what: words + ' (only the letters and digits themselves, not the panel behind them)' }]), steady: false },
       { from: 'plate0', key: 'writing', prompt: platePrompt(words), map: 'writing-map', steady: true });
   }
   layers.forEach((layer, i) => {

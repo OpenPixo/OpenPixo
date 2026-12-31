@@ -10,7 +10,7 @@ import { toolTokenRegistry } from '../../src/tool-tokens.js';
 import { getProject } from '../../src/db.js';
 import { checkpointStore } from '../../src/projects/checkpoint-store.js';
 import { ProjectCheckpoints } from '../../src/projects/checkpoints.js';
-import { createRunCheckpointHook } from '../../src/projects/checkpoint-run.js';
+import { checkpointGameBegunHere, createRunCheckpointHook } from '../../src/projects/checkpoint-run.js';
 import { registerProjectCheckpointRoutes } from '../../src/routes/project-checkpoints.js';
 import { createInternalRunCreationService } from '../../src/services/internal-run-service.js';
 
@@ -147,6 +147,17 @@ describe('checkpoint HTTP and physical run boundaries', () => {
     expect(await restored.json()).toMatchObject({ restoredFiles: [{ path: 'game.txt', status: 'modified' }], keptFiles: [] });
     expect(await readFile(path.join(folder, 'game.txt'), 'utf8')).toBe('before\n');
   }, 25_000);
+
+  it.each<[string, Record<string, unknown>, boolean]>([
+    ['the New game window made it', { importedFrom: 'folder', gamePlan: { status: 'approved' }, gameSetup: {}, templateId: 'phaser3-vite' }, true],
+    ['it began as an empty folder', { importedFrom: 'folder', gamePlan: { status: 'planning' } }, true],
+    ['it is the finished sample', { importedFrom: 'folder', templateId: 'sample' }, true],
+    ['OpenPixo keeps its folder', {}, true],
+    ['the user opened a folder with their game in it', { importedFrom: 'folder', fromTrustedPicker: true }, false],
+  ])('knows whether OpenPixo began a game: %s', (_name, metadata, begun) => {
+    vi.mocked(getProject).mockReturnValue({ id: 'project-1', metadata: { kind: 'prototype', ...metadata } } as ReturnType<typeof getProject>);
+    expect(checkpointGameBegunHere({ db: {} as Parameters<typeof getProject>[0] })('project-1')).toBe(begun);
+  });
 
   it('rejects writes while the registry reports an active run even without a checkpoint', async () => {
     const { post, setActive } = await http();

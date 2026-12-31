@@ -133,6 +133,13 @@ export function isFreshLookKickoff(message: string | null | undefined): boolean 
   return NEXT_STAGE_KICKOFF_OPENINGS.some((opening, i) => message?.startsWith(opening) && message.split('\n', 1)[0]!.includes(FRESH_LOOK_WORDS[i]!));
 }
 
+/** The stage a fresh look is about, as its first message names it. Null for any other message. */
+export function freshLookStage(message: string | null | undefined): Pick<NextGameStage, 'stage' | 'total'> | null {
+  if (!isFreshLookKickoff(message)) return null;
+  const named = /(?:阶段|Stage)\s*(\d+)(?:\s*(?:\/\s*共|of)\s*(\d+))?/u.exec(message!);
+  return named ? { stage: Number(named[1]), total: named[2] ? Number(named[2]) : null } : null;
+}
+
 /** The stage a message the app wrote for a new conversation is about, whatever the user added below it. */
 export function kickoffStage(message: string | null | undefined, total: number): number | null {
   for (let stage = 1; stage <= total; stage += 1) {

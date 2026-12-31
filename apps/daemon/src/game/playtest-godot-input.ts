@@ -6,9 +6,10 @@ import { GAME_ASSERTION_LIMITS, GAME_PLAYTEST_LIMITS, GAME_VIEWPORT_DEFAULT, gam
   isGameBlindPlayer, type GameDrawing, type GamePlaytestButton, type GamePlaytestPoint, type GameSnapshot, type GameViewport, type ParsedGamePlaytestRequest } from '@openpixo/contracts';
 import { copyGameFiles } from './project-copy.js';
 import { addGodotEye, GODOT_LOOK, readGodotDrawing } from './playtest-godot-drawing.js';
+import { addGodotDrawn } from './playtest-godot-drawn.js';
 import { GODOT_FAST_CLOCK, godotFastSchedule, godotRealClockNotes, readGodotFastRound, watchesGodotRound } from './playtest-godot-fast.js';
+import { addGodotHider } from './playtest-godot-hidden.js';
 import { GODOT_MOVIE_FPS, GODOT_MOVIE_SETTINGS } from './playtest-godot-movie.js';
-import { addGodotWalker } from './playtest-godot-walk.js';
 import { addGodotLooker } from './playtest-godot-look.js';
 import { addGodotWatcher } from './playtest-godot-watch.js';
 import { addGodotListener } from './playtest-godot-heard.js';
@@ -193,12 +194,11 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
   if (request.viewport && !fast && /^window\/stretch\/mode="viewport"\s*$/m.test(await readFile(config, 'utf8'))) {
     notes.push('This game draws at its own size (window/stretch/mode="viewport"), so the recording has that size and not the one asked for.');
   }
-  await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, ownScript: (request.script.length > 0 || request.player !== undefined || request.walk === true) && !request.preset, ...fast, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
+  await writeFile(path.join(copy, name + '.json'), JSON.stringify({ ...schedule, ownScript: (request.script.length > 0 || request.player !== undefined) && !request.preset, ...fast, snapshotBytes: GAME_ASSERTION_LIMITS.snapshotBytes }), { flag: 'wx' });
   if (captures.some(({ look }) => look !== undefined)) await addGodotEye(copy, name);
-  if (request.walk || fast && watchesGodotRound(request)) await addGodotWalker(copy, name);
   if (fast) await addGodotListener(copy, name);
   if (fast && (request.player || watchesGodotRound(request))) await addGodotWatcher(copy, name);
-  if (fast && watchesGodotRound(request)) await addGodotLooker(copy, name);
+  if (fast && watchesGodotRound(request)) await Promise.all([addGodotLooker(copy, name), addGodotDrawn(copy, name), addGodotHider(copy, name)]);
   await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_HANDS + GODOT_LOOK + (fast ? GODOT_FAST_CLOCK : GODOT_RECORDED_CLOCK), { flag: 'wx' });
   await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n');
   return {

@@ -280,9 +280,9 @@ interface ComparisonRefs { image?: { ref?: unknown }; closeups?: { ref?: unknown
 
 function refsOf(result: unknown): string[] {
   const value = result as { steps?: Array<{ logRef?: unknown }>; screenshots?: Array<{ ref?: unknown }>;
-    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown }; bursts?: Array<{ image?: { ref?: unknown } }>; walk?: { image?: { ref?: unknown }; hits?: { ref?: unknown } }; comparisons?: ComparisonRefs[] }; comparison?: ComparisonRefs; enlarged?: { image?: { ref?: unknown } } } | null;
+    playtest?: { frames?: Array<{ ref?: unknown }>; overview?: { ref?: unknown }; bursts?: Array<{ image?: { ref?: unknown } }>; comparisons?: ComparisonRefs[] }; comparison?: ComparisonRefs; enlarged?: { image?: { ref?: unknown } } } | null;
   const refs = [...(value?.steps ?? []).map(step => step?.logRef), ...(value?.screenshots ?? []).map(shot => shot?.ref),
-    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, ...(value?.playtest?.bursts ?? []).map(film => film?.image?.ref), value?.playtest?.walk?.image?.ref, value?.playtest?.walk?.hits?.ref, value?.enlarged?.image?.ref, ...[value?.comparison, ...(value?.playtest?.comparisons ?? [])].flatMap(pair => [pair?.image?.ref, pair?.closeups?.ref])];
+    ...(value?.playtest?.frames ?? []).map(frame => frame?.ref), value?.playtest?.overview?.ref, ...(value?.playtest?.bursts ?? []).map(film => film?.image?.ref), value?.enlarged?.image?.ref, ...[value?.comparison, ...(value?.playtest?.comparisons ?? [])].flatMap(pair => [pair?.image?.ref, pair?.closeups?.ref])];
   return refs.filter((ref): ref is string => typeof ref === 'string');
 }
 

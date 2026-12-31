@@ -3,7 +3,7 @@ import type { Rgb } from '../../../src/game/picture/raster.js';
 import { takeWriting } from '../../../src/game/picture/writing.js';
 import { block, disc, draw, H, map, W } from './painted.js';
 
-const u = Math.min(W, H) / 1000, RED = [255, 0, 0] as const, SAND = [215, 170, 100] as const;
+const u = Math.min(W, H) / 1000, RED = [255, 0, 0] as const, GREEN = [0, 255, 0] as const, SAND = [215, 170, 100] as const;
 /** Pixels of these rows that are not as in the other picture. */
 const unlike = (a: Rgb, b: Rgb, from: number, to: number) => {
   let n = 0;
@@ -46,6 +46,28 @@ describe('taking out what the game draws itself', () => {
     const picture = draw([PLATE, icon(0), ...words]), marks = map({ shapes: word(120, 70, 7, [1, 1, 1]), colour: RED });
     const { clean } = takeWriting(picture, { erased: draw([PLATE, icon(1)]), map: marks }, u);
     expect(unlike(clean, draw([PLATE, icon(0)]), 60, 100)).toBe(0);
+  });
+
+  // A slingshot game, 2026-12-31: the painter took the dotted path of a bottle out of the sky. The map had marked letters only, so it came back
+  // and stood there for the whole game, beside the path the game draws.
+  describe('what is named besides the words', () => {
+    const arc = Array.from({ length: 14 }, (_, i) => disc(120 + i * 18, 120 - Math.sin(i / 13 * Math.PI) * 50, 2.5, [255, 255, 255])), score = word(40, 20, 4, [250, 240, 205]);
+    const picture = draw([...score, ...arc]), empty = draw([]);
+
+    it('goes as well, and is no place for words', () => {
+      const { clean, writing } = takeWriting(picture, { erased: empty, map: map({ shapes: score, colour: RED }, { shapes: arc, colour: GREEN }) }, u);
+      expect(unlike(clean, empty, 0, H)).toBe(0);
+      expect(writing).toHaveLength(1);
+      expect(writing[0]!.y).toBeLessThan(40);
+    });
+
+    it('does not stretch the place of a number that stands on it', () => {
+      const flash = disc(200, 150, 26, [250, 150, 30]), damage = word(182, 142, 4, [255, 230, 60]), marks = map({ shapes: [flash], colour: GREEN }, { shapes: damage, colour: RED });
+      const { clean, writing } = takeWriting(draw([flash, ...damage]), { erased: empty, map: marks }, u);
+      expect(unlike(clean, empty, 0, H)).toBe(0);
+      expect(writing).toHaveLength(1);
+      expect(writing[0]!.h).toBeLessThan(30);
+    });
   });
 
   it('keeps a title far from it whole, although the edit lost it', () => {

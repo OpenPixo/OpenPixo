@@ -457,7 +457,9 @@ async function runCodexImageJob(options: CodexImageOptions, count: number, runti
         child.stdin.on('error', () => { /* Early exit is classified from close/error. */ });
         child.once('error', error => reject(new CodexImageError(
           (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'CODEX_CLI_NOT_FOUND' : 'CODEX_IMAGE_FAILED',
-          'Codex CLI could not be started. Detect the CLI again in Settings.', 503)));
+          'Codex CLI could not be started. Detect the CLI again in Settings.', 503,
+          // A program that is there and did not start had no memory left, or the like. That passes.
+          (error as NodeJS.ErrnoException).code !== 'ENOENT')));
         child.once('close', code => resolve(code));
         child.stdin.end(codexImageInstruction(options), 'utf8');
       });

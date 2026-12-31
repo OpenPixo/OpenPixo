@@ -6,8 +6,8 @@ import { GAME_HIDDEN, GAME_HIDDEN_PAGE } from '@openpixo/contracts';
  * Tells how much of the hero of a Godot game lies behind something else at one moment, and behind what.
  * The same measures as `GAME_HIDER` in `game-hidden-page.ts` takes for web games: change both together.
  *
- * The walker gives it what is drawn, in the order of the tree. What is in front of what also depends on layers,
- * `z_index` and `y_sort_enabled` here, so two things are compared by all of them.
+ * `playtest-godot-drawn.ts` gives it what is drawn, in the order of the tree. What is in front of what also depends on
+ * layers, `z_index` and `y_sort_enabled` here, so two things are compared by all of them.
  */
 const GODOT_HIDER = `extends RefCounted
 
@@ -164,7 +164,7 @@ func _figure(places: Dictionary, group: Dictionary) -> Array:
     body.sort_custom(func(a, b): return a.on.size.y > b.on.size.y)
     return body
 
-# Of the figure made of these nodes: the hidden part from 0 to 1, what hides most of it, and its box. Null when nobody can tell.
+# Of the figure made of these nodes: the hidden part from 0 to 1 and what hides most of it. Null when nobody can tell.
 func see(places: Dictionary, group: Dictionary, ms: int) -> Variant:
     for thing in places.values():
         if thing.has("cut"):
@@ -243,14 +243,14 @@ func see(places: Dictionary, group: Dictionary, ms: int) -> Variant:
     for kind in shares:
         if shares[kind] > shares.get(name, 0.0):
             name = kind
-    var found := {"part": snappedf(gone / all, 0.01), "name": name.left(${GAME_HIDDEN.name}), "box": whole}
+    var found := {"part": snappedf(gone / all, 0.01), "name": name.left(${GAME_HIDDEN.name})}
     if found.part >= ${GAME_HIDDEN.back}:
         var cover: Dictionary = covers.filter(func(one): return one.thing.kind == name).reduce(func(a, b): return b if b.share > a.share else a)
         if cover.still and cover.thing.canvas == tallest.canvas:
             # In one pose there is room to stay behind it and in another not, so a no is asked again.
             var last: Dictionary = rooms.get(cover.thing.node, {"ms": -1000, "yes": false})
             if not last.yes and ms - last.ms >= 300:
-                last = {"ms": ms, "yes": behind(places, group, cover.thing.node) != null}
+                last = {"ms": ms, "yes": _room(places, group, cover.thing.node)}
                 rooms[cover.thing.node] = last
             if not last.yes:
                 found.part = 0.0
@@ -299,19 +299,18 @@ func follow(places: Dictionary, ms: int) -> Variant:
         moved_at = ms
     return [ms, seen.part, seen.name, roundi(hero.at.x), roundi(hero.at.y)] if hero and seen and seen.part >= ${GAME_HIDDEN.back} and ms - moved_at < 2500 else null
 
-# How far it is, in the world, to where the figure would be gone behind a thing: halfway up and as far up as it goes, as its foot
-# may be solid. Null where half a step aside would show it again.
-func behind(places: Dictionary, group: Dictionary, node: CanvasItem) -> Variant:
+# Whether the figure could stand behind a thing and stay gone there, where half a step aside does not show it again.
+func _room(places: Dictionary, group: Dictionary, node: CanvasItem) -> bool:
     var thing: Dictionary = places.get(node, {})
     if thing.is_empty() or not _picture(thing) or not thing.has("on") or not _plain(node):
-        return null
+        return false
     var body := _figure(places, group).filter(func(one): return one.canvas == thing.canvas)
     if body.is_empty() or _masked(body[0].node):
-        return null
+        return false
     var points: Variant = _points(body[0])
     var cover := _open(thing)
     if not points or cover.from == null:
-        return null
+        return false
     var all := 0.0
     var left := INF
     var right := -INF
@@ -323,14 +322,10 @@ func behind(places: Dictionary, group: Dictionary, node: CanvasItem) -> Variant:
     var own: Rect2 = body[0].on
     var wide := right - left
     var step := maxf(2, wide / 12)
-    var rows := []
     # Nobody stands behind something with the feet in front of its own.
     var low := box.end.y - box.size.y * 0.2
     while low > box.position.y + own.size.y * 0.6:
-        var best: Variant = null
-        var room := 0.0
         var run := 0
-        var start := 0.0
         var x := box.position.x - wide / 2
         while x <= box.end.x + wide / 2:
             var by := Vector2(x - (left + right) / 2, low - own.end.y)
@@ -340,19 +335,14 @@ func behind(places: Dictionary, group: Dictionary, node: CanvasItem) -> Variant:
                 if shows > all * ${Math.round((1 - GAME_HIDDEN.gone) * 100) / 100}:
                     break
             if shows <= all * ${Math.round((1 - GAME_HIDDEN.gone) * 100) / 100}:
-                if run == 0:
-                    start = by.x
                 run += 1
-                if run * step > room:
-                    room = run * step
-                    best = thing.lens.affine_inverse().basis_xform(Vector2((start + by.x) / 2, by.y))
+                if run * step >= wide * ${GAME_HIDDEN.room}:
+                    return true
             else:
                 run = 0
             x += step
-        if room >= wide * ${GAME_HIDDEN.room}:
-            rows.append(best)
         low -= step * 2
-    return null if rows.is_empty() else {"name": thing.kind.left(${GAME_HIDDEN.name}), "by": [rows[rows.size() / 2]] + ([rows[-1]] if rows.size() > 1 else [])}
+    return false
 `;
 
 export async function addGodotHider(copy: string, name: string): Promise<void> {

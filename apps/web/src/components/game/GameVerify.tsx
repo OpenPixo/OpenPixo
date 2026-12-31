@@ -8,7 +8,6 @@ import { notifyStarterFactsChanged } from '../project-start/events';
 import styles from './GameVerify.module.css';
 import { DrawingFaults } from './DrawingFaults';
 import { GameFailure } from './GameFailure';
-import { OpenFaults, OpenFaultsPill } from './OpenFaults';
 import { ShippingNotes, ShippingNotesPill } from './ShippingNotes';
 import { gameRequestError, readGameResponse } from './GameRun.errors';
 import { GameStepPill, GameSummaryRow, stepStatus } from './GameSummaryRow';
@@ -19,7 +18,9 @@ export function StepLog({ step, url, headers }: { step: GameVerifyStep; url: str
   const t = useT();
   const [log, setLog] = useState<string | null>(null);
   const [error, setError] = useState(false);
-  return <details className={styles.step} onToggle={event => {
+  const failed = step.status === 'failed';
+  // A failed step says why without another click.
+  return <details className={styles.step} open={failed} onToggle={event => {
     if (!event.currentTarget.open || log !== null) return;
     void fetch(url, { headers }).then(async response => {
       if (!response.ok) throw new Error();
@@ -28,7 +29,8 @@ export function StepLog({ step, url, headers }: { step: GameVerifyStep; url: str
   }}>
     <summary><strong>{t(`gameVerify.step.${step.name}`)}</strong><span>{t(`gameVerify.status.${stepStatus(step)}`)}</span></summary>
     <p>{t('gameVerify.stepDetails', { code: step.exitCode ?? '—', ms: step.durationMs })}{step.timedOut ? ` · ${t('gameVerify.timedOut')}` : ''}</p>
-    {step.message && step.reasonCode !== 'SCREENSHOT_HOST_UNAVAILABLE' ? <GameFailure context="verify" failure={{ code: step.reasonCode, detail: step.message }} fallback={step.status === 'failed' ? 'gameVerify.stepFailedHint' : 'gameVerify.stepUnavailableHint'} /> : null}
+    {failed && step.message && !step.reasonCode ? <p className={styles.reason}>{step.message}</p>
+      : step.message && step.status !== 'passed' && step.reasonCode !== 'SCREENSHOT_HOST_UNAVAILABLE' ? <GameFailure context="verify" failure={{ code: step.reasonCode, detail: step.message }} fallback={step.status === 'failed' ? 'gameVerify.stepFailedHint' : 'gameVerify.stepUnavailableHint'} /> : null}
     {step.argv.length ? <code className={styles.command}>{step.argv.join(' ')}</code> : null}
     <pre aria-label={t('gameVerify.log')}>{error ? t('gameVerify.loadFailed') : log ?? t('gameVerify.loading')}</pre>
   </details>;
@@ -73,9 +75,11 @@ function sameVerification(a: GameVerifyResult, b: GameVerifyResult): boolean {
  * session recorded. `completedAt` is known only for results produced here:
  * the stored result carries no timestamp.
  */
-export function useGameVerify({ projectId, watch = false, enabled = true, startRequest = 0, replayAt, viewport = GAME_VIEWPORT_DEFAULT }: {
+export function useGameVerify({ projectId, watch = false, enabled = true, startRequest = 0, replayAt, filesKey = 0, viewport = GAME_VIEWPORT_DEFAULT }: {
   /** A local replay can satisfy a pending first-screen comparison. */
   replayAt?: number;
+  /** Counts the changes of the project's files: the last result may be about an older game now. */
+  filesKey?: number;
   projectId: string; enabled?: boolean; startRequest?: number; watch?: boolean;
   /** Screen size for Run + screenshot of a web game, shared with playtests. */
   viewport?: GameViewport;
@@ -88,6 +92,8 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
   const localRuns = useRef(0);
   const headers = useMemo<Record<string, string>>(() => ({}), []);
   const base = `/api/projects/${encodeURIComponent(projectId)}/game/verify`;
+  // While an agent works the view asks every two seconds anyway.
+  const changes = watch ? 0 : filesKey;
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
@@ -102,10 +108,11 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
           // A replay stores its picture without a verification: only the stage changes, not 上次验证.
           const pictured = old && latest.picture?.ref !== old.result.picture?.ref ? { pictureAt: Date.now() } : {};
           if (old && sameVerification(old.result, latest)) {
-            // The proof can go stale without a new screenshot; keep its reason with it. A check of a worker's copy only changes what is open.
-            const facts = ({ visualReview, firstScreen, open }: GameVerifyResult) => JSON.stringify([visualReview, firstScreen, open]);
-            return !('pictureAt' in pictured) && facts(old.result) === facts(latest) ? old :
-              { ...old, ...pictured, result: { ...old.result, visualReview: latest.visualReview, firstScreen: latest.firstScreen, picture: latest.picture, open: latest.open } };
+            // A live answer does not say whether the game changed since.
+            const gameChangedSince = watch ? old.result.gameChangedSince : latest.gameChangedSince;
+            // The proof can go stale without a new screenshot; keep its reason with it.
+            return !('pictureAt' in pictured) && old.result.gameChangedSince === gameChangedSince && old.result.visualReview === latest.visualReview && JSON.stringify(old.result.firstScreen) === JSON.stringify(latest.firstScreen) ? old :
+              { ...old, ...pictured, result: { ...old.result, visualReview: latest.visualReview, firstScreen: latest.firstScreen, picture: latest.picture, gameChangedSince } };
           }
           // Another verification was stored since this view loaded one: it has just finished.
           return { result: { ...latest, screenshots: latest.screenshots ?? [], missingTools: latest.missingTools ?? [] },
@@ -116,7 +123,7 @@ export function useGameVerify({ projectId, watch = false, enabled = true, startR
     };
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [base, enabled, watch, replayAt]);
+  }, [base, enabled, watch, replayAt, changes]);
   const verify = async (screenshot = false) => {
     if (!enabled) return;
     localRuns.current++;
@@ -191,17 +198,19 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
   }, [result, fresh]);
   // A game that was only replayed has a picture and no verification to speak of.
   if (!result || (result.status === 'unavailable' && result.picture && !result.steps.length)) return null;
+  // It was about the game as it was then: neither "passed" nor "failed" is true of the one above it now.
+  const older = result.gameChangedSince === true && !busy;
   return <GameSummaryRow
     label={t('panel.game.lastVerify')}
-    status={result.status}
+    status={older ? 'skipped' : result.status}
+    statusText={older ? t('gameVerify.changedSince') : undefined}
     completedAt={completedAt}
     now={now}
     expanded={expanded}
     onToggle={() => setExpanded(open => !open)}
     testId="game-verify-summary"
     busy={busy}
-    meta={<>
-      <OpenFaultsPill findings={result.open} />
+    meta={older ? null : <>
       <ShippingNotesPill notes={result.shipping} enlarged={result.enlarged} />
       {result.steps.map(step => <GameStepPill key={step.logRef} status={stepStatus(step)} label={t(`gameVerify.step.${step.name}`)} />)}
       {result.status === 'passed' && result.visualReview && result.visualReview !== 'reviewed'
@@ -209,6 +218,7 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
     </>}
   >
     <div className={styles.body} aria-busy={busy}>
+      {older ? <p data-testid="game-verify-older">{t('gameVerify.changedSinceDetail', { status: t(`gameVerify.status.${result.status}`) })}</p> : null}
       {result.visualReview ? <p data-testid="game-verify-visual-review">{t(`gameVerify.visual.${result.visualReview}`)}</p> : null}
       {result.firstScreen?.status === 'stale' ? <p data-testid="game-verify-first-screen-stale">{t('gameVerify.visual.staleChanged', {
         screen: result.firstScreen.screen ?? '—', changed: firstScreenChangedText(t, result.firstScreen.changed) })}</p> : null}
@@ -216,7 +226,6 @@ export function GameVerifySummary({ verify, disabled, now }: { verify: GameVerif
       {result.visual?.issues.length ? <ul>{result.visual.issues.map((issue, index) =>
         <li key={index}>{issue}</li>)}</ul> : null}
       <DrawingFaults faults={result.drawing} />
-      <OpenFaults projectId={verify.projectId} findings={result.open} />
       <ShippingNotes projectId={verify.projectId} notes={result.shipping} enlarged={result.enlarged} />
       {result.enlarged?.image ? <div className={styles.comparison} data-testid="game-verify-enlarged">
         <p>{t('gameVerify.enlargedImage')}</p>

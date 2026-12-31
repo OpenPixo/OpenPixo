@@ -10,7 +10,6 @@ import { RunCheckpointUndo } from '../../src/components/chat/RunCheckpointUndo';
 import { useProjectChanges } from '../../src/components/changes/useProjectChanges';
 import { useRunChanges } from '../../src/components/changes/useRunChanges';
 import { checkpointsChanged } from '../../src/components/checkpoints/client';
-import { UndoLastTurnDialog } from '../../src/components/chat/UndoLastTurnDialog';
 import { useGamePlan } from '../../src/components/game-plan/useGamePlan';
 import { planView } from '../helpers/game-plan';
 
@@ -54,30 +53,121 @@ describe('project snapshot UI', () => {
     const api = mockApi();
     render(<RunCheckpointUndo projectId={projectId} runId="run-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Undo this run’s changes' }));
-    const popover = await screen.findByRole('dialog', { name: 'Restore this snapshot?' });
+    const popover = await screen.findByRole('dialog', { name: 'Undo the AI’s changes?' });
     expect(await within(popover).findByText('later edit.ts')).toBeTruthy();
     expect(within(popover).getByText('game.ts')).toBeTruthy();
+    expect(popover).not.toHaveTextContent(/whole project/iu);
     expect(api.posts).toEqual([]);
-    fireEvent.click(within(popover).getByRole('button', { name: 'Restore snapshot' }));
+    fireEvent.click(within(popover).getByRole('button', { name: 'Undo changes' }));
     await waitFor(() => expect(api.posts).toEqual([`/api/projects/${projectId}/checkpoints/checkpoint-1/restore`]));
     // The chat's undo is of one run: it previews and restores with the run scope.
     expect(api.reads).toEqual([`/api/projects/${projectId}/checkpoints/checkpoint-1?scope=run`]);
     expect(api.bodies).toEqual([{ confirmed: true, scope: 'run' }]);
-    expect(await screen.findByRole('status')).toHaveTextContent('Snapshot restored');
+    expect(await screen.findByRole('status')).toHaveTextContent('Undone. Files put back: 0.');
+  });
+
+  describe('when the user worked in the game too', () => {
+    const mixed: ProjectCheckpoint = { ...checkpoint, unknownChanges: [{ path: 'art/cloud.png', status: 'deleted' }] };
+    const cloud = { path: 'art/cloud.png', status: 'deleted', reason: 'unknown' };
+    const notes = { path: 'notes.txt', status: 'modified', reason: 'user' };
+    function mixedApi(preview: object) {
+      const api = mockApi();
+      api.fetcher.mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as { includeUnknown?: boolean };
+          api.bodies.push(body);
+          return Response.json({ checkpoint: mixed, backupCheckpoint: { ...mixed, id: 'backup', kind: 'before_restore' },
+            restoredFiles: [checkpoint.runChanges![0], ...body.includeUnknown ? [cloud] : []], keptFiles: body.includeUnknown ? [notes] : [cloud, notes] });
+        }
+        if (url.endsWith('/checkpoints')) return Response.json({ status: 'available', checkpoints: [mixed], busy: false });
+        return Response.json({ checkpoint: mixed, busy: false, scope: 'run', overlapFiles: [], editedFiles: [], laterRunCount: 0, ...preview });
+      });
+      return api;
+    }
+    async function openUndo() {
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo this run’s changes' }));
+      const popover = await screen.findByRole('dialog');
+      await within(popover).findByText('art/cloud.png');
+      return popover;
+    }
+
+    it('names the files that stay and why, and says what became of them', async () => {
+      const api = mixedApi({ currentChanges: checkpoint.runChanges, keptFiles: [cloud, notes], editedFiles: ['game.ts'], laterRunCount: 1 });
+      render(<RunCheckpointUndo projectId={projectId} runId="run-1" />);
+      const popover = await openUndo();
+      expect(within(popover).getByText('Files that go back: 1')).toBeTruthy();
+      expect(within(within(popover).getByTestId('undo-edited')).getByText('game.ts')).toBeTruthy();
+      expect(popover).toHaveTextContent('What the AI did after this is undone as well.');
+      const unknown = within(popover).getByTestId('undo-unknown');
+      expect(unknown).toHaveTextContent('None of the AI’s steps mentions these files. They may be your own changes, so they stay as they are.');
+      expect(within(unknown).getByText('art/cloud.png')).toBeTruthy();
+      expect(within(within(popover).getByTestId('undo-kept')).getByText('notes.txt')).toBeTruthy();
+      fireEvent.click(within(popover).getByRole('button', { name: 'Undo changes' }));
+      expect(await screen.findByRole('status')).toHaveTextContent('Undone. Files put back: 1. Left as they are: 2.');
+      expect(api.bodies).toEqual([{ confirmed: true, scope: 'run', includeUnknown: false }]);
+    });
+
+    it('puts back the files nobody can place only when the user asks for it', async () => {
+      const api = mixedApi({ currentChanges: [], keptFiles: [cloud, notes] });
+      render(<RunCheckpointUndo projectId={projectId} runId="run-1" />);
+      const popover = await openUndo();
+      expect(popover).toHaveTextContent('There is nothing left to undo from the AI here.');
+      expect(within(popover).getByRole('button', { name: 'Undo changes' })).toBeDisabled();
+      fireEvent.click(within(popover).getByRole('switch', { name: 'Put these back too' }));
+      expect(within(popover).getByText('Files that go back: 1')).toBeTruthy();
+      fireEvent.click(within(popover).getByRole('button', { name: 'Undo changes' }));
+      await waitFor(() => expect(api.bodies).toEqual([{ confirmed: true, scope: 'run', includeUnknown: true }]));
+    });
+
+    it('takes a game that OpenPixo began back as a whole, and can leave out what no step names', async () => {
+      const hud = { path: 'src/hud.ts', status: 'modified' };
+      const api = mixedApi({ currentChanges: [...checkpoint.runChanges!, hud], unknownFiles: [hud.path], keptFiles: [] });
+      render(<RunCheckpointUndo projectId={projectId} runId="run-1" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo this run’s changes' }));
+      const popover = await screen.findByRole('dialog');
+      expect(await within(popover).findByText('Files that go back: 2')).toBeTruthy();
+      // Nobody is told that they did something, and there is nothing to decide.
+      expect(popover).not.toHaveTextContent('your own changes');
+      const unnamed = within(popover).getByTestId('undo-unnamed');
+      expect(unnamed).not.toHaveAttribute('open');
+      expect(unnamed).toHaveTextContent('Not mentioned in the AI’s steps: 1');
+      const goesBack = within(popover).getByRole('switch', { name: 'Put these back too', hidden: true });
+      expect(goesBack).toBeChecked();
+      fireEvent.click(goesBack);
+      expect(within(popover).getByText('Files that go back: 1')).toBeTruthy();
+      fireEvent.click(within(popover).getByRole('button', { name: 'Undo changes' }));
+      await waitFor(() => expect(api.bodies).toEqual([{ confirmed: true, scope: 'run', includeUnknown: false }]));
+    });
+
+    it('opens what no step names when the user works on the files too', async () => {
+      mixedApi({ currentChanges: checkpoint.runChanges, unknownFiles: [checkpoint.runChanges![0]!.path], keptFiles: [notes] });
+      render(<RunCheckpointUndo projectId={projectId} runId="run-1" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo this run’s changes' }));
+      expect(await within(await screen.findByRole('dialog')).findByTestId('undo-unnamed')).toHaveAttribute('open');
+    });
+
+    it('says so when it was not yet noted whose a change was', async () => {
+      const api = mockApi();
+      render(<RunCheckpointUndo projectId={projectId} runId="run-1" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Undo this run’s changes' }));
+      await screen.findByText('later edit.ts');
+      expect(screen.getByRole('dialog')).toHaveTextContent('files you changed while the AI was working go back too');
+      expect(api.posts).toEqual([]);
+    });
   });
 
   it('says that the plan goes back too, only in a game that has one', async () => {
     const api = mockApi();
-    render(<I18nProvider initial="zh-CN"><RunCheckpointUndo projectId={projectId} runId="run-1" />
-      <UndoLastTurnDialog projectId={projectId} checkpoint={checkpoint} onClose={vi.fn()} onRestored={vi.fn()} /></I18nProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: '撤销这次运行的改动', hidden: true }));
+    render(<I18nProvider initial="zh-CN"><RunCheckpointUndo projectId={projectId} runId="run-1" /></I18nProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '撤销这次运行的改动' }));
     await screen.findByText('later edit.ts');
     expect(screen.queryByText('计划也会一起退回。')).toBeNull();
     // The Plan view beside the chat has read it.
     function Panel() { useGamePlan(projectId, { enabled: true, running: false }); return null; }
     api.fetcher.mockImplementation(async () => Response.json({ plan: null, view: planView() }));
     render(<Panel />);
-    expect(await screen.findAllByText('计划也会一起退回。')).toHaveLength(2);
+    expect(await screen.findByText('计划也会一起退回。')).toBeTruthy();
   });
 
   it('names the files an undo shares with runs that went at the same time, and what it keeps', async () => {
@@ -96,7 +186,7 @@ describe('project snapshot UI', () => {
       return Response.json({ checkpoint: overlapped, busy: false, scope: 'run',
         currentChanges: [{ path: 'src/attackFx.ts', status: 'added' }, { path: 'src/clash.ts', status: 'modified' }, { path: 'src/shapes.json', status: 'added' }],
         overlapFiles: [{ path: 'src/clash.ts', runIds: ['run-sound'], kind: 'shared' }, { path: 'src/shapes.json', runIds: ['run-sound'], kind: 'unattributed' }],
-        keptFiles: [{ path: 'src/sound.ts', status: 'added' }] });
+        keptFiles: [{ path: 'src/sound.ts', status: 'added', reason: 'other_run' }] });
     });
     render(<I18nProvider initial="zh-CN"><RunCheckpointUndo projectId={projectId} runId="run-1" /></I18nProvider>);
     fireEvent.click(await screen.findByRole('button', { name: '撤销这次运行的改动' }));
@@ -222,9 +312,9 @@ it.each(['undo', 'history'] as const)('refreshes the tuning panel after a real %
     fireEvent.click(screen.getByRole('button', { name: 'Snapshot history' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Restore snapshot' }));
   }
-  const confirm = await screen.findByRole(entry === 'undo' ? 'dialog' : 'alertdialog', { name: 'Restore this snapshot?' });
+  const confirm = await screen.findByRole(entry === 'undo' ? 'dialog' : 'alertdialog');
   await within(confirm).findByText('later edit.ts');
-  fireEvent.click(within(confirm).getByRole('button', { name: 'Restore snapshot' }));
+  fireEvent.click(within(confirm).getByRole('button', { name: entry === 'undo' ? 'Undo changes' : 'Restore snapshot' }));
   await waitFor(() => expect(screen.getByRole('slider', { name: 'Move speed' })).toHaveValue('220'));
   expect(api.posts).toContain(`/api/projects/${projectId}/checkpoints/checkpoint-1/restore`);
 });

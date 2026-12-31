@@ -8,16 +8,40 @@ import { lastScriptCommand } from './install-deps.js';
  * saves starts the game over under the hands of whoever plays it. This one waits: until the changes have settled, and until
  * nobody has touched the game for a minute (15 s once they turned to something else). Meanwhile it tells the view around it,
  * which offers the new version (`packages/contracts/src/api/game-page.ts`). `openpixo.change()` says that something changed.
+ *
+ * It also tells when an error has stopped the game. A game asks for its next picture while it draws one: after an error in
+ * between, Phaser and three.js never ask again, and the player sees a game that seems to wait. So does one that asks first
+ * and then fails in every picture. An error alone is none of this, and neither is a page that draws only when it is clicked.
+ * A game that fails before its first picture never starts: its page is loaded, and nothing is on it.
  */
 export const LIVE_PAGE = `const openpixo = (() => {
   const now = () => performance.now(), framed = parent !== window;
   let used = -Infinity, changed = null, wanted = -Infinity, held = false;
-  const say = news => { if (framed) parent.postMessage({ openpixo: news }, '*'); };
+  const say = (news, more) => { if (framed) parent.postMessage({ openpixo: news, ...more }, '*'); };
   const change = () => { changed = now(); };
   // A page that shows Vite's error is no game anybody plays.
   const played = () => (held || now() - used < (document.hasFocus() ? 60000 : 15000)) && !document.querySelector('vite-error-overlay');
   const padUsed = () => { try { return [...navigator.getGamepads()].some(pad => pad && (pad.buttons.some(button => button.pressed) || pad.axes.some(axis => Math.abs(axis) > 0.25))); } catch { return false; } };
   for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel']) addEventListener(type, () => { if (type !== 'pointermove' || document.hasFocus()) used = now(); }, { capture: true, passive: true });
+  const draw = window.requestAnimationFrame?.bind(window), second = 60;
+  let draws = false, asked = 0, faults = 0, error = null, stopped = false, early = null, empty = false;
+  if (draw) window.requestAnimationFrame = picture => { draws = true; asked++; return draw(picture); };
+  const watch = left => draw(() => {
+    if (left) { watch(left - 1); return; }
+    const stands = !asked || faults > second / 2;
+    if (stands !== stopped) { stopped = stands; say(stands ? 'stopped' : 'goes-on', stands ? { error } : {}); }
+    asked = faults = 0;
+    if (stands) watch(second); else error = null;
+  });
+  addEventListener('error', fault => {
+    faults++;
+    if (error !== null) return;
+    const says = String(fault.error?.stack ?? fault.message).slice(0, 4000);
+    if (!draws) { early ??= { says, at: now() }; return; }
+    error = says;
+    asked = 0; faults = 1;
+    watch(second);
+  });
   addEventListener('message', ({ source, data }) => {
     if (!framed || source !== parent || !data) return;
     if (data.openpixo === 'take') wanted = now();
@@ -27,6 +51,8 @@ export const LIVE_PAGE = `const openpixo = (() => {
   });
   setInterval(() => {
     if (padUsed()) used = now();
+    const blank = early !== null && !draws && document.readyState === 'complete' && now() - early.at > 1000 && !document.querySelector('canvas, vite-error-overlay') && !document.body.innerText.trim();
+    if (blank !== empty) { empty = blank; say(blank ? 'stopped' : 'goes-on', blank ? { error: early.says } : {}); }
     if (changed === null) return;
     const asked = now() - wanted < 3000;
     if (!asked && now() - changed < 1500) return;

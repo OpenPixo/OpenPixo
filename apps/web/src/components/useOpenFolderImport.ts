@@ -44,9 +44,11 @@ export function useOpenFolderImport({
           return;
         }
         if ('canceled' in result && result.canceled === true) return;
-        // Godot's own folder, picked by someone told Godot is missing: say what it is and where it goes.
-        setError(formatPickAndImportFailure(result, t(pickAndImportErrorCode(result) === 'ENGINE_INSTALL_FOLDER'
-          ? 'home.openFolderEngineInstall' : 'home.openFolderFailed')));
+        // Two refusals the user can do something about: Godot's own folder, picked by someone told Godot is
+        // missing, and a folder no game may live in.
+        const code = pickAndImportErrorCode(result);
+        setError(formatPickAndImportFailure(result, t(code === 'ENGINE_INSTALL_FOLDER' ? 'home.openFolderEngineInstall'
+          : code === 'PROTECTED_FOLDER' ? 'home.openFolderProtected' : 'home.openFolderFailed')));
       } catch (err) {
         setError({
           message: t('home.openFolderFailed'),

@@ -69,25 +69,29 @@ function lettersOf(letters: Mask, line: Box, others: readonly Box[]): { at: Box;
   return { at, mask, n: count(mask) };
 }
 
-/** Takes live words and numbers out of the picture, and says where they stood and how they looked. */
+/** Takes live words and numbers out of the picture, and says where they stood and how they looked. What the map shows in green goes with them, and is no place for words. */
 export function takeWriting(source: Rgb, edits: { erased: Rgb; map: Rgb }, u: number): { clean: Rgb; writing: GamePictureWriting[] } {
-  const { w, h } = source, erased = resample(edits.erased, source, 'lanczos'), map = resample(edits.map, source, 'linear'), red = maskOf(source, i => map.data[i * 3]! > 110 && map.data[i * 3]! > Math.max(map.data[i * 3 + 1]!, map.data[i * 3 + 2]!) + 55);
-  const marks = retained(red, red, Math.max(1, 2 * u * u)), mark = maskOf(source, i => marks.data[i]);
-  if (!marks.n) return { clean: source, writing: [] };
-  const change = delta(source, erased), close = expand(mark, Math.round(4 * u)), wide = expand(mark, Math.round(6 * u));
-  const region = maskOf(source, i => close.data[i] || (wide.data[i] && change.data[i]! > 5));
+  const { w, h } = source, erased = resample(edits.erased, source, 'lanczos'), map = resample(edits.map, source, 'linear');
+  const inked = (own: number, ...others: [number, number]): Mask => {
+    const ink = maskOf(source, i => map.data[i * 3 + own]! > 110 && map.data[i * 3 + own]! > Math.max(map.data[i * 3 + others[0]]!, map.data[i * 3 + others[1]]!) + 55), kept = retained(ink, ink, Math.max(1, 2 * u * u));
+    return maskOf(source, i => kept.data[i]);
+  };
+  const words = inked(0, 1, 2), rest = inked(1, 0, 2), mark = maskOf(source, i => words.data[i] || rest.data[i]);
+  if (!count(mark)) return { clean: source, writing: [] };
+  const change = delta(source, erased), close = expand(mark, Math.round(4 * u)), tight = expand(words, Math.round(4 * u)), wide = expand(words, Math.round(6 * u));
+  const region = maskOf(source, i => tight.data[i] || (wide.data[i] && change.data[i]! > 5));
   const lines = components(expand(region, Math.round(11 * u), Math.round(2 * u))), writing: GamePictureWriting[] = [];
   // Two lines on one plate are close enough to count as one block, and are two words for the game.
   const blocks = [...boxesOf(lines)].flatMap(([id, whole]) => {
-    const own = crop(lines, whole), marked = crop(mark, whole);
+    const own = crop(lines, whole), marked = crop(words, whole);
     return linesOf(maskOf(whole, i => own.data[i] === id && marked.data[i]), u).map(({ from, to }) => ({ id, box: { ...whole, y: whole.y + from, h: to - from } }));
   });
   // Taken out are the letters that went away where the map marked some, and what it marked where none did. Things go as they were marked.
   const away = gone(source, erased, change, u), things = retained(mark, mark, THING * u * u), touched: Ids = { w, h, data: Int32Array.from(close.data, (on, i) => on && away.data[i]! > PLAIN ? 1 : 0) };
   const spots = spread(touched, maskOf(source, i => away.data[i]! > PLAIN), Math.round(60 * u)), found = retained(maskOf(source, i => spots.data[i]), maskOf(source, () => true), Math.max(1, 6 * u * u));
-  const letterMask = maskOf(source, i => found.data[i]), taken: Mask = maskOf(source, i => found.data[i] || things.data[i]);
+  const letterMask = maskOf(source, i => found.data[i]), taken: Mask = maskOf(source, i => found.data[i] || things.data[i] || rest.data[i]);
   for (const { id, box } of blocks) {
-    const own = crop(lines, box), art = crop(source, box), after = crop(erased, box), changed = crop(change, box), marked = crop(mark, box), around = crop(region, box);
+    const own = crop(lines, box), art = crop(source, box), after = crop(erased, box), changed = crop(change, box), marked = crop(words, box), around = crop(region, box);
     const letters = maskOf(box, i => own.data[i] === id && marked.data[i]), stroke = maskOf(box, i => own.data[i] === id && around.data[i]);
     if (!count(letters)) continue;
     let ink: Mask = maskOf(box, i => letters.data[i] && changed.data[i]! > 40);

@@ -6,7 +6,6 @@ it('teaches the bounded playtest command while retaining evidence and screenshot
     '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --script playtest.json --duration 8 --json',
     '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --preset <id> [--seed <n>] --json',
     '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --fast --duration 480 --player checks/player.js --json',
-    '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --walk --json',
     '"$PIXO_NODE_BIN" "$PIXO_BIN" game playtest --list-presets --json',
   ]);
   expect(block).toContain('Never say the game builds, runs, or is verified unless a step in this run exited 0 for it.');

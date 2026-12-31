@@ -103,6 +103,8 @@ function turnFiles(baseDir: string | null, checkpoints: Map<string, string>, run
   for (let i = 0; i + 1 < diff.length; i += 2) {
     const status = diff[i]!;
     const path = diff[i + 1]!;
+    // The checkpoint's own notes on line endings (`AS_WRITTEN` in checkpoints.ts), no file of the game.
+    if (path.startsWith('.file-versions/')) continue;
     if (status === 'D') { files.deleted.push(path); continue; }
     const size = Number(git(baseDir, ['cat-file', '-s', `${after}:${path}`]).toString().trim());
     if (size > FILE_CAP_BYTES) throw new Error(`${path} is ${size} bytes, over the replay cap`);

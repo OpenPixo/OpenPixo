@@ -13,6 +13,7 @@ import {
   readToolUseId,
   WRITE_OR_EDIT_TOOL_NAMES,
 } from './run-artifacts.js';
+import { createRunSteps, noteRunStep, type RunSteps } from '../projects/run-file-writes.js';
 import { scanRunEventsForUsageAnalytics } from '../run-analytics-observability.js';
 import { runResultFromStatus } from '../run-result.js';
 
@@ -146,6 +147,8 @@ export interface RunSideEffectLedger {
   // map bounded by the small number of outstanding artifact writes rather than
   // by the run's total tool_result count.
   pendingWritePathById: Map<string, string>;
+  /** What its tool calls did, for telling the run's changes from the user's (run-file-writes.ts). */
+  steps: RunSteps;
   /** Terminal-attempt admission evidence, folded before event truncation. */
   admissionEvidence: RunAdmissionEvidence;
 }
@@ -174,6 +177,7 @@ export function createRunSideEffectLedger(): RunSideEffectLedger {
     intentDocumentWritten: false,
     previewModulePaths: new Set(),
     pendingWritePathById: new Map(),
+    steps: createRunSteps(),
     admissionEvidence: emptyRunAdmissionEvidence(),
   };
 }
@@ -247,6 +251,7 @@ export function foldEventIntoRunSideEffectLedger(
     }
   }
   if (data.type === 'artifact') ledger.directArtifactEventSeen = true;
+  if (event === 'agent') noteRunStep(ledger.steps, data);
   if (data.type === 'tool_use') {
     ledger.toolCallSeen = true;
     if (event !== 'agent') return;

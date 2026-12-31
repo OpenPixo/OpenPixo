@@ -41,7 +41,9 @@ it('refreshes a playable preview during a build, showing its issues without star
     await flush();
     await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(screen.getByTestId('panel-game-shot').getAttribute('src')).toContain('/battle');
-    // The AI's own check says so in its line, and tells the rest when it is opened.
+    // Once the AI is done, its own check says so in its line, and tells the rest when it is opened.
+    view.rerenderGame({ agentRunning: false });
+    await flush();
     fireEvent.click(within(screen.getByTestId('game-verify-summary')).getAllByRole('button', { expanded: false })[0]!);
     expect(screen.getByText('card: text overflow')).toBeTruthy();
     expect(callsTo(api, '/game/run', 'POST')).toHaveLength(0);
@@ -66,10 +68,11 @@ it('replaces a stored failure with a later result that has no screenshot', async
         ? { ...passed, status: 'failed', steps: [step('check', 'failed', 'check-1')] }
         : { ...passed, steps: [step('check', 'passed', 'check-4'), step('build', 'passed', 'build-4')] });
     }));
-    const view = renderGameView({ agentRunning: true });
+    const view = renderGameView();
     await flush();
     const summary = () => within(screen.getByTestId('game-verify-summary'));
     expect(summary().getByTitle('Check: Failed')).toBeTruthy();
+    view.rerenderGame({ agentRunning: true });
     await act(() => vi.advanceTimersByTimeAsync(2500));
     expect(summary().getByTitle('Check: Passed')).toBeTruthy();
     expect(summary().getByTitle('Build: Passed')).toBeTruthy();
@@ -204,6 +207,21 @@ it('says a Godot export was not tried for want of templates, and does not blame 
   fireEvent.click(summary.getAllByRole('button')[0]!);
   expect(summary.getByText(/Your game is not at fault/)).toBeTruthy();
   expect(summary.queryByText(/for the agent/)).toBeNull();
+});
+
+// 2026-12-31: an experienced developer saw "Last verification: Failed · Build" for an hour. Opened, the row said "Build Failed" again.
+it('says why a step failed as soon as the row is open', async () => {
+  const step = (name: 'check' | 'build', rest: object) => ({ name, argv: [], exitCode: 0, durationMs: 1, logRef: `${name}-1`, timedOut: false, ...rest });
+  vi.stubGlobal('fetch', verifyWith(() => Response.json({ ...passed, status: 'failed', steps: [step('check', { status: 'passed', message: 'a note for the agent' }),
+    step('build', { status: 'failed', exitCode: 1, message: 'Two files name a path outside the game:\n- art/list.json:4' })] })));
+  renderGameView();
+  await flush();
+  fireEvent.click(verifyButton());
+  await flush();
+  const reason = screen.getByText(/art\/list\.json:4/);
+  expect(reason.closest('details')!.open).toBe(true);
+  expect(screen.queryByText(/a note for the agent/)).toBeNull();
+  expect(screen.queryByText(/Check the log for details/)).toBeNull();
 });
 
 it('localizes coded request errors and collapses unknown diagnostics', async () => {
@@ -513,42 +531,45 @@ it.each([
   expect(takeProjectComposerPrefill('game')!.text).toContain(`- ${lines[0]}`);
 });
 
-// night-shop, 2026-12-30: ten checks passed after a walk had found people inside of the furniture, and nobody said so again.
-it.each([
-  ['en', '2 not seen repaired', ['In garden the hero walks through things that should be solid.', 'In garden others walk through things that should be solid.',
-    'Compared with concept/bag.png, texts are too small to read: 1.']],
-  ['zh-CN', '2 处还没确认修好', ['在 garden，主角会穿过不该穿过的东西。', '在 garden，其他人会穿过不该穿过的东西。',
-    '和 concept/bag.png 对照，有 1 处文字太小，看不清。']],
-] as const)('shows what an earlier check found and none has seen repaired (%s)', async (locale, pill, lines) => {
-  const open: GameVerifyResult['open'] = [
-    { place: 'garden', file: 'maps/garden.json', again: '`look`', faults: [{ kind: 'hero-through', count: 1, names: [], since: 1 }, { kind: 'others-through', count: 1, names: [], since: 1 }] },
-    { file: 'concept/bag.png', again: '`look`', faults: [{ kind: 'small-text', count: 1, names: ['Buy'], since: 1 }] }];
-  let latest: GameVerifyResult = passed;
-  vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest') ? Response.json(latest) : undefined));
-  const view = renderGameView({ agentRunning: true }, locale);
-  const summary = await screen.findByTestId('game-verify-summary');
-  const row = within(summary).getAllByRole('button', { expanded: false })[0]!;
-  expect(row.textContent).not.toContain(pill);
-  // A worker's copy of the game adds to the list, and the last check stays the same one.
-  latest = { ...passed, open };
-  await waitFor(() => expect(row.textContent).toContain(pill), { timeout: 4000 });
-  fireEvent.click(row);
-  const notes = within(within(summary).getByTestId('game-verify-open'));
-  expect(notes.getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
-  fireEvent.click(notes.getByRole('button', { name: locale === 'en' ? 'Have the AI look again' : '让 AI 再查一遍' }));
-  const asked = takeProjectComposerPrefill('game')!.text;
-  for (const line of lines) expect(asked).toContain(`- ${line}`);
-  view.unmount();
-});
-
-// First-time user, 2026-12-30: "上次验证 失败" stood in red under a game the AI was still building.
-it('holds back the agent’s own failed check while a new game is built for the first time', async () => {
+// First-time user, 2026-12-30: "上次验证 失败" stood in red under a game the AI was still building. A day later it stood there
+// while the AI changed a finished game, and opened on eighteen lines of its own notes. Minutes later all of it was repaired.
+it.each([['while a new game is built for the first time', 'building'], ['while it changes a finished game', undefined]] as const)('holds back the agent’s own failed check %s', async (_, notYet) => {
   const failed: GameVerifyResult = { ...passed, status: 'failed', steps: [{ name: 'run', status: 'failed', argv: [], exitCode: 1, durationMs: 1, logRef: 'run', timedOut: false }] };
   vi.stubGlobal('fetch', routeFetch((path) => path.endsWith('/game/verify/latest') ? Response.json(failed) : undefined));
-  const view = renderGameView({ agentRunning: true, notYet: 'building' });
+  const view = renderGameView({ agentRunning: true, notYet });
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/game/verify/latest'))).toBe(true));
   await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
   expect(screen.queryByTestId('game-verify-summary')).toBeNull();
   view.rerenderGame({ agentRunning: false, notYet: undefined });
   expect(await screen.findByTestId('game-verify-summary')).toBeTruthy();
+});
+
+it('stops calling a game passed or failed once its files changed after the check', async () => {
+  // An undo left a game that could not start, over a green "Passed" from before it (undo1, 2026-12-31).
+  for (const status of ['passed', 'failed'] as const) {
+    let changed = false;
+    const steps: GameVerifyResult['steps'] = [{ name: 'run', status, argv: [], exitCode: status === 'passed' ? 0 : 1, durationMs: 1, logRef: 'a-log', timedOut: false }];
+    vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest')
+      ? Response.json({ ...passed, status, steps, ...(changed ? { gameChangedSince: true } : {}) }) : undefined));
+    const view = renderGameView({ refreshKey: 1 });
+    await flush();
+    const row = () => screen.getByTestId('game-verify-summary');
+    const verdict = status === 'passed' ? 'Passed' : 'Failed';
+    expect(row().textContent).toContain(verdict);
+
+    changed = true;
+    view.rerenderGame({ refreshKey: 2 });
+    await waitFor(() => expect(row().textContent).toContain('The game has changed since'));
+    expect(row().textContent).not.toContain(verdict);
+    expect(row().dataset.status).toBe('skipped');
+    // Opened, it still tells what it found then.
+    fireEvent.click(within(row()).getAllByRole('button', { expanded: false })[0]!);
+    expect(screen.getByTestId('game-verify-older').textContent).toContain(verdict);
+
+    // Checked again: the line speaks for the game as it is.
+    changed = false;
+    view.rerenderGame({ refreshKey: 3 });
+    await waitFor(() => expect(row().dataset.status).toBe(status));
+    view.unmount();
+  }
 });

@@ -710,10 +710,11 @@
   color: var(--text-strong);
 }
 
+/* The whole picture, so that several screens of one game can be told apart. */
 .refThumb {
   position: relative;
-  width: 56px;
-  height: 56px;
+  min-width: 44px;
+  height: 88px;
   border-radius: var(--radius-sm);
   overflow: hidden;
   border: var(--stroke-thin, 1px) solid var(--border);
@@ -721,9 +722,10 @@
 }
 
 .refThumb img {
-  width: 100%;
+  max-width: 180px;
   height: 100%;
-  object-fit: cover;
+  margin-inline: auto;
+  object-fit: contain;
   display: block;
 }
 

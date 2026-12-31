@@ -1,17 +1,17 @@
 import { PRODUCT_CLI_NAME, GAME_SCREENSHOT_HOST_UNAVAILABLE, parseGameCaptureCondition, parseGameCaptureWait, parseGameCompareTarget, parseGameUrlQuery,
   parseGameViewport } from '@openpixo/contracts';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import { GAME_VERIFY_STEPS, type EngineProfile, type GameInstallDepsResult, type GameVerifyContext, type GameVerifyResult, type GameVerifyRequest, type GameWebCaptureRequest } from '@openpixo/contracts';
 import { readAppConfig } from '../app-config.js';
 import { getProject } from '../db.js';
+import { gameChangedSince } from '../game/changed-since.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { writeFontCache } from '../game/font-cache.js';
 import { gameDependenciesInstalled, resolveGameCommandDirectory } from '../game/install-deps.js';
 import { gameLocalUrl, gameToolResolver, verifyGame, type GameWebCapture } from '../game/verify.js';
 import { gameFrozenDir } from '../game/frozen-copy.js';
-import { withOpenGameFaults } from '../game/open-faults-store.js';
 import { firstScreenReview, gameVerifyArtifact, gameVerifyArtifactDir, gameVerifyImage, onlyLatestPicture, registerGameVerifyResult, withLatestPicture } from '../game/verify-store.js';
 import { authorizeProjectCaller } from '../http/project-caller.js';
 import { isAgentToken } from '../http/tool-request-auth.js';
@@ -118,7 +118,7 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
         await withFirstScreen(registered, prepared.artifactDir, prepared.projectDir, prepared.visualTarget);
       }
       ctx.gameFunnel?.record(req, 'game_verified', gameVerifiedProperties({ result: registered, engine: prepared.profile.engine, actor: 'user', mode: 'verify' }));
-      res.json(await withOpenGameFaults(await withLatestPicture(prepared.artifactDir, registered), prepared.artifactDir, prepared.projectDir));
+      res.json(await withLatestPicture(prepared.artifactDir, registered));
     } catch (caught) { error(res, caught); }
   });
   app.post('/api/projects/:id/game/verify/register', requireLocalDaemonRequest, async (req, res) => {
@@ -127,15 +127,15 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
       const request = parseRequest({ runId: req.body?.runId });
       if (auth.grant && request.runId && request.runId !== auth.grant.runId) throw new Error('runId must match the tool token');
       const id = String(req.params.id), dir = gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, id);
-      const meta = getProject(ctx.db, id)?.metadata, projectDir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, meta);
+      const meta = getProject(ctx.db, id)?.metadata;
       const firstTarget = meta?.templateId === 'phaser3-vite' ? meta.gamePlan?.visualTarget : undefined;
-      const registered = await registerGameVerifyResult(dir, req.body?.result, auth.grant?.runId, firstTarget, gameFrozenDir(ctx.paths.ARTIFACTS_DIR, id));
+      const registered = await registerGameVerifyResult(dir, req.body?.result, auth.grant?.runId, firstTarget);
       if (firstTarget && registered.visual?.target === firstTarget && registered.status === 'passed') {
-        await withFirstScreen(registered, dir, projectDir, firstTarget);
+        await withFirstScreen(registered, dir, resolveProjectDir(ctx.paths.PROJECTS_DIR, id, meta), firstTarget);
       }
       ctx.gameFunnel?.record(req, 'game_verified', gameVerifiedProperties({ result: registered, engine: registeredEngine(id),
         actor: auth.grant ? 'agent' : 'user', mode: 'verify' }));
-      res.json(await withOpenGameFaults(registered, dir, projectDir));
+      res.json(registered);
     } catch (caught) { error(res, caught); }
   });
   app.post('/api/projects/:id/game/verify/capture', requireLocalDaemonRequest, async (req, res) => {
@@ -159,12 +159,15 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
       const dir = gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, String(req.params.id));
       res.setHeader('Cache-Control', 'no-store');
       try {
-        const result = JSON.parse(await readFile(path.join(dir, 'latest.json'), 'utf8')) as GameVerifyResult;
-        const id = String(req.params.id), meta = getProject(ctx.db, id)?.metadata, projectDir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, meta);
+        const latest = path.join(dir, 'latest.json');
+        const result = JSON.parse(await readFile(latest, 'utf8')) as GameVerifyResult;
+        const id = String(req.params.id), meta = getProject(ctx.db, id)?.metadata, live = req.get('X-OpenPixo-Live') === '1';
+        const projectDir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, meta);
         const target = meta?.templateId === 'phaser3-vite' ? meta.gamePlan?.visualTarget : undefined;
-        // Live polls pick up frames cheaply. Re-read all required assets once the turn settles.
-        if (target && req.get('X-OpenPixo-Live') !== '1') await withFirstScreen(result, dir, projectDir, target);
-        res.json(await withOpenGameFaults(await withLatestPicture(dir, result), dir, projectDir));
+        // Live polls pick up frames cheaply. Look through the game's files once the turn settles.
+        if (target && !live) await withFirstScreen(result, dir, projectDir, target);
+        if (!live && await gameChangedSince(projectDir, (await stat(latest)).mtimeMs)) result.gameChangedSince = true;
+        res.json(await withLatestPicture(dir, result));
       }
       catch (caught) { if ((caught as NodeJS.ErrnoException).code === 'ENOENT') res.json(await onlyLatestPicture(dir)); else throw caught; }
     } catch (caught) { error(res, caught); }

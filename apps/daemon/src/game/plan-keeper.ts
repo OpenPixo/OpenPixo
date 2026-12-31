@@ -18,7 +18,6 @@ import { projectRelativeWritePath, reportedRunFileWrites } from '../projects/run
 import { ensureProject, resolveProjectDir } from '../projects.js';
 import { detectEngineProfile } from './engine-detect.js';
 import { copyGameMoments, forgetGameMoments } from './moments-store.js';
-import { copyOpenGameFaults, forgetOpenGameFaults } from './open-faults-store.js';
 import { folderHoldsExistingWork } from './plan.js';
 import {
   applyPlanEdit, approvedStages, approvePlanChange, changeWork, currentStageId, marksFromReplies, markPlanStage, newPlanRecord, planEdit, planView, restorePlanRecord,
@@ -604,9 +603,6 @@ export class GamePlanKeeper {
   /** The game's files went back to how they were at `at`; what the runs in `keepRunIds` changed stayed. */
   restored(projectId: string, at: number, keepRunIds: readonly string[] = []): Promise<void> {
     return this.inOrder(projectId, async () => {
-      // Also in a game whose plan the app does not keep.
-      await forgetOpenGameFaults(gameVerifyArtifactDir(this.deps.artifactsRoot, projectId), at, keepRunIds)
-        .catch(error => console.warn('[open-faults] what checks found did not go back with the game', { projectId, error }));
       const loaded = await this.loadSettled(projectId);
       if (!loaded) return;
       const { project, folder, record: current } = loaded;
@@ -633,8 +629,6 @@ export class GamePlanKeeper {
   /** A copied game keeps its plan and progress. */
   copied(fromId: string, toId: string): Promise<void> {
     return this.inOrder(fromId, async () => {
-      await copyOpenGameFaults(gameVerifyArtifactDir(this.deps.artifactsRoot, fromId), gameVerifyArtifactDir(this.deps.artifactsRoot, toId))
-        .catch(error => console.warn('[open-faults] what checks found was not copied', { toId, error }));
       // The chats are not copied, so an older game's progress and a lost run's request have to be read from them now.
       const record = (await this.loadSettled(fromId).catch(() => this.load(fromId)))?.record, copy = this.project(toId);
       if (!record || !copy?.metadata?.gamePlan) return;

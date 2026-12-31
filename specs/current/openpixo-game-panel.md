@@ -123,6 +123,9 @@ toolbar: [▶ 运行 | ■ 停止]  [指给 AI 看]  [验证]  [试玩 ▾preset
   shows the picture approved with the plan and says what it is. It stays there
   while a run installs and starts, and while `GameRunStatus.starterOnly` says that
   the code is still the untouched starter: its placeholder is not their game.
+- **上次验证** speaks only for the files it was made with. Once a file of the game is
+  newer, whoever wrote it, an undo included, the line says that the game has changed
+  since, neither passed nor failed. Opened, it still tells what it found then.
 - **上次验证** stays one line when the agent checked the game. Only a check the
   user ran here opens by itself, and only when something is wrong.
 - **One address per game.** A browser keeps saves and best scores for an
@@ -213,8 +216,12 @@ files    M scripts/player.gd        +12 −3
   A file the project's ignore rules leave out can count until the run ends.
 - **Row click** pushes a diff viewer (text) or a before/after viewer
   (image) in place. Binary non-image files open the current file.
-- **撤销这一轮** calls the existing checkpoint restore with its confirmation;
-  shown only when the selected run has a checkpoint.
+- **撤销这一轮** undoes that run only (`scope: 'run'`): the user's own changes stay.
+  Its confirmation names what goes back and what stays, and one line in the view
+  says afterwards what happened. Shown only when the selected run has a checkpoint.
+- **Perhaps the user's.** Files that changed during the run and that none of the
+  AI's steps names stand under a heading of their own, counted neither in the
+  title nor in the badge. An undo leaves them, unless the user turns its switch on.
 - **Every project has a record.** Until 2026-11-06 this was the reason users saw no
   changes at all: a new project had no folder at its first run (the snapshot failed
   with ENOENT), then no Git repository, so 改动 could only ask for "version

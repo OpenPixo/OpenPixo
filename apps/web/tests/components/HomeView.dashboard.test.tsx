@@ -11,7 +11,6 @@ vi.mock('../../src/components/NewGameDialog', () => ({
 }));
 
 import { HomeView } from '../../src/components/HomeView';
-import { templateCover } from '../../src/components/home/HomeTemplates';
 import { I18nProvider } from '../../src/i18n';
 
 const templates: GameTemplateSummary[] = [
@@ -73,14 +72,6 @@ describe('Home dashboard', () => {
     expect(screen.getByTestId('selected-template').textContent).toBe('all');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog', { name: 'New game' })).toBeNull();
-  });
-
-  it('falls back to the template screenshot, else a matching art-style preview, for continue covers', () => {
-    const byId = Object.fromEntries(templates.map(template => [template.id, template]));
-    expect(templateCover(byId['phaser3-sample-platformer']!)).toBe('/api/game-templates/phaser3-sample-platformer/cover');
-    expect(templateCover(byId['godot4-2d']!)).toBe('/api/styles/isometric-pixel/previews/0');
-    expect(templateCover(byId['godot4-3d']!)).toBe('/api/styles/low-poly-3d/previews/0');
-    expect(templateCover(byId['threejs-vite']!)).toBe('/api/styles/toon-3d/previews/0');
   });
 
   it('continues the most recent project', async () => {

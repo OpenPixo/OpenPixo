@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { lettersBelow, onLetters } from './letters';
 
 /**
  * A painted plate, such as a panel, a sign, a pill or a key cap, and what lies on it. The plate keeps the size it has in the design and its
@@ -57,12 +58,14 @@ export function plate(scene: Phaser.Scene, x: number, y: number, key: string, on
         text.setFontSize(LEAST).setWordWrapWidth(Math.max(free.x, LEAST * 1.5), true);
         if (text.width > free.x || text.height - LEAST * 0.3 > free.y) text.setWordWrapWidth(null).setFontSize(Math.max(1, Math.floor(largest * by)));
       }
+      onLetters(text);
     } else {
       inside.setScale(by);
       let at = -(down ? sum('h') : needs.x) / 2;
       seen.forEach((one, i) => {
         const { w: wide, h: high } = sizes[i]!, along = down ? high : wide, middle = at + along / 2, origin = one instanceof Phaser.GameObjects.Container ? { x: 0.5, y: 0.5 } : { x: one.originX, y: one.originY };
-        one.setPosition((down ? 0 : middle) + (origin.x - 0.5) * one.displayWidth, (down ? middle : 0) + (origin.y - 0.5) * one.displayHeight);
+        const low = one instanceof Phaser.GameObjects.Text ? lettersBelow(one) * one.scaleY : 0;
+        one.setPosition((down ? 0 : middle) + (origin.x - 0.5) * one.displayWidth, (down ? middle : 0) + (origin.y - 0.5) * one.displayHeight - low);
         at += along + gap;
       });
     }

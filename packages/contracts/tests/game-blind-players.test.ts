@@ -112,8 +112,7 @@ describe('what a player sees', { timeout: 60_000 }, () => {
     expect(watched.looks).toBeGreaterThan(100); expect(alone.looks).toBe(0);
     expect(watched.frames).toHaveLength(300); expect(watched.frames).toEqual(alone.frames);
   });
-  it('is not watched when nobody plays, or in a walk', async () => {
+  it('is not watched when nobody plays', async () => {
     expect((await play(YARD, { durationMs: 1000 })).result).not.toHaveProperty('watch');
-    expect((await play(YARD, { durationMs: 1000, walk: true })).result).not.toHaveProperty('watch');
   });
 });

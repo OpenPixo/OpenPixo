@@ -830,7 +830,10 @@ function AssistantMessageImpl({
   const turnSettled = !streaming && isTerminalRunStatus(turnRunStatus);
   const turnAssets = useMemo(() => {
     const assets = collectTurnAssets(nextTurn.blocks, recordFileScope);
-    return turnSettled ? withCheckpointAssets(assets, runChanges.checkpoint?.runChanges) : assets;
+    if (!turnSettled || !runChanges.checkpoint) return assets;
+    // A script's pictures are often named by none of the AI's steps.
+    const { runChanges: made, unknownChanges = [] } = runChanges.checkpoint;
+    return withCheckpointAssets(assets, [...made ?? [], ...unknownChanges.filter(({ path }) => !made?.some((change) => change.path === path))]);
   }, [nextTurn.blocks, recordFileScope, runChanges.checkpoint, turnSettled]);
   /*
    * 代码和文本文件不出大卡片(产品 2026-11-06:内容太多太乱),它们进「改了 N 个文件」那一块

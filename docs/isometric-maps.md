@@ -46,7 +46,7 @@ All in `apps/daemon/src/game/map/`. Each knows only the ones before it.
 - `ground`: guides for the image model, and the finished ground from what it painted.
 - `files` finds, reads and writes map files. `reader` installs the game's reader. `map-cli` is the command.
 
-- `over/`: places laid over a painting. `used` finds maps no code loads, `walked` holds a walk against a map (both below).
+- `over/`: places laid over a painting. `used` finds maps no code loads (below).
 
 The command runs in the caller's own process, like `pixo game picture`, so its writes stay in the agent's
 sandbox. It takes the project and its engine from `GET /api/projects/:id/game/verify/context` and the reader
@@ -107,18 +107,9 @@ Corners up to 0.4 tiles beside the painted ones still end on the right tiles. On
 
 ## Does the game use its map
 
-A map without a mistake says nothing about a game that counts something else.
-
-- **No code names it.** `pixo game map <name>` and the check step of `pixo game verify` say so, and fail nothing. Any name that
-  the game puts together while it runs counts as used, and so do pieces of a wild area and what a room is `like`.
-- **The hero goes elsewhere.** `mapWalkLines` in `walked.ts` takes the trace of `pixo game playtest --walk`, finds the
-  map's painting in the picture of the walk, whatever its size, and compares: feet inside of what the map calls solid,
-  and stops where it is open. With the boxes of the shop above it named all four tables. It says nothing when the
-  painting is not found, when the hero was never on the map, or about a brush along an edge.
-- **The others go elsewhere.** The walk also notes the ways of guests, enemies and followers, and the same comparison
-  names who went through something solid and for what part of their way, except near an exit, where they come in through
-  the wall. Along a road (`ways`) it names who follows the road and leaves it by more than its edge. Somebody who only
-  crosses it has not left it. This needs no hero, so it also works for a tower defence.
+A map without a mistake says nothing about a game that never loads it. `pixo game map <name>` and the check step of
+`pixo game verify` say so when no code names it, and fail nothing. Any name that the game puts together while it runs
+counts as used, and so do pieces of a wild area and what a room is `like`.
 
 ## Decisions
 

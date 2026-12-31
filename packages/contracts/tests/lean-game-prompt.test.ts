@@ -93,6 +93,11 @@ Ready for approval.`);
     expect(document?.about).toContain('Mill: 2 screens wide');
   });
 
+  // The tower path game, 2026-12-31: from its fifth wave on one only watched, though new things came until the end. New is not harder.
+  it('asks in the finished game what a late minute wants of the player', () => {
+    for (const lean of [true, false]) expect(compose({ ...building, lean }), String(lean)).toContain('what a late minute or level asks that the first did not');
+  });
+
   // Bench, 2026-12-30: twice a red cape came from a shader, which turned the sword and the candle wax red as well.
   it('names the command for another colour of one part before a shader is written, in both versions', () => {
     for (const lean of [true, false]) expect(compose({ ...building, lean }).replaceAll('\n', ' '), String(lean)).toMatch(/one part of a figure, such as its coat[^|]{0,60}asset repaint` on all its pictures[^|]{0,20}shader/u);

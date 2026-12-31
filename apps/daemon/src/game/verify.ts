@@ -30,7 +30,7 @@ import { findUnityEditor } from './unity-locate.js';
 import { nodeOfPackageManager } from './node-locate.js';
 import { createGodotErrorCollector, godotProjectUsesCSharp, godotReadTooEarly } from './playtest-diagnostics.js';
 import { webProjectCwd } from '../publish/web-project.js';
-import { findOutsideProjectReferences, formatOutsideProjectReferences } from './project-boundary.js';
+import { findOutsideProjectReferences, formatOutsideProjectReferences, formatUnsureReferences } from './project-boundary.js';
 import { findGameShippingNotes } from './shipping/index.js';
 import { unusedMaps, unusedMapsText } from './map/used.js';
 export { gameLocalUrl, VERIFY_LOG_LIMIT } from './verify-process.js';
@@ -163,7 +163,8 @@ export async function verifyGame(options: {
   await mkdir(artifactDir, { recursive: true });
   // Scripts and configs that reach outside the project fail the first check or build step.
   const boundaryStep = names.find(name => name === 'check' || name === 'build');
-  const outside = boundaryStep ? await findOutsideProjectReferences(options.projectDir) : [];
+  const named = boundaryStep ? await findOutsideProjectReferences(options.projectDir) : [];
+  const outside = named.filter(reference => !reference.unsure), unsure = named.filter(reference => reference.unsure);
   if (boundaryStep) {
     // Read beside the check. Files that change under it are no reason to stop.
     const shipping = await findGameShippingNotes(options.projectDir, profile.engine, web ? webProjectCwd(profile) : profile.commands[boundaryStep]?.cwd).catch(() => []);
@@ -338,6 +339,7 @@ export async function verifyGame(options: {
         step.status = 'failed';
         step.message = [step.message, formatOutsideProjectReferences(outside)].filter(Boolean).join('\n');
       }
+      if (name === boundaryStep && unsure.length) step.message = [step.message, formatUnsureReferences(unsure)].filter(Boolean).join('\n');
       if (name === boundaryStep && maps.length) step.message = [step.message, unusedMapsText(maps)].filter(Boolean).join('\n');
       step.durationMs = Date.now() - started; if (step.message) append('\n' + step.message + '\n');
       await writeFile(path.join(artifactDir, logRef + '.log'), log);

@@ -157,7 +157,7 @@ export function IdeaField({ value, onChange, references, onReferences, stored, i
         <div className={styles.refThumbs}>
           {pictures.map(item => (
             <div key={item.key} className={styles.refThumb}>
-              <img src={item.references[0]!.url} alt={item.name} />
+              <img src={item.references[0]!.url} alt={item.name} title={item.name} />
               {removeButton(item)}
             </div>
           ))}

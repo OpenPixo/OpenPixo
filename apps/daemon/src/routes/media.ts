@@ -784,6 +784,9 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
         },
       })
         .then(async (meta: any) => {
+          // The pieces of a sheet too: the command names them without their folder and ending.
+          noteRunFileWrites(options.grant?.runId, [...(meta.pieces ?? []).map((piece: { name: string }) => piece.name), ...meta.sheet?.clips?.files ?? []]
+            .map((name: string) => path.resolve(resolveProjectDir(PROJECTS_DIR, projectId, project.metadata), name)));
           task.status = 'done';
           task.file = meta;
           task.endedAt = Date.now();

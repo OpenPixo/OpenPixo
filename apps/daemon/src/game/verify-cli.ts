@@ -1,6 +1,5 @@
-import { PRODUCT_CLI_NAME, gameCaptureConditionText, gameDrawingFaultText, gameEnlargedLines, gameOpenFaultLines, gameShippingNoteText, gameVisualCheckedNote, parseGameCaptureConditionText, parseGameCaptureDelayText, parseGameCompareTarget, parseGameUrlQuery,
+import { PRODUCT_CLI_NAME, gameCaptureConditionText, gameDrawingFaultLines, gameEnlargedLines, gameShippingNoteText, gameVisualCheckedNote, parseGameCaptureConditionText, parseGameCaptureDelayText, parseGameCompareTarget, parseGameUrlQuery,
   parseGameViewportText, type GameFirstScreenReview } from '@openpixo/contracts';
-import { parseArgs } from 'node:util';
 import type { GameVerifyContext, GameVerifyRegisterRequest, GameVerifyResult, GameVerifyStepName, GameWebCaptureResult } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { gameToolResolver, verifyGame } from './verify.js';
@@ -12,7 +11,7 @@ import { GAME_MOMENTS_USAGE, gameMomentNotes, runGameMomentsCli } from './moment
 import { GAME_WORKER_USAGE, runGameWorkerCli } from './worker-cli.js';
 import { frozenGameDir } from './frozen-copy.js';
 import { gameReportJson } from './agent-report.js';
-import { gameReportPathFromArgs, withPlayerNotes, writeGameErrorReport, writeGameReport } from './cli-report.js';
+import { gameCheckOptions, gameReportPathFromArgs, withPlayerNotes, writeGameErrorReport, writeGameReport } from './cli-report.js';
 
 const USAGE = `${PRODUCT_CLI_NAME} game verify [--project <id>] [--steps check,build,run] [--screenshot [--viewport <WIDTHxHEIGHT>] [--compare <image>] [--wait-for <state field[=value]>] [--delay <seconds>] [--query <name=value&…>]] [--frozen <id>] [--json] [--report <file>]
     --wait-for waits until window.openpixoState() reports the field (any truthy value, or the one after =) before the screenshot, for a game that opens on an intro; for example --wait-for phaseName=prepare.
@@ -47,11 +46,11 @@ export async function runGameCli(args: string[]): Promise<void> {
   try {
     if (args.includes('--help') || args.includes('-h') || args.length === 0) { console.log(USAGE + '\n' + GAME_PLAYTEST_USAGE + '\n' + GAME_FREEZE_USAGE + '\n' + GAME_MOMENTS_USAGE + '\n' + GAME_WORKER_USAGE + '\n' + GAME_PLAN_USAGE + '\n' + (await import('./export-cli.js')).GAME_EXPORT_USAGE + '\n' + (await import('./picture/picture-cli.js')).GAME_PICTURE_USAGE + '\n' + (await import('./map/map-cli.js')).GAME_MAP_USAGE); return; }
     if (args[0] !== 'verify') throw new Error(`Usage: ${USAGE}`);
-    const { values } = parseArgs({ args: args.slice(1), options: {
+    const values = gameCheckOptions('verify', args.slice(1), {
       project: { type: 'string' }, steps: { type: 'string' }, screenshot: { type: 'boolean' }, json: { type: 'boolean' },
       viewport: { type: 'string' }, compare: { type: 'string' }, report: { type: 'string' }, 'daemon-url': { type: 'string' },
       delay: { type: 'string' }, 'wait-for': { type: 'string' }, query: { type: 'string' }, frozen: { type: 'string' },
-    } });
+    });
     json = values.json === true;
     const projectId = values.project ?? process.env.PIXO_PROJECT_ID;
     if (!projectId) throw new Error(`Project id required. Usage: ${USAGE}`);
@@ -118,11 +117,12 @@ export async function runGameCli(args: string[]): Promise<void> {
       for (const shot of registered.screenshots) console.log(`Screenshot: ${shot.path}`);
       if (registered.comparison) console.log(`Comparison with ${registered.comparison.target}: ${registered.comparison.image.path}`);
       if (registered.comparison?.closeups) console.log(`Close-ups, target on the left of each pair: ${registered.comparison.closeups.path}`);
-      if (registered.drawing?.length && !registered.comparison) console.log(['Measured on the screenshot:', ...registered.drawing.map(gameDrawingFaultText)].join('\n- '));
+      const measured = registered.comparison ? [] : gameDrawingFaultLines(registered.drawing ?? []);
+      if (measured.length) console.log(['Measured on the screenshot:', ...measured].join('\n- '));
       for (const line of gameVisualCheckedNote(registered.visual)) console.log(line);
       const noticed = [...(registered.enlarged ? gameEnlargedLines(registered.enlarged) : []), ...(registered.shipping ?? []).map(gameShippingNoteText)];
       if (noticed.length) console.log(['Players of the finished game would notice:', ...noticed].join('\n- '));
-      for (const line of [...gameOpenFaultLines(registered.open ?? []), ...moments?.lines ?? []]) console.log(line);
+      for (const line of moments?.lines ?? []) console.log(line);
       if (saved) console.log(`Report: ${saved}`);
     }
     // The same codes as `game playtest`: a check that could not run is not a pass.
