@@ -11,17 +11,19 @@ import { gameEffectFaults, type GameEffect } from '@openpixo/contracts';
 // What is used of the web player. Its own types need those of a browser, which the daemon is checked without.
 type V3 = [number, number, number];
 interface View { right: V3; up: V3; back: V3; flat: boolean; place(from: { x: number; y: number; z: number; size: number }, at: V3): V3 }
-interface Run { move(x: number, y: number, z?: number): void; stop(): void }
+interface Spot { x: number; y: number; z?: number; out?: Spot }
+interface Run { move(x: number, y: number, z?: number): void; stop(): void; set(dial: string, value: number): void; to(x: number, y: number, z?: number): void; shape(name: string, points: Spot[]): void; readonly dials: Record<string, number> }
 interface Batch { layer: object; order: number; art: string; place: string; behind: boolean; data: number[] }
 interface Core { readonly busy: boolean; readonly pieces: number; play(effect: string, spot: { x: number; y: number; z?: number }, options?: { size?: number; aim?: number | V3; seed?: number }): Run; advance(seconds: number): void; clear(): void; build(view: (run: Run) => View): Batch[] }
 interface Player {
-  PixoEffects: new (find: (name: string) => GameEffect, onCue: (cue: { do: string }) => void) => Core;
+  PixoEffects: new (find: (name: string) => GameEffect, onCue: (cue: { do: string }) => void, deep?: boolean) => Core;
+  wholeEffect(effect: GameEffect, find: (name: string) => GameEffect): GameEffect;
   LOOKS: object; COLOURS: object; LOOK: string; CORNER: number;
   noisePicture(size: number): Uint8Array; viewOf(run: Run): View; settings(batch: Batch): number[][]; inks(run: Run, layer: object): number[][];
 }
 
 const sdk = path.resolve(import.meta.dirname, '../../../../../game-sdk/openpixo-effects');
-const { COLOURS, CORNER, inks, LOOK, LOOKS, noisePicture, PixoEffects, settings, viewOf } = await import(pathToFileURL(path.join(sdk, 'web/pixo-effects.ts')).href) as Player;
+const { COLOURS, CORNER, inks, LOOK, LOOKS, noisePicture, PixoEffects, settings, viewOf, wholeEffect } = await import(pathToFileURL(path.join(sdk, 'web/pixo-effects.ts')).href) as Player;
 const names = (await readdir(path.join(sdk, 'setups'))).map(file => file.slice(0, -5));
 const setups: Record<string, GameEffect> = Object.fromEntries(await Promise.all(names.map(async name => [name, JSON.parse(await readFile(path.join(sdk, 'setups', `${name}.json`), 'utf8')) as GameEffect] as const)));
 const godotPlayer = await readFile(path.join(sdk, 'godot/pixo_effects.gd'), 'utf8');
@@ -104,7 +106,32 @@ describe('the Godot player', () => {
         { look: 'slash', life: 2, tilt: 75, sweep: 240, band: 0.3, open: [[0, 0], [0.5, 1]], flip: true, count: 3 },
         // As a camera behind the figure needs it: the front lifted, then rolled over that.
         { look: 'slash', aimed: true, life: 2, size: 200, turn: [0, 30], lean: [15, 35], tilt: [20, 60], count: 2 },
-      ] } };
+      ] },
+      // Pieces that begin at others, that stay on them and draw a trail, and what they say.
+      chain: { layers: [
+        { name: 'ball', look: 'solid', count: 3, over: 0.2, angle: [0, 360], rise: [40, 70], speed: [200, 300], gravity: 700, bounce: 0.6, life: [0.7, 1], size: 20 },
+        { of: 'ball', look: 'wake', size: 10, high: [30, 60] },
+        { of: 'ball', look: 'streak', mesh: 'trail', size: 6, high: 200, keep: 0.1 },
+        { name: 'moon', of: 'ball', look: 'mote', follows: true, ring: 20, swirl: 400, size: 8 },
+        { of: 'moon', every: 0.03, look: 'mote', life: 0.3, size: 5, carry: 0.5, speed: 30 },
+        { of: 'ball', every: 0.05, at: 0.1, look: 'slash', aimed: true, life: 0.2, size: 40 },
+        { of: 'ball', when: 'lands', look: 'puff', count: 2, angle: [0, 360], speed: 50, life: 0.4, size: 30 },
+        { name: 'bit', of: 'ball', when: 'ends', look: 'streak', aimed: true, face: true, count: 4, angle: [-40, 40], speed: [100, 200], gravity: 900, breaks: true, life: 2, size: 15 },
+        { of: 'bit', when: 'lands', look: 'plus', life: 0.2, at: 0.05, size: 12 },
+      ], cues: [{ do: 'thud', of: 'ball', when: 'lands' }, { do: 'crack', of: 'ball', when: 'ends', at: 0.05 }] },
+      // Every value that a dial can turn, a target, shapes of the game and a line of its own.
+      live: { dials: { a: 0.5, b: 1 }, looks: { spots: ['float d = noise_cell(p + seed) * points * 0.2;', 'm = d * (1.0 - r);', 'v = t + noise_cloud(rotated(p, 30.0)) * TAU * 0.1;'] }, layers: [
+        { look: 'spots', follows: true, there: true, split: 0.1, by: { a: { grow: [[0, 0.5], [1, 2]], thin: [[0, 1], [1, 3]], points: 2, split: [[0, 0], [1, 1]], edge: 0.5, warp: 2, light: [[0, 1], [1, 0.2]], bright: [[0, 1], [1, 2]] }, b: { grow: 0.5, heat: [[0, 0], [1, 1]] } } },
+        { look: 'mote', every: 0.04, there: true, life: [0.2, 0.5], angle: [0, 360], speed: 100, gravity: 100, drag: 1, stir: 100, swirl: 90, pull: 30, count: 2, by: { a: { count: [[0, 0.2], [1, 1.7]], every: [[0, 1], [1, 0.6]], life: 0.8, speed: 2, size: [[0, 1], [1, 0.3]], gravity: 3, drag: 2, stir: 0.5, swirl: 2, pull: [[0, 0], [1, 1]], fade: 0.5, stretch: 2 } } },
+        { look: 'bolt', follows: true, there: true, from: [0, 50, 0], size: 40, by: { b: { wide: [[0, 0], [1, 1]], tall: [[0, 0], [1, 1]] } } },
+        { look: 'bolt', every: 0.3, life: 0.2, there: true, size: 30 },
+        { look: 'slash', life: 2, by: { a: { sweep: 0.5, band: 0.5, open: [[0, 1], [1, 0.4]] } } }, { look: 'curtain', life: 2, flare: 2, by: { a: { flare: 0.7, tall: 2 } } },
+        { look: 'slash', mesh: 'trail', along: 'blade', follows: true, band: 0.6, keep: 0.12 }, { look: 'wake', mesh: 'trail', along: 'blade', follows: true, high: 90, by: { a: { band: 0.5 } } },
+        { look: 'mote', along: 'blade', every: 0.05, life: 0.4, speed: [10, 60] }, { look: 'streak', along: 'body', every: 0.03, count: 2, life: 0.3, speed: 80, face: true }, { look: 'flame', along: 'body', every: 0.07, rise: 90, speed: 40, life: 0.3 },
+        { look: 'plus', along: [[-50, 0, 0], [0, 80, 0], [50, 0, 30]], count: 9, life: 2, size: 9 },
+      ] },
+      nested: { colours: { flame: ['001122', 'aabbcc'] }, layers: [{ use: 'chain', at: 0.1, from: [40, 10, -20], scale: 0.6 }, { name: 'drop', look: 'none', from: [0, 60, 0], gravity: 900, breaks: true, life: 2 }, { use: 'heavy-hit', of: 'drop', when: 'lands', scale: 0.5, place: 'front' }, { of: 'drop', look: 'soft', follows: true }] },
+    };
     const all = Object.keys(effects), shown = [0, 1, 5, 12, 30, 62, 80], dir = await mkdtemp(path.join(tmpdir(), 'pixo-effects-'));
     try {
       await mkdir(path.join(dir, 'effects/art'), { recursive: true });
@@ -131,7 +158,15 @@ func _process(_delta: float) -> bool:
 		for effect in ${JSON.stringify(all)}:
 			var frames := []
 			var run = fx.play(effect, Vector3(3, 0.5, 2) if deep else Vector2(300, 200), 1.5, Vector3(1, 0.2, 2) if deep else 0.7, 11)
+			if effect in ["live", "beam"]:
+				run.to(Vector3(6, 1, -3) if deep else Vector2(620, 340))
 			for i in 81:
+				for dial in run.dials:
+					run.set_dial(dial, i / 80.0)
+				var q := i * 0.21
+				var dots := range(9).map(func(k): return Vector2(cos(k * 0.7), sin(k * 0.7)))
+				run.shape("blade", [Vector3(3 + i * 0.1, 1, 2), Vector3(3 + i * 0.1 + cos(q), 1 + sin(q), 2 + cos(q))] if deep else [Vector2(300 + i * 5, 150), Vector2(300 + i * 5 + cos(q) * 90, 150 + sin(q) * 90)])
+				run.shape("body", { "dots": dots.map(func(d): return Vector3(3 + d.x, 1 + d.y, 2) if deep else Vector2(300, 150) + d * 40), "out": dots.map(func(d): return Vector3(d.x, d.y, 0) if deep else d) })
 				if i in ${JSON.stringify(shown)}:
 					fx._show()
 					var piles: Array = fx._worlds if deep else [fx._ground, fx._halves[0], fx._halves[1], fx._front]
@@ -162,10 +197,15 @@ func tell(sheet) -> Dictionary:
       /** The numbers of every corner in the order of its triangles, as the web player writes them. */
       const numbers = ({ origin, points, uvs, life, body, clear, corners }: Sheet) => corners.flatMap(i => [...[0, 1, 2].map(k => points[i * 3 + k]! + origin[k]!), clear.length ? clear[i * 2]! : 1, ...uvs.slice(i * 2, i * 2 + 2), ...life.slice(i * 4, i * 4 + 4), ...body.slice(i * 4, i * 4 + 4)]);
       for (const deep of [false, true]) for (const name of all) {
-        const core = new PixoEffects(one => effects[one]!, cue => { cues.push(cue.do); });
+        const core = new PixoEffects(one => effects[one]!, cue => { cues.push(cue.do); }, deep);
         const run = deep ? core.play(name, { x: 3, y: 0.5, z: 2 }, { size: 1.5 * 0.018, aim: [1, 0.2, 2], seed: 11 }) : core.play(name, { x: 300, y: 200 }, { size: 1.5, aim: 0.7, seed: 11 });
+        if (['live', 'beam'].includes(name)) { if (deep) run.to(6, 1, -3); else run.to(620, 340); }
         let frame = 0;
         for (let i = 0; i <= 80; i++) {
+          for (const dial of Object.keys(run.dials)) run.set(dial, i / 80);
+          const q = i * 0.21, dots = Array.from({ length: 9 }, (_, k) => [Math.cos(k * 0.7), Math.sin(k * 0.7)] as const);
+          run.shape('blade', deep ? [{ x: 3 + i * 0.1, y: 1, z: 2 }, { x: 3 + i * 0.1 + Math.cos(q), y: 1 + Math.sin(q), z: 2 + Math.cos(q) }] : [{ x: 300 + i * 5, y: 150 }, { x: 300 + i * 5 + Math.cos(q) * 90, y: 150 + Math.sin(q) * 90 }]);
+          run.shape('body', dots.map(([x, y]) => deep ? { x: 3 + x, y: 1 + y, z: 2, out: { x, y, z: 0 } } : { x: 300 + x * 40, y: 150 + y * 40, out: { x, y } }));
           if (shown.includes(i)) {
             const batches = core.build(deep ? () => eye : viewOf), godot = said[`${name} ${deep}`]![frame++]!;
             // In the world the two halves of a layer are one, and depth sorts them.

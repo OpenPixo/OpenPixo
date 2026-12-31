@@ -2,9 +2,9 @@
 name: game-effects
 en_name: Effects from timed layers
 zh_name: 分层特效
-description: "Build visual effects that have weight: blows, weapon swings, explosions, spells, lightning, shots, trails, fire, heals, pickups, deaths. Layers in 3D space, each with its own timing, drawn by a shader in the game's own colours: flash, light, shockwave, smoke, debris, sparks, what stays behind. With ready setups, a player for Phaser, three.js, plain canvas and Godot games in 2D and 3D, and `pixo game effect`, which draws an effect over a picture of the game. Use before you paint, code or repair any effect or particles, and when effects look weak, flat, late or cheap."
-en_description: "Build visual effects that have weight: blows, weapon swings, explosions, spells, lightning, shots, trails, fire, heals, pickups, deaths. Layers in 3D space, each with its own timing, drawn by a shader in the game's own colours: flash, light, shockwave, smoke, debris, sparks, what stays behind. With ready setups, a player for Phaser, three.js, plain canvas and Godot games in 2D and 3D, and `pixo game effect`, which draws an effect over a picture of the game. Use before you paint, code or repair any effect or particles, and when effects look weak, flat, late or cheap."
-zh_description: "制作有分量的画面特效：重击、挥砍、爆炸、法术、闪电、子弹、拖尾、火焰、治疗、拾取、死亡。特效由三维空间里的多个图层组成，每层有自己的时间，用着色器按游戏自己的配色画出来：闪光、光照、冲击波、烟、碎块、火星、留下的痕迹。自带现成配方，提供 Phaser、three.js、普通画布和 Godot（2D 与 3D）的播放代码，`pixo game effect` 会把特效画在游戏截图上。做任何特效或粒子之前，以及特效显得弱、平、慢半拍或廉价时使用。"
+description: "Build visual effects that have weight: blows, weapon swings, explosions, spells, lightning, beams, shots, weapon trails, fire, auras, portals, heals, pickups, deaths. Stack layers of particles in 3D space, each with its own timing, drawn by a shader in the game's own colours: flash, light, shockwave, smoke, debris, sparks, what stays behind. Particles can throw particles, follow a blade or an outline, and react while the game runs. With ready setups, a player for Phaser, three.js, plain canvas and Godot games in 2D and 3D, and `pixo game effect`, which draws an effect over a picture of the game. Use before you paint, code or repair any effect or particles, and when effects look weak, flat, late or cheap."
+en_description: "Build visual effects that have weight: blows, weapon swings, explosions, spells, lightning, beams, shots, weapon trails, fire, auras, portals, heals, pickups, deaths. Stack layers of particles in 3D space, each with its own timing, drawn by a shader in the game's own colours: flash, light, shockwave, smoke, debris, sparks, what stays behind. Particles can throw particles, follow a blade or an outline, and react while the game runs. With ready setups, a player for Phaser, three.js, plain canvas and Godot games in 2D and 3D, and `pixo game effect`, which draws an effect over a picture of the game. Use before you paint, code or repair any effect or particles, and when effects look weak, flat, late or cheap."
+zh_description: "制作有分量的画面特效：重击、挥砍、爆炸、法术、闪电、光束、子弹、武器拖尾、火焰、光环、传送门、治疗、拾取、死亡。在三维空间里叠加粒子图层，每层有自己的时间，用着色器按游戏自己的配色画出来：闪光、光照、冲击波、烟、碎块、火星、留下的痕迹。粒子可以再发射粒子，可以跟随刀刃或轮廓，也能随游戏实时变化。自带现成配方，提供 Phaser、three.js、普通画布和 Godot（2D 与 3D）的播放代码，`pixo game effect` 会把特效画在游戏截图上。做任何特效或粒子之前，以及特效显得弱、平、慢半拍或廉价时使用。"
 triggers:
   - visual effects
   - vfx
@@ -14,6 +14,9 @@ triggers:
   - hit effect
   - weapon swing
   - projectile trail
+  - beam
+  - aura
+  - portal
   - shockwave
   - 特效
   - 粒子
@@ -22,6 +25,8 @@ triggers:
   - 打击特效
   - 刀光
   - 拖尾
+  - 光束
+  - 光环
 license: Apache-2.0
 pixo:
   mode: utility
@@ -65,14 +70,21 @@ sees that space from its own angle, a 3D game walks around in it.
    | `pickup` | A coin, a key, a small reward |
    | `fire` | Whatever burns until the game stops it |
    | `death` | Somebody who falls apart and is gone |
+   | `beam` | Whatever gathers and then pours out in a line, as long as the game holds it |
+   | `weapon-trail` | The light a real blade, bat or fist of the game leaves along its way |
+   | `aura` | Whatever burns or shines off the outline of somebody: rage, a blessing, a curse |
+   | `portal` | A gate that opens, turns and closes |
+   | `meteor` | Something that falls out of the sky, drags its fire and bursts where it lands |
+   | `firework` | A shell that rises and bursts into stars with ways of their own |
 
-   They are beginnings. Take layers out, add your own, change every number: ice that shatters, coins that fountain and a
-   portal that keeps turning are all made from the same keys.
+   They are beginnings, not a list to choose from. Take layers out, add your own, change every number, and build what this game needs
+   from the same parts: see [Building your own](#building-your-own).
 3. **Make it this game's.** Give it the colours of this world, five from dark to bright under `colours`, and one main colour
    for each effect: what heals, what burns and what is the enemy's can be told apart by it. `style` gives a pixel-art or
    flat-coloured game its own way of drawing. Set `flat` to the game's angle.
 4. **Draw it over the game and look**: `pixo game effect <name> --over <frame of the playtest> --at x,y` draws twelve of its moments.
-   Sizes are for a figure 100 pixels tall. `play()` takes a size, and so does `--size`. Change the file and look again. Two or
+   Sizes are for a figure 100 pixels tall. `play()` takes a size, and so does `--size`. `--to x,y` gives a beam its target and
+   `--set charge=0..1` turns a dial. Change the file and look again. Two or
    three rounds make most of the difference.
 5. **Play it at the moment that counts**, take the old effect out, and film that with a `burst` of 0.5 seconds. Compare it with
    the film of step 1. In the game the figures move, the camera shakes and other effects run too.
@@ -101,9 +113,71 @@ sees that space from its own angle, a 3D game walks around in it.
 - **It is as strong as the moment is rare.** A small hit that happens every second is a flash, a few sparks and nothing more.
   One must still see who was hit and how they react.
 
+## Building your own
+
+When no setup comes near, tell the effect to yourself as things that follow from each other, and give each of them a layer: what
+carries it, what it drags behind, what it throws off, what happens where it strikes, what is left. Five things make that possible.
+
+**1. Pieces begin at other pieces.** `of` names a layer, and each piece of that layer throws pieces of this one.
+
+```json
+{ "layers": [
+  { "name": "shard", "look": "solid", "colour": "ice", "count": 6, "angle": [0, 360], "rise": [50, 80], "speed": [250, 400],
+    "gravity": 900, "bounce": 0.4, "life": 1.2, "size": [14, 26] },
+  { "of": "shard", "look": "streak", "mesh": "trail", "colour": "ice", "size": 8, "high": 70 },
+  { "of": "shard", "when": "lands", "look": "puff", "colour": "dust", "size": 40, "life": 0.4, "erode": [[0, 0], [1, 1]] },
+  { "of": "shard", "when": "ends", "look": "mote", "colour": "ice", "count": 4, "angle": [0, 360], "speed": [40, 120], "life": 0.3, "size": 10 }
+] }
+```
+
+| Key | Meaning |
+| --- | --- |
+| `of`, `when` | The `name` of the other layer, and the moment: `born` (with `every` again and again while that piece lives), `lands`, `ends`. `at` counts from there. After a weaker bounce they are smaller |
+| `follows` | With `of` it stays on that piece. Without a `life` of its own it goes through its curves with that piece and ends with it |
+| `mesh: "trail"` | With `of` a ribbon behind each piece: `size` wide, at most `high` long and `keep` seconds old |
+| `carry`, `aimed` | Keeps this share of that piece's speed; turned where that piece flies |
+| `breaks` | On the layer that flies: its pieces end where they land |
+| look `none` | Is not seen and only carries others: a spot that wanders, a crater that goes on burning for 3 seconds |
+
+Cues take `of` and `when` too: a sound each time a stone lands.
+
+**2. It reacts while it runs.** `dials` are values that the game turns: `{ "charge": 0 }`. A layer follows them with `by`, which multiplies
+its own values by a curve over the dial: `"by": { "charge": { "size": [[0, 0.2], [1, 1]], "count": [[0, 0], [1, 2]] } }`. Speed of a car,
+health of a boss, heat of a gun, how far a door is open. Curves, forces, arcs and `bright`, `light`, `points`, `thin`, `edge`, `rim`, `warp`
+and `split` change at once, the rest with the next pieces it throws. With `there` set to true a layer begins at what the game points it at, and a `beam` ends there.
+
+**3. It has looks of its own.** `looks` holds shader code by name, and `look` uses that name. The code is the inside of one function:
+
+```json
+"looks": { "ripple": [
+  "float wave = sin((r - age * 0.8) * 30.0 + noise_cloud(p * 0.5 + seed) * TAU);",
+  "m = (1.0 - r) * smoothstep(0.2, 0.9, wave);",
+  "v = 0.15 + 0.55 * wave;",
+  "halo = 0.3 * (1.0 - r);" ] }
+```
+
+- It gets `p` (the body from -1 to 1 both ways), `r` (how far from the middle), `turn` (around it, -0.5 to 0.5), `t` (its life, 0 to 1), `age`
+  in seconds, `seed` (another one for each piece), `bent` (`p` after `warp`), `n` (the noise of the layer), `points` and `thin`.
+- It sets `m`, how much is there, and if it likes `v`, the colour from 0 dark to 1 white-hot, and `halo`, light that leaves the shape.
+  Bring `m` and `halo` to 0 before the edge of the body, or one sees its square.
+- `noise_cloud(q)`, `noise_streak(q)` and `noise_cell(q)` give 0 to 1 and repeat every 1. `rotated(q, degrees)`, `PI` and `TAU` are there too.
+- Numbers are written `1.0`, not `1`. The same lines run in the browser and in Godot. The command names the line of a mistake.
+
+Colour, heat, `erode`, pixels and steps then work on it as on every other look.
+
+**4. It begins on a shape.** `along` is the name of a shape that the game gives, and pieces begin all over it. Without `angle` and `rise` they fly away from it:
+the outline of a sprite, the skin of a 3D model, a wall, a rope. A `trail` with `along` is drawn between the two ends of a blade as it
+moves, `band` of it wide and `keep` seconds long (0.15). A line that never changes can stand in the file: `[[-50, 0, 0], [0, 80, 0], [50, 0, 0]]`.
+
+**5. It has other effects inside.** `use` names one: `{ "use": "explosion", "of": "rock", "when": "lands", "scale": 0.6 }` puts all its layers there.
+`scale` makes it larger or smaller, and `at`, `from` as three numbers, and `place` go with it. Make a good piece once and use it in many effects. Colours of the same name are
+those of the outer effect, so it fits in.
+
+Build it up layer by layer and draw it after each, so that you see what every one adds.
+
 ## The file
 
-`{ "flat": 0.5, "colours": {...}, "style": {...}, "layers": [...], "cues": [...] }`. Seconds and degrees. x points right, y up, z to the
+`{ "flat": 0.5, "colours": {...}, "style": {...}, "dials": {...}, "looks": {...}, "layers": [...], "cues": [...] }`. Seconds and degrees. x points right, y up, z to the
 viewer. `[a, b]` is anything between the two. A curve is `[[when, value], ...]` over the life of a piece, with `when` from 0 to 1.
 Later layers lie on earlier ones.
 
@@ -140,6 +214,7 @@ Later layers lie on earlier ones.
 | `follows` | Moves with the effect. Without `life` it stays until the effect is stopped |
 | `place` | `ground` under everybody, `among` the figures, its far half behind whoever stands there, or `front` over all |
 | `size`, `high` | Width or diameter; height of a wall or dome, length of a beam or trail |
+| `keep` | How many seconds back a trail reaches at most |
 | `grow`, `wide`, `tall` | Curves for the whole, the width, the height |
 | `flare`, `sweep`, `band`, `open` | How much wider a wall is at the top; degrees of an arc, how much of its radius it fills, and a curve for how far it is drawn |
 
@@ -202,6 +277,23 @@ run.move(at);  run.stop();  fx.play("bolt-hit", at, 1.0, aim)
 
 In 2D its floor layers lie at `z_index` -1, so the background needs a lower one. A game that sorts by `z_index` instead of by height sets
 `fx.z.among = func(foot): return int(foot)`.
+
+**While it runs** the game tells it what goes on, in every frame if it changes. A dial, a target or a shape can also be given to `play()`
+in the browser: `{ dials: { charge: 0.5 }, to: enemy, shapes: { ... } }`.
+
+```ts
+run.set('charge', held / 1.2);  run.to(enemy.x, enemy.y);      // three.js: run.to(x, y, z)
+run.shape('blade', [{ x: hiltX, y: hiltY }, { x: tipX, y: tipY }]);
+run.shape('body', this.fx.outline(this.hero));                 // Phaser. three.js: fx.surface(model). Canvas: outlineOf(image, { x, y, width, height })
+```
+
+```gdscript
+run.set_dial("charge", held / 1.2);  run.to(enemy.global_position)
+run.shape("blade", [hilt.global_position, tip.global_position])
+run.shape("body", fx.outline(sprite))                          # 2D. 3D: fx.surface(model)
+```
+
+Start a weapon trail with the swing, give it the blade in every frame of it, and stop it when the swing is over: what hangs in the air fades by itself.
 
 It runs with the scene and stops in its pause. During a hit-stop set `pace` to about 0.3, so that the flash does not freeze.
 Shake and stops go through what the game already has for them (`game-feel-juice`), and a player who turned shake off gets none.

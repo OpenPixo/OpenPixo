@@ -1,0 +1,16 @@
+{
+  "colours": {"shell": ["2a0a02", "8a3408", "f09a2c", "ffdc80", "fffbe8"], "burst": ["1c0426", "6a1088", "e03aa8", "ff94d0", "fff2fa"], "heart": ["03202e", "0a5a80", "26b4d8", "96ecf4", "f4ffff"]},
+  "layers": [
+    {"name": "shell", "look": "mote", "colour": "shell", "size": 22, "life": 0.85, "rise": 90, "speed": 760, "drag": 0.9, "gravity": 420},
+    {"name": "way of the shell", "of": "shell", "look": "wake", "colour": "shell", "size": 13, "high": 130},
+    {"name": "what it loses", "of": "shell", "every": 0.02, "look": "mote", "colour": "shell", "size": [4, 9], "life": [0.2, 0.55], "angle": [0, 360], "speed": [5, 40], "gravity": 260, "fade": [[0, 1], [0.6, 1], [1, 0]]},
+    {"name": "light", "of": "shell", "when": "ends", "look": "soft", "colour": "burst", "size": 560, "life": 0.45, "points": 3, "bright": 0.7, "grow": [[0, 0.6], [0.2, 1], [1, 1.1]], "fade": [[0, 1], [1, 0]]},
+    {"name": "flash", "of": "shell", "when": "ends", "look": "star", "colour": "shell", "size": 230, "life": 0.11, "heat": [[0, 1.4], [1, 0.7]], "grow": [[0, 0.7], [0.3, 1], [1, 0.6]]},
+    {"name": "stars", "of": "shell", "when": "ends", "look": "mote", "colour": "burst", "count": 62, "size": [12, 18], "life": [1.05, 1.45], "angle": [0, 360], "rise": [-85, 85], "speed": [390, 440], "drag": 2.1, "gravity": 120, "heat": [[0, 1.3], [0.4, 0.9], [1, 0.6]], "fade": [[0, 1], [0.75, 1], [1, 0]]},
+    {"name": "ways of the stars", "of": "stars", "mesh": "trail", "look": "streak", "colour": "burst", "size": 9, "high": 85, "keep": 0.4, "heat": [[0, 1.1], [1, 0.45]], "fade": [[0, 1], [0.6, 0.9], [1, 0]]},
+    {"name": "heart", "of": "shell", "when": "ends", "look": "mote", "colour": "heart", "count": 28, "size": [10, 14], "life": [0.8, 1.05], "angle": [0, 360], "rise": [-85, 85], "speed": [190, 215], "drag": 2, "gravity": 110, "fade": [[0, 1], [0.7, 1], [1, 0]]},
+    {"name": "ways of the heart", "of": "heart", "mesh": "trail", "look": "streak", "colour": "heart", "size": 7, "high": 45, "fade": [[0, 1], [1, 0]]},
+    {"name": "crackle", "of": "stars", "when": "ends", "look": "mote", "colour": "shell", "count": 3, "size": [8, 20], "life": [0.08, 0.28], "over": 0.15, "angle": [0, 360], "rise": [-90, 90], "ring": [0, 14], "speed": [0, 50]}
+  ],
+  "cues": [{"do": "sound", "of": "shell", "when": "ends"}]
+}

@@ -15,6 +15,13 @@ extends Node
 ## A trail or a fire goes on until its run is stopped: var run := fx.play("bolt", at, 1.0, aim); run.move(at); run.stop()
 ## It runs with the tree, so it stops in a pause and slows down with Engine.time_scale. `pace` slows down only the effects.
 ##
+## What the effect lets the game change while it runs:
+##
+##     run.set_dial("charge", 0.7)                # one of the effect's "dials"
+##     run.to(enemy.position)                     # what it points at: its beam ends there
+##     run.shape("blade", [hilt, tip])            # in every frame. Layers with "along": "blade" begin on it, trails follow it
+##     run.shape("body", fx.outline(sprite))      # an outline in 2D, fx.surface(model) in 3D
+##
 ## In 2D the places are those of the node this one is a child of. Pieces among the figures lie there too, in two halves just
 ## above and just below the spot of the effect. Turn on "Y Sort Enabled" of that node, and whoever stands on the spot
 ## stands between them. In 3D the places are those of the world, and the camera is the one the picture is taken with.
@@ -59,6 +66,7 @@ const LOOKS := {
 	"art": { "id": 16, "form": [0, 0], "light": 0, "edge": 0.15 },
 	"wake": { "id": 18, "form": [0, 0], "light": 0.45, "edge": 0.35, "mix": 1, "mesh": "trail", "scale": [1, 0.35], "pan": [0, -1.1], "kind": "streak", "warp": 0.06 },
 	"shell": { "id": 17, "form": [0, 2], "light": 1, "edge": 0.7, "mix": 0.5, "mesh": "dome", "scale": [2, 1], "pan": [0.05, -0.2], "warp": 0.06 },
+	"none": { "id": -1, "form": [0, 0], "light": 1, "edge": 1 },
 }
 ## Colours from dark to bright that every effect can name.
 const COLOURS := {
@@ -77,8 +85,17 @@ const HEAP: Array[Vector3] = [Vector3(1, 0.1, 0), Vector3(-1, -0.1, 0.1), Vector
 const SIDES := [[0, 4, 2], [2, 4, 1], [1, 4, 3], [3, 4, 0], [2, 5, 0], [1, 5, 2], [3, 5, 1], [0, 5, 3]]
 ## How far the halves of an effect lie from its spot, so that y-sorting puts a figure between them.
 const APART := 0.05
+## Pieces that begin at others are not thrown while so many are on the screen: a chain of them could go on growing.
+const MOST := 2500
+## Values that go to the shader.
+const PAINTS := ["points", "thin", "split", "edge", "rim", "warp", "light", "bright"]
+const LENGTHS := ["size", "high", "ring", "speed", "gravity", "pull", "stir", "along", "from"]
+## What a look that the effect brings along starts from.
+const OWN := { "id": 19, "form": [5, 0.05], "light": 1, "edge": 0.3 }
 
 static var _shaders := {}
+## What is known of the surface of each model.
+static var _spreads := {}
 static var _noise: Texture2D
 
 var _runs: Array[Run] = []
@@ -93,6 +110,10 @@ var _front: Pile
 ## Two for each effect in the picture, one for each in the world. They are used again by the next effect.
 var _halves: Array[Pile] = []
 var _worlds: Array[Pile] = []
+var _outlines := {}
+## Pieces that began in this frame.
+var _fresh: Array[Piece] = []
+var _dying := false
 var _halves_taken := 0
 var _worlds_taken := 0
 
@@ -128,11 +149,49 @@ class Layer:
 	var erode: PackedFloat64Array
 	var heat: PackedFloat64Array
 	var open: PackedFloat64Array
+	## The code of a look that the effect brings along.
+	var own := ""
+	## Its pieces begin at those of another layer, and those of these layers at its own.
+	var begins: bool
+	var when: String
+	var born: Array[Layer] = []
+	var lands: Array[Layer] = []
+	var ends: Array[Layer] = []
+	var said: Array[Dictionary] = []
+	## Something begins at its pieces while they live.
+	var throws := false
+	## Stays on the piece it begins at, instead of being left behind.
+	var held: bool
+	## Its pieces remember where they were, every so many seconds, for the trails behind them.
+	var mark := 0.0
+	var carry: float
+	var breaks: bool
+	var there: bool
+	var along: Variant
+	var keep: float
+	## What the dials multiply: for each key a list of dial and curve.
+	var by := {}
 
-	func _init(from: Dictionary, number: int) -> void:
+	func _init(from: Dictionary, number: int, looks := {}) -> void:
 		raw = from
 		order = number
-		made = LOOKS.get(raw.look, LOOKS.soft)
+		var look: String = raw.get("look", "soft")
+		if looks.has(look):
+			made = OWN
+			own = "\n".join(looks[look]) if looks[look] is Array else str(looks[look])
+		else:
+			made = LOOKS.get(look, LOOKS.soft)
+		begins = raw.has("of")
+		when = raw.get("when", "born")
+		carry = raw.get("carry", 0)
+		breaks = raw.get("breaks", false)
+		there = raw.get("there", false)
+		along = raw.get("along")
+		for dial: String in raw.get("by", {}):
+			for key: String in raw.by[dial]:
+				if not by.has(key):
+					by[key] = []
+				by[key].append([dial, _points(raw.by[dial][key])])
 		mesh = MESHES.find(raw.get("mesh", made.get("mesh", "card")))
 		place = PLACES.find(raw.get("place", "ground" if mesh == FLOOR else "among"))
 		at = raw.get("at", 0)
@@ -160,10 +219,14 @@ class Layer:
 		erode = _keys("erode")
 		heat = _keys("heat")
 		open = _keys("open")
+		held = begins and when == "born" and (follows or (mesh == TRAIL and along == null))
+		keep = raw.get("keep", 0.15 if along is String else 0.6 if held else INF)
+
+	func _keys(key: String) -> PackedFloat64Array:
+		return _points(raw.get(key))
 
 	## A curve as when, value, when, value ...
-	func _keys(key: String) -> PackedFloat64Array:
-		var given: Variant = raw.get(key)
+	static func _points(given: Variant) -> PackedFloat64Array:
 		var keys := PackedFloat64Array()
 		if given is Array:
 			for one: Array in given:
@@ -175,7 +238,7 @@ class Layer:
 		return keys
 
 	func is_endless() -> bool:
-		return every > 0 or (follows and not raw.has("life"))
+		return not begins and (every > 0 or (follows and not raw.has("life")))
 
 
 ## One file, ready to play.
@@ -184,6 +247,9 @@ class Effect:
 	var style: Dictionary
 	var colours: Dictionary
 	var cues: Array
+	var dials: Dictionary
+	## A dial or a layer changes what the shader is told, so every run has materials of its own.
+	var alive := false
 	var layers: Array[Layer] = []
 	## What draws a layer, for its art and for 2D or 3D.
 	var skins := {}
@@ -193,8 +259,27 @@ class Effect:
 		style = raw.get("style", {})
 		colours = COLOURS.merged(raw.get("colours", {}), true)
 		cues = raw.get("cues", [])
-		for layer: Dictionary in raw.layers:
-			layers.append(Layer.new(layer, layers.size()))
+		dials = raw.get("dials", {})
+		var named := {}
+		for one: Dictionary in raw.layers:
+			var layer := Layer.new(one, layers.size(), raw.get("looks", {}))
+			layers.append(layer)
+			if one.has("name") and not named.has(one.name):
+				named[one.name] = layer
+				for what: Dictionary in cues:
+					if what.get("of") == one.name:
+						layer.said.append(what)
+			for key: String in PAINTS:
+				alive = alive or layer.by.has(key)
+		for layer in layers:
+			var from: Layer = named.get(layer.raw.get("of"))
+			layer.throws = layer.throws or not layer.said.is_empty()
+			if from == null:
+				continue
+			from.throws = true
+			(from.born if layer.when == "born" else from.lands if layer.when == "lands" else from.ends).append(layer)
+			if layer.held and layer.mesh == TRAIL:
+				from.mark = maxf(from.mark, layer.keep / 20)
 
 
 ## How the game looks at the effect. `right` and `up` lie in the picture, `back` points to the viewer.
@@ -225,49 +310,64 @@ class Piece:
 	var home: Vector3
 	var way: Vector3
 	var skin: ShaderMaterial
-
-
-## One effect that was started. Only one with "every" or "follows" has to be moved and stopped.
-class Run:
-	var effect: Effect
-	var size: float
-	var spot: Vector3
-	## In the world, not in the picture.
-	var deep: bool
-	## Forward and sideways for what is "aimed".
-	var ahead := Vector3.RIGHT
-	var side := Vector3.BACK
-	var time := 0.0
-	var stopped := false
-	var dice: int
-	var colours: Dictionary
-	var skins: Dictionary
+	## Where it began, if that is not the spot of the effect. `at` is counted from there.
+	var mid := Vector3.ZERO
+	## The piece it stays on.
+	var on: Piece
+	## Forward and sideways, for one that began at another piece.
+	var fronted := false
+	var ahead: Vector3
+	var side: Vector3
+	## Its life ended in this frame.
+	var over := false
+	var gone := false
+	## Those that stay on it as long as it lives.
+	var held: Array[Piece] = []
+	## When it throws each of its layers next, and how often it has thrown.
+	var due := PackedFloat64Array()
+	var thrown := 0
+	## How hard it has just landed beside the first time, how fast that was, and whether it lies still by now.
+	var hit := 0.0
+	var first := 0.0
+	var rests := false
 	var path := PackedVector3Array()
-	## How often each layer has thrown, and what of it is flying.
-	var throws := PackedInt32Array()
-	var flying: Array[Array] = []
-	var _behind: Pile
-	var _before: Pile
+	var times := PackedFloat64Array()
+	var layer: Layer
+	var run: Run
 
-	## Radians on the screen in 2D, a direction in 3D.
-	func aim(to: Variant) -> void:
-		if to is Vector3:
-			ahead = to.normalized()
-		elif effect.flat < 0.3:
-			# Seen from the side it points up and down in the picture. Otherwise it points along the floor.
-			ahead = Vector3(cos(to), -sin(to), 0)
-		else:
-			ahead = Vector3(cos(to), 0, sin(to) / effect.flat).normalized()
-		side = Vector3.BACK if absf(ahead.y) > 0.95 else ahead.cross(Vector3.UP).normalized()
+	## Where it is, seen from the spot of the effect.
+	func where() -> Vector3:
+		if on:
+			return at + on.where()
+		if layer.there and layer.follows and layer.mesh != BEAM:
+			return at + run.goal()
+		return at + mid
 
-	func move(to: Variant, pointing: Variant = null) -> void:
-		spot = to if deep else Vector3(to.x, to.y, 0)
-		if pointing != null:
-			aim(pointing)
+	## Where the effect is, or was when this piece began.
+	func root() -> Vector3:
+		if on:
+			return on.root()
+		return run.spot if layer.follows and not layer.begins else home
 
-	## Throws nothing more. What flies already lives on.
-	func stop() -> void:
-		stopped = true
+	## Points forward to where the piece flies. One that stands still looks where it was thrown.
+	func face() -> void:
+		var from := on if on else self
+		ahead = (from.go if from.go.length() > 1 else from.way).normalized()
+		side = side_of(ahead)
+
+	## How far through its curves it is. One without a life of its own goes with the piece it stays on, or through them once a second.
+	func phase() -> float:
+		if life != INF:
+			return t / life
+		return on.phase() if on else fmod(t, 1.0)
+
+	static func side_of(to: Vector3) -> Vector3:
+		return Vector3.BACK if absf(to.y) > 0.95 else to.cross(Vector3.UP).normalized()
+
+
+## Rolls the same numbers as the web player.
+class Dice:
+	var dice: int
 
 	func roll() -> float:
 		dice = (dice * 48271) % 2147483647
@@ -284,6 +384,108 @@ class Run:
 		var x := pick(spans[0])
 		var y := pick(spans[1])
 		return Vector3(x, y, pick(spans[2]))
+
+
+## One effect that was started. Only one with "every" or "follows" has to be moved and stopped.
+class Run extends Dice:
+	var effect: Effect
+	var size: float
+	var spot: Vector3
+	## In the world, not in the picture.
+	var deep: bool
+	## Forward and sideways for what is "aimed".
+	var ahead := Vector3.RIGHT
+	var side := Vector3.BACK
+	var time := 0.0
+	var stopped := false
+	var colours: Dictionary
+	var skins: Dictionary
+	var path := PackedVector3Array()
+	var times := PackedFloat64Array()
+	var dials: Dictionary
+	var shapes := {}
+	## The way that both ends of a shape took: when, one end, the other end.
+	var traces := {}
+	var _target: Variant = null
+	## How often each layer has thrown, when it throws next, and what of it is flying.
+	var throws := PackedInt32Array()
+	var due := PackedFloat64Array()
+	var flying: Array[Array] = []
+	var _behind: Pile
+	var _before: Pile
+
+	## Radians on the screen in 2D, a direction in 3D.
+	func aim(to: Variant) -> void:
+		if to is Vector3:
+			ahead = to.normalized()
+		elif effect.flat < 0.3:
+			# Seen from the side it points up and down in the picture. Otherwise it points along the floor.
+			ahead = Vector3(cos(to), -sin(to), 0)
+		else:
+			ahead = Vector3(cos(to), 0, sin(to) / effect.flat).normalized()
+		side = Piece.side_of(ahead)
+		_target = null
+
+	func move(place: Variant, pointing: Variant = null) -> void:
+		spot = place if deep else Vector3(place.x, place.y, 0)
+		if pointing != null:
+			aim(pointing)
+		elif _target != null:
+			to(_target)
+
+	## Points at a place of the game, and goes on pointing at it when it moves.
+	func to(place: Variant) -> void:
+		_target = place
+		ahead = goal().normalized()
+		side = Piece.side_of(ahead)
+
+	## What it points at, seen from its spot. Without a target something three figures ahead.
+	func goal() -> Vector3:
+		return ahead * 300 if _target == null else inside(_target, true)
+
+	## Turns a dial of the effect.
+	func set_dial(dial: String, value: float) -> void:
+		if dials.has(dial):
+			dials[dial] = value
+		else:
+			push_error("This effect has no dial \"%s\". It has %s" % [dial, ", ".join(dials.keys()) if dials else "none"])
+
+	## Gives a shape that layers begin at with "along", or changes it: an Array of places with a line through them, such as
+	## the hilt and the tip of a blade, or what outline() and surface() give.
+	func shape(name: String, points: Variant) -> void:
+		shapes[name] = points
+
+	## A place of the game as one of the effect. In a picture it is on the floor, or above the spot.
+	func inside(place: Variant, floor_of := false) -> Vector3:
+		if deep:
+			return (place - spot) / size
+		var x: float = (place.x - spot.x) / size
+		var y: float = (place.y - spot.y) / size
+		if floor_of and effect.flat >= 0.3:
+			return Vector3(x, 0, y / effect.flat)
+		return Vector3(x, -y / sqrt(1 - effect.flat * effect.flat * 0.8), 0)
+
+	## What the dials make of one value of a layer.
+	func dialled(layer: Layer, key: String) -> float:
+		var k := 1.0
+		for one: Array in layer.by.get(key, []):
+			k *= along_keys(one[1], dials.get(one[0], 0.0))
+		return k
+
+	## The value of a curve at `t`.
+	static func along_keys(keys: PackedFloat64Array, t: float, none := 1.0) -> float:
+		if keys.is_empty():
+			return none
+		if t <= keys[0]:
+			return keys[1]
+		for i in range(2, keys.size(), 2):
+			if t <= keys[i]:
+				return keys[i - 1] + (keys[i + 1] - keys[i - 1]) * (t - keys[i - 2]) / (keys[i] - keys[i - 2])
+		return keys[-1]
+
+	## Throws nothing more. What flies already lives on.
+	func stop() -> void:
+		stopped = true
 
 
 ## The triangles of one layer: one mesh in the scene, filled again in every frame.
@@ -423,9 +625,23 @@ func _init() -> void:
 
 
 func _enter_tree() -> void:
-	# Drawn once without showing anything, so that the first blow of the game does not wait for the shader.
+	# So that the first blow of the game does not wait for the shaders: the one that all looks share, and those of the looks
+	# that the effects of the game bring along.
+	_warm({ "look": "soft" }, {})
+	for file in DirAccess.get_files_at(folder) if DirAccess.dir_exists_absolute(folder) else PackedStringArray():
+		if file.ends_with(".json"):
+			var found: Variant = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join(file)))
+			if found is Dictionary:
+				for look: String in found.get("looks", {}):
+					_warm({ "look": look }, found.looks)
+
+
+## Draws a look once without showing anything. That makes its shader.
+func _warm(raw: Dictionary, looks: Dictionary) -> void:
 	var deep := get_parent() is Node3D
-	var nothing := Layer.new({ "look": "soft" }, 0)
+	var nothing := Layer.new(raw, 0, looks)
+	if _shaders.has([deep, nothing.own]):
+		return
 	var sheet := Sheet.new(self, deep)
 	sheet.begin(_paint(nothing, "", COLOURS, {}, deep), nothing, Vector3.ZERO, 0.0)
 	sheet.points = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.ONE, Vector3.UP])
@@ -447,7 +663,8 @@ func play(effect: Variant, at: Variant, size := 1.0, aim: Variant = null, dice :
 	run.deep = at is Vector3
 	run.size = size * figure / 100.0 if run.deep else size
 	run.colours = run.effect.colours.merged(colours, true) if colours else run.effect.colours
-	run.skins = {} if colours else run.effect.skins
+	run.skins = {} if colours or run.effect.alive else run.effect.skins
+	run.dials = run.effect.dials.duplicate()
 	run.move(at, aim)
 	if dice == 0:
 		_played += 1
@@ -456,9 +673,11 @@ func play(effect: Variant, at: Variant, size := 1.0, aim: Variant = null, dice :
 	run.throws.resize(run.effect.layers.size())
 	for layer in run.effect.layers:
 		run.flying.append([])
+		run.due.append(layer.at)
 	_runs.append(run)
 	for one: Dictionary in run.effect.cues:
-		_cues.append({ "cue": one, "wait": float(one.get("at", 0)) })
+		if not one.has("of"):
+			_cues.append({ "cue": one, "wait": float(one.get("at", 0)) })
 	_throw(run)
 	_tell(0.0)
 	return run
@@ -474,11 +693,84 @@ func read(effect: Variant) -> Effect:
 			if not raw is Dictionary:
 				push_error("The effect \"%s\" is not at %s, or is no JSON" % [effect, file])
 				raw = { "layers": [] }
-		_files[effect] = Effect.new(raw)
+		_files[effect] = Effect.new(_whole(raw, [effect]))
 		for layer: Layer in _files[effect].layers:
 			for art: String in layer.arts:
 				_picture(art)
 	return _files[effect]
+
+
+## The effect with the layers of every effect that it uses in their place. What both name, a colour, a dial or a look, is
+## that of the outer one.
+func _whole(effect: Dictionary, above: Array) -> Dictionary:
+	if not effect.layers.any(func(layer: Dictionary) -> bool: return layer.has("use")):
+		return effect
+	var whole := effect.duplicate()
+	var layers := []
+	var cues: Array = effect.get("cues", []).duplicate()
+	for outer: Dictionary in effect.layers:
+		if not outer.has("use"):
+			layers.append(outer)
+			continue
+		var use: String = outer.use
+		var file: String = folder.path_join(use + ".json")
+		var found: Variant = JSON.parse_string(FileAccess.get_file_as_string(file)) if FileAccess.file_exists(file) and not use in above else null
+		if not found is Dictionary:
+			push_error("The effect \"%s\" uses itself" % use if use in above else "The effect \"%s\" is not at %s, or is no JSON" % [use, file])
+			continue
+		var inner := _whole(found, above + [use])
+		var key := "%s %d: " % [use, layers.size()]
+		var scale: float = outer.get("scale", 1)
+		var later: float = outer.get("at", 0)
+		var shift: Array = outer.get("from", [0, 0, 0])
+		var begins := { "of": outer.of, "when": outer.get("when", "born") } if outer.has("of") else {}
+		for name: String in ["colours", "dials", "looks"]:
+			if inner.has(name):
+				whole[name] = inner[name].merged(whole.get(name, {}), true)
+		for i in inner.layers.size():
+			var made: Dictionary = inner.layers[i].duplicate()
+			var of: Variant = made.get("of")
+			var name := key + str(made.get("name", i))
+			if scale != 1:
+				if not made.has("size"):
+					made.size = 100
+				if not made.has("high") and not made.get("along") is String:
+					made.high = 100
+				if made.has("stretch"):
+					made.stretch = made.stretch / scale
+				for length: String in LENGTHS:
+					if made.has(length):
+						made[length] = _larger(made[length], scale)
+			made.name = name
+			if outer.has("place"):
+				made.place = outer.place
+			if of != null:
+				made.of = key + of
+			else:
+				made.merge(begins, true)
+				made.at = made.get("at", 0) + later
+				var from: Array = made.get("from", [0, 0, 0]).duplicate()
+				for k in 3:
+					from[k] = [from[k][0] + shift[k], from[k][1] + shift[k]] if from[k] is Array else from[k] + shift[k]
+				made.from = from
+			layers.append(made)
+		for one: Dictionary in inner.get("cues", []):
+			var what := one.duplicate()
+			if one.has("of"):
+				what.of = key + one.of
+			else:
+				what.merge(begins, true)
+				what.at = one.get("at", 0) + later
+			cues.append(what)
+	whole.layers = layers
+	whole.cues = cues
+	return whole
+
+
+static func _larger(value: Variant, k: float) -> Variant:
+	if value is Array:
+		return value.map(func(one: Variant) -> Variant: return _larger(one, k))
+	return value if value is String else value * k
 
 
 ## Pieces on the screen or still to come, and effects that go on until they are stopped.
@@ -488,9 +780,18 @@ func busy() -> bool:
 
 ## Takes every effect off the screen at once.
 func clear() -> void:
+	_drop()
+	_show()
+
+
+func _drop() -> void:
+	for run in _runs:
+		for pieces in run.flying:
+			for one: Piece in pieces:
+				one.held.clear()
+			pieces.clear()
 	_runs.clear()
 	_cues.clear()
-	_show()
 
 
 func _process(delta: float) -> void:
@@ -499,8 +800,7 @@ func _process(delta: float) -> void:
 
 
 func _exit_tree() -> void:
-	_runs.clear()
-	_cues.clear()
+	_drop()
 	if _ground:
 		_halves.append_array([_ground, _front])
 	for pile in _halves:
@@ -519,29 +819,66 @@ func advance(seconds: float) -> void:
 	var dt := seconds * pace
 	_tell(dt)
 	for run in _runs:
-		for order in run.flying.size():
-			var layer := run.effect.layers[order]
-			var pieces := run.flying[order]
+		_dying = false
+		# All of them move before any of them throws, so that what rides on another one is where that one is now.
+		for pieces in run.flying:
+			for one: Piece in pieces:
+				one.over = not _step(one, dt)
+		for pieces in run.flying:
 			for i in range(pieces.size() - 1, -1, -1):
-				if not _step(pieces[i], layer, run, dt):
-					pieces.remove_at(i)
+				var one: Piece = pieces[i]
+				if not one.gone and (one.over or one.layer.throws):
+					_tend(one, not one.over)
+		if _dying:
+			for order in run.flying.size():
+				run.flying[order] = run.flying[order].filter(func(one: Piece) -> bool: return not one.gone)
+		# Only now, so that they are not moved twice in the frame they begin in.
+		for one in _fresh:
+			if not one.gone:
+				run.flying[one.layer.order].append(one)
+		_fresh.clear()
 	for run in _runs:
 		run.time += dt
 		if dt > 0 and not run.stopped:
 			run.path.append(run.spot)
+			run.times.append(run.time)
+			_trace(run)
 		if run.path.size() > 90:
 			run.path.remove_at(0)
+			run.times.remove_at(0)
 		_throw(run)
+	_tell(0.0)
 	for i in range(_runs.size() - 1, -1, -1):
 		if not _goes_on(_runs[i]):
 			_runs.remove_at(i)
+
+
+## Remembers where both ends of a blade are.
+func _trace(run: Run) -> void:
+	for layer in run.effect.layers:
+		if layer.mesh != TRAIL or not layer.along is String:
+			continue
+		var points: Variant = run.shapes.get(layer.along)
+		if points == null or points.size() < 2:
+			continue
+		if not run.traces.has(layer.along):
+			run.traces[layer.along] = []
+		var trace: Array = run.traces[layer.along]
+		if trace and trace[-1][0] == run.time:
+			continue
+		var a: Variant = points[0]
+		var b: Variant = points[-1]
+		trace.append([run.time, a if run.deep else Vector3(a.x, a.y, 0), b if run.deep else Vector3(b.x, b.y, 0)])
+		if trace.size() > 90:
+			trace.pop_front()
 
 
 func _goes_on(run: Run) -> bool:
 	for order in run.flying.size():
 		if run.flying[order]:
 			return true
-		if not run.stopped and (not run.throws[order] or run.effect.layers[order].is_endless()):
+		var layer := run.effect.layers[order]
+		if not run.stopped and not layer.begins and (not run.throws[order] or layer.is_endless()):
 			return true
 	return false
 
@@ -563,103 +900,482 @@ func _throw(run: Run) -> void:
 	if run.stopped:
 		return
 	for layer in run.effect.layers:
-		while true:
-			var thrown := run.throws[layer.order]
-			var late := run.time - layer.at - thrown * layer.every
-			if late < 0 or (thrown > 0 and layer.every == 0):
-				break
-			run.throws[layer.order] = thrown + 1
-			_spawn(run, layer, thrown, late)
+		if layer.begins:
+			continue
+		while run.due[layer.order] <= run.time:
+			var late := run.time - run.due[layer.order]
+			run.throws[layer.order] += 1
+			run.due[layer.order] = run.due[layer.order] + _again(run, layer) if layer.every else INF
+			_spawn(run, layer, late)
+	for one in _fresh:
+		if not one.gone:
+			one.run.flying[one.layer.order].append(one)
+	_fresh.clear()
 
 
-## The order in which it rolls the dice is that of the web player.
-func _spawn(run: Run, layer: Layer, thrown: int, late: float) -> void:
+## Seconds until a layer throws again.
+func _again(run: Run, layer: Layer) -> float:
+	return maxf(0.005, layer.every * run.dialled(layer, "every"))
+
+
+## Throws what begins at this piece: while it lives, where it has landed, and where it ends.
+func _tend(one: Piece, alive: bool) -> void:
+	var layer := one.layer
+	if one.t >= 0:
+		var until := minf(one.t, one.life)
+		for i in layer.born.size():
+			var next := layer.born[i]
+			while one.due[i] <= until:
+				var late := one.t - one.due[i]
+				var back := until - one.due[i]
+				one.due[i] = one.due[i] + _again(one.run, next) if next.every else INF
+				_spawn(one.run, next, late, one, 1.0, back)
+		if one.hit:
+			_happens(one, "lands", layer.lands, 0.0, one.hit)
+		one.hit = 0.0
+	if alive:
+		return
+	_happens(one, "ends", layer.ends, 0.0 if one.life == INF else one.t - one.life)
+	one.gone = true
+	_dying = true
+	for held in one.held:
+		if not held.gone:
+			_tend(held, false)
+	# They point at it too, and two that hold each other are never freed.
+	one.held.clear()
+
+
+func _happens(one: Piece, moment: String, layers: Array[Layer], late: float, force := 1.0) -> void:
+	for next in layers:
+		_spawn(one.run, next, late - next.at, one, force)
+	for what in one.layer.said:
+		if what.get("when", "born") == moment:
+			_cues.append({ "cue": what, "wait": float(what.get("at", 0)) })
+
+
+## The order in which it rolls the dice is that of the web player. `from` is the piece it begins at, `force` how hard that one
+## landed, `back` how long ago it was at this place.
+func _spawn(run: Run, layer: Layer, late: float, from: Piece = null, force := 1.0, back := 0.0) -> void:
+	if from and _count(run) >= MOST:
+		return
 	var raw := layer.raw
+	var dice: Dice = run
+	var nth := run.throws[layer.order] - 1
+	if from:
+		# Pieces that begin at others roll dice of their own, so that it does not matter who is asked first.
+		nth = from.thrown
+		from.thrown += 1
+		dice = Dice.new()
+		dice.dice = maxi(1, (roundi(from.luck * 2147483647) + (layer.order + 1) * 7919 + (nth + 1) * 104729) % 2147483647)
 	var count := int(raw.get("count", 1))
+	if layer.by:
+		# A dial thins them out evenly: half of one piece is one piece every second time.
+		var part := run.dialled(layer, "count")
+		if part != 1:
+			count = floori(float(raw.get("count", 1)) * part + dice.roll())
+	var ahead := run.ahead
+	var side := run.side
+	if from and layer.aimed:
+		ahead = (from.go if from.go.length() > 1 else from.way).normalized()
+		side = Piece.side_of(ahead)
+	var home := run.spot if from == null else from.root()
+	var begin := Vector3.ZERO if from == null or layer.held else from.where() - from.go * back
+	var over := float(raw.get("over", 0)) * run.dialled(layer, "over")
 	for i in count:
 		var one := Piece.new()
-		one.t = -float(raw.get("over", 0)) * (i + run.roll() * 0.6) / count
-		one.life = run.pick(raw.get("life"), INF if layer.follows else 0.4)
-		# Spread evenly round the range with some play, so that no piece hides another and none looks ruled.
-		var angle: Variant = raw.get("angle", 0)
-		var yaw := deg_to_rad(angle[0] + (angle[1] - angle[0]) * (i + 0.5 + (run.roll() - 0.5) * 0.9) / count if angle is Array else float(angle))
-		var rise := deg_to_rad(run.pick(raw.get("rise")))
-		var way := Vector3(cos(yaw) * cos(rise), sin(rise), sin(yaw) * cos(rise))
-		var from := run.pick_three(raw.get("from"))
-		from += way * run.pick(raw.get("ring"))
-		var go := way * run.pick(raw.get("speed"))
-		one.at = _turned(run, from) if layer.aimed else from
-		one.go = _turned(run, go) if layer.aimed else go
-		one.way = _turned(run, way) if layer.aimed else way
-		one.turn = deg_to_rad(run.pick(raw.get("turn")))
-		one.spin = deg_to_rad(run.pick(raw.get("spin")))
-		one.tilt = deg_to_rad(run.pick(raw.get("tilt")))
-		one.lean = deg_to_rad(run.pick(raw.get("lean")))
-		one.size = run.pick(raw.get("size"), 100.0)
-		one.high = run.pick(raw.get("high"), 100.0)
-		one.luck = run.roll()
-		one.flip = -1.0 if raw.get("flip", false) and run.roll() < 0.5 else 1.0
-		var x := run.roll() - 0.5
-		var y := run.roll() - 0.5
-		one.axis = Vector3(x, y, run.roll() - 0.5).normalized()
+		one.layer = layer
+		one.run = run
+		var wait := over * (i + dice.roll() * 0.6) / count
+		one.t = -wait
+		one.life = (INF if layer.follows or layer.held else 0.4) if not raw.has("life") else _pick(run, layer, dice, "life")
+		var start := []
+		if layer.along != null and layer.mesh != TRAIL:
+			start = _begin(run, layer, i, count, dice)
+			# The game has not given this shape yet.
+			if start.is_empty():
+				return
+		var way: Vector3
+		if start.size() > 1:
+			way = start[1]
+		else:
+			# Spread evenly round the range with some play, so that no piece hides another and none looks ruled.
+			var angle: Variant = raw.get("angle", 0)
+			var yaw := deg_to_rad(angle[0] + (angle[1] - angle[0]) * (i + 0.5 + (dice.roll() - 0.5) * 0.9) / count if angle is Array else float(angle))
+			var rise := deg_to_rad(_pick(run, layer, dice, "rise"))
+			way = Vector3(cos(yaw) * cos(rise), sin(rise), sin(yaw) * cos(rise))
+		var spot := dice.pick_three(raw.get("from"))
+		var ring := _pick(run, layer, dice, "ring")
+		var speed := _pick(run, layer, dice, "speed")
+		if layer.aimed:
+			spot = _turned(ahead, side, spot)
+			if start.size() < 2:
+				way = _turned(ahead, side, way)
+		one.at = spot + way * ring
+		if start:
+			one.at += start[0]
+		one.go = way * speed
+		if from and layer.carry:
+			one.go += from.go * layer.carry
+		one.way = way
+		one.mid = begin
+		if layer.there:
+			if layer.mesh == BEAM:
+				one.way = run.goal()
+			else:
+				one.mid += run.goal()
+		one.turn = deg_to_rad(_pick(run, layer, dice, "turn"))
+		one.spin = deg_to_rad(_pick(run, layer, dice, "spin"))
+		one.tilt = deg_to_rad(_pick(run, layer, dice, "tilt"))
+		one.lean = deg_to_rad(_pick(run, layer, dice, "lean"))
+		one.size = _pick(run, layer, dice, "size", 100.0) * force
+		one.high = _pick(run, layer, dice, "high", 100.0) * force
+		one.luck = dice.roll()
+		one.flip = -1.0 if raw.get("flip", false) and dice.roll() < 0.5 else 1.0
+		var x := dice.roll() - 0.5
+		var y := dice.roll() - 0.5
+		one.axis = Vector3(x, y, dice.roll() - 0.5).normalized()
 		# What stays behind is left where the effect is now.
-		one.home = run.spot
-		one.skin = _skin(run, layer, layer.arts[(thrown + i) % layer.arts.size()])
-		if _step(one, layer, run, late):
-			run.flying[layer.order].append(one)
+		one.home = home
+		if layer.held:
+			one.on = from
+		elif from and layer.aimed:
+			one.fronted = true
+			one.ahead = ahead
+			one.side = side
+		if layer.made.id >= 0:
+			one.skin = _skin(run, layer, layer.arts[(nth + i) % layer.arts.size()])
+		for next in layer.born:
+			one.due.append(next.at)
+		if layer.mark:
+			one.path.append(one.where())
+			one.times.append(0.0)
+		for what in layer.said:
+			if what.get("when", "born") == "born":
+				_cues.append({ "cue": what, "wait": what.get("at", 0) + wait })
+		var alive := _step(one, late)
+		if alive:
+			_fresh.append(one)
+			if layer.held and one.life == INF:
+				from.held.append(one)
+			if one.t < 0:
+				continue
+		_tend(one, alive)
 
 
-func _turned(run: Run, v: Vector3) -> Vector3:
-	return Vector3(0, v.y, 0) + run.ahead * v.x + run.side * v.z
+func _pick(run: Run, layer: Layer, dice: Dice, key: String, none := 0.0) -> float:
+	var picked := dice.pick(layer.raw.get(key), none)
+	return picked * run.dialled(layer, key) if layer.by.has(key) else picked
+
+
+func _count(run: Run) -> int:
+	var many := _fresh.size()
+	for pieces in run.flying:
+		many += pieces.size()
+	return many
+
+
+## Where on its shape a piece begins, and where away from the shape is, if the layer does not say where it flies.
+func _begin(run: Run, layer: Layer, i: int, count: int, dice: Dice) -> Array:
+	var given: Variant = run.shapes.get(layer.along) if layer.along is String else layer.along
+	if given == null or given.is_empty():
+		return []
+	var free := not layer.raw.has("angle") and not layer.raw.has("rise")
+	var lot := dice.roll()
+	if given is Dictionary:
+		var k := mini(given.dots.size() - 1, int(lot * given.dots.size()))
+		var at := run.inside(given.dots[k])
+		if not free:
+			return [at]
+		var out: Variant = given.out[k]
+		return [at, (out if run.deep else Vector3(out.x, -out.y, 0)).normalized()]
+	var points := PackedVector3Array()
+	for one: Variant in given:
+		points.append(run.inside(one) if layer.along is String else Vector3(one[0], one[1], one[2]))
+	var whole := 0.0
+	for k in range(1, points.size()):
+		whole += points[k].distance_to(points[k - 1])
+	var left := whole * (i + 0.5 + (lot - 0.5) * 0.9) / count
+	var k := 1
+	while k < points.size() - 1 and left > points[k].distance_to(points[k - 1]):
+		left -= points[k].distance_to(points[k - 1])
+		k += 1
+	var from := points[k - 1]
+	var line := (points[k] if k < points.size() else from) - from
+	var spot := from + line * (left / line.length()) if line else from
+	if not free:
+		return [spot]
+	var q := dice.roll() * TAU
+	var ahead := line.normalized()
+	var a := ahead.cross(Vector3.RIGHT if absf(ahead.y) > 0.9 else Vector3.UP).normalized()
+	return [spot, a * cos(q) + ahead.cross(a) * sin(q)]
+
+
+static func _turned(ahead: Vector3, side: Vector3, v: Vector3) -> Vector3:
+	return Vector3(0, v.y, 0) + ahead * v.x + side * v.z
 
 
 ## Moves one piece on. False when its life is over.
-func _step(one: Piece, layer: Layer, run: Run, seconds: float) -> bool:
+func _step(one: Piece, seconds: float) -> bool:
+	var layer := one.layer
+	var run := one.run
 	one.t += seconds
 	if one.t < 0:
 		return true
-	if one.t >= one.life or (run.stopped and layer.follows and one.life == INF):
+	if one.life == INF and not one.on and run.stopped and layer.follows:
 		return false
-	# One that begins in the middle of a frame has moved only since then.
-	var dt := minf(seconds, one.t)
+	if one.t >= one.life and not layer.ends and not layer.born:
+		return false
+	# One that begins in the middle of a frame has moved only since then, and one that ends there only until then.
+	var over := maxf(0, one.t - one.life)
+	var dt := maxf(0, minf(seconds, one.t) - over)
 	var at := one.at
 	var go := one.go
 	if layer.drag:
-		go *= exp(-layer.drag * dt)
-	go.y -= layer.gravity * dt
+		go *= exp(-layer.drag * _dialled(run, layer, "drag") * dt)
+	if layer.gravity:
+		go.y -= layer.gravity * _dialled(run, layer, "gravity") * dt
 	if layer.stir:
 		var s := one.luck * 50
-		var push := layer.stir * dt
+		var push := layer.stir * _dialled(run, layer, "stir") * dt
 		go += Vector3(sin(at.y * 0.045 + one.t * 5 + s) * push, sin(at.z * 0.05 + one.t * 4 + s * 1.7) * 0.6 * push, sin(at.x * 0.045 + one.t * 6 + s * 2.3) * push)
 	if layer.pull:
-		at = at.move_toward(Vector3.ZERO, layer.pull * dt)
+		at = at.move_toward(Vector3.ZERO, layer.pull * _dialled(run, layer, "pull") * dt)
 	at += go * dt
 	if layer.swirl:
-		var c := cos(layer.swirl * dt)
-		var s := sin(layer.swirl * dt)
+		var round_by := layer.swirl * _dialled(run, layer, "swirl") * dt
+		var c := cos(round_by)
+		var s := sin(round_by)
 		at = Vector3(at.x * c - at.z * s, at.y, at.x * s + at.z * c)
 		go = Vector3(go.x * c - go.z * s, go.y, go.x * s + go.z * c)
-	if layer.bounces and at.y < 0:
-		var back := -go.y * layer.bounce
-		at.y = 0
-		go = Vector3(go.x * 0.6, back if back > 25 else 0.0, go.z * 0.6)
+	if (layer.bounces or layer.breaks) and not one.on and at.y < -one.mid.y:
+		var fast := -go.y
+		var back := fast * layer.bounce
+		if not one.rests:
+			if not one.first:
+				one.first = fast
+			one.hit = minf(1, fast / one.first) if one.first else 0.0
+		one.rests = back <= 25
+		at.y = -one.mid.y
+		go = Vector3(go.x * 0.6, 0.0 if one.rests else back, go.z * 0.6)
 		one.spin *= 0.5
+		if layer.breaks:
+			one.life = minf(one.life, one.t - over)
 	one.at = at
 	one.go = go
 	one.turn += one.spin * dt
-	return true
+	if layer.mark:
+		# By time and not by distance, so that every engine remembers the same places.
+		if one.t - one.times[-1] >= layer.mark * 0.999:
+			one.path.append(one.where())
+			one.times.append(one.t)
+			if one.path.size() > 23:
+				one.path.remove_at(0)
+				one.times.remove_at(0)
+	return one.t < one.life
 
 
-## The value of a curve at `t`.
-static func _along(keys: PackedFloat64Array, t: float, none := 1.0) -> float:
-	if keys.is_empty():
-		return none
-	if t <= keys[0]:
-		return keys[1]
-	for i in range(2, keys.size(), 2):
-		if t <= keys[i]:
-			return keys[i - 1] + (keys[i + 1] - keys[i - 1]) * (t - keys[i - 2]) / (keys[i] - keys[i - 2])
-	return keys[-1]
+func _dialled(run: Run, layer: Layer, key: String) -> float:
+	return run.dialled(layer, key) if layer.by.has(key) else 1.0
+
+
+## The way behind a piece, from its end to where it is now: no longer and no older than this.
+func _tail(one: Piece, long: float, keep: float) -> PackedVector3Array:
+	var last := one.where()
+	var line := PackedVector3Array([last])
+	var young := one.t
+	for i in range(one.path.size() - 1, -1, -1):
+		if one.times[i] >= one.t:
+			continue
+		var l := one.path[i].distance_to(last)
+		var k := long / l if l > long else 1.0
+		if one.t - one.times[i] > keep:
+			k = minf(k, (keep - one.t + young) / (young - one.times[i]))
+		# A last bit without length would have no direction.
+		if k > 0.01:
+			line.append(last + (one.path[i] - last) * k)
+		if k < 1:
+			break
+		long -= l
+		last = one.path[i]
+		young = one.times[i]
+	line.reverse()
+	return line
+
+
+## The way that both ends of a blade took, as rows from old to new. Between two frames it is a curve, not a corner.
+func _sweep(trace: Array, now: float, long: float, keep: float) -> Array[PackedVector3Array]:
+	var a := PackedVector3Array()
+	var b := PackedVector3Array()
+	for i in range(trace.size() - 1, -1, -1):
+		var one: Array = trace[i]
+		if a.is_empty():
+			a.append(one[1])
+			b.append(one[2])
+			continue
+		var newer: Array = trace[i + 1]
+		var l: float = one[2].distance_to(newer[2])
+		var k := long / l if l > long else 1.0
+		if now - one[0] > keep:
+			k = minf(k, (keep - now + newer[0]) / (newer[0] - one[0]))
+		if k > 0.01:
+			a.append(newer[1] + (one[1] - newer[1]) * k)
+			b.append(newer[2] + (one[2] - newer[2]) * k)
+		if k < 1:
+			break
+		long -= l
+	a.reverse()
+	b.reverse()
+	return [_fine(a), _fine(b)]
+
+
+func _fine(line: PackedVector3Array) -> PackedVector3Array:
+	var fine := PackedVector3Array()
+	for i in line.size() - 1:
+		for j in 4:
+			fine.append(line[i].cubic_interpolate(line[i + 1], line[maxi(0, i - 1)], line[mini(line.size() - 1, i + 2)], j / 4.0))
+	if line:
+		fine.append(line[-1])
+	return fine
+
+
+## Points all round what a Sprite2D or an AnimatedSprite2D shows now, for a layer with "along": run.shape("body", fx.outline(sprite)).
+func outline(sprite: Node2D) -> Dictionary:
+	var texture: Texture2D
+	var part := Rect2()
+	if sprite is AnimatedSprite2D:
+		texture = sprite.sprite_frames.get_frame_texture(sprite.animation, sprite.frame)
+		part = Rect2(Vector2.ZERO, texture.get_size())
+	else:
+		texture = sprite.texture
+		part = sprite.region_rect if sprite.region_enabled else Rect2(Vector2.ZERO, texture.get_size())
+		part.size /= Vector2(sprite.hframes, sprite.vframes)
+		part.position += part.size * Vector2(sprite.frame_coords)
+	var key := [texture, part]
+	if not _outlines.has(key):
+		_outlines[key] = _round(texture, part)
+	var round_it: Dictionary = _outlines[key]
+	var box := Rect2(sprite.offset - (part.size / 2 if sprite.centered else Vector2.ZERO), part.size)
+	# From the sprite to the places this node plays in.
+	var into := sprite.global_transform
+	if get_parent() is CanvasItem:
+		into = (get_parent() as CanvasItem).get_global_transform().affine_inverse() * into
+	var dots := PackedVector2Array()
+	var out := PackedVector2Array()
+	for i in round_it.dots.size():
+		var at: Vector2 = round_it.dots[i]
+		var away: Vector2 = round_it.out[i]
+		if sprite.flip_h:
+			at.x = 1 - at.x
+			away.x = -away.x
+		if sprite.flip_v:
+			at.y = 1 - at.y
+			away.y = -away.y
+		dots.append(into * (box.position + at * box.size))
+		out.append(into.basis_xform(away).normalized())
+	return { "dots": dots, "out": out }
+
+
+static func _round(texture: Texture2D, part: Rect2) -> Dictionary:
+	var image := texture.get_image()
+	if image.is_compressed():
+		image.decompress()
+	image = image.get_region(Rect2i(part))
+	var small := minf(1, 72 / maxf(part.size.x, part.size.y))
+	var w := maxi(1, roundi(part.size.x * small))
+	var h := maxi(1, roundi(part.size.y * small))
+	image.resize(w, h, Image.INTERPOLATE_BILINEAR)
+	var solid := func(x: int, y: int) -> bool: return x >= 0 and y >= 0 and x < w and y < h and image.get_pixel(x, y).a > 0.43
+	var dots := PackedVector2Array()
+	var out := PackedVector2Array()
+	for y in h:
+		for x in w:
+			if not solid.call(x, y) or (solid.call(x - 1, y) and solid.call(x + 1, y) and solid.call(x, y - 1) and solid.call(x, y + 1)):
+				continue
+			# Away from what is solid around it.
+			var away := Vector2.ZERO
+			for j in range(-2, 3):
+				for i in range(-2, 3):
+					if solid.call(x + i, y + j):
+						away -= Vector2(i, j)
+			if away:
+				dots.append(Vector2((x + 0.5) / w, (y + 0.5) / h))
+				out.append(away.normalized())
+	return { "dots": dots, "out": out }
+
+
+## Dots all over a model as it stands there now, for a layer with "along": run.shape("body", fx.surface(model)).
+func surface(model: Node3D, many := 160) -> Dictionary:
+	var dots := PackedVector3Array()
+	var out := PackedVector3Array()
+	var meshes := model.find_children("*", "MeshInstance3D", true, false)
+	if model is MeshInstance3D:
+		meshes.append(model)
+	meshes = meshes.filter(func(one: MeshInstance3D) -> bool: return one.mesh and one.is_visible_in_tree())
+	var all := 0.0
+	for one: MeshInstance3D in meshes:
+		all += _spread(one.mesh).area * one.global_basis.get_scale().length_squared()
+	for one: MeshInstance3D in meshes:
+		var spread := _spread(one.mesh)
+		var into := one.global_transform
+		# Where bones have taken it.
+		var bones := one.get_node_or_null(one.skeleton) as Skeleton3D if one.skin else null
+		var poses: Array[Transform3D] = []
+		if bones:
+			into = bones.global_transform
+			for i in one.skin.get_bind_count():
+				var bone := one.skin.get_bind_bone(i)
+				if bone < 0:
+					bone = bones.find_bone(one.skin.get_bind_name(i))
+				poses.append((bones.get_bone_global_pose(bone) if bone >= 0 else Transform3D.IDENTITY) * one.skin.get_bind_pose(i))
+		for i in mini(spread.dots.size(), ceili(many * spread.area * one.global_basis.get_scale().length_squared() / maxf(1e-9, all))):
+			var at: Vector3 = spread.dots[i]
+			var away: Vector3 = spread.out[i]
+			if poses and spread.bones[i]:
+				var moved := Vector3.ZERO
+				var turned := Vector3.ZERO
+				for k: Array in spread.bones[i]:
+					moved += poses[k[0]] * at * k[1]
+					turned += poses[k[0]].basis * away * k[1]
+				at = moved
+				away = turned
+			dots.append(into * at)
+			out.append((into.basis * away).normalized())
+	return { "dots": dots, "out": out }
+
+
+## Corners of a mesh, as many on every part of its surface as that is large, however finely it is built. The first few of them
+## are spread over all of it too. Read once, because reading a mesh is slow.
+static func _spread(mesh: Mesh) -> Dictionary:
+	if _spreads.has(mesh.get_rid()):
+		return _spreads[mesh.get_rid()]
+	var made := { "dots": PackedVector3Array(), "out": PackedVector3Array(), "bones": [], "area": 0.0 }
+	var sums := PackedFloat64Array()
+	var corners := []
+	var parts := []
+	for part in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(part)
+		parts.append(arrays)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] else PackedInt32Array(range(points.size()))
+		for i in range(0, index.size() - 2, 3):
+			made.area += (points[index[i + 1]] - points[index[i]]).cross(points[index[i + 2]] - points[index[i]]).length() / 2
+			sums.append(made.area)
+			corners.append([part, index[i], index[i + 1], index[i + 2]])
+	for k in 400 if made.area > 0 else 0:
+		var side: Array = corners[mini(corners.size() - 1, sums.bsearch(fmod(k * 0.6180339887 + 0.5, 1.0) * made.area))]
+		var arrays: Array = parts[side[0]]
+		var i: int = side[1 + k % 3]
+		made.dots.append(arrays[Mesh.ARRAY_VERTEX][i])
+		made.out.append(arrays[Mesh.ARRAY_NORMAL][i] if arrays[Mesh.ARRAY_NORMAL] else Vector3.UP)
+		var hold := []
+		if arrays[Mesh.ARRAY_BONES]:
+			var each: int = arrays[Mesh.ARRAY_BONES].size() / arrays[Mesh.ARRAY_VERTEX].size()
+			for n in each:
+				if arrays[Mesh.ARRAY_WEIGHTS][i * each + n] > 0:
+					hold.append([arrays[Mesh.ARRAY_BONES][i * each + n], arrays[Mesh.ARRAY_WEIGHTS][i * each + n]])
+		made.bones.append(hold)
+	_spreads[mesh.get_rid()] = made
+	return made
 
 
 ## Puts the triangles of everything where they are seen.
@@ -767,19 +1483,39 @@ func _sheet(run: Run, layer: Layer, one: Piece, behind: bool) -> Sheet:
 func _lay(run: Run, layer: Layer, view: View) -> void:
 	var size := run.size
 	var lay := view.lay
+	if layer.made.id < 0:
+		return
+	if layer.by and run.effect.alive:
+		_dial_skins(run, layer)
+	var stretch := layer.stretch * _dialled(run, layer, "stretch")
+	var flare := layer.flare * _dialled(run, layer, "flare")
+	var sweep := layer.sweep * _dialled(run, layer, "sweep")
+	var band := layer.band * _dialled(run, layer, "band")
+	var grown := _dialled(run, layer, "grow")
+	var widened := _dialled(run, layer, "wide")
+	var raised := _dialled(run, layer, "tall")
+	var faded := _dialled(run, layer, "fade")
+	var eaten := _dialled(run, layer, "erode")
+	var heated := _dialled(run, layer, "heat")
 	for one: Piece in run.flying[layer.order]:
 		if one.t < 0:
 			continue
-		# One that stays until it is stopped goes through its curves once a second.
-		var t := fmod(one.t, 1.0) if one.life == INF else one.t / one.life
-		var grow := _along(layer.grow, t)
+		var t := one.phase()
+		var grow := Run.along_keys(layer.grow, t) * grown
 		var base := one.size * grow
-		var w := base * _along(layer.wide, t)
-		var k := _along(layer.tall, t)
-		var life := Color(t, one.luck, _along(layer.fade, t), _along(layer.erode, t, 0.0))
-		var body := Color(_along(layer.heat, t), 1, 1, one.t)
-		var home := run.spot if layer.follows else one.home
-		var at := one.at
+		var w := base * Run.along_keys(layer.wide, t) * widened
+		var k := Run.along_keys(layer.tall, t) * raised
+		var life := Color(t, one.luck, Run.along_keys(layer.fade, t) * faded, Run.along_keys(layer.erode, t, 0.0) * eaten)
+		var body := Color(Run.along_keys(layer.heat, t) * heated, 1, 1, one.t)
+		var home := one.root()
+		var at := one.where()
+		var to_front := run.ahead
+		var to_side := run.side
+		if layer.aimed and (one.on or one.fronted):
+			if one.on:
+				one.face()
+			to_front = one.ahead
+			to_side = one.side
 		# In 3D what is in front comes half a figure nearer, out of the one that was hit. A wall still hides it.
 		if layer.place == FRONT and not view.flat:
 			at += view.back * 55
@@ -790,11 +1526,11 @@ func _lay(run: Run, layer: Layer, view: View) -> void:
 			var speed := fly.length()
 			var turn := one.turn
 			if layer.face:
-				var to := fly if speed > 1 else _seen(view, run.ahead) if layer.aimed else Vector2.RIGHT
+				var to := fly if speed > 1 else _seen(view, to_front) if layer.aimed else Vector2.RIGHT
 				turn += atan2(to.y, to.x)
 			var c := cos(turn)
 			var s := sin(turn)
-			var hw := w / 2 * (1 + speed * layer.stretch) * one.flip
+			var hw := w / 2 * (1 + speed * stretch) * one.flip
 			var hh := base / 2 * k
 			var x := (view.right * c + view.up * s) * hw
 			var y := (view.up * c - view.right * s) * hh
@@ -818,11 +1554,20 @@ func _lay(run: Run, layer: Layer, view: View) -> void:
 				sheet.clear.append(Vector2((at.y - x.y + y.y) * over, 0))
 			continue
 		if layer.mesh == TRAIL:
-			_ribbon(run, layer, one, view, _wake(run, one.high * size), w, life, body)
+			if layer.along is String:
+				_edge(run, layer, one, band, life, body)
+			elif one.on:
+				var line := _tail(one.on, one.high, layer.keep)
+				for i in line.size():
+					line[i] = home + lay * line[i] * size
+				_ribbon(run, layer, one, view, line, w, life, body)
+			else:
+				_ribbon(run, layer, one, view, _wake(run, one.high * size, layer.keep), w, life, body)
 			continue
 		if layer.mesh == BEAM:
 			var line := PackedVector3Array()
-			var long := lay * one.way * (one.high * grow * k * size)
+			var way := run.goal() if layer.there and layer.follows else one.way
+			var long := lay * way * ((1.0 if layer.there else one.high) * grow * k * size)
 			for i in 13:
 				line.append(mid + long * i / 12)
 			_ribbon(run, layer, one, view, line, w, life, body)
@@ -831,8 +1576,8 @@ func _lay(run: Run, layer: Layer, view: View) -> void:
 			_stone(run, layer, one, view, mid, w / 2, k, life, body)
 			continue
 		# The rest has a front, a side and an up of its own. `lean` lifts its front, then `tilt` rolls it over that.
-		var ahead := run.ahead if layer.aimed else Vector3.RIGHT
-		var side := run.side if layer.aimed else Vector3.BACK
+		var ahead := to_front if layer.aimed else Vector3.RIGHT
+		var side := to_side if layer.aimed else Vector3.BACK
 		var up := side.cross(ahead).normalized()
 		var front := ahead * cos(one.turn) + side * sin(one.turn)
 		side = side * cos(one.turn) - ahead * sin(one.turn)
@@ -860,9 +1605,9 @@ func _lay(run: Run, layer: Layer, view: View) -> void:
 				sheet.corners.append_array([first, first + 1, first + 2, first, first + 2, first + 3])
 				sheet.colour(4, life, body)
 		elif layer.mesh == ARC:
-			var open := clampf(_along(layer.open, t), 0.001, 1.0)
-			var inner := 1 - layer.band
-			body.b = layer.sweep / (1 - inner)
+			var open := clampf(Run.along_keys(layer.open, t) * _dialled(run, layer, "open"), 0.001, 1.0)
+			var inner := 1 - band
+			body.b = sweep / (1 - inner)
 			var points := PackedVector3Array()
 			var uvs := PackedVector2Array()
 			var behind := PackedByteArray()
@@ -871,7 +1616,7 @@ func _lay(run: Run, layer: Layer, view: View) -> void:
 			var over := 1 / minf(20, at.y) if at.y > 1 else 0.0
 			for i in ALONG + 1:
 				var u := i / float(ALONG) * open
-				var q := (u - 0.5) * layer.sweep * one.flip
+				var q := (u - 0.5) * sweep * one.flip
 				if not view.flat:
 					var rise := (front.y * cos(q) + side.y * sin(q)) * radius
 					clear_of.append(Vector2((at.y + rise * inner) * over if over else 1.0, 0))
@@ -882,7 +1627,7 @@ func _lay(run: Run, layer: Layer, view: View) -> void:
 				u = 1 - (open - u) * 2 / maxf(open, 0.35)
 				uvs.append(Vector2(u, -1))
 				uvs.append(Vector2(u, 1))
-				q = ((i + 0.5) / ALONG * open - 0.5) * layer.sweep * one.flip
+				q = ((i + 0.5) / ALONG * open - 0.5) * sweep * one.flip
 				behind.append(1 if front.z * cos(q) + side.z * sin(q) < 0 else 0)
 			_weave(run, layer, one, ALONG, points, uvs, behind, life, body, [], clear_of)
 		else:
@@ -897,7 +1642,7 @@ func _lay(run: Run, layer: Layer, view: View) -> void:
 			var lift := PackedFloat64Array()
 			for j in rows + 1:
 				var v := j / float(rows)
-				wide.append(1 + (layer.flare - 1) * pow(v, 0.8) if layer.mesh == WALL else cos(v * PI / 2))
+				wide.append(1 + (flare - 1) * pow(v, 0.8) if layer.mesh == WALL else cos(v * PI / 2))
 				lift.append(v if layer.mesh == WALL else sin(v * PI / 2))
 			var over := lay * up * (high * size)
 			var shine := up.dot(view.back)
@@ -969,12 +1714,12 @@ func _weave(run: Run, layer: Layer, one: Piece, columns: int, points: PackedVect
 
 
 ## Where the effect came along, up to this far back.
-func _wake(run: Run, long: float) -> PackedVector3Array:
+func _wake(run: Run, long: float, keep: float) -> PackedVector3Array:
 	var line := PackedVector3Array([run.spot])
 	var last := run.spot
 	var gone := 0.0
 	for i in range(run.path.size() - 1, -1, -1):
-		if gone >= long * 0.999:
+		if gone >= long * 0.999 or run.time - run.times[i] > keep:
 			break
 		var way := run.path[i].distance_to(last)
 		if way < 1.5 * run.size:
@@ -986,12 +1731,41 @@ func _wake(run: Run, long: float) -> PackedVector3Array:
 	return line
 
 
+## The way of a blade. Its bright edge runs where the tip was, and light may leave it outwards.
+func _edge(run: Run, layer: Layer, one: Piece, band: float, life: Color, body: Color) -> void:
+	var high: Variant = layer.raw.get("high", 1e9)
+	var rows := _sweep(run.traces.get(layer.along, []), run.time, (high[1] if high is Array else high) * run.size, layer.keep)
+	var hilt := rows[0]
+	var tip := rows[1]
+	# Along the way and not along the time: while the blade rests, nothing is added.
+	var long := PackedFloat64Array([0.0])
+	for i in range(1, tip.size()):
+		long.append(long[-1] + tip[i].distance_to(tip[i - 1]))
+	if long[-1] < 2 * run.size:
+		return
+	var sheet := _sheet(run, layer, one, false)
+	var first := sheet.points.size()
+	for i in tip.size():
+		var out := tip[i] - hilt[i]
+		var p := tip[i] - sheet.origin
+		sheet.points.append(p - out * band)
+		sheet.points.append(p + out * (band * 0.25))
+		var u := long[i] / long[-1] * 2 - 1
+		sheet.uvs.append(Vector2(u, -1))
+		sheet.uvs.append(Vector2(u, 1))
+		if i > 0:
+			var b := first + i * 2
+			sheet.corners.append_array([b - 2, b, b + 1, b - 2, b + 1, b - 1])
+	body.b = 4
+	sheet.colour(tip.size() * 2, life, body)
+
+
 ## A band along a line, turned to the viewer.
 func _ribbon(run: Run, layer: Layer, one: Piece, view: View, line: PackedVector3Array, w: float, life: Color, body: Color) -> void:
 	var count := line.size()
 	if count < 2:
 		return
-	var sheet := _sheet(run, layer, one, one.at.z < 0)
+	var sheet := _sheet(run, layer, one, one.where().z < 0)
 	var first := sheet.points.size()
 	var wide := w / 2 * run.size
 	for i in count:
@@ -1017,7 +1791,7 @@ func _stone(run: Run, layer: Layer, one: Piece, view: View, mid: Vector3, radius
 	for i in 6:
 		var odd := fmod(sin(one.luck * 91 + i * 17.3) * 43758.5453, 1.0)
 		tips.append(spin * (HEAP[i] * Vector3(radius * (0.75 + odd * 0.3), radius * k * (0.6 + odd * 0.3), radius * (0.6 - odd * 0.25))))
-	var sheet := _sheet(run, layer, one, one.at.z < 0)
+	var sheet := _sheet(run, layer, one, one.where().z < 0)
 	mid -= sheet.origin
 	var lay := view.lay * run.size
 	var sun := Vector3(-0.45, 0.8, 0.5).normalized()
@@ -1046,6 +1820,30 @@ func _skin(run: Run, layer: Layer, art: String) -> ShaderMaterial:
 	return run.skins[key]
 
 
+## Tells the shader what the dials make of its values now.
+func _dial_skins(run: Run, layer: Layer) -> void:
+	for art: String in layer.arts:
+		var skin: ShaderMaterial = run.skins.get([layer.order, art, run.deep])
+		if skin == null:
+			continue
+		var raw := layer.raw
+		var made := layer.made
+		var form: Vector4 = skin.get_shader_parameter("uForm")
+		form.y = raw.get("points", made.form[0]) * _dialled(run, layer, "points")
+		form.z = raw.get("thin", made.form[1]) * _dialled(run, layer, "thin")
+		form.w = raw.get("split", 0) * _dialled(run, layer, "split")
+		skin.set_shader_parameter("uForm", form)
+		var cut: Vector4 = skin.get_shader_parameter("uCut")
+		cut.x = raw.get("edge", made.edge) * _dialled(run, layer, "edge")
+		cut.y = raw.get("rim", 0) * _dialled(run, layer, "rim")
+		cut.z = raw.get("warp", made.get("warp", 0)) * _dialled(run, layer, "warp")
+		skin.set_shader_parameter("uCut", cut)
+		var end: Vector4 = skin.get_shader_parameter("uFinish")
+		end.x = raw.get("light", made.light) * _dialled(run, layer, "light")
+		end.y = raw.get("bright", 1) * _dialled(run, layer, "bright")
+		skin.set_shader_parameter("uFinish", end)
+
+
 func _paint(layer: Layer, art: String, colours: Dictionary, style: Dictionary, deep: bool) -> ShaderMaterial:
 	var skin := ShaderMaterial.new()
 	var raw := layer.raw
@@ -1055,7 +1853,7 @@ func _paint(layer: Layer, art: String, colours: Dictionary, style: Dictionary, d
 	var pan: Array = noise.get("pan", made.get("pan", [0, 0]))
 	var kind: String = noise.get("kind", made.get("kind", "cloud"))
 	var polar: bool = noise.get("polar", made.get("polar", false))
-	skin.shader = _shader(deep)
+	skin.shader = _shader(deep, layer.own)
 	skin.set_shader_parameter("uNoise", _grain())
 	skin.set_shader_parameter("uArt", _picture(art) if art else null)
 	skin.set_shader_parameter("uForm", Vector4(made.id, raw.get("points", made.form[0]), raw.get("thin", made.form[1]), raw.get("split", 0)))
@@ -1120,12 +1918,17 @@ static func _load(file: String) -> Texture2D:
 	return ImageTexture.create_from_image(image)
 
 
-static func _shader(deep: bool) -> Shader:
-	if not _shaders.has(deep):
+## `own` is the code of a look that an effect brings along. It gets a shader without all the other looks, which is made ten times as fast.
+static func _shader(deep: bool, own := "") -> Shader:
+	var key := [deep, own]
+	if not _shaders.has(key):
 		var made := Shader.new()
-		made.code = (IN_WORLD if deep else IN_PICTURE).replace("//LOOK", UNIFORMS + LOOK)
-		_shaders[deep] = made
-	return _shaders[deep]
+		var text := LOOK
+		if own:
+			text = text.replace("  m = 1.0 - r; //OWN", own).replace("float kind = uForm.x, ", "const float kind = %.1f; float " % OWN.id)
+		made.code = (IN_WORLD if deep else IN_PICTURE).replace("//LOOK", UNIFORMS + text)
+		_shaders[key] = made
+	return _shaders[key]
 
 
 const UNIFORMS := """
@@ -1204,6 +2007,14 @@ vec3 ramp(float v) {
   return mix(c, uC4, clamp(v - 3.0, 0.0, 1.0));
 }
 float turn_of(float x) { return x * 0.5; }
+// For looks that an effect brings along: the three kinds of noise, each from 0 to 1, and a turn by degrees.
+float noise_cloud(vec2 q) { return texture(uNoise, q).r; }
+float noise_streak(vec2 q) { return texture(uNoise, q).g; }
+float noise_cell(vec2 q) { return texture(uNoise, q).b; }
+vec2 rotated(vec2 q, float degrees) { float c = cos(degrees * 0.0174533), s = sin(degrees * 0.0174533); return vec2(q.x * c - q.y * s, q.x * s + q.y * c); }
+void own(vec2 p, vec2 bent, float r, float turn, float t, float age, float seed, float n, float points, float thin, float lit, inout float m, inout float v, inout float halo) {
+  m = 1.0 - r; //OWN
+}
 vec4 shown(vec2 p, vec4 a, vec4 b) {
   float kind = uForm.x, points = uForm.y, thin = uForm.z, seed = a.y, gone = a.w, heat = b.x, lit = b.y, shape = b.z, age = b.w, edge = uCut.x;
   float r = length(p) + 0.0001, turn = atan(p.y, p.x + 0.00001) / 6.2831853;
@@ -1341,7 +2152,8 @@ vec4 shown(vec2 p, vec4 a, vec4 b) {
     m = clamp((1.15 - back - 1.7 * torn * pow(1.0 - u, 0.8)) * 2.2, 0.0, 1.0) * smoothstep(0.0, 0.1, u);
     halo = 0.5 * exp(-max(0.0, back - 0.7) * wide / 0.16) * u * u * (1.0 - smoothstep(0.75, 1.0, abs(p.y))) * (1.0 - smoothstep(0.85, 1.0, u));
     n = 1.0;
-  } else { m = pow(clamp(1.0 - lit, 0.0, 1.0), thin) * smoothstep(-1.0, -0.8, p.y) + 0.12; }
+  } else if (kind == 19.0) own(p, s, r, turn, a.x, age, seed, n, points, thin, lit, m, v, halo);
+  else { m = pow(clamp(1.0 - lit, 0.0, 1.0), thin) * smoothstep(-1.0, -0.8, p.y) + 0.12; }
   m = clamp(m, 0.0, 1.6);
   float body = kind == 5.0 ? m : m * mix(1.0, 0.2 + n * 1.25, uKind.w), eaten = body - gone * (1.0 + edge) * (kind == 5.0 ? 1.0 : 0.4 + 0.9 * (1.0 - grain(q * vec2(1.0, 0.9) + drift.yx)));
   // An arc or a wake is eaten in strokes along its way, its oldest end first.

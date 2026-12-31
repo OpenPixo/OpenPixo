@@ -1,6 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { GAME_EFFECT_DIR, type EngineProfile, type GameEffectKitResponse, type GameEffectNames } from '@openpixo/contracts';
+import { GAME_EFFECT_DIR, type EngineProfile, type GameEffect, type GameEffectKitResponse, type GameEffectNames } from '@openpixo/contracts';
 import { asJavaScript, gameDataFolder, gameSdkFile, readSdkFile } from '../sdk-file.js';
 
 const HOME = 'openpixo-effects', WEB = 'pixo-effects';
@@ -20,7 +20,8 @@ export async function gameEffectKit(projectDir: string, sdkDir: string, profile:
 }
 
 /** What the player knows by itself. It is asked instead of being copied here. */
-export async function askPlayer(script: string): Promise<GameEffectNames & { noise(size: number): Uint8Array }> {
-  const { LOOKS, COLOURS, noisePicture } = await import(`data:text/javascript;base64,${Buffer.from(script).toString('base64')}`) as { LOOKS: object; COLOURS: object; noisePicture(size: number): Uint8Array };
-  return { looks: Object.keys(LOOKS), colours: Object.keys(COLOURS), noise: noisePicture };
+export interface EffectPlayer extends GameEffectNames { noise(size: number): Uint8Array; /** The effect with those that it uses in their place. */ whole(effect: GameEffect, find: (name: string) => GameEffect, above: readonly string[]): GameEffect }
+export async function askPlayer(script: string): Promise<EffectPlayer> {
+  const { LOOKS, COLOURS, noisePicture, wholeEffect } = await import(`data:text/javascript;base64,${Buffer.from(script).toString('base64')}`) as { LOOKS: object; COLOURS: object; noisePicture: EffectPlayer['noise']; wholeEffect: EffectPlayer['whole'] };
+  return { looks: Object.keys(LOOKS), colours: Object.keys(COLOURS), noise: noisePicture, whole: wholeEffect };
 }

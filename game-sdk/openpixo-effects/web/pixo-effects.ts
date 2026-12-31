@@ -16,8 +16,22 @@ export type EffectPlace = 'ground' | 'among' | 'front';
 export type EffectMesh = 'card' | 'floor' | 'wall' | 'dome' | 'arc' | 'beam' | 'trail' | 'chunk';
 export interface EffectLayer {
   name?: string;
-  /** What it looks like, a name of LOOKS. */
+  /** What it looks like: a name of LOOKS or of the effect's own `looks`. `none` is not seen and only carries other layers. */
   look: string;
+  /** Instead of a look: another effect, whose layers all come in here, later by `at`, moved by `from`, larger by `scale`, thrown by `of` and `when`. */
+  use?: string; scale?: number;
+  /** Its pieces begin at the pieces of the layer with this name: as those are `born` (with `every` again and again while they live), each time one `lands`, or where it `ends`. */
+  of?: string; when?: 'born' | 'lands' | 'ends';
+  /** Ends where it lands. */
+  breaks?: boolean;
+  /** How much of the speed of the piece it begins at goes over to it. */
+  carry?: number;
+  /** Begins somewhere on a line through these points, or on a shape that the game gives by this name. A `trail` along a shape is the way that its two ends took. */
+  along?: string | [number, number, number][];
+  /** Begins where the effect points at (`to`). A beam ends there. */
+  there?: boolean;
+  /** By the name of a dial: what its own values are multiplied with, as curves over that dial. */
+  by?: Record<string, Record<string, Curve>>;
   /** The body it lies on. `card` always faces the viewer. */
   mesh?: EffectMesh;
   /** Colours from dark to bright: a name of `colours` of the effect or of COLOURS, or two to six colours. */
@@ -48,6 +62,8 @@ export interface EffectLayer {
   flare?: number; sweep?: number; band?: number; open?: Curve;
   /** Numbers of the look: `points` of a star or seal, `thin` lines or edges. */
   points?: number; thin?: number;
+  /** How many seconds back a trail reaches at most: 0.6 behind a piece, 0.15 behind a blade, any time behind the effect itself. */
+  keep?: number;
   /** How far its colours part, as in a lens that gets too much light: 0.05. It is drawn three times, so only for short flashes. */
   split?: number;
   /** Noise over the shape: which, how often it repeats, where it slides each second, how much of it shows. */
@@ -61,7 +77,7 @@ export interface EffectLayer {
   heat?: Curve;
 }
 /** What the game itself does at that moment. `strength` of a shake is in pixels. */
-export interface EffectCue { do: string; at?: number; seconds?: number; strength?: number; [field: string]: unknown }
+export interface EffectCue { do: string; at?: number; seconds?: number; strength?: number; /** Said by each piece of this layer. */ of?: string; when?: 'born' | 'lands' | 'ends'; [field: string]: unknown }
 export interface Effect {
   /** In a 2D game, how much the floor is squashed: 1 seen from above, 0.5 at an angle, 0.15 from the side. */
   flat?: number;
@@ -69,9 +85,15 @@ export interface Effect {
   colours?: Record<string, string[]>;
   /** The game's own way of drawing: flat steps of colour, and pixels this large. */
   style?: { steps?: number; pixel?: number };
+  /** Values the game changes while the effect runs, and what they are at first. Layers follow them with `by`. */
+  dials?: Record<string, number>;
+  /** Looks of its own: lines of shader code that work out `m`, and `v` and `halo` if they like. */
+  looks?: Record<string, string | string[]>;
   layers: EffectLayer[]; cues?: EffectCue[];
 }
 export interface Spot { x: number; y: number; z?: number }
+/** Places of the game. A line runs through them. Those with a direction away from the shape are single dots of an outline or a surface. */
+export type Shape = readonly (Spot & { out?: Spot })[];
 export interface PlayOptions {
   size?: number;
   /** In a 2D game radians on the screen. In a 3D game a direction in the world. */
@@ -79,6 +101,10 @@ export interface PlayOptions {
   seed?: number;
   /** Other colours than the effect's own, by the same names. */
   colours?: Record<string, string[]>;
+  dials?: Record<string, number>;
+  /** What it points at, a place of the game. */
+  to?: Spot;
+  shapes?: Record<string, Shape>;
 }
 
 interface Look { id: number; form: [number, number]; mix: number; scale: [number, number]; pan: [number, number]; kind: 'cloud' | 'streak' | 'cell'; polar?: boolean; warp: number; edge: number; light: number; mesh?: EffectMesh }
@@ -104,7 +130,10 @@ export const LOOKS: Record<string, Look> = {
   art: look(16, [0, 0], 0, 0.15),
   wake: look(18, [0, 0], 0.45, 0.35, 1, { mesh: 'trail', scale: [1, 0.35], pan: [0, -1.1], kind: 'streak', warp: 0.06 }),
   shell: look(17, [0, 2], 1, 0.7, 0.5, { mesh: 'dome', scale: [2, 1], pan: [0.05, -0.2], warp: 0.06 }),
+  none: look(-1, [0, 0], 1, 1),
 };
+/** What a look that the effect brings along starts from. */
+export const OWN = look(19, [5, 0.05], 1, 0.3);
 /** Colours from dark to bright that every effect can name. */
 export const COLOURS: Record<string, string[]> = {
   fire: ['1c0502', '8f1c06', 'f2600c', 'ffbe45', 'fff3cf'], ember: ['2a0702', '7d1404', 'd4400a', 'ff8a24', 'ffd98a'], blaze: ['17110f', '3a201c', 'c23c0c', 'ff9c2c', 'fff0c0'],
@@ -120,6 +149,7 @@ const add = (a: V3, b: V3, k = 1): V3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2]
 const times = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const unit = (a: V3): V3 => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
 /** How the game looks at the effect. `right` and `up` lie in the picture, `back` points to the viewer. */
@@ -132,15 +162,119 @@ export function flatView(flat: number): View {
   return { right: [1, 0, 0], up: [0, rise / k, -flat / k], back: unit([0, flat, rise]), flat: true, place: (from, [x, y, z]) => [from.x + x * from.size, from.y + (z * flat - y * rise) * from.size, 0] };
 }
 
+/** A layer as the player uses it, with the layers whose pieces begin at its own. */
+interface Part {
+  layer: EffectLayer; look: Look; mesh: EffectMesh; own: string; born: number[]; lands: number[]; ends: number[]; cues: EffectCue[];
+  /** Something begins at its pieces while they live. */
+  throws: boolean;
+  /** Stays on the piece it begins at, instead of being left behind. */
+  held: boolean;
+  /** Its pieces remember where they were, every so many seconds, for the trails behind them. 0: they do not. */
+  mark: number;
+}
+const LENGTHS = ['size', 'high', 'ring', 'speed', 'gravity', 'pull', 'stir', 'along'] as const;
+const larger = (value: any, k: number): any => typeof value === 'number' ? value * k : Array.isArray(value) ? value.map(one => larger(one, k)) : value;
+/** The effect with the layers of every effect that it uses in their place. What both name, a colour, a dial or a look, is that of the outer one. */
+export function wholeEffect(effect: Effect, find: (name: string) => Effect, above: readonly string[] = []): Effect {
+  if (!effect.layers.some(layer => layer.use !== undefined)) return effect;
+  const whole: Effect = { ...effect, layers: [], cues: [...effect.cues ?? []] };
+  for (const outer of effect.layers) {
+    const { use, at = 0, from = [0, 0, 0], scale = 1, of, when, place } = outer;
+    if (use === undefined) { whole.layers.push(outer); continue; }
+    if (above.includes(use)) throw new Error(`The effect "${use}" uses itself`);
+    const inner = wholeEffect(find(use), find, [...above, use]), key = `${use} ${whole.layers.length}: `, begins = of === undefined ? {} : { of, when: when ?? 'born' as const };
+    for (const name of ['colours', 'dials', 'looks'] as const) if (inner[name]) Object.assign(whole, { [name]: { ...inner[name], ...whole[name] } });
+    inner.layers.forEach((layer, i) => {
+      const made: EffectLayer = { ...layer };
+      if (scale !== 1) {
+        made.size ??= 100;
+        if (typeof layer.along !== 'string') made.high ??= 100;
+        if (made.stretch) made.stretch /= scale;
+        for (const length of LENGTHS) if (made[length] !== undefined) made[length] = larger(made[length], scale);
+        if (made.from) made.from = larger(made.from, scale);
+      }
+      made.name = key + (layer.name ?? i);
+      if (place) made.place = place;
+      if (layer.of !== undefined) made.of = key + layer.of; else {
+        const own = made.from ?? [0, 0, 0];
+        Object.assign(made, begins, { at: (layer.at ?? 0) + at });
+        made.from = [0, 1, 2].map(k => { const span = own[k]!, more = from[k] as number; return typeof span === 'number' ? span + more : [span[0] + more, span[1] + more]; }) as [Span, Span, Span];
+      }
+      whole.layers.push(made);
+    });
+    for (const cue of inner.cues ?? []) whole.cues!.push(cue.of !== undefined ? { ...cue, of: key + cue.of } : { ...cue, ...begins, at: (cue.at ?? 0) + at });
+  }
+  return whole;
+}
+/** So many seconds of its way a piece remembers for a trail. By time and not by distance, so that every engine remembers the same places. */
+const KEEP = 0.6;
+const topOf = (span: Span | undefined) => span === undefined ? 100 : typeof span === 'number' ? span : span[1];
+function partsOf(effect: Effect): Part[] {
+  const named = new Map<string, Part>(), parts = effect.layers.map((layer): Part => {
+    const own = effect.looks?.[layer.look], made = own === undefined ? LOOKS[layer.look] ?? LOOKS.soft! : OWN, mesh = layer.mesh ?? made.mesh ?? 'card';
+    const part: Part = { layer, look: made, mesh, own: own === undefined ? '' : [own].flat().join('\n'), born: [], lands: [], ends: [], cues: (effect.cues ?? []).filter(cue => cue.of !== undefined && cue.of === layer.name), held: layer.of !== undefined && (layer.when ?? 'born') === 'born' && (layer.follows === true || (mesh === 'trail' && layer.along === undefined)), mark: 0, throws: false };
+    part.throws = part.cues.length > 0;
+    if (layer.name !== undefined && !named.has(layer.name)) named.set(layer.name, part);
+    return part;
+  });
+  parts.forEach((part, order) => {
+    const { layer } = part, from = layer.of === undefined ? undefined : named.get(layer.of);
+    if (!from) return;
+    from.throws = true;
+    from[layer.when ?? 'born'].push(order);
+    if (part.held && part.mesh === 'trail') from.mark = Math.max(from.mark, (layer.keep ?? KEEP) / 20);
+  });
+  return parts;
+}
+
 interface Live {
-  layer: EffectLayer; look: Look; run: EffectRun; order: number; t: number; life: number; at: V3; go: V3; turn: number; spin: number; tilt: number; lean: number; size: number; high: number; seed: number; flip: number; art: string; axis: V3; home: Middle; way: V3;
+  part: Part; layer: EffectLayer; look: Look; run: EffectRun; order: number; t: number; life: number; at: V3; go: V3; turn: number; spin: number; tilt: number; lean: number; size: number; high: number; seed: number; flip: number; art: string; axis: V3; home: Middle; way: V3;
+  /** Where it began, if that is not the spot of the effect. `at` is counted from there. */
+  mid: V3;
+  /** The piece it stays on. */
+  on: Live | null;
+  /** Forward and sideways, for one that began at another piece. */
+  front: Front | null;
+  /** Its life ended in this frame. */
+  over: boolean;
+  gone: boolean;
+  /** Those that stay on it as long as it lives. */
+  held: Live[];
+  /** When it throws each of its layers next, and how often it has thrown. */
+  due: number[]; thrown: number;
+  /** How hard it has just landed beside the first time, how fast that was, and whether it lies still by now. */
+  hit: number; first: number; rests: boolean;
+  path: Mark[];
+}
+interface Mark { t: number; at: V3 }
+interface Front { ahead: V3; side: V3 }
+const sideOf = (ahead: V3): V3 => Math.abs(ahead[1]) > 0.95 ? [0, 0, 1] : unit(cross(ahead, [0, 1, 0]));
+/** Where a piece flies. One that stands still looks where it was thrown. */
+const facing = ({ go, way }: Live): Front => { const ahead = unit(Math.hypot(go[0], go[1], go[2]) > 1 ? go : way); return { ahead, side: sideOf(ahead) }; };
+const frontOf = (one: Live): Front => one.on ? facing(one.on) : one.front ?? one.run;
+/** Where a piece is, seen from the spot of the effect. */
+const where = (one: Live): V3 => add(one.at, one.on ? where(one.on) : one.layer.there && one.layer.follows && one.part.mesh !== 'beam' ? one.run.goal : one.mid);
+/** What the dials make of one value of a layer. */
+function dialled(run: EffectRun, { by }: EffectLayer, key: string): number {
+  if (!by) return 1;
+  let k = 1;
+  for (const dial in by) { const keys = by[dial]![key]; if (keys !== undefined) k *= curve(keys, run.dials[dial] ?? 0); }
+  return k;
 }
 /** One effect that was started. Only one with `every` or `follows` has to be moved and stopped. */
 export class EffectRun {
   readonly effect: Effect;
   readonly size: number;
   readonly colours: Record<string, string[]>;
-  readonly path: { t: number; at: V3 }[] = [];
+  readonly path: Mark[] = [];
+  readonly parts: Part[];
+  /** In a 3D world, not in a picture. */
+  readonly deep: boolean;
+  readonly dials: Record<string, number>;
+  readonly shapes: Record<string, Shape> = {};
+  /** The way that both ends of a shape took. */
+  readonly traces: Record<string, { t: number; a: V3; b: V3 }[]> = {};
+  private target: Spot | null = null;
   x: number; y: number; z: number;
   /** Forward and sideways for what is `aimed`. */
   ahead: V3 = [1, 0, 0];
@@ -148,32 +282,57 @@ export class EffectRun {
   time = 0;
   stopped = false;
   dice: number;
-  /** How often each layer has thrown. */
+  /** How often each layer has thrown, and when it throws next. */
   throws: number[];
-  constructor(effect: Effect, spot: Spot, size: number, colours: Record<string, string[]>, seed: number) {
+  due: number[];
+  constructor(effect: Effect, parts: Part[], spot: Spot, size: number, colours: Record<string, string[]>, seed: number, deep: boolean, dials: Record<string, number> = {}) {
     this.effect = effect;
+    this.parts = parts;
+    this.deep = deep;
+    this.dials = { ...effect.dials };
+    this.due = effect.layers.map(layer => layer.at ?? 0);
     this.size = size;
     this.colours = colours;
     this.x = spot.x; this.y = spot.y; this.z = spot.z ?? 0;
     this.dice = (Math.max(1, Math.floor(seed)) * 7919) % 2147483647 || 1;
     this.throws = effect.layers.map(() => 0);
+    for (const [dial, value] of Object.entries(dials)) this.set(dial, value);
+  }
+  /** Turns a dial of the effect. */
+  set(dial: string, value: number): void {
+    if (!(dial in this.dials)) throw new Error(`This effect has no dial "${dial}". It has ${Object.keys(this.dials).join(', ') || 'none'}`);
+    this.dials[dial] = value;
+  }
+  /** Points at a place of the game, and goes on pointing at it when it moves. */
+  to(x: number, y: number, z = 0): void { this.target = { x, y, z }; this.ahead = unit(this.goal); this.side = sideOf(this.ahead); }
+  /** What it points at, seen from its spot. Without a target something three figures ahead. */
+  get goal(): V3 { return this.target ? this.inside(this.target, true) : times(this.ahead, 300); }
+  /** Gives a shape that layers begin at with `along`, or changes it: the hilt and the tip of a blade in every frame, an outline from outlineOf(). */
+  shape(name: string, points: Shape): void { this.shapes[name] = points; }
+  /** A place of the game as one of the effect. In a picture it is on the floor, or above the spot. */
+  inside({ x, y, z = 0 }: Spot, floor = false): V3 {
+    const flat = this.effect.flat ?? 0.5, dx = (x - this.x) / this.size, dy = (y - this.y) / this.size;
+    return this.deep ? [dx, dy, (z - this.z) / this.size] : floor && flat >= 0.3 ? [dx, 0, dy / flat] : [dx, -dy / Math.sqrt(1 - flat * flat * 0.8), 0];
   }
   /** Radians on the screen in a 2D game, a direction in a 3D game. */
   aim(aim: number | [number, number, number]): void {
     const flat = this.effect.flat ?? 0.5;
     // Seen from the side it points up and down in the picture. Otherwise it points along the floor.
     this.ahead = typeof aim !== 'number' ? unit(aim) : flat < 0.3 ? [Math.cos(aim), -Math.sin(aim), 0] : unit([Math.cos(aim), 0, Math.sin(aim) / flat]);
-    this.side = Math.abs(this.ahead[1]) > 0.95 ? [0, 0, 1] : unit(cross(this.ahead, [0, 1, 0]));
+    this.side = sideOf(this.ahead);
+    this.target = null;
   }
-  move(x: number, y: number, z = 0): void { this.x = x; this.y = y; this.z = z; }
+  move(x: number, y: number, z = 0): void { this.x = x; this.y = y; this.z = z; if (this.target) this.to(this.target.x, this.target.y, this.target.z); }
   /** Throws nothing more. What flies already lives on. */
   stop(): void { this.stopped = true; }
 }
 
 /** Everything one layer of one effect shows now, as triangles. */
-export interface Batch { layer: EffectLayer; look: Look; run: EffectRun; order: number; art: string; place: EffectPlace; /** Behind the spot of the effect, or in front of it. */ behind: boolean; data: number[] }
+export interface Batch { layer: EffectLayer; look: Look; /** The code of a look that the effect brings along. */ own: string; run: EffectRun; order: number; art: string; place: EffectPlace; /** Behind the spot of the effect, or in front of it. */ behind: boolean; data: number[] }
 /** Numbers of one corner: where and how clear of the floor, where on the shape, (life, seed, strength, eaten), (heat, light on it, width beside height, age). */
 export const CORNER = 14;
+/** Pieces that begin at others are not thrown while so many are on the screen: a chain of them could go on growing. */
+const MOST = 2500;
 
 export class PixoEffects {
   /** How fast effects run beside the game: 0.2 during a hit-stop. */
@@ -184,13 +343,20 @@ export class PixoEffects {
   private played = 0;
   private readonly find: (name: string) => Effect;
   private readonly onCue: (cue: EffectCue) => void;
-  constructor(find: (name: string) => Effect, onCue: (cue: EffectCue) => void = () => {}) { this.find = find; this.onCue = onCue; }
+  private readonly deep: boolean;
+  private readonly ready = new WeakMap<Effect, { effect: Effect; parts: Part[] }>();
+  constructor(find: (name: string) => Effect, onCue: (cue: EffectCue) => void = () => {}, deep = false) { this.find = find; this.onCue = onCue; this.deep = deep; }
 
-  play(effect: string | Effect, spot: Spot, { size = 1, aim, seed = ++this.played, colours = {} }: PlayOptions = {}): EffectRun {
-    const made = typeof effect === 'string' ? this.find(effect) : effect, run = new EffectRun(made, spot, size, { ...COLOURS, ...made.colours, ...colours }, seed);
+  play(effect: string | Effect, spot: Spot, { size = 1, aim, seed = ++this.played, colours = {}, dials, to, shapes = {} }: PlayOptions = {}): EffectRun {
+    const given = typeof effect === 'string' ? this.find(effect) : effect;
+    let ready = this.ready.get(given);
+    if (!ready) { const whole = wholeEffect(given, this.find, typeof effect === 'string' ? [effect] : []); this.ready.set(given, ready = { effect: whole, parts: partsOf(whole) }); }
+    const made = ready.effect, run = new EffectRun(made, ready.parts, spot, size, { ...COLOURS, ...made.colours, ...colours }, seed, this.deep, dials);
     if (aim !== undefined) run.aim(aim);
+    if (to) run.to(to.x, to.y, to.z);
+    for (const [name, points] of Object.entries(shapes)) run.shape(name, points);
     this.runs.push(run);
-    for (const cue of made.cues ?? []) this.cues.push({ cue, wait: cue.at ?? 0 });
+    for (const cue of made.cues ?? []) if (cue.of === undefined) this.cues.push({ cue, wait: cue.at ?? 0 });
     this.throw(run);
     this.tell(0);
     return run;
@@ -202,16 +368,31 @@ export class PixoEffects {
   advance(seconds: number): void {
     const dt = seconds * this.pace;
     this.tell(dt);
-    for (let i = this.live.length - 1; i >= 0; i--) if (!step(this.live[i]!, dt)) this.live.splice(i, 1);
+    // All of them move before any of them throws, so that what rides on another one is where that one is now.
+    for (const one of this.live) one.over = !step(one, dt);
+    for (const one of this.live.filter(({ over, part }) => over || part.throws).reverse().sort((a, b) => a.order - b.order)) if (!one.gone) this.tend(one, !one.over);
+    let kept = 0;
+    for (const one of this.live) if (!one.gone) this.live[kept++] = one;
+    this.live.length = kept;
     for (const run of this.runs) {
       run.time += dt;
-      if (dt > 0 && !run.stopped) run.path.push({ t: run.time, at: [run.x, run.y, run.z] });
+      if (dt > 0 && !run.stopped) {
+        run.path.push({ t: run.time, at: [run.x, run.y, run.z] });
+        for (const { mesh, layer: { along } } of run.parts) {
+          const points = mesh === 'trail' && typeof along === 'string' ? run.shapes[along] : undefined, trace = points && (run.traces[along as string] ??= []);
+          if (!trace || points.length < 2 || trace.at(-1)?.t === run.time) continue;
+          const [a, b] = [points[0]!, points.at(-1)!].map(({ x, y, z = 0 }): V3 => [x, y, z]);
+          trace.push({ t: run.time, a: a!, b: b! });
+          if (trace.length > 90) trace.shift();
+        }
+      }
       if (run.path.length > 90) run.path.shift();
       this.throw(run);
     }
+    this.tell(0);
     for (let i = this.runs.length - 1; i >= 0; i--) {
       const run = this.runs[i]!;
-      if (run.stopped ? !this.live.some(one => one.run === run) : !run.effect.layers.some((layer, k) => isEndless(layer) || !run.throws[k]) && !this.live.some(one => one.run === run)) this.runs.splice(i, 1);
+      if (run.stopped ? !this.live.some(one => one.run === run) : !run.effect.layers.some((layer, k) => layer.of === undefined && (isEndless(layer) || !run.throws[k])) && !this.live.some(one => one.run === run)) this.runs.splice(i, 1);
     }
   }
   /** Takes every effect off the screen at once. */
@@ -226,27 +407,76 @@ export class PixoEffects {
   private throw(run: EffectRun): void {
     if (run.stopped) return;
     run.effect.layers.forEach((layer, order) => {
-      for (;;) {
-        const thrown = run.throws[order]!, late = run.time - (layer.at ?? 0) - thrown * (layer.every ?? 0);
-        if (late < 0 || (thrown > 0 && !layer.every)) return;
-        run.throws[order] = thrown + 1;
-        this.spawn(run, layer, order, late);
+      if (layer.of !== undefined) return;
+      while (run.due[order]! <= run.time) {
+        const late = run.time - run.due[order]!;
+        run.throws[order]!++;
+        run.due[order] = layer.every ? run.due[order]! + again(run, layer) : Infinity;
+        this.spawn(run, order, late);
       }
     });
   }
-  private spawn(run: EffectRun, layer: EffectLayer, order: number, late: number): void {
-    const count = layer.count ?? 1, made = LOOKS[layer.look] ?? LOOKS.soft!, arts = layer.art === undefined ? [''] : Array.isArray(layer.art) ? layer.art : [layer.art];
+  /** Throws what begins at this piece: while it lives, where it has landed, and where it ends. */
+  private tend(one: Live, alive: boolean): void {
+    const { part, run } = one;
+    if (one.t >= 0) {
+      const until = Math.min(one.t, one.life);
+      part.born.forEach((order, i) => {
+        const { layer } = run.parts[order]!;
+        while (one.due[i]! <= until) {
+          const late = one.t - one.due[i]!, back = until - one.due[i]!;
+          one.due[i] = layer.every ? one.due[i]! + again(run, layer) : Infinity;
+          this.spawn(run, order, late, one, 1, back);
+        }
+      });
+      if (one.first && one.hit) this.happens(one, 'lands', 0, one.hit);
+      one.hit = 0;
+    }
+    if (alive) return;
+    if (one.life !== Infinity) this.happens(one, 'ends', one.t - one.life); else this.happens(one, 'ends', 0);
+    one.gone = true;
+    for (const held of one.held) if (!held.gone) this.tend(held, false);
+  }
+  private happens(one: Live, moment: 'lands' | 'ends', late: number, force = 1): void {
+    for (const order of one.part[moment]) this.spawn(one.run, order, late - (one.run.parts[order]!.layer.at ?? 0), one, force);
+    for (const cue of one.part.cues) if (cue.when === moment) this.cues.push({ cue, wait: cue.at ?? 0 });
+  }
+  /** `from` is the piece it begins at, `force` how hard that one landed, `back` how long ago it was at this place. */
+  private spawn(run: EffectRun, order: number, late: number, from?: Live, force = 1, back = 0): void {
+    if (from && this.live.length >= MOST) return;
+    const part = run.parts[order]!, { layer, look: made, held } = part, arts = layer.art === undefined ? [''] : Array.isArray(layer.art) ? layer.art : [layer.art], nth = from ? from.thrown++ : run.throws[order]! - 1;
+    // Pieces that begin at others roll dice of their own, so that it does not matter who is asked first.
+    const dice: Dice = from ? { dice: (Math.round(from.seed * 2147483647) + (order + 1) * 7919 + (nth + 1) * 104729) % 2147483647 || 1 } : run;
+    const roll = () => rolled(dice), pick = (key: 'life' | 'rise' | 'ring' | 'speed' | 'turn' | 'spin' | 'tilt' | 'lean' | 'size' | 'high', none = 0) => picked(dice, layer[key], none) * dialled(run, layer, key);
+    let count = layer.count ?? 1;
+    // A dial thins them out evenly: half of one piece is one piece every second time.
+    if (layer.by) { const part2 = dialled(run, layer, 'count'); if (part2 !== 1) count = Math.floor(count * part2 + roll()); }
     // What stays behind is left where the effect is now.
-    const home: Middle = layer.follows ? run : { x: run.x, y: run.y, z: run.z, size: run.size };
+    const home: Middle = held || (!from && layer.follows) ? from?.home ?? run : from && from.home !== run ? from.home : { x: run.x, y: run.y, z: run.z, size: run.size };
+    const front = from && layer.aimed ? facing(from) : null, { ahead, side } = front ?? run, turned = (v: V3): V3 => layer.aimed ? add(add([0, v[1], 0], ahead, v[0]), side, v[2]) : v;
+    const root: V3 = !from || held ? [0, 0, 0] : add(where(from), from.go, -back), over = (layer.over ?? 0) * dialled(run, layer, 'over');
     for (let i = 0; i < count; i++) {
-      const wait = (layer.over ?? 0) * (i + roll(run) * 0.6) / count, life = layer.life === undefined ? (layer.follows ? Infinity : 0.4) : pick(run, layer.life);
-      // Spread evenly round the range with some play, so that no piece hides another and none looks ruled.
-      const { angle } = layer, yaw = (Array.isArray(angle) ? angle[0] + (angle[1] - angle[0]) * (i + 0.5 + (roll(run) - 0.5) * 0.9) / count : angle ?? 0) * RAD, rise = pick(run, layer.rise) * RAD;
-      const way: V3 = [Math.cos(yaw) * Math.cos(rise), Math.sin(rise), Math.sin(yaw) * Math.cos(rise)], from: V3 = [pick(run, layer.from?.[0]), pick(run, layer.from?.[1]), pick(run, layer.from?.[2])];
-      const ring = pick(run, layer.ring), speed = pick(run, layer.speed), turned = (v: V3): V3 => layer.aimed ? add(add([0, v[1], 0], run.ahead, v[0]), run.side, v[2]) : v;
-      const one: Live = { layer, look: made, run, order, t: -wait, life, at: turned(add(from, way, ring)), go: turned([way[0] * speed, way[1] * speed, way[2] * speed]), turn: pick(run, layer.turn) * RAD, spin: pick(run, layer.spin) * RAD, tilt: pick(run, layer.tilt) * RAD, lean: pick(run, layer.lean) * RAD,
-        size: pick(run, layer.size, 100), high: pick(run, layer.high, 100), seed: roll(run), flip: layer.flip && roll(run) < 0.5 ? -1 : 1, art: arts[(run.throws[order]! - 1 + i) % arts.length]!, axis: unit([roll(run) - 0.5, roll(run) - 0.5, roll(run) - 0.5]), home, way: turned(way) };
-      if (step(one, late)) this.live.push(one);
+      const wait = over * (i + roll() * 0.6) / count, life = layer.life === undefined ? (layer.follows || held ? Infinity : 0.4) : pick('life');
+      const start = layer.along === undefined || part.mesh === 'trail' ? null : begin(run, layer, i, count, dice);
+      // The game has not given this shape yet.
+      if (start === undefined) return;
+      let way: V3;
+      if (start?.way) way = start.way; else {
+        // Spread evenly round the range with some play, so that no piece hides another and none looks ruled.
+        const { angle } = layer, yaw = (Array.isArray(angle) ? angle[0] + (angle[1] - angle[0]) * (i + 0.5 + (roll() - 0.5) * 0.9) / count : angle ?? 0) * RAD, rise = pick('rise') * RAD;
+        way = [Math.cos(yaw) * Math.cos(rise), Math.sin(rise), Math.sin(yaw) * Math.cos(rise)];
+      }
+      const spot: V3 = [picked(dice, layer.from?.[0]), picked(dice, layer.from?.[1]), picked(dice, layer.from?.[2])], ring = pick('ring'), speed = pick('speed'), out = start?.way ? way : turned(way);
+      const at = add(add(turned(spot), out, ring), start?.at ?? [0, 0, 0]), go = from && layer.carry ? add(times(out, speed), from.go, layer.carry) : times(out, speed), far = layer.there === true;
+      const one: Live = { part, layer, look: made, run, order, t: -wait, life, at, go, turn: pick('turn') * RAD, spin: pick('spin') * RAD, tilt: pick('tilt') * RAD, lean: pick('lean') * RAD,
+        size: pick('size', 100) * force, high: pick('high', 100) * force, seed: roll(), flip: layer.flip && roll() < 0.5 ? -1 : 1, art: arts[(nth + i) % arts.length]!, axis: unit([roll() - 0.5, roll() - 0.5, roll() - 0.5]), home, way: far && part.mesh === 'beam' ? run.goal : out,
+        mid: far && part.mesh !== 'beam' ? add(root, run.goal) : root, on: held ? from! : null, front, over: false, gone: false, held: [], due: part.born.map(k => run.parts[k]!.layer.at ?? 0), thrown: 0, hit: 0, first: 0, rests: false, path: [] };
+      if (part.mark) one.path.push({ t: 0, at: where(one) });
+      for (const cue of part.cues) if ((cue.when ?? 'born') === 'born') this.cues.push({ cue, wait: (cue.at ?? 0) + wait });
+      const alive = step(one, late);
+      if (alive) { this.live.push(one); if (held && life === Infinity) from!.held.push(one); }
+      if (alive && one.t < 0) continue;
+      this.tend(one, alive);
     }
   }
 
@@ -254,10 +484,10 @@ export class PixoEffects {
   build(view: (run: EffectRun) => View): Batch[] {
     const batches = new Map<string, Batch>(), ids = new Map(this.runs.map((run, i) => [run, i]));
     for (const one of this.live) {
-      if (one.t < 0) continue;
-      const { layer, run, look: made } = one, seen = view(run), place = layer.place ?? (layer.mesh === 'floor' || (!layer.mesh && made.mesh === 'floor') ? 'ground' : 'among');
+      if (one.t < 0 || one.look.id < 0) continue;
+      const { layer, run, look: made, part: { own, mesh } } = one, seen = view(run), place = layer.place ?? (mesh === 'floor' ? 'ground' : 'among');
       const out = (behind: boolean) => {
-        const key = `${ids.get(run) ?? -1}/${one.order}/${behind}/${one.art}`, batch = batches.get(key) ?? { layer, look: made, run, order: one.order, art: one.art, place, behind, data: [] };
+        const key = `${ids.get(run) ?? -1}/${one.order}/${behind}/${one.art}`, batch = batches.get(key) ?? { layer, look: made, own, run, order: one.order, art: one.art, place, behind, data: [] };
         batches.set(key, batch);
         return batch.data;
       };
@@ -268,8 +498,28 @@ export class PixoEffects {
 }
 
 const isEndless = (layer: EffectLayer) => Boolean(layer.every) || (layer.follows === true && layer.life === undefined);
-function roll(run: EffectRun): number { run.dice = (run.dice * 48271) % 2147483647; return run.dice / 2147483647; }
-const pick = (run: EffectRun, span: Span | undefined, none = 0): number => span === undefined ? none : typeof span === 'number' ? span : span[0] + (span[1] - span[0]) * roll(run);
+interface Dice { dice: number }
+function rolled(dice: Dice): number { dice.dice = (dice.dice * 48271) % 2147483647; return dice.dice / 2147483647; }
+const picked = (dice: Dice, span: Span | undefined, none = 0): number => span === undefined ? none : typeof span === 'number' ? span : span[0] + (span[1] - span[0]) * rolled(dice);
+/** Seconds until a layer throws again. */
+const again = (run: EffectRun, layer: EffectLayer) => Math.max(0.005, layer.every! * dialled(run, layer, 'every'));
+/** Where on its shape a piece begins, and where away from the shape is, if the layer does not say where it flies. Nothing while there is no shape. */
+function begin(run: EffectRun, { along, angle, rise }: EffectLayer, i: number, count: number, dice: Dice): { at: V3; way?: V3 } | undefined {
+  const given = typeof along === 'string' ? run.shapes[along] : undefined, points = typeof along === 'string' ? given?.map(one => run.inside(one)) : along;
+  if (!points?.length) return undefined;
+  const free = angle === undefined && rise === undefined, lot = rolled(dice);
+  if (given?.[0]!.out) {
+    const k = Math.min(points.length - 1, Math.floor(lot * points.length)), { x, y, z = 0 } = given[k]!.out ?? { x: 0, y: 0 };
+    return { at: points[k]!, ...(free ? { way: unit(run.deep ? [x, y, z] : [x, -y, 0]) } : {}) };
+  }
+  const long = points.map((p, k) => k ? Math.hypot(...add(p, points[k - 1]!, -1)) : 0), whole = long.reduce((sum, one) => sum + one, 0);
+  let left = whole * (i + 0.5 + (lot - 0.5) * 0.9) / count, k = 1;
+  while (k < points.length - 1 && left > long[k]!) left -= long[k++]!;
+  const from = points[k - 1]!, line = add(points[k] ?? from, from, -1), at = add(from, line, long[k] ? left / long[k]! : 0);
+  if (!free) return { at };
+  const q = rolled(dice) * TAU, ahead = unit(line), a = unit(cross(ahead, Math.abs(ahead[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0]));
+  return { at, way: add(times(a, Math.cos(q)), cross(ahead, a), Math.sin(q)) };
+}
 export function curve(keys: Curve | undefined, t: number, none = 1): number {
   if (keys === undefined) return none;
   if (typeof keys === 'number') return keys;
@@ -284,40 +534,83 @@ function step(one: Live, seconds: number): boolean {
   const { layer, run, at, go } = one;
   one.t += seconds;
   if (one.t < 0) return true;
-  // One that begins in the middle of a frame has moved only since then.
-  const dt = Math.min(seconds, one.t);
-  if (one.t >= one.life || (run.stopped && layer.follows && one.life === Infinity)) return false;
-  const slow = Math.exp(-(layer.drag ?? 0) * dt), stir = layer.stir ?? 0, swirl = (layer.swirl ?? 0) * RAD * dt;
+  if (one.life === Infinity && !one.on && run.stopped && layer.follows) return false;
+  // One that begins in the middle of a frame has moved only since then, and one that ends there only until then.
+  const over = Math.max(0, one.t - one.life), dt = Math.max(0, Math.min(seconds, one.t) - over), alive = one.t < one.life;
+  if (!alive && !one.part.ends.length && !one.part.born.length) return false;
+  const force = (key: 'drag' | 'gravity' | 'stir' | 'swirl' | 'pull') => layer[key] ? layer[key]! * dialled(run, layer, key) : 0;
+  const slow = Math.exp(-force('drag') * dt), stir = force('stir'), swirl = force('swirl') * RAD * dt, pull = force('pull');
   for (let i = 0; i < 3; i++) go[i] = go[i]! * slow;
-  go[1] -= (layer.gravity ?? 0) * dt;
+  go[1] -= force('gravity') * dt;
   if (stir) {
     const s = one.seed * 50;
     go[0] += Math.sin(at[1] * 0.045 + one.t * 5 + s) * stir * dt;
     go[1] += Math.sin(at[2] * 0.05 + one.t * 4 + s * 1.7) * stir * 0.6 * dt;
     go[2] += Math.sin(at[0] * 0.045 + one.t * 6 + s * 2.3) * stir * dt;
   }
-  if (layer.pull) { const l = Math.hypot(at[0], at[1], at[2]) || 1, most = Math.min(layer.pull * dt, l); for (let i = 0; i < 3; i++) at[i] = at[i]! * (1 - most / l); }
+  if (pull) { const l = Math.hypot(at[0], at[1], at[2]) || 1, most = Math.min(pull * dt, l); for (let i = 0; i < 3; i++) at[i] = at[i]! * (1 - most / l); }
   for (let i = 0; i < 3; i++) at[i] = at[i]! + go[i]! * dt;
   if (swirl) { const c = Math.cos(swirl), s = Math.sin(swirl); [at[0], at[2]] = [at[0] * c - at[2] * s, at[0] * s + at[2] * c]; [go[0], go[2]] = [go[0] * c - go[2] * s, go[0] * s + go[2] * c]; }
-  if (layer.bounce !== undefined && at[1] < 0) {
-    const back = -go[1] * layer.bounce;
-    at[1] = 0;
-    go[1] = back > 25 ? back : 0;
+  if ((layer.bounce !== undefined || layer.breaks) && !one.on && at[1] < -one.mid[1]) {
+    const fast = -go[1], back = fast * (layer.bounce ?? 0);
+    if (!one.rests) { one.first ||= fast; one.hit = Math.min(1, fast / one.first); }
+    one.rests = back <= 25;
+    at[1] = -one.mid[1];
+    go[1] = one.rests ? 0 : back;
     go[0] *= 0.6; go[2] *= 0.6; one.spin *= 0.5;
+    if (layer.breaks) one.life = Math.min(one.life, one.t - over);
   }
   one.turn += one.spin * dt;
-  return true;
+  if (one.part.mark) {
+    if (one.t - one.path.at(-1)!.t >= one.part.mark * 0.999) { one.path.push({ t: one.t, at: where(one) }); if (one.path.length > 23) one.path.shift(); }
+  }
+  return one.t < one.life;
+}
+/** How far through its curves a piece is. One without a life of its own goes with the piece it stays on, or through them once a second. */
+const phase = (one: Live): number => one.life !== Infinity ? one.t / one.life : one.on ? phase(one.on) : one.t % 1;
+/** The way behind something, from its end to where it is now: no longer and no older than this. */
+function tail(path: readonly Mark[], here: V3, now: number, long: number, keep: number): V3[] {
+  const line = [here];
+  let left = long, last = here, young = now;
+  for (let i = path.length - 1; i >= 0; i--) {
+    const { t, at } = path[i]!, way = add(at, last, -1), l = Math.hypot(way[0], way[1], way[2]);
+    if (t >= now) continue;
+    const k = Math.min(1, l > left ? left / l : 1, now - t > keep ? (keep - now + young) / (young - t) : 1);
+    // A last bit without length would have no direction.
+    if (k > 0.01) line.push(add(last, way, k));
+    if (k < 1) break;
+    left -= l; last = at; young = t;
+  }
+  return line.reverse();
+}
+/** The way that both ends of a blade took, as rows from old to new. Between two frames it is a curve, not a corner. */
+function sweepOf(trace: readonly { t: number; a: V3; b: V3 }[], now: number, long: number, keep: number): [V3, V3][] {
+  const rows: [V3, V3][] = [];
+  let left = long;
+  for (let i = trace.length - 1; i >= 0; i--) {
+    const { t, a, b } = trace[i]!, newer = trace[i + 1];
+    if (!newer) { rows.push([a, b]); continue; }
+    const l = Math.hypot(...add(b, newer.b, -1)), k = Math.min(1, l > left ? left / l : 1, now - t > keep ? (keep - now + newer.t) / (newer.t - t) : 1);
+    if (k > 0.01) rows.push([add(newer.a, add(a, newer.a, -1), k), add(newer.b, add(b, newer.b, -1), k)]);
+    if (k < 1) break;
+    left -= l;
+  }
+  rows.reverse();
+  const between = (p: V3, q: V3, r: V3, s: V3, u: number): V3 => [0, 1, 2].map(k => 0.5 * (2 * q[k]! + (r[k]! - p[k]!) * u + (2 * p[k]! - 5 * q[k]! + 4 * r[k]! - s[k]!) * u * u + (3 * q[k]! - p[k]! - 3 * r[k]! + s[k]!) * u * u * u)) as V3;
+  const fine: [V3, V3][] = [];
+  for (let i = 0; i + 1 < rows.length; i++) for (let j = 0; j < 4; j++) { const [p, q, r, s] = [rows[Math.max(0, i - 1)]!, rows[i]!, rows[i + 1]!, rows[Math.min(rows.length - 1, i + 2)]!]; fine.push([between(p[0], q[0], r[0], s[0], j / 4), between(p[1], q[1], r[1], s[1], j / 4)]); }
+  if (rows.length) fine.push(rows.at(-1)!);
+  return fine;
 }
 
 const HEAP: V3[] = [[1, 0.1, 0], [-1, -0.1, 0.1], [0.1, 0, 1], [0, 0.1, -1], [0.1, 1, 0], [0, -1, 0.1]], SIDES = [[0, 4, 2], [2, 4, 1], [1, 4, 3], [3, 4, 0], [2, 5, 0], [1, 5, 2], [3, 5, 1], [0, 5, 3]] as const, SUN: V3 = unit([-0.45, 0.8, 0.5]);
 /** Puts the triangles of one piece where they are seen. */
 function draw(one: Live, view: View, out: (behind: boolean) => number[]): void {
-  const { layer, run, look: made } = one, mesh = layer.mesh ?? made.mesh ?? 'card';
-  // One that stays until it is stopped goes through its curves once a second.
-  const t = one.life === Infinity ? one.t % 1 : one.t / one.life, grow = curve(layer.grow, t), base = one.size * grow, w = base * curve(layer.wide, t), k = curve(layer.tall, t);
-  const a = [t, one.seed, curve(layer.fade, t), curve(layer.erode, t, 0)] as const, heat = curve(layer.heat, t), { home } = one;
+  const { layer, run, part: { mesh } } = one, t = phase(one), now = (key: 'grow' | 'wide' | 'tall' | 'fade' | 'erode' | 'heat' | 'open', none = 1) => curve(layer[key], t, none) * dialled(run, layer, key), fixed = (key: 'stretch' | 'flare' | 'sweep' | 'band', none: number) => (layer[key] ?? none) * dialled(run, layer, key);
+  const grow = now('grow'), base = one.size * grow, w = base * now('wide'), k = now('tall');
+  const a = [t, one.seed, now('fade'), now('erode', 0)] as const, heat = now('heat'), { home } = one, spot = where(one), front = layer.aimed ? frontOf(one) : run;
   // In a 3D game what is in front comes half a figure nearer, out of the one that was hit. A wall still hides it.
-  const at = layer.place === 'front' && !view.flat ? add(one.at, view.back, 55) : one.at;
+  const at = layer.place === 'front' && !view.flat ? add(spot, view.back, 55) : spot;
   const corner = (to: number[], p: V3, u: number, v: number, lit: number, shape: number) => { const q = view.place(home, p); to.push(q[0], q[1], q[2], clear(p), u, v, a[0], a[1], a[2], a[3], heat, lit, shape, one.t); };
   // In a 3D game a card, or an arc that leans, would cut a hard line into the floor. It fades out above it instead, large ones over more height.
   const soft = view.flat ? 0 : mesh === 'card' ? Math.min(one.size * 0.25, Math.max(14, one.size * 0.06)) : mesh === 'arc' && at[1] > 1 ? Math.min(20, at[1]) : 0;
@@ -326,15 +619,15 @@ function draw(one: Live, view: View, out: (behind: boolean) => number[]): void {
   const quad = (c: readonly (readonly [V3, number, number, number])[], shape: number, behind: boolean) => { const to = out(behind); for (const i of [0, 1, 2, 0, 2, 3]) corner(to, c[i]![0], c[i]![1], c[i]![2], c[i]![3], shape); };
   if (mesh === 'card') {
     /** Where a direction points in the picture. */
-    const seen = (v: V3): [number, number] => view.flat ? [v[0], -view.place(NOWHERE, v)[1]] : [dot(v, view.right), dot(v, view.up)], [vx, vy] = seen(one.go), speed = Math.hypot(vx, vy), [hx, hy] = speed > 1 ? [vx, vy] : layer.aimed ? seen(run.ahead) : [1, 0];
+    const seen = (v: V3): [number, number] => view.flat ? [v[0], -view.place(NOWHERE, v)[1]] : [dot(v, view.right), dot(v, view.up)], [vx, vy] = seen(one.go), speed = Math.hypot(vx, vy), [hx, hy] = speed > 1 ? [vx, vy] : layer.aimed ? seen(front.ahead) : [1, 0];
     const roll2 = one.turn + (layer.face ? Math.atan2(hy, hx) : 0), c = Math.cos(roll2), s = Math.sin(roll2);
-    const hw = w / 2 * (1 + speed * (layer.stretch ?? 0)) * one.flip, hh = base / 2 * k, X = add(times(view.right, c), view.up, s), Y = add(times(view.right, -s), view.up, c);
+    const hw = w / 2 * (1 + speed * fixed('stretch', 0)) * one.flip, hh = base / 2 * k, X = add(times(view.right, c), view.up, s), Y = add(times(view.right, -s), view.up, c);
     const p = (u: number, v: number): V3 => add(add(at, X, u * hw), Y, v * hh), shape = Math.abs(hw / (hh || 1));
     quad([[p(-1, -1), -1, -1, 1], [p(1, -1), 1, -1, 1], [p(1, 1), 1, 1, 1], [p(-1, 1), -1, 1, 1]], shape, at[2] < 0);
     return;
   }
   // The rest has a front, a side and an up of its own. `lean` lifts its front, then `tilt` rolls it over that.
-  const yaw = one.turn, c = Math.cos(yaw), s = Math.sin(yaw), ahead: V3 = layer.aimed ? run.ahead : [1, 0, 0], side: V3 = layer.aimed ? run.side : [0, 0, 1], up0 = unit(cross(side, ahead));
+  const yaw = one.turn, c = Math.cos(yaw), s = Math.sin(yaw), ahead: V3 = layer.aimed ? front.ahead : [1, 0, 0], side: V3 = layer.aimed ? front.side : [0, 0, 1], up0 = unit(cross(side, ahead));
   let F = add(times(ahead, c), side, s), S = add(times(ahead, -s), side, c), U = up0;
   if (one.lean) { const cl = Math.cos(one.lean), sl = Math.sin(one.lean), F0 = F, U0 = U; F = add(times(F0, cl), U0, sl); U = add(times(U0, cl), F0, -sl); }
   if (one.tilt) { const ct = Math.cos(one.tilt), st = Math.sin(one.tilt), S0 = S, U0 = U; S = add(times(S0, ct), U0, st); U = add(times(U0, ct), S0, -st); }
@@ -345,7 +638,7 @@ function draw(one: Live, view: View, out: (behind: boolean) => number[]): void {
     quad([[p(-1, -1), -1, -1, 1], [p(1, -1), 1, -1, 1], [p(1, 0), 1, 0, 1], [p(-1, 0), -1, 0, 1]], 1, true);
     quad([[p(-1, 0), -1, 0, 1], [p(1, 0), 1, 0, 1], [p(1, 1), 1, 1, 1], [p(-1, 1), -1, 1, 1]], 1, false);
   } else if (mesh === 'wall' || mesh === 'dome') {
-    const around = 40, rows = mesh === 'wall' ? 4 : 8, high = one.high * grow * k, flare = layer.flare ?? 1, bulge = (v: number) => mesh === 'wall' ? 1 + (flare - 1) * v ** 0.8 : Math.cos(v * Math.PI / 2), lift = (v: number) => mesh === 'wall' ? v * high : Math.sin(v * Math.PI / 2) * high;
+    const around = 40, rows = mesh === 'wall' ? 4 : 8, high = one.high * grow * k, flare = fixed('flare', 1), bulge = (v: number) => mesh === 'wall' ? 1 + (flare - 1) * v ** 0.8 : Math.cos(v * Math.PI / 2), lift = (v: number) => mesh === 'wall' ? v * high : Math.sin(v * Math.PI / 2) * high;
     const spot = (i: number, j: number): readonly [V3, number, number, number] => {
       const q = i / around * TAU, v = j / rows, r = radius * bulge(v), p = point(Math.cos(q) * r, lift(v), Math.sin(q) * r);
       const n: V3 = mesh === 'wall' ? [Math.cos(q), 0.0, Math.sin(q)] : unit([Math.cos(q) * r / radius, lift(v) / (high || 1), Math.sin(q) * r / radius]), out3 = unit(add(add(times(F, n[0]), U, n[1]), S, n[2]));
@@ -353,18 +646,34 @@ function draw(one: Live, view: View, out: (behind: boolean) => number[]): void {
     };
     for (let j = 0; j < rows; j++) for (let i = 0; i < around; i++) { const q = (i + 0.5) / around * TAU; quad([spot(i, j), spot(i + 1, j), spot(i + 1, j + 1), spot(i, j + 1)], radius / (high || 1), add(add([0, 0, at[2]], F, Math.cos(q)), S, Math.sin(q) )[2] < at[2]); }
   } else if (mesh === 'arc') {
-    const parts = 36, sweep = (layer.sweep ?? 160) * RAD, open = Math.min(1, Math.max(0.001, curve(layer.open, t))), inner = 1 - (layer.band ?? 0.45);
+    const parts = 36, sweep = fixed('sweep', 160) * RAD, open = Math.min(1, Math.max(0.001, now('open'))), inner = 1 - fixed('band', 0.45);
     const spot = (i: number, v: number): readonly [V3, number, number, number] => { const u = i / parts * open, q = (u - 0.5) * sweep * one.flip, r = radius * (v < 0 ? inner : 1); return [point(Math.cos(q) * r, 0, Math.sin(q) * r), 1 - (open - u) * 2 / Math.max(open, 0.35), v, 1]; };
     for (let i = 0; i < parts; i++) quad([spot(i, -1), spot(i + 1, -1), spot(i + 1, 1), spot(i, 1)], sweep / (1 - inner), point(Math.cos(((i + 0.5) / parts * open - 0.5) * sweep * one.flip), 0, Math.sin(((i + 0.5) / parts * open - 0.5) * sweep * one.flip))[2] < at[2]);
   } else if (mesh === 'beam' || mesh === 'trail') {
     const line: V3[] = [];
-    if (mesh === 'beam') { const parts = 12, long = one.high * grow * k; for (let i = 0; i <= parts; i++) line.push(add(at, one.way, long * i / parts)); }
-    else {
+    if (mesh === 'beam') { const parts = 12, long = (layer.there ? 1 : one.high) * grow * k, way = layer.there && layer.follows ? run.goal : one.way; for (let i = 0; i <= parts; i++) line.push(add(at, way, long * i / parts)); }
+    else if (typeof layer.along === 'string') {
+      // The way of a blade. Its bright edge runs where the tip was, and light may leave it outwards.
+      const rows = sweepOf(run.traces[layer.along] ?? [], run.time, topOf(layer.high ?? 1e9) * run.size, layer.keep ?? 0.15), band = fixed('band', 0.45);
+      // Along the way and not along the time: while the blade rests, nothing is added.
+      const long = [0];
+      for (let i = 1; i < rows.length; i++) long.push(long[i - 1]! + Math.hypot(...add(rows[i]![1], rows[i - 1]![1], -1)));
+      const whole = long.at(-1)!;
+      if (whole < 2 * run.size) return;
+      const to = out(false);
+      const raw = (i: number, v: number) => { const [a0, b0] = rows[i]!, p = add(b0, add(b0, a0, -1), v < 0 ? -band : band * 0.25); to.push(p[0], p[1], p[2], 1, long[i]! / whole * 2 - 1, v, a[0], a[1], a[2], a[3], heat, 1, 4, one.t); };
+      for (let i = 0; i + 1 < rows.length; i++) for (const [j, v] of [[i, -1], [i + 1, -1], [i + 1, 1], [i, -1], [i + 1, 1], [i, 1]] as const) raw(j, v);
+      return;
+    } else if (one.on) {
+      const { on } = one, back = tail(on.path, where(on), on.t, one.high, layer.keep ?? KEEP);
+      if (back.length > 1) ribbon(back, false);
+      return;
+    } else {
       // A hair less than its length: a step that ends just there must not add a piece in one engine and none in another.
       const keep = (typeof layer.high === 'number' ? layer.high : one.high) * 0.999, scale = run.size;
       let gone = 0, last: V3 = [run.x, run.y, run.z];
       const back: V3[] = [last];
-      for (let i = run.path.length - 1; i >= 0 && gone < keep * scale; i--) { const p = run.path[i]!.at, l = Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]); if (l < 1.5 * scale) continue; gone += l; back.push(p); last = p; }
+      for (let i = run.path.length - 1; i >= 0 && gone < keep * scale; i--) { const { t: then, at: p } = run.path[i]!; if (run.time - then > (layer.keep ?? Infinity)) break; const l = Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]); if (l < 1.5 * scale) continue; gone += l; back.push(p); last = p; }
       if (back.length < 2) return;
       ribbon(back.reverse(), true);
       return;
@@ -441,6 +750,14 @@ vec3 ramp(float v) {
   return mix(c, uC4, clamp(v - 3.0, 0.0, 1.0));
 }
 float turn_of(float x) { return x * 0.5; }
+// For looks that an effect brings along: the three kinds of noise, each from 0 to 1, and a turn by degrees.
+float noise_cloud(vec2 q) { return texture2D(uNoise, q).r; }
+float noise_streak(vec2 q) { return texture2D(uNoise, q).g; }
+float noise_cell(vec2 q) { return texture2D(uNoise, q).b; }
+vec2 rotated(vec2 q, float degrees) { float c = cos(degrees * 0.0174533), s = sin(degrees * 0.0174533); return vec2(q.x * c - q.y * s, q.x * s + q.y * c); }
+void own(vec2 p, vec2 bent, float r, float turn, float t, float age, float seed, float n, float points, float thin, float lit, inout float m, inout float v, inout float halo) {
+  m = 1.0 - r; //OWN
+}
 vec4 shown(vec2 p, vec4 a, vec4 b) {
   float kind = uForm.x, points = uForm.y, thin = uForm.z, seed = a.y, gone = a.w, heat = b.x, lit = b.y, shape = b.z, age = b.w, edge = uCut.x;
   float r = length(p) + 0.0001, turn = atan(p.y, p.x + 0.00001) / 6.2831853;
@@ -578,7 +895,8 @@ vec4 shown(vec2 p, vec4 a, vec4 b) {
     m = clamp((1.15 - back - 1.7 * torn * pow(1.0 - u, 0.8)) * 2.2, 0.0, 1.0) * smoothstep(0.0, 0.1, u);
     halo = 0.5 * exp(-max(0.0, back - 0.7) * wide / 0.16) * u * u * (1.0 - smoothstep(0.75, 1.0, abs(p.y))) * (1.0 - smoothstep(0.85, 1.0, u));
     n = 1.0;
-  } else { m = pow(clamp(1.0 - lit, 0.0, 1.0), thin) * smoothstep(-1.0, -0.8, p.y) + 0.12; }
+  } else if (kind == 19.0) own(p, s, r, turn, a.x, age, seed, n, points, thin, lit, m, v, halo);
+  else { m = pow(clamp(1.0 - lit, 0.0, 1.0), thin) * smoothstep(-1.0, -0.8, p.y) + 0.12; }
   m = clamp(m, 0.0, 1.6);
   float body = kind == 5.0 ? m : m * mix(1.0, 0.2 + n * 1.25, uKind.w), eaten = body - gone * (1.0 + edge) * (kind == 5.0 ? 1.0 : 0.4 + 0.9 * (1.0 - grain(q * vec2(1.0, 0.9) + drift.yx)));
   // An arc or a wake is eaten in strokes along its way, its oldest end first.
@@ -603,11 +921,12 @@ const SETTINGS = ['uForm', 'uGrain', 'uKind', 'uCut', 'uFinish'] as const, INKS 
 const uniforms = `uniform sampler2D uNoise, uArt;\nuniform vec4 ${SETTINGS.join(', ')};\nuniform vec3 ${INKS.join(', ')};\n`;
 /** Pixels as large as those of the game: every point of one shows what its middle shows. */
 const SNAP = `vec2 snap(vec2 p) { if (uFinish.w < 1.5) return p; vec2 off = (floor(gl_FragCoord.xy / uFinish.w) + 0.5) * uFinish.w - gl_FragCoord.xy; return p + dFdx(p) * off.x + dFdy(p) * off.y; }\n`;
-export function shaderText(modern: boolean): { vertex: string; fragment: string } {
-  const head = modern ? '#version 300 es\n' : '', out = modern ? 'out' : 'varying', into = modern ? 'in' : 'varying', given = modern ? 'in' : 'attribute';
+/** One program for each look: a single one for all of them takes a browser two seconds. `own` is the code of a look that an effect brings along. A fault in it is reported with the line it has there. */
+export function shaderText(modern: boolean, kind: number, own = ''): { vertex: string; fragment: string } {
+  const text = LOOK.replace('float kind = uForm.x, ', `const float kind = ${kind}.0; float `).replace('  m = 1.0 - r; //OWN', line => own ? `#line 1\n${own}\n#line 1000` : line), head = modern ? '#version 300 es\n' : '', out = modern ? 'out' : 'varying', into = modern ? 'in' : 'varying', given = modern ? 'in' : 'attribute';
   return {
     vertex: `${head}precision highp float;\n${given} vec4 position; ${given} vec2 aUv; ${given} vec4 aLife; ${given} vec4 aBody;\nuniform mat4 uView;\n${out} vec2 vUv; ${out} vec4 vLife; ${out} vec4 vBody; ${out} float vClear;\nvoid main() { vUv = aUv; vLife = aLife; vBody = aBody; vClear = position.w; gl_Position = uView * vec4(position.xyz, 1.0); }`,
-    fragment: `${modern ? head : '#extension GL_OES_standard_derivatives : enable\n'}precision highp float;\n${modern ? '#define texture2D texture\nout vec4 colour;\n' : ''}${into} vec2 vUv; ${into} vec4 vLife; ${into} vec4 vBody; ${into} float vClear;\nuniform float uLinear;\n${uniforms}${SNAP}${LOOK}\nvoid main() { vec4 c = look(snap(vUv), vLife, vBody) * clamp(vClear, 0.0, 1.0); if (uLinear > 0.5) c.rgb = pow(c.rgb, vec3(2.2)); ${modern ? 'colour' : 'gl_FragColor'} = c; }`,
+    fragment: `${modern ? head : '#extension GL_OES_standard_derivatives : enable\n'}precision highp float;\n${modern ? '#define texture2D texture\nout vec4 colour;\n' : ''}${into} vec2 vUv; ${into} vec4 vLife; ${into} vec4 vBody; ${into} float vClear;\nuniform float uLinear;\nconst float PI = 3.14159265, TAU = 6.2831853;\n${uniforms}${SNAP}${text}\nvoid main() { vec4 c = look(snap(vUv), vLife, vBody) * clamp(vClear, 0.0, 1.0); if (uLinear > 0.5) c.rgb = pow(c.rgb, vec3(2.2)); ${modern ? 'colour' : 'gl_FragColor'} = c; }`,
   };
 }
 const rgb = (hex: string): V3 => { const n = parseInt(hex.replace('#', ''), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
@@ -618,43 +937,106 @@ export function inks(run: EffectRun, layer: EffectLayer): V3[] {
 }
 /** The five settings of the shader for one layer. `pixel` is how many points of the canvas one pixel of the game takes. */
 export function settings({ layer, look: made, run }: Batch, pixel = 1): [number, number, number, number][] {
-  const { noise = {}, points = made.form[0], thin = made.form[1] } = layer, scale = noise.scale ?? made.scale, pan = noise.pan ?? made.pan, kind = noise.kind ?? made.kind, style = run.effect.style ?? {};
-  return [[made.id, points, thin, layer.split ?? 0], [scale[0], scale[1], pan[0], pan[1]], [kind === 'cloud' ? 1 : 0, kind === 'streak' ? 1 : 0, kind === 'cell' ? 1 : 0, noise.mix ?? made.mix],
-    [layer.edge ?? made.edge, layer.rim ?? 0, layer.warp ?? made.warp, (noise.polar ?? made.polar) ? 1 : 0], [layer.light ?? made.light, layer.bright ?? 1, style.steps ?? 0, (style.pixel ?? 0) * pixel]];
+  const { noise = {}, points = made.form[0], thin = made.form[1] } = layer, by = (key: string) => dialled(run, layer, key), scale = noise.scale ?? made.scale, pan = noise.pan ?? made.pan, kind = noise.kind ?? made.kind, style = run.effect.style ?? {};
+  return [[made.id, points * by('points'), thin * by('thin'), (layer.split ?? 0) * by('split')], [scale[0], scale[1], pan[0], pan[1]], [kind === 'cloud' ? 1 : 0, kind === 'streak' ? 1 : 0, kind === 'cell' ? 1 : 0, noise.mix ?? made.mix],
+    [(layer.edge ?? made.edge) * by('edge'), (layer.rim ?? 0) * by('rim'), (layer.warp ?? made.warp) * by('warp'), (noise.polar ?? made.polar) ? 1 : 0], [(layer.light ?? made.light) * by('light'), (layer.bright ?? 1) * by('bright'), style.steps ?? 0, (style.pixel ?? 0) * pixel]];
 }
 /** Every picture an effect needs. Most need none. */
 export const effectArt = (effect: Effect): string[] => [...new Set(effect.layers.flatMap(layer => layer.art ?? []))];
+/** The effects whose layers it takes over. */
+const usedBy = (effect: Effect): string[] => [...new Set(effect.layers.flatMap(layer => layer.use ?? []))];
 
+const outlines = new WeakMap<object, Map<string, { x: number; y: number; out: Spot }[]>>();
+/** Points all round what is painted in a picture, for `run.shape()`. `box` is where the picture is in the game, `cut` the part of it that is shown. */
+export function outlineOf(image: any, box: { x: number; y: number; width: number; height: number; flip?: boolean }, cut: readonly [number, number, number, number] = [0, 0, image.naturalWidth || image.width, image.naturalHeight || image.height]): Shape {
+  const known = outlines.get(image) ?? new Map<string, { x: number; y: number; out: Spot }[]>(), key = cut.join();
+  outlines.set(image, known);
+  let found = known.get(key);
+  if (!found) {
+    const scale = Math.min(1, 72 / Math.max(cut[2], cut[3])), w = Math.max(1, Math.round(cut[2] * scale)), h = Math.max(1, Math.round(cut[3] * scale)), canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const context = canvas.getContext('2d', { willReadFrequently: true })!;
+    context.drawImage(image, ...cut, 0, 0, w, h);
+    const { data } = context.getImageData(0, 0, w, h), solid = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && data[(y * w + x) * 4 + 3]! > 110;
+    found = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (!solid(x, y) || (solid(x - 1, y) && solid(x + 1, y) && solid(x, y - 1) && solid(x, y + 1))) continue;
+      // Away from what is solid around it.
+      let ox = 0, oy = 0;
+      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) if (solid(x + i, y + j)) { ox -= i; oy -= j; }
+      const long = Math.hypot(ox, oy);
+      if (long) found.push({ x: (x + 0.5) / w, y: (y + 0.5) / h, out: { x: ox / long, y: oy / long } });
+    }
+    known.set(key, found);
+  }
+  const { x, y, width, height, flip } = box;
+  return found.map(one => ({ x: x + (flip ? 1 - one.x : one.x) * width, y: y + one.y * height, out: { x: flip ? -one.out.x : one.out.x, y: one.out.y } }));
+}
+
+interface Pen { program: any; shaders: any[]; /** Not asked for before the program is ready. */ spots: Record<string, any> | null }
+/** The looks that these effects need programs for. */
+function looksOf(effects: readonly Effect[]): { key: string; id: number; own: string }[] {
+  const found = new Map<string, { key: string; id: number; own: string }>();
+  for (const effect of effects) for (const { look: { id }, own } of partsOf(effect)) if (id >= 0) found.set(id + own, { key: id + own, id, own });
+  return [...found.values()];
+}
 /** Draws batches with WebGL, in a context of its own or in that of the game. */
 export class EffectPainter {
   private readonly gl: any;
-  private readonly program: any;
+  private readonly pens = new Map<string, Pen>();
   private readonly buffer: any;
   private readonly noise: any;
   private readonly blank: any;
   private readonly arts = new Map<unknown, any>();
-  private readonly spots: Record<string, any> = {};
-  private readonly slots: number[];
   constructor(gl: any) {
     this.gl = gl;
-    const modern = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext, { vertex, fragment } = shaderText(modern), program = this.program = gl.createProgram();
-    if (!modern) gl.getExtension('OES_standard_derivatives');
-    for (const [type, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
-      const shader = gl.createShader(type);
-      gl.shaderSource(shader, text);
-      gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`The effect shader does not compile: ${gl.getShaderInfoLog(shader)}`);
-      gl.attachShader(program, shader);
-    }
-    gl.linkProgram(program);
-    for (const name of ['uView', 'uNoise', 'uArt', ...SETTINGS, ...INKS]) this.spots[name] = gl.getUniformLocation(program, name);
-    this.slots = ['position', 'aUv', 'aLife', 'aBody'].map(name => gl.getAttribLocation(program, name));
+    if (!this.modern) gl.getExtension('OES_standard_derivatives');
     this.buffer = gl.createBuffer();
     this.noise = this.texture(256, 256, noisePicture(256), true);
     this.blank = this.texture(1, 1, new Uint8Array([255, 255, 255, 255]), false);
   }
   /** False after the browser threw its pictures and programs away. */
-  get works(): boolean { return this.gl.isContextLost() || this.gl.isProgram(this.program); }
+  get works(): boolean { return this.gl.isContextLost() || this.gl.isTexture(this.noise); }
+  private get modern(): boolean { return typeof WebGL2RenderingContext !== 'undefined' && this.gl instanceof WebGL2RenderingContext; }
+  /** Has the browser make what these effects are drawn with. It does so beside the game, so the first blow does not wait for it. */
+  warm(effects: readonly Effect[]): void { for (const { id, own } of looksOf(effects)) this.pen(id, own); this.gl.flush(); }
+  private pen(id: number, own: string): Pen {
+    const known = this.pens.get(id + own);
+    if (known) return known;
+    const { gl } = this, { vertex, fragment } = shaderText(this.modern, id, own), program = gl.createProgram();
+    const shaders = ([[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const).map(([type, text]) => {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, text);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+      return shader;
+    });
+    // The same places in every program, so that the numbers of the corners have to be handed over only once.
+    ['position', 'aUv', 'aLife', 'aBody'].forEach((name, i) => gl.bindAttribLocation(program, i, name));
+    gl.linkProgram(program);
+    const made: Pen = { program, shaders, spots: null };
+    this.pens.set(id + own, made);
+    return made;
+  }
+  /** What is wrong with the code of a look, in the words of the browser. Waits until it is made. */
+  fault(own: string): string | null { return this.finish(this.pen(OWN.id, own)); }
+  private finish(pen: Pen): string | null {
+    const { gl } = this, { program, shaders } = pen;
+    if (pen.spots) return null;
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) return ([...shaders.map(shader => gl.getShaderInfoLog(shader)), gl.getProgramInfoLog(program)].find(Boolean) as string | undefined ?? 'The browser does not say why').replaceAll('\0', '').trim();
+    pen.spots = Object.fromEntries(['uView', 'uNoise', 'uArt', ...SETTINGS, ...INKS].map(name => [name, gl.getUniformLocation(program, name)]));
+    return null;
+  }
+  private penOf(id: number, own: string): Pen & { spots: Record<string, any> } {
+    const pen = this.pen(id, own), fault = this.finish(pen);
+    if (!fault) return pen as Pen & { spots: Record<string, any> };
+    if (!own) throw new Error(`Effects cannot be drawn: ${fault}`);
+    // A look with a fault is a soft light, so that the game goes on.
+    console.error(`A look of an effect does not compile: ${fault}`);
+    const soft = this.penOf(0, '');
+    this.pens.set(id + own, soft);
+    return soft;
+  }
   private texture(width: number, height: number, from: unknown, repeats: boolean): any {
     const { gl } = this, made = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, made);
@@ -667,17 +1049,22 @@ export class EffectPainter {
   /** `matrix` takes places of the game to the screen, as WebGL wants it. `picture` gives the image of a painted part. */
   draw(batches: readonly Batch[], matrix: ArrayLike<number>, pixel: number, picture: (art: string) => unknown): void {
     if (!batches.length) return;
-    const { gl, spots, slots } = this;
-    gl.useProgram(this.program);
+    const { gl } = this;
+    let pen: Pen | null = null;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-    [4, 2, 4, 4].forEach((n, i) => { gl.enableVertexAttribArray(slots[i]); gl.vertexAttribPointer(slots[i], n, gl.FLOAT, false, CORNER * 4, [0, 4, 6, 10][i]! * 4); });
+    [4, 2, 4, 4].forEach((n, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, CORNER * 4, [0, 4, 6, 10][i]! * 4); });
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.uniformMatrix4fv(spots.uView, false, matrix);
-    gl.uniform1i(spots.uNoise, 0);
-    gl.uniform1i(spots.uArt, 1);
     for (const batch of batches) {
+      const next = this.penOf(batch.look.id, batch.own), { spots } = next;
+      if (next !== pen) {
+        pen = next;
+        gl.useProgram(pen.program);
+        gl.uniformMatrix4fv(spots.uView, false, matrix);
+        gl.uniform1i(spots.uNoise, 0);
+        gl.uniform1i(spots.uArt, 1);
+      }
       let art = this.blank;
       const image = batch.art ? picture(batch.art) : null;
       if (image) { art = this.arts.get(image) ?? this.texture(0, 0, image, false); this.arts.set(image, art); }
@@ -690,7 +1077,7 @@ export class EffectPainter {
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(batch.data), gl.DYNAMIC_DRAW);
       gl.drawArrays(gl.TRIANGLES, 0, batch.data.length / CORNER);
     }
-    for (const slot of slots) gl.disableVertexAttribArray(slot);
+    for (const slot of [0, 1, 2, 3]) gl.disableVertexAttribArray(slot);
   }
 }
 const views = new Map<number, View>();
@@ -698,18 +1085,19 @@ const views = new Map<number, View>();
 export const viewOf = (run: EffectRun): View => { const flat = run.effect.flat ?? 0.5, seen = views.get(flat) ?? flatView(flat); views.set(flat, seen); return seen; };
 
 /** Effects and their painted parts, ready to play. */
-export interface EffectSet { find(name: string): Effect; picture(art: string): unknown }
+export interface EffectSet { find(name: string): Effect; picture(art: string): unknown; /** Every effect in it. What draws them is made as soon as they are handed over. */ all?: readonly Effect[] }
 /** Reads effects/<name>.json and the pictures they name. */
 export async function readEffects(names: readonly string[], folder = 'effects'): Promise<EffectSet> {
-  const effects = new Map<string, Effect>(), pictures = new Map<string, HTMLImageElement>();
-  await Promise.all(names.map(async name => {
+  const effects = new Map<string, Effect>(), pictures = new Map<string, HTMLImageElement>(), asked = new Set<string>();
+  const read = (more: readonly string[]): Promise<unknown> => Promise.all(more.filter(name => !asked.has(name) && asked.add(name)).map(async name => {
     const answer = await fetch(`${folder}/${name}.json`);
     if (!answer.ok) throw new Error(`The effect "${name}" is not at ${folder}/${name}.json`);
     const effect = await answer.json() as Effect;
     effects.set(name, effect);
-    await Promise.all(effectArt(effect).map(async art => { const image = new Image(); image.src = `${folder}/art/${art}.png`; await image.decode(); pictures.set(art, image); }));
+    await Promise.all([read(usedBy(effect)), ...effectArt(effect).map(async art => { const image = new Image(); image.src = `${folder}/art/${art}.png`; await image.decode(); pictures.set(art, image); })]);
   }));
-  return { picture: art => pictures.get(art), find: name => { const effect = effects.get(name); if (!effect) throw new Error(`The effect "${name}" is not loaded. Name it in readEffects()`); return effect; } };
+  await read(names);
+  return { all: [...effects.values()], picture: art => pictures.get(art), find: name => { const effect = effects.get(name); if (!effect) throw new Error(`The effect "${name}" is not loaded. Name it in readEffects()`); return effect; } };
 }
 
 /** The parts of a Phaser scene that are used here, so that this file needs no import. */
@@ -719,7 +1107,7 @@ interface Scene {
   add: { extern(): unknown };
   textures: { exists(key: string): boolean; get(key: string): { getSourceImage(): unknown } };
   game: { renderer: unknown };
-  cache: { json: { get(key: string): unknown } };
+  cache: { json: { get(key: string): unknown; getKeys?(): string[] } };
   load: { json(key: string, url: string): unknown; image(key: string, url: string): unknown; once(event: string, then: (...given: any[]) => void): unknown };
   events: { on(event: string, then: (...given: any[]) => void): unknown; once(event: string, then: (...given: any[]) => void): unknown; off(event: string, then: (...given: any[]) => void): unknown };
 }
@@ -727,9 +1115,11 @@ const KEY = 'effect:', PART = 'effect-art:';
 /** In preload(): the effects, and the pictures of those that have painted parts. */
 export function loadEffects(scene: Scene, names: readonly string[], folder = 'effects'): void {
   for (const name of names) {
-    // The pictures are known once the file is there. The loader takes them while it still runs.
+    // The pictures and the effects it uses are known once the file is there. The loader takes them while it still runs.
     scene.load.once(`filecomplete-json-${KEY}${name}`, () => {
-      for (const art of effectArt(scene.cache.json.get(KEY + name) as Effect)) if (!scene.textures.exists(PART + art)) scene.load.image(PART + art, `${folder}/art/${art}.png`);
+      const effect = scene.cache.json.get(KEY + name) as Effect;
+      loadEffects(scene, usedBy(effect).filter(one => !scene.cache.json.get(KEY + one)), folder);
+      for (const art of effectArt(effect)) if (!scene.textures.exists(PART + art)) scene.load.image(PART + art, `${folder}/art/${art}.png`);
     });
     scene.load.json(KEY + name, `${folder}/${name}.json`);
   }
@@ -760,8 +1150,8 @@ export class PhaserEffects {
     // Phaser.CANVAS has nothing to draw them with. The cues still come, so the game plays on.
     const renderer = scene.game.renderer as PhaserRenderer;
     this.shows = renderer.type === 2;
-    // The shader is made now, so that the first blow of the game does not wait for it.
-    if (this.shows) { renderer.pipelines?.clear(); painterOf(renderer.gl as object); renderer.pipelines?.rebind(); } else console.warn('Effects need WebGL. Start the game with Phaser.AUTO.');
+    // What draws the loaded effects is made now, so that the first blow of the game does not wait for it.
+    if (this.shows) { const { json } = scene.cache; renderer.pipelines?.clear(); painterOf(renderer.gl as object).warm((json.getKeys?.() ?? []).filter(key => key.startsWith(KEY)).map(key => json.get(key) as Effect)); renderer.pipelines?.rebind(); } else console.warn('Effects need WebGL. Start the game with Phaser.AUTO.');
     this.core = new PixoEffects(name => {
       const effect = scene.cache.json.get(KEY + name) as Effect | undefined;
       if (!effect) throw new Error(`The effect "${name}" is not loaded. Name it in loadEffects() in preload()`);
@@ -777,6 +1167,13 @@ export class PhaserEffects {
   get pace(): number { return this.core.pace; }
   set pace(pace: number) { this.core.pace = pace; }
   play(effect: string | Effect, x: number, y: number, options: PlayOptions = {}): EffectRun { return this.core.play(effect, { x, y }, options); }
+  /** The outline of a sprite as it stands there now, for a layer with `along`: `run.shape('body', fx.outline(sprite))`. */
+  outline(sprite: any): Shape {
+    const { frame, originX, originY, displayWidth, displayHeight, rotation } = sprite, c = Math.cos(rotation), s = Math.sin(rotation), w = displayWidth / frame.realWidth, h = displayHeight / frame.realHeight;
+    const turn = (x: number, y: number) => ({ x: x * c - y * s, y: x * s + y * c }), left = frame.x * w - originX * displayWidth, top = frame.y * h - originY * displayHeight, wide = frame.cutWidth * w, high = frame.cutHeight * h;
+    return outlineOf(frame.source.image, { x: sprite.flipX ? displayWidth * (1 - 2 * originX) - left - wide : left, y: sprite.flipY ? displayHeight * (1 - 2 * originY) - top : top, width: wide, height: sprite.flipY ? -high : high, flip: sprite.flipX }, [frame.cutX, frame.cutY, frame.cutWidth, frame.cutHeight])
+      .map(one => { const at = turn(one.x, one.y), out = turn(one.out!.x, sprite.flipY ? -one.out!.y : one.out!.y); return { x: sprite.x + at.x, y: sprite.y + at.y, out }; });
+  }
   clear(): void { this.core.clear(); this.show(); }
 
   private show(): void {
@@ -815,7 +1212,7 @@ export class CanvasEffects {
     this.set = set;
     this.core = new PixoEffects(name => set.find(name), onCue);
     this.gl = this.canvas.getContext('webgl', { premultipliedAlpha: true, preserveDrawingBuffer: true });
-    if (!this.gl) console.warn('This browser has no WebGL, so effects are not shown.');
+    if (!this.gl) console.warn('This browser has no WebGL, so effects are not shown.'); else if (set.all) (this.paint = this.prepare()).painter.warm(set.all);
   }
   get pace(): number { return this.core.pace; }
   set pace(pace: number) { this.core.pace = pace; }
@@ -873,6 +1270,25 @@ export class CanvasEffects {
   }
 }
 
+const spreads = new WeakMap<object, { picks: number[]; area: number }>();
+/** Corners of a model, as many on every part of its surface as that is large, however finely it is built. The first few of them are spread over all of it too. */
+function spreadOver(geometry: any): { picks: number[]; area: number } {
+  const known = spreads.get(geometry);
+  if (known) return known;
+  const { position } = geometry.attributes, { index } = geometry, corner = (i: number): number => index ? index.getX(i) : i, at = (i: number): V3 => [position.getX(corner(i)), position.getY(corner(i)), position.getZ(corner(i))], sums: number[] = [], picks: number[] = [];
+  for (let i = 0; i + 2 < (index ?? position).count; i += 3) { const a = at(i), side = cross(sub(at(i + 1), a), sub(at(i + 2), a)); sums.push((sums.at(-1) ?? 0) + Math.hypot(...side) / 2); }
+  const area = sums.at(-1) ?? 0;
+  for (let k = 0; k < 400 && area > 0; k++) {
+    const goal = (k * 0.6180339887 + 0.5) % 1 * area;
+    let low = 0, high = sums.length - 1;
+    while (low < high) { const middle = low + high >> 1; if (sums[middle]! < goal) low = middle + 1; else high = middle; }
+    picks.push(corner(low * 3 + k % 3));
+  }
+  const made = { picks, area };
+  spreads.set(geometry, made);
+  return made;
+}
+
 export interface ThreeEffectOptions { /** How tall a figure is in this world. Effects are made for one that is 100 tall. */ figure?: number; onCue?: (cue: EffectCue) => void }
 /** For a three.js game: pass the library itself, so that this file needs no import. */
 export function threeEffects(THREE: any, scene: any, set: EffectSet, options: ThreeEffectOptions = {}): ThreeEffects { return new ThreeEffects(THREE, scene, set, options); }
@@ -884,21 +1300,43 @@ export class ThreeEffects {
   private readonly unit: number;
   private readonly noise: any;
   private readonly arts = new Map<unknown, any>();
-  private readonly meshes: any[] = [];
-  private fresh = true;
+  /** By look, because each has a program of its own. */
+  private readonly meshes = new Map<string, any[]>();
+  /** Known from the first picture on. */
+  private renderer: any = null;
+  private warm = false;
   constructor(THREE: any, scene: any, set: EffectSet, { figure = 1.8, onCue }: ThreeEffectOptions) {
     this.three = THREE;
     this.scene = scene;
     this.set = set;
     this.unit = figure / 100;
-    this.core = new PixoEffects(name => set.find(name), onCue);
+    this.core = new PixoEffects(name => set.find(name), onCue, true);
     this.noise = this.texture(new THREE.DataTexture(noisePicture(256), 256, 256), THREE.RepeatWrapping);
-    this.meshes.push(this.mesh());
+    this.mesh(0, '');
   }
   get pace(): number { return this.core.pace; }
   set pace(pace: number) { this.core.pace = pace; }
   /** `spot` on the floor of the world. `aim` is a direction in it. */
   play(effect: string | Effect, spot: Spot, options: PlayOptions = {}): EffectRun { return this.core.play(effect, spot, { ...options, size: (options.size ?? 1) * this.unit }); }
+  /** Dots all over a model as it stands there now, for a layer with `along`: `run.shape('body', fx.surface(model))`. */
+  surface(model: any, dots = 160): Shape {
+    const { Vector3, Matrix3 } = this.three, found: (Spot & { out: Spot })[] = [], parts: { mesh: any; picks: number[]; area: number }[] = [];
+    model.updateWorldMatrix(true, true);
+    model.traverse((mesh: any) => { if (mesh.isMesh && mesh.visible && mesh.geometry.attributes.position?.count) { const { picks, area } = spreadOver(mesh.geometry); parts.push({ mesh, picks, area: area * mesh.matrixWorld.getMaxScaleOnAxis() ** 2 }); } });
+    const all = parts.reduce((sum, { area }) => sum + area, 0) || 1;
+    for (const { mesh, picks, area } of parts) {
+      const { position, normal } = mesh.geometry.attributes, turned = new Matrix3().getNormalMatrix(mesh.matrixWorld);
+      for (const i of picks.slice(0, Math.ceil(dots * area / all))) {
+        const at = new Vector3(), out = new Vector3(0, 1, 0);
+        // Where bones have taken it.
+        if (mesh.getVertexPosition) mesh.getVertexPosition(i, at); else at.fromBufferAttribute(position, i);
+        if (normal) out.fromBufferAttribute(normal, i).applyMatrix3(turned).normalize();
+        at.applyMatrix4(mesh.matrixWorld);
+        found.push({ x: at.x, y: at.y, z: at.z, out: { x: out.x, y: out.y, z: out.z } });
+      }
+    }
+    return found;
+  }
   update(seconds: number, camera: any): void {
     this.core.advance(seconds);
     camera.updateMatrixWorld();
@@ -911,34 +1349,47 @@ export class ThreeEffects {
       const key = `${ids.get(one.run)}/${one.order}/${one.art}`, first = whole.get(key);
       if (!first) whole.set(key, one); else for (const value of one.data) first.data.push(value);
     }
-    const shown = [...whole.values()];
-    shown.forEach((batch, i) => this.fill(this.meshes[i] ??= this.mesh(), batch, rank(batch), view.back));
-    for (let i = shown.length; i < this.meshes.length; i++) this.meshes[i].visible = this.fresh;
-    // Drawn once without showing anything, so that the first blow of the game does not wait for the shader.
-    this.fresh = false;
+    // The browser makes what the effects are drawn with beside the game, so that the first blow does not wait for it. That takes the renderer, so one look is drawn at once without showing anything.
+    if (this.renderer && !this.warm) {
+      this.warm = true;
+      for (const { key, id, own } of looksOf(this.set.all ?? [])) if (!this.meshes.has(key)) this.renderer.compile(this.mesh(id, own), camera, this.scene);
+    }
+    const used = new Map<string, number>();
+    for (const batch of whole.values()) {
+      const { look: { id }, own } = batch, key = id + own, nth = used.get(key) ?? 0;
+      used.set(key, nth + 1);
+      this.fill(this.meshes.get(key)?.[nth] ?? this.mesh(id, own), batch, rank(batch), view.back);
+    }
+    for (const [key, pool] of this.meshes) for (let i = used.get(key) ?? 0; i < pool.length; i++) pool[i].visible = !this.renderer;
   }
   /** Takes everything out of the scene again. */
-  dispose(): void { this.core.clear(); for (const mesh of this.meshes.splice(0)) { this.scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); } this.noise.dispose(); for (const art of this.arts.values()) art.dispose(); this.arts.clear(); }
+  dispose(): void { this.core.clear(); for (const mesh of [...this.meshes.values()].flat()) { this.scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); } this.meshes.clear(); this.noise.dispose(); for (const art of this.arts.values()) art.dispose(); this.arts.clear(); }
 
   private texture(made: any, wrap: number): any { const { LinearFilter } = this.three; made.wrapS = made.wrapT = wrap; made.minFilter = made.magFilter = LinearFilter; made.generateMipmaps = false; made.flipY = false; made.needsUpdate = true; return made; }
-  private mesh(): any {
-    const { Mesh, BufferGeometry, RawShaderMaterial, CustomBlending, OneFactor, OneMinusSrcAlphaFactor, DoubleSide, Matrix4, Vector3, Vector4 } = this.three, { vertex, fragment } = shaderText(true), four = () => new Vector4(), three = () => new Vector3();
-    const uniforms = Object.fromEntries([['uView', new Matrix4()], ['uNoise', this.noise], ['uArt', null], ['uLinear', 0], ...SETTINGS.map(name => [name, four()]), ...INKS.map(name => [name, three()])].map(([name, value]) => [name, { value }]));
-    // three.js writes the first line of the shader itself.
-    const plain = (text: string) => text.replace('#version 300 es\n', '');
-    const mesh = new Mesh(new BufferGeometry(), new RawShaderMaterial({ glslVersion: '300 es', vertexShader: plain(vertex), fragmentShader: plain(fragment), uniforms, transparent: true, depthWrite: false, side: DoubleSide, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, polygonOffset: true }));
+  private mesh(id: number, own: string): any {
+    const { Mesh, BufferGeometry } = this.three, mesh = new Mesh(new BufferGeometry(), this.skin(id, own)), pool = this.meshes.get(id + own) ?? [];
+    this.meshes.set(id + own, pool);
+    pool.push(mesh);
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
     mesh.onBeforeRender = (renderer: any, _scene: any, camera: any) => {
-      const target = renderer.getRenderTarget();
-      uniforms.uView!.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      const target = renderer.getRenderTarget(), { uniforms } = mesh.material;
+      this.renderer = renderer;
+      uniforms.uView.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       // Drawn into a picture that is still worked on, colours have to be linear.
-      uniforms.uLinear!.value = target && target.texture.colorSpace !== 'srgb' ? 1 : 0;
+      uniforms.uLinear.value = target && target.texture.colorSpace !== 'srgb' ? 1 : 0;
       mesh.material.uniformsNeedUpdate = true;
     };
     this.scene.add(mesh);
     this.room(mesh, CORNER * 300);
     return mesh;
+  }
+  private skin(id: number, own: string): any {
+    const { RawShaderMaterial, CustomBlending, OneFactor, OneMinusSrcAlphaFactor, DoubleSide, Matrix4, Vector3, Vector4 } = this.three, { vertex, fragment } = shaderText(true, id, own), four = () => new Vector4(), three = () => new Vector3();
+    const uniforms = Object.fromEntries([['uView', new Matrix4()], ['uNoise', this.noise], ['uArt', null], ['uLinear', 0], ...SETTINGS.map(name => [name, four()]), ...INKS.map(name => [name, three()])].map(([name, value]) => [name, { value }]));
+    // three.js writes the first line of the shader itself.
+    const plain = (text: string) => text.replace('#version 300 es\n', '');
+    return new RawShaderMaterial({ glslVersion: '300 es', vertexShader: plain(vertex), fragmentShader: plain(fragment), uniforms, transparent: true, depthWrite: false, side: DoubleSide, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, polygonOffset: true });
   }
   /** Room for this many numbers. */
   private room(mesh: any, numbers: number): any {

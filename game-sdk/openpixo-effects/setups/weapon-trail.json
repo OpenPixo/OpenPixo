@@ -1,0 +1,9 @@
+{
+  "colours": {"steel": ["071230", "1a4590", "4fa4ee", "c0eaff", "ffffff"]},
+  "layers": [
+    {"name": "shade", "look": "slash", "mesh": "trail", "along": "blade", "follows": true, "colour": ["040a20", "081a4a", "0c2a70"], "light": 0, "band": 1, "keep": 0.2, "fade": 0.4},
+    {"name": "way of the edge", "look": "slash", "mesh": "trail", "along": "blade", "follows": true, "colour": "steel", "band": 0.85, "keep": 0.17},
+    {"name": "way of the tip", "look": "slash", "mesh": "trail", "along": "blade", "follows": true, "colour": "steel", "light": 1, "band": 0.2, "keep": 0.25},
+    {"name": "off the edge", "look": "mote", "along": "blade", "colour": "steel", "every": 0.02, "life": [0.2, 0.45], "size": [4, 11], "speed": [10, 60], "fade": [[0, 1], [1, 0]]}
+  ]
+}

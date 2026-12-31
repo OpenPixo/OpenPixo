@@ -14,8 +14,8 @@ import type { RegisterGameMapRoutesDeps } from '../../../src/routes/game-map.js'
 import { CHAT_TOOL_ENDPOINTS } from '../../../src/tool-tokens.js';
 
 // Its browser is left out. What it is asked for is what the command decides.
-vi.mock('../../../src/game/effects/draw.js', () => ({ drawEffect: vi.fn(async (_script: string, request: GameEffectDrawRequest) => { asked = request; return drawn; }) }));
-let asked: GameEffectDrawRequest | undefined, drawn: GameEffectDrawing | null;
+vi.mock('../../../src/game/effects/draw.js', () => ({ drawEffect: vi.fn(async (_script: string, request: GameEffectDrawRequest) => { asked = request; return { drawing: drawn, faults: faulty }; }) }));
+let asked: GameEffectDrawRequest | undefined, drawn: GameEffectDrawing | null, faulty: string[];
 const app = express(), server = app.listen(0, '127.0.0.1');
 let base: string, root: string, game: string;
 beforeAll(async () => {
@@ -33,6 +33,7 @@ beforeAll(async () => {
 afterAll(async () => { await new Promise(done => server.close(done)); await rm(root, { recursive: true, force: true }); });
 beforeEach(async () => {
   asked = undefined;
+  faulty = [];
   drawn = { image: Buffer.from('a picture').toString('base64'), seconds: 1.2, most: 40, size: [300, 200] };
   await rm(game, { recursive: true, force: true });
   await mkdir(game, { recursive: true });
@@ -98,6 +99,50 @@ describe('pixo game effect', () => {
     expect((await run('nowhere')).answer.error?.message).toContain('game effect add');
   });
 
+  it('brings along the effects that a setup uses, and puts their layers in place for the drawing', async () => {
+    expect((await run('add', 'meteor', '--as', 'comet')).answer.written).toEqual(['effects/comet.json', 'effects/explosion.json']);
+    expect((await run('comet')).answer.effects[0]).toMatchObject({ ok: true });
+    const names = asked!.effect.layers.map(layer => layer.name);
+    expect(asked!.effect.layers.every(layer => layer.use === undefined)).toBe(true);
+    expect(names.filter(name => name?.startsWith('explosion')).length).toBeGreaterThan(5);
+    // The game's own explosion is not written over.
+    await writeFile(inGame('effects/explosion.json'), JSON.stringify({ layers: [{ name: 'mine', look: 'ring' }] }));
+    expect((await run('add', 'meteor')).answer.written).toEqual(['effects/meteor.json']);
+    await run('meteor');
+    expect(asked!.effect.layers.at(-1)!.name).toContain('mine');
+    await rm(inGame('effects/explosion.json'));
+    expect((await run('meteor')).answer.effects[0]).toMatchObject({ ok: false, faults: ['"use" names explosion, and there is no effects/explosion.json'] });
+    await writeFile(inGame('effects/explosion.json'), JSON.stringify({ layers: [{ use: 'meteor' }] }));
+    expect((await run('meteor')).answer.effects[0]!.faults).toEqual([expect.stringContaining('uses itself')]);
+  });
+
+  it('turns the dials, points it at something, and says what the game has to give', async () => {
+    await run('add', 'beam');
+    expect((await run('beam', '--at', '100,200', '--to', '700,150')).answer.effects[0]).toMatchObject({ dials: { charge: [0, 1], fire: [0, 1] } });
+    expect(asked).toMatchObject({ at: [100, 200], to: [700, 150], dials: { charge: [0, 1], fire: [0, 1] } });
+    expect(asked!.from).toBeUndefined();
+    await run('beam', '--set', 'fire=0.2..0.5,charge=1');
+    expect(Object.entries(asked!.dials!)).toEqual([['fire', [0.2, 0.5]], ['charge', [1, 1]]]);
+    expect((await run('beam', '--set', 'power=1')).answer.error?.message).toContain('Its dials: charge, fire');
+    expect((await run('beam', '--set', 'fire=much')).answer.error?.message).toContain('--set takes');
+    await run('add', 'weapon-trail');
+    expect((await run('weapon-trail')).answer.effects[0]).toMatchObject({ shapes: [{ name: 'blade', trail: true }] });
+  });
+
+  it('says what is wrong with pieces from pieces, dials, shapes and looks of its own', async () => {
+    await mkdir(inGame('effects'), { recursive: true });
+    const faults = async (effect: object) => { await writeFile(inGame('effects/odd.json'), JSON.stringify(effect)); return (await run('odd')).answer.effects[0]!.faults; };
+    expect(await faults({ layers: [{ name: 'a', look: 'soft', of: 'b' }, { name: 'b', look: 'soft', of: 'a' }, { look: 'soft', of: 'c' }] })).toEqual([expect.stringContaining('Layer 1 (a): It begins at its own pieces'), expect.stringContaining('Layer 2 (b): It begins at its own pieces'), expect.stringContaining('there is no "c"')]);
+    expect(await faults({ layers: [{ name: 'a', look: 'soft' }, { look: 'mote', of: 'a', when: 'lands', every: 0.1 }], cues: [{ do: 'thud', of: 'x' }] })).toEqual([expect.stringContaining('"a" never lands'), expect.stringContaining('"every" goes with "when": "born"'), expect.stringContaining('Cue thud: "of" is the "name"')]);
+    expect(await faults({ dials: { open: 'wide' }, layers: [{ look: 'soft', by: { shut: { size: 2 } } }, { look: 'soft', by: { open: { at: 2 } } }, { look: 'soft', along: [[0, 0]] }] })).toEqual([expect.stringContaining('"dials" is'), expect.stringContaining('"by" is'), expect.stringContaining('"by" is'), expect.stringContaining('"along" is')]);
+    expect(await faults({ layers: [{ use: 'odd', size: 3 }] })).toEqual([expect.stringContaining('"size" does not go with "use"')]);
+    expect(await faults({ looks: { soft: 'm = 1.0;', a: 'm = texture2D(uNoise, p).r;', b: 'v = 1.0;', c: ['if (r < 1.0) {', 'm = 1.0;'] }, layers: [{ look: 'a' }, { look: 'd' }] })).toEqual([expect.stringContaining('"soft" is a look that is there'), expect.stringContaining('"a" uses texture2D'), expect.stringContaining('"b" never sets m'), expect.stringContaining('"c" has a bracket'), expect.stringContaining('"look" is one of')]);
+    // What only a browser can tell.
+    faulty = ['The look "a" does not compile: line 2: \'x\' : undeclared identifier'];
+    expect(await faults({ looks: { a: 'm = x;' }, layers: [{ look: 'a' }] })).toEqual(faulty);
+    expect((await run('odd')).code).toBe(1);
+  });
+
   it('cuts light off its black and leaves solid parts whole, no larger than they are drawn', async () => {
     await mkdir(inGame('effects'), { recursive: true });
     await writeFile(inGame('effects/leaves.json'), JSON.stringify({ layers: [{ look: 'art', art: ['spark', 'bit1'], size: [20, 40], grow: [[0, 1], [1, 1.1]] }] }));
@@ -134,5 +179,24 @@ describe('pixo game effect', () => {
     let brightest = 0;
     for (let y = 60; y < 230; y += 4) for (let x = 60; x < 330; x += 4) brightest = Math.max(brightest, Math.min(...at(x, y)));
     expect(brightest).toBeGreaterThan(200);
+  });
+
+  it.runIf(process.env.PIXO_TEST_BROWSER)('really turns dials and swings a blade, and gives the line of a fault in a look', { timeout: 90_000 }, async () => {
+    const { drawEffect } = await vi.importActual<typeof import('../../../src/game/effects/draw.js')>('../../../src/game/effects/draw.js');
+    for (const name of ['beam', 'weapon-trail', 'aura']) {
+      vi.mocked(draw).mockImplementationOnce(drawEffect);
+      await run('add', name);
+      const { answer } = await run(name, '--to', '600,0');
+      expect(answer.effects[0]).toMatchObject({ ok: true, faults: [] });
+      expect(answer.effects[0]!.most).toBeGreaterThan(10);
+      if (process.env.PIXO_TEST_KEEP) await writeFile(path.join(process.env.PIXO_TEST_KEEP, `${name}.jpg`), await readFile(inGame(answer.effects[0]!.drawing!)));
+    }
+    const effect = JSON.parse(await readFile(inGame('effects/beam.json'), 'utf8')) as GameEffect;
+    effect.looks!.orb = ['m = 1.0 - r;', '// a word that is no name', 'v = brightnes;'];
+    await writeFile(inGame('effects/beam.json'), JSON.stringify(effect));
+    vi.mocked(draw).mockImplementationOnce(drawEffect);
+    const { answer, code } = await run('beam');
+    expect(code).toBe(1);
+    expect(answer.effects[0]!.faults).toEqual([expect.stringMatching(/^The look "orb" does not compile: line 3: 'brightnes'/u)]);
   });
 });
