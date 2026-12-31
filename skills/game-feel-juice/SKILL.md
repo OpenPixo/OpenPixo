@@ -60,6 +60,7 @@ When the task is one of these, also read the file named here before building. It
 | Job | Read |
 | --- | --- |
 | Pickups, counters, level-ups, chests, jackpots and other reward moments | [references/reward-moments.md](references/reward-moments.md) |
+| What one sees burst, fly, glow, hold, connect or linger | The `game-effects` skill, when listed |
 
 ## Choose the layer
 

@@ -1,0 +1,12 @@
+{
+  "flat": 0.5,
+  "colours": { "glow": ["2b1402", "8a4a08", "e09a1c", "ffd766", "fffbe2"] },
+  "layers": [
+    { "name": "light on the ground", "look": "soft", "mesh": "floor", "colour": "glow", "life": 0.35, "size": 190, "points": 1.6, "heat": [[0, 0.8], [1, 0.1]] },
+    { "name": "ring that opens", "look": "ring", "mesh": "card", "colour": "glow", "life": 0.28, "size": 130, "from": [0, 30, 0], "thin": 0.03, "grow": [[0, 0.2], [0.4, 0.8], [1, 1]], "erode": [[0, 0], [0.4, 0.15], [1, 1]], "heat": [[0, 1.2], [1, 0.5]] },
+    { "name": "glint", "look": "star", "place": "front", "colour": "glow", "life": 0.26, "size": 150, "from": [0, 30, 0], "spin": 90, "grow": [[0, 0.3], [0.25, 1], [1, 0.1]], "heat": 1.5 },
+    { "name": "warm heart", "look": "soft", "place": "front", "colour": "glow", "life": 0.2, "size": 120, "from": [0, 30, 0], "heat": [[0, 1.3], [1, 0.3]] },
+    { "name": "fountain", "look": "mote", "colour": "glow", "count": 14, "life": [0.4, 0.75], "size": [9, 22], "from": [0, 24, 0], "angle": [0, 360], "rise": [48, 82], "speed": [170, 330], "drag": 1.2, "gravity": 620, "heat": 1.35, "grow": [[0, 0.5], [0.15, 1], [0.7, 0.8], [1, 0]] },
+    { "name": "last sparkles", "look": "star", "colour": "glow", "at": 0.12, "over": 0.3, "count": 6, "life": [0.2, 0.36], "size": [18, 40], "ring": [18, 52], "from": [0, 34, 0], "angle": [0, 360], "rise": [-20, 70], "heat": 1.3, "grow": [[0, 0], [0.35, 1], [1, 0]] }
+  ]
+}

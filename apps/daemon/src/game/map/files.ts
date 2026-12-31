@@ -1,10 +1,9 @@
-import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { createHash, randomBytes } from 'node:crypto';
+import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
 import { GAME_MAP_DIR, GAME_MAP_TRIPS, gameMapAreaFaults, gameMapFaults, gameMapThings, isGameFlatMap, isGameMapArea, isGameMapName, isGameMapPainted, isGameSideMap, PRODUCT_CLI_NAME, type EngineProfile, type GameFlatMap, type GameMap, type GameMapArea, type GameMapReport, type GameSideMap } from '@openpixo/contracts';
-import { renameHeld } from '../../held-rename.js';
-import { isWebProject, webProjectCwd } from '../../publish/web-project.js';
+import { gameDataFolder, inProject, writeWhole } from '../sdk-file.js';
 import { checkMap as check, type CheckedMap } from './check.js';
 import { layOver, type Laid } from './over/lay.js';
 import { unlike } from './rooms.js';
@@ -13,19 +12,11 @@ import { layTrips } from './trips.js';
 
 const MOST_BYTES = 8 * 1024 * 1024;
 const TRIP = /^\d{1,3}\.json$/u;
-const isFolder = (dir: string) => lstat(dir).then(info => info.isDirectory(), () => false);
 const under = (...parts: string[]): string => path.posix.join(...parts);
-export const inProject = (projectDir: string, relative: string): string => path.join(projectDir, ...relative.split('/'));
+export { inProject, writeWhole };
 
 /** Where a game keeps its maps: a folder its engine loads files from. Relative to the project. */
-export async function mapFolder(projectDir: string, profile: EngineProfile): Promise<string> {
-  if (profile.engine === 'godot') return under(path.posix.dirname(profile.evidence.find(file => file === 'project.godot' || file.endsWith('/project.godot')) ?? 'project.godot'), GAME_MAP_DIR);
-  if (!isWebProject(profile, projectDir)) return GAME_MAP_DIR;
-  const game = webProjectCwd(profile), dir = inProject(projectDir, game);
-  // A bundler serves `public` as the root of the page. A plain page serves its own folder.
-  const served = await isFolder(path.join(dir, 'public')) || /\bvite\b/u.test(await readFile(path.join(dir, 'package.json'), 'utf8').catch(() => ''));
-  return under(game, served ? 'public' : '.', GAME_MAP_DIR);
-}
+export const mapFolder = (projectDir: string, profile: EngineProfile): Promise<string> => gameDataFolder(projectDir, profile, GAME_MAP_DIR);
 
 /** A folder may be a link. What it holds is the game's only while it lies in the game. */
 async function isInside(projectDir: string, relative: string): Promise<boolean> {
@@ -46,12 +37,6 @@ export async function readMapFile(projectDir: string, folder: string, name: stri
   if (info.size > MOST_BYTES) throw new Error(`${name}.json is too large for a map`);
   const text = await readFile(file, 'utf8');
   try { return JSON.parse(text.replace(/^\uFEFF/u, '')); } catch (error) { throw new Error(`${name}.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}`); }
-}
-
-export async function writeWhole(file: string, data: string | Buffer): Promise<void> {
-  const part = `${file}.${randomBytes(4).toString('hex')}.tmp`;
-  await mkdir(path.dirname(file), { recursive: true });
-  try { await writeFile(part, data); await renameHeld(part, file); } catch (error) { await rm(part, { force: true }); throw error; }
 }
 
 /** The measured corners of a grid take a line for each row of cells. */

@@ -1,0 +1,13 @@
+{
+  "flat": 0.5,
+  "colours": { "soul": ["0c0420", "3c1488", "8a4af0", "cfa8ff", "ffffff"], "gloom": ["08060e", "1a1228", "33234c", "553c78", "8a6cb0"] },
+  "layers": [
+    { "name": "stain", "look": "soft", "mesh": "floor", "colour": "dark", "light": 0, "life": 1.3, "size": 210, "points": 1, "fade": [[0, 0], [0.1, 0.65], [0.6, 0.45], [1, 0]] },
+    { "name": "ring that closes", "look": "ring", "colour": "soul", "life": 0.3, "size": 240, "grow": [[0, 1], [1, 0.25]], "heat": [[0, 0.4], [1, 1.3]], "erode": [[0, 0.5], [0.4, 0.1], [1, 0.4]], "fade": [[0, 0], [0.3, 1], [1, 0.6]] },
+    { "name": "gloom that bursts", "look": "puff", "colour": "gloom", "at": 0.05, "count": 7, "life": [0.5, 0.95], "size": [70, 124], "ring": [4, 22], "from": [0, 38, 0], "angle": [0, 360], "rise": [-10, 75], "speed": [150, 290], "drag": 4.6, "gravity": -60, "spin": [-30, 30], "grow": [[0, 0.35], [0.22, 1], [1, 1.22]], "erode": [[0, 0], [0.3, 0.12], [1, 1]], "rim": 0.8, "heat": [[0, 1.05], [0.35, 0.68], [1, 0.45]] },
+    { "name": "flash", "look": "rays", "place": "front", "colour": "soul", "at": 0.03, "life": 0.15, "size": 250, "from": [0, 42, 0], "grow": [[0, 0.5], [0.3, 1], [1, 1.1]], "erode": [[0, 0], [0.3, 0.05], [1, 1]], "heat": [[0, 1], [0.4, 0.75], [1, 0.45]] },
+    { "name": "splinters", "look": "solid", "colour": "gloom", "at": 0.04, "count": 9, "life": [0.5, 0.9], "size": [8, 20], "from": [0, 38, 0], "angle": [0, 360], "rise": [10, 75], "speed": [200, 420], "gravity": 1100, "bounce": 0.3, "spin": [-800, 800], "heat": 1.2, "grow": [[0, 1], [0.7, 1], [1, 0]] },
+    { "name": "soul that leaves", "look": "flame", "colour": "soul", "at": 0.12, "life": 0.85, "size": 62, "tall": 1.7, "from": [0, 52, 2], "rise": 90, "speed": 130, "stir": 160, "grow": [[0, 0.3], [0.25, 1], [1, 0.7]], "heat": [[0, 0.95], [1, 0.6]], "erode": [[0, 0.3], [0.2, 0], [0.55, 0.15], [1, 1]] },
+    { "name": "motes that follow it", "look": "mote", "colour": "soul", "at": 0.08, "over": 0.35, "count": 18, "life": [0.6, 1.2], "size": [7, 17], "ring": [6, 40], "from": [0, 28, 0], "angle": [0, 360], "rise": [0, 60], "speed": [30, 90], "gravity": -210, "drag": 1, "stir": 340, "heat": 1.3, "grow": [[0, 0], [0.2, 1], [1, 0]] }
+  ]
+}

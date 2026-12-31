@@ -1,0 +1,16 @@
+{
+  "flat": 0.5,
+  "colours": { "bolt": ["080428", "2622b0", "4a7cff", "a8dcff", "ffffff"] },
+  "layers": [
+    { "name": "light where it leaves", "look": "soft", "mesh": "floor", "colour": "bolt", "life": 0.24, "size": 260, "points": 1.6, "heat": [[0, 0.8], [1, 0.05]] },
+    { "name": "burst where it leaves", "look": "rays", "place": "front", "colour": "bolt", "life": 0.15, "size": 190, "grow": [[0, 0.5], [0.3, 1], [1, 1.1]], "erode": [[0, 0], [0.35, 0.05], [1, 1]], "heat": [[0, 1.2], [0.4, 0.8], [1, 0.5]], "split": 0.05 },
+    { "name": "shade around it", "look": "soft", "follows": true, "colour": "dark", "light": 0, "size": 170, "points": 1.2, "fade": 0.5 },
+    { "name": "dark wake", "look": "wake", "follows": true, "colour": "bolt", "light": 0.1, "size": 86, "high": 330, "heat": 0.42, "fade": 0.85, "noise": { "scale": [0.7, 0.3] }, "warp": 0.14 },
+    { "name": "wake", "look": "wake", "follows": true, "colour": "bolt", "size": 58, "high": 250 },
+    { "name": "line that stays", "look": "streak", "mesh": "trail", "follows": true, "colour": "bolt", "size": 9, "high": 460, "from": [0, -8, 0], "heat": 0.9 },
+    { "name": "halo", "look": "soft", "follows": true, "colour": "bolt", "size": 150, "points": 1.7, "heat": 0.5, "grow": [[0, 0.95], [0.5, 1.05], [1, 0.95]] },
+    { "name": "head", "look": "streak", "follows": true, "aimed": true, "face": true, "colour": "bolt", "size": 96, "tall": 0.36, "from": [-32, 0, 0], "heat": 1.2, "place": "front" },
+    { "name": "glint of the head", "look": "star", "follows": true, "colour": "bolt", "size": 88, "heat": 1.1, "place": "front", "grow": [[0, 0.8], [0.25, 1.05], [0.5, 0.8], [0.75, 1.05], [1, 0.8]] },
+    { "name": "stars left behind", "look": "mote", "every": 0.035, "colour": "bolt", "life": [0.3, 0.6], "size": [8, 22], "ring": [0, 16], "angle": [0, 360], "rise": [-60, 60], "speed": [10, 50], "drag": 2, "stir": 120, "heat": 1.2, "grow": [[0, 0], [0.2, 1], [0.6, 0.7], [1, 0]] }
+  ]
+}

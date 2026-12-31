@@ -1,0 +1,10 @@
+{
+  "dials": {"power": 1},
+  "colours": {"aura": ["1a0202", "6a0a04", "e0400a", "ffb034", "fff0c0"]},
+  "layers": [
+    {"name": "light on the ground", "look": "soft", "mesh": "floor", "colour": "aura", "follows": true, "size": 250, "points": 2.4, "heat": 0.6, "by": {"power": {"grow": [[0, 0], [1, 1]]}}},
+    {"name": "light behind", "look": "soft", "colour": "aura", "place": "ground", "follows": true, "from": [0, 60, 0], "size": 240, "points": 2.6, "heat": 0.55, "tall": 1.2, "by": {"power": {"grow": [[0, 0], [1, 1]]}}},
+    {"name": "tongues", "look": "flame", "along": "body", "place": "ground", "colour": "aura", "every": 0.02, "follows": true, "life": [0.3, 0.55], "angle": 0, "rise": 90, "from": [0, 10, 0], "speed": [70, 150], "size": [34, 58], "tall": [[0, 1], [1, 2]], "wide": [[0, 1], [1, 0.6]], "grow": [[0, 0.4], [0.25, 1], [1, 0.7]], "heat": [[0, 0.95], [1, 0.6]], "erode": [[0, 0], [0.4, 0.15], [1, 1]], "by": {"power": {"count": [[0, 0], [1, 2]], "size": [[0, 0.5], [1, 1]], "speed": [[0, 0.5], [1, 1]]}}},
+    {"name": "off the edge", "look": "mote", "along": "body", "colour": "aura", "every": 0.035, "life": [0.3, 0.8], "size": [5, 12], "speed": [10, 40], "gravity": -260, "stir": 260, "fade": [[0, 1], [0.6, 1], [1, 0]], "by": {"power": {"count": [[0, 0], [1, 1]]}}}
+  ]
+}

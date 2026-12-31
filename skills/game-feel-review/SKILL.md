@@ -112,7 +112,7 @@ Say which kind of problem it is:
 - **Presentation**: the rule gives something great and the screen mumbles it. Build it with `game-feel-juice` (`references/reward-moments.md` for rewards).
 - **Behaviour**: enemies crowd, ignore a hit or walk through things, or a blow and its picture disagree. That is in `enemy-ai-state-machines`.
 - **Rule**: every success is the same small step, so there is nothing to celebrate. Offer the user a rarer, larger win.
-- **Art**: the timing works and the effect looks cheap. Make it as art in the game's own style, painted where the game is painted.
+- **Art**: the timing works and the effect looks cheap. Build it in the game's own colours, in layers that each have their own time (`game-effects`, when listed).
 
 After a fix, film the same moment again and compare the two sheets. If it still looks the same, it probably feels the same. Hit-stop and easing can fall between two frames, so check those in the running game at normal speed or by their timing values, and say which way you checked. What you saw and did not fix goes into your reply to the user, not only into a file.
 

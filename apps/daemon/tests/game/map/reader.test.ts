@@ -7,7 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { gameMapCameraBox, gameMapThings, type EngineProfile, type GameMap } from '@openpixo/contracts';
 import type { PixoMap as Reader } from '../../../../../game-sdk/openpixo-map/web/pixo-map.js';
-import { installMapReader, mapReader } from '../../../src/game/map/reader.js';
+import { mapReader } from '../../../src/game/map/reader.js';
+import { installGameSdkFile } from '../../../src/game/sdk-file.js';
 import { Floor } from '../../../src/game/map/walk.js';
 import { viewMap } from '../../../src/game/map/view.js';
 import { arena, cellar, halls, wings, yard } from './places.js';
@@ -250,13 +251,13 @@ describe('putting it into a game', () => {
   it('installs, updates its own copy and leaves one that was changed by hand', async () => {
     const reader = (await mapReader(dir, sdkDir, godot))!, file = path.join(dir, 'maps', 'pixo_map.gd');
     expect(reader.file).toBe('maps/pixo_map.gd');
-    expect(await installMapReader(dir, reader)).toBe('installed');
-    expect(await installMapReader(dir, reader)).toBe('current');
+    expect(await installGameSdkFile(dir, reader)).toBe('installed');
+    expect(await installGameSdkFile(dir, reader)).toBe('current');
     // An older one that nobody touched is replaced, also with Windows line ends.
     await writeFile(file, (await readFile(file, 'utf8')).replaceAll('\n', '\r\n'));
-    expect(await installMapReader(dir, reader)).toBe('current');
+    expect(await installGameSdkFile(dir, reader)).toBe('current');
     await writeFile(file, `${await readFile(file, 'utf8')}\n# mine\n`);
-    expect(await installMapReader(dir, reader)).toBe('changed');
+    expect(await installGameSdkFile(dir, reader)).toBe('changed');
     expect(await readFile(file, 'utf8')).toContain('# mine');
   });
 
@@ -265,7 +266,7 @@ describe('putting it into a game', () => {
     await mkdir(path.join(dir, 'src'));
     const reader = (await mapReader(dir, sdkDir, { engine: 'phaser', evidence: ['package.json'], commands: {} } as unknown as EngineProfile))!;
     expect(reader.file).toBe('src/pixo-map.js');
-    await installMapReader(dir, reader);
+    await installGameSdkFile(dir, reader);
     const module = await import(pathToFileURL(path.join(dir, 'src', 'pixo-map.js')).href) as { PixoMap: new (data: GameMap) => Reader };
     expect(new module.PixoMap(yard()).hasRoom([5.5, 6.5], 0.28)).toBe(true);
   });
@@ -273,7 +274,7 @@ describe('putting it into a game', () => {
   /** `PIXO_TEST_GODOT` names a Godot 4 executable. */
   it.runIf(process.env.PIXO_TEST_GODOT)('says the same in Godot as in a web game', { timeout: 120_000 }, async () => {
     const place = yard({ objects: [...yard().objects, { id: 'wall', kind: 'wall', at: [8, 5], flip: true }], camera: { at: [5.3, 6.1], size: [901, 501] } }), map = new PixoMap(place), cells = points(1200);
-    await installMapReader(dir, (await mapReader(dir, sdkDir, godot))!);
+    await installGameSdkFile(dir, (await mapReader(dir, sdkDir, godot))!);
     await writeFile(path.join(dir, 'project.godot'), 'config_version=5\n');
     await writeFile(path.join(dir, 'maps', 'yard.json'), JSON.stringify(place));
     await writeFile(path.join(dir, 'cells.json'), JSON.stringify(cells));

@@ -18,6 +18,7 @@ Choose workflows for the project's engine, target platform and chosen art style.
 | [game-assets-batch](game-assets-batch/SKILL.md) | Batch game-asset generation and processing |
 | [game-balance-data](game-balance-data/SKILL.md) | Spreadsheet/CSV/JSON pipelines, curves and seeded simulations |
 | [game-design-doc](game-design-doc/SKILL.md) | Project-owned game design documentation |
+| [game-effects](game-effects/SKILL.md) | Visual effects for 2D and 3D games, short or lasting, stacked from layers of particles with their own timing, with shader code of their own where needed, previewed with `pixo game effect` |
 | [game-feel-juice](game-feel-juice/SKILL.md) | Impact feedback and reward moments, from routine hits to jackpots |
 | [game-feel-review](game-feel-review/SKILL.md) | Judging big moments and dead air from bursts of frames, with one weakest moment to fix |
 | [game-flow-review](game-flow-review/SKILL.md) | Tracing a player action from its entry point through the rules to a visible outcome |

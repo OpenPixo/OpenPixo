@@ -451,6 +451,7 @@ import { registerAttributionRoutes } from './routes/attribution.js';
 import { registerDaemonRoutes } from './routes/daemon.js';
 import { registerDoctorRoutes } from './routes/doctor.js';
 import { registerHostToolsRoutes } from './routes/host-tools.js';
+import { registerGameEffectRoutes } from './routes/game-effects.js';
 import { registerGameMapRoutes } from './routes/game-map.js';
 import { registerGamePictureRoutes } from './routes/game-picture.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from './routes/game-verify.js';
@@ -2907,6 +2908,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   const gameWorkerGuides = createGameWorkerGuides();
   registerGameWorkerRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, guides: gameWorkerGuides });
   registerGameMapRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
+  registerGameEffectRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
   registerGamePictureRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
   registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
   registerGameContentRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });

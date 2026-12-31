@@ -1,0 +1,23 @@
+{
+  "dials": {"open": 0},
+  "colours": {"gate": ["0a0420", "38128a", "8a3af0", "e08aff", "fff4ff"]},
+  "looks": {
+    "vortex": [
+      "// Arms that wind inwards, a dark throat, and a rim that burns.",
+      "vec2 q = rotated(p, r * 150.0 - age * 70.0);",
+      "float a = atan(q.y, q.x) / TAU, far = 1.0 / (r + 0.25);",
+      "float arms = noise_streak(vec2(a * 2.0, far * 0.35 - age * 0.25)), fine = noise_cloud(vec2(a * 5.0, far * 0.9 - age * 0.6));",
+      "float edge = 0.8 + 0.07 * (noise_cloud(vec2(turn * 2.0, age * 0.35)) - 0.5) * 2.0;",
+      "float inside = 1.0 - smoothstep(edge - 0.04, edge, r), rim = exp(-abs(r - edge) / 0.035);",
+      "m = max(inside, rim);",
+      "v = inside * smoothstep(0.1, 0.8, r) * (0.15 + 0.85 * arms * (0.5 + fine)) + rim * 1.1;",
+      "halo = 0.7 * exp(-max(0.0, r - edge) / 0.07) * smoothstep(edge - 0.1, edge, r) * (1.0 - smoothstep(0.92, 1.0, r));"
+    ]
+  },
+  "layers": [
+    {"name": "light on the ground", "look": "soft", "mesh": "floor", "colour": "gate", "follows": true, "size": 330, "points": 2.5, "bright": 0.7, "by": {"open": {"grow": [[0, 0], [1, 1]]}}},
+    {"name": "gate", "look": "vortex", "colour": "gate", "follows": true, "from": [0, 95, 0], "size": 190, "light": 0.2, "wide": 0.72, "by": {"open": {"grow": [[0, 0], [0.7, 1.1], [1, 1]], "wide": [[0, 0.2], [0.5, 1]]}}},
+    {"name": "torn from the rim", "look": "streak", "colour": "gate", "every": 0.03, "from": [0, 95, 0], "angle": 0, "rise": [0, 360], "ring": [56, 66], "speed": [20, 90], "swirl": 0, "life": [0.3, 0.6], "size": [16, 34], "tall": 0.2, "face": true, "fade": [[0, 1], [1, 0]], "by": {"open": {"count": [[0, 0], [0.5, 1]], "ring": [[0, 0], [1, 1]]}}},
+    {"name": "drawn in", "look": "mote", "colour": "gate", "every": 0.035, "from": [0, 95, 0], "angle": [-25, 25], "rise": [0, 360], "ring": [95, 150], "life": [0.5, 0.8], "size": [6, 15], "speed": [-190, -130], "stir": 160, "fade": [[0, 0], [0.3, 1], [0.85, 1], [1, 0]], "by": {"open": {"count": [[0.2, 0], [0.6, 1]]}}}
+  ]
+}

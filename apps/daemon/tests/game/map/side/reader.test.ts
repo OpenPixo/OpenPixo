@@ -7,7 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { gameSideFloor, gameSideGround, gameSideLight, type EngineProfile, type GameSideMap } from '@openpixo/contracts';
 import type { PixoSide as Reader } from '../../../../../../game-sdk/openpixo-map/web/pixo-side.js';
-import { installMapReader, mapReader } from '../../../../src/game/map/reader.js';
+import { mapReader } from '../../../../src/game/map/reader.js';
+import { installGameSdkFile } from '../../../../src/game/sdk-file.js';
 import { hollow } from './places.js';
 
 const sdkDir = path.resolve(import.meta.dirname, '../../../../../../game-sdk');
@@ -155,7 +156,7 @@ describe('putting it into a game', () => {
     await mkdir(path.join(dir, 'src'));
     const reader = (await mapReader(dir, sdkDir, { engine: 'phaser', evidence: ['package.json'], commands: {} } as unknown as EngineProfile, 'side'))!;
     expect(reader.file).toBe('src/pixo-side.js');
-    await installMapReader(dir, reader);
+    await installGameSdkFile(dir, reader);
     const module = await import(pathToFileURL(path.join(dir, 'src', 'pixo-side.js')).href) as { PixoSide: new (data: GameSideMap) => Reader };
     expect(new module.PixoSide(hollow()).groundAt(100)).toBe(560);
   });
@@ -163,7 +164,7 @@ describe('putting it into a game', () => {
   /** `PIXO_TEST_GODOT` names a Godot 4 executable. */
   it.runIf(process.env.PIXO_TEST_GODOT)('says the same in Godot, and builds ground there that a body stands on', { timeout: 120_000 }, async () => {
     const place = new PixoSide(pictured), next = random(9), points = Array.from({ length: 600 }, (): [number, number] => [next() * 3840, next() * 700]);
-    await installMapReader(dir, (await mapReader(dir, sdkDir, godot, 'side'))!);
+    await installGameSdkFile(dir, (await mapReader(dir, sdkDir, godot, 'side'))!);
     await writeFile(path.join(dir, 'project.godot'), 'config_version=5\n');
     // Without pictures in the project the node still has everything that is solid.
     await writeFile(path.join(dir, 'maps', 'hollow.json'), JSON.stringify(pictured));

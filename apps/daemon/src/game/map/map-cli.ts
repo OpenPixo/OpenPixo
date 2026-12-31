@@ -8,7 +8,7 @@ import { formatFlatMap, formatMap, formatSideMap, inProject, lookAtMap, mapFolde
 import { groundWork } from './ground.js';
 import { drawCloser, drawOver } from './over/draw.js';
 import { startOver } from './over/start.js';
-import { installMapReader } from './reader.js';
+import { installGameSdkFile } from '../sdk-file.js';
 import { laidFrom } from './side/check.js';
 import { drawSide } from './side/draw.js';
 import { sideGroundWork } from './side/work.js';
@@ -98,7 +98,7 @@ export async function runGameMapCli(args: string[]): Promise<void> {
     }
     if (!report.faults.length && !report.flat) {
       const { reader } = await get<GameMapReaderResponse>(`/game/maps/reader${side ? '?for=side' : ''}`);
-      if (reader) result.reader = { file: reader.file, state: await installMapReader(projectDir, reader) };
+      if (reader) result.reader = { file: reader.file, state: await installGameSdkFile(projectDir, reader) };
     }
     if (values.ground && laid) throw new Error(`${name} lies over its painting, so there is no ground left to paint`);
     if (values.ground && side) {
