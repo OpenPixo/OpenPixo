@@ -6,8 +6,13 @@ import { lastScriptCommand } from './install-deps.js';
 /**
  * In the page of a game that Run started, before anything of the game's. A page that loads itself again with every file the AI
  * saves starts the game over under the hands of whoever plays it. This one waits: until the changes have settled, and until
- * nobody has touched the game for a minute (15 s once they turned to something else). Meanwhile it tells the view around it,
- * which offers the new version (`packages/contracts/src/api/game-page.ts`). `openpixo.change()` says that something changed.
+ * nobody has touched the game for five minutes. Reading the chat or writing in it is no end of a game. Who has only watched
+ * keeps it for a minute, or 15 s once they turned to something else. Meanwhile it tells the view around it, which offers the
+ * new version (`packages/contracts/src/api/game-page.ts`). `openpixo.change()` says that something changed. What the user
+ * asked for after they last touched the game comes as soon as the AI is done.
+ *
+ * It never takes the keyboard by itself: Phaser asks for it when it starts, and what somebody was writing beside it went into
+ * the game. The user's own click and the view (`giveKeysToGame`) give it.
  *
  * It never leaves a game that works for a half-made one: between two saves one file asks another for something that is not
  * there yet. `openpixo.whole` asks the server (true, false, or a rejection while no server answers). Only the end of an agent
@@ -23,14 +28,24 @@ import { lastScriptCommand } from './install-deps.js';
  */
 export const LIVE_PAGE = `const openpixo = (() => {
   const now = () => performance.now(), framed = parent !== window;
-  let used = -Infinity, changed = null, wanted = -Infinity, held = false, asking = false, fits = null, told = Infinity;
+  let used = -Infinity, changed = null, wanted = -Infinity, held = false, asking = false, fits = null, told = Infinity, touched = false;
   const say = (news, more) => { if (framed) parent.postMessage({ openpixo: news, ...more }, '*'); };
   const again = () => { changed = now(); }, change = () => { again(); told = Infinity; };
   const live = { change, framed, whole: () => fetch(location.href).then(() => true) };
   // A page that shows Vite's error, or nothing, is no game anybody plays.
-  const played = () => (held || now() - used < (document.hasFocus() ? 60000 : 15000)) && !empty && !document.querySelector('vite-error-overlay');
+  const played = () => (held || now() - used < (touched ? 300000 : document.hasFocus() ? 60000 : 15000)) && !empty && !document.querySelector('vite-error-overlay');
   const padUsed = () => { try { return [...navigator.getGamepads()].some(pad => pad && (pad.buttons.some(button => button.pressed) || pad.axes.some(axis => Math.abs(axis) > 0.25))); } catch { return false; } };
-  for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel']) addEventListener(type, () => { if (type !== 'pointermove' || document.hasFocus()) used = now(); }, { capture: true, passive: true });
+  for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel']) addEventListener(type, () => {
+    if (type !== 'pointermove' || document.hasFocus()) used = now();
+    if (type === 'keydown' || type === 'pointerdown') touched = true;
+  }, { capture: true, passive: true });
+  if (framed) {
+    const own = window.focus?.bind(window), element = window.HTMLElement?.prototype, focus = element?.focus;
+    let later = null;
+    if (own) window.focus = () => { if (document.hasFocus()) own(); };
+    if (focus) element.focus = function (options) { if (document.hasFocus()) focus.call(this, options); else later = () => focus.call(this, options); };
+    addEventListener('focus', () => { later?.(); later = null; });
+  }
   const draw = window.requestAnimationFrame?.bind(window), second = 60;
   let draws = false, asked = 0, faults = 0, error = null, stopped = false, early = null, empty = false;
   // Right after the game has drawn: a moment later the browser has emptied a WebGL canvas.
@@ -71,10 +86,11 @@ export const LIVE_PAGE = `const openpixo = (() => {
     if (data.openpixo === 'take') wanted = now();
     if (data.openpixo === 'hold') held = true;
     if (data.openpixo === 'free' && held) { held = false; used = now(); }
+    if (data.openpixo === 'changed' && now() - used > data.asked) { used = -Infinity; touched = false; }
     if (data.openpixo === 'changed') { change(); told = now(); say(played() ? 'waiting' : 'taking'); }
   });
   setInterval(() => {
-    if (padUsed()) used = now();
+    if (padUsed()) { used = now(); touched = true; }
     look();
     const blank = early !== null && !draws && document.readyState === 'complete' && now() - early.at > 1000 && !document.querySelector('canvas, vite-error-overlay') && !document.body.innerText.trim();
     if (blank !== empty) { empty = blank; say(blank ? 'stopped' : 'goes-on', blank ? { error: early.says, neverStarted: true } : {}); }

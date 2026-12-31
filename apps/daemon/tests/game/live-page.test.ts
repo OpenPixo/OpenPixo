@@ -90,7 +90,7 @@ function page({ framed = true, script = LIVE_PAGE, ...more }: { framed?: boolean
   const ask = (picture: () => void) => (scope.requestAnimationFrame as (draw: () => void) => void)(picture);
   return { live, reload, pads, shows, said, asked, errors, draw, ask, fail, overlay: overlays[0]!, load: () => listeners.get('load')!({}), focus: (value: boolean) => { focused = value; }, server: (value: boolean) => { answers = value; }, fits: (value: boolean) => { whole = value; },
     press: (type = 'keydown') => listeners.get(type)!({ type }),
-    hear: (openpixo: string, source: object = parent) => listeners.get('message')!({ source, data: { openpixo } }),
+    hear: (openpixo: string, source: object = parent, more: object = {}) => listeners.get('message')!({ source, data: { openpixo, ...more } }), scope, comes: () => { focused = true; listeners.get('focus')?.({}); },
     wait: async (ms: number) => { for (let left = ms; left > 0; left -= 250) { clock += 250; for (const tick of ticks) tick(); await new Promise(resolve => setImmediate(resolve)); } } };
 }
 
@@ -106,21 +106,61 @@ describe('the page of a running game', () => {
     expect(said).toEqual([]);
   });
 
-  it.each(['keydown', 'pointerdown', 'pointermove', 'wheel'])('waits under the hands of somebody who plays, and says so (%s)', async type => {
+  it.each([['keydown', 300], ['pointerdown', 300], ['pointermove', 60], ['wheel', 60]] as const)('waits under the hands of somebody who plays, and says so (%s)', async (type, seconds) => {
     const { live, reload, said, press, wait } = page();
     press(type); live.change();
     for (let second = 0; second < 90; second++) { await wait(1000); press(type); }
     expect(reload).not.toHaveBeenCalled();
     expect(new Set(said)).toEqual(new Set(['waiting']));
-    await wait(59_000);
+    await wait(seconds * 1000 - 1000);
     expect(reload).not.toHaveBeenCalled();
     await wait(2000);
     expect(reload).toHaveBeenCalledOnce();
   });
 
-  it('gives somebody who turned to something else a moment to come back', async () => {
-    const { live, reload, press, focus, wait } = page();
+  // 2026-12-31: somebody looked from the last page of a won game to the chat, for 24 seconds, and it was dealt anew. Later
+  // the same in the sixth turn of a fight, with the click into the message box.
+  it('keeps a game somebody has played while they read or write beside it', async () => {
+    const { live, reload, said, press, focus, wait } = page();
     press(); live.change(); focus(false);
+    await wait(298_000);
+    expect(reload).not.toHaveBeenCalled();
+    expect(said.at(-1)).toBe('waiting');
+    await wait(3000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('comes at once when the AI is done with what they asked for after playing', async () => {
+    const { reload, said, press, focus, hear, wait } = page();
+    press(); focus(false); await wait(40_000);
+    // It was at work before they played: nobody asked for this one.
+    hear('changed', undefined, { asked: 60_000 });
+    expect(said).toEqual(['waiting']);
+    hear('changed', undefined, { asked: 20_000 });
+    expect(said).toEqual(['waiting', 'taking']);
+    await wait(2000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  // The ten sentences somebody then wrote went into the new game, and the message box stayed empty.
+  it('never takes the keyboard by itself, and has it once the user comes', () => {
+    const took: string[] = [], canvas = class { focus() { took.push('canvas'); } };
+    const { scope, focus, comes } = page({ focus: () => took.push('window'), HTMLElement: canvas } as object);
+    const game = scope as unknown as { focus: () => void };
+    focus(false); game.focus(); new canvas().focus();
+    expect(took).toEqual([]);
+    comes();
+    expect(took).toEqual(['canvas']);
+    game.focus(); new canvas().focus();
+    expect(took).toEqual(['canvas', 'window', 'canvas']);
+    const alone = page({ framed: false, focus: () => took.push('alone') } as object);
+    alone.focus(false); (alone.scope as unknown as { focus: () => void }).focus();
+    expect(took.at(-1)).toBe('alone');
+  });
+
+  it('gives somebody who only watched and turned away a moment to come back', async () => {
+    const { live, reload, press, focus, wait } = page();
+    press('wheel'); live.change(); focus(false);
     await wait(14_000);
     expect(reload).not.toHaveBeenCalled();
     // The pointer on its way across the game is nobody playing.
@@ -136,7 +176,7 @@ describe('the page of a running game', () => {
     await wait(10_000);
     expect(reload).not.toHaveBeenCalled();
     pads.mockImplementation(() => { throw new Error('blocked by policy'); });
-    await wait(61_000);
+    await wait(301_000);
     expect(reload).toHaveBeenCalledOnce();
   });
 
@@ -153,7 +193,7 @@ describe('the page of a running game', () => {
   // The user draws on a picture of the game, and it has neither the keys nor the pointer.
   it('waits while the view holds it, and gives them a moment to come back', async () => {
     const { live, reload, said, press, focus, hear, wait } = page();
-    press(); focus(false); hear('hold', {}); live.change();
+    press('wheel'); focus(false); hear('hold', {}); live.change();
     await wait(18_000);
     expect(reload).toHaveBeenCalledOnce();
     hear('hold'); live.change();
@@ -190,9 +230,9 @@ describe('the page of a running game', () => {
   it('keeps to the same rule in a browser of its own, where nobody can be told', async () => {
     const { live, reload, said, press, wait } = page({ framed: false });
     press(); live.change();
-    await wait(30_000);
+    await wait(290_000);
     expect([reload.mock.calls.length, said]).toEqual([0, []]);
-    await wait(32_000);
+    await wait(12_000);
     expect(reload).toHaveBeenCalledOnce();
   });
 });
@@ -315,7 +355,7 @@ describe('the page of a game that Vite runs', () => {
     expect(await tell('vite:ws:disconnect')).toMatchObject({ worked: false });
     await wait(5000);
     expect([reload.mock.calls.length, said.at(-1)]).toEqual([0, 'waiting']);
-    await wait(60_000);
+    await wait(300_000);
     expect(reload).toHaveBeenCalledOnce();
   });
 });
@@ -337,7 +377,7 @@ describe('a version that is half made', () => {
     expect(said).toEqual([]);
     fits(true); await wait(2000);
     expect([reload.mock.calls.length, new Set(said)]).toEqual([0, new Set(['waiting'])]);
-    focus(false); await wait(16_000);
+    focus(false); await wait(290_000);
     expect(reload).toHaveBeenCalledOnce();
   });
 

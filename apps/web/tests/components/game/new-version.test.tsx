@@ -84,6 +84,16 @@ describe('a newer version of the game', () => {
     expect(frame()).toBe(fresh);
   });
 
+  // What they asked for comes as soon as it is there. A change nobody asked for waits (`live-page.ts` decides by this).
+  it('tells the page how long ago the user wrote to the AI', async () => {
+    await show({ askedAt: Date.now() - 40_000 });
+    const sent: object[] = [];
+    vi.spyOn(frame().contentWindow!, 'postMessage').mockImplementation(((message: object) => { sent.push(message); }) as Window['postMessage']);
+    await wait(5_000); runEnds(); await wait(1_500);
+    expect(sent).toEqual([{ openpixo: 'changed', asked: expect.any(Number) }]);
+    expect((sent[0] as { asked: number }).asked).toBeGreaterThanOrEqual(45_000);
+  });
+
   it('comes by itself when nobody plays, and once they stop', async () => {
     await show();
     await wait(5_000);

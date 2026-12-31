@@ -28,7 +28,8 @@ import { deleteProjectFile, fetchProjectFolders, renameProjectFile, type UploadP
 import type { Dict } from '../i18n/types';
 
 import { type AgentInfo, type AppConfig, type Conversation, conversationIdFromSideChatTabId, isSideChatTabId, isTerminalTabId, terminalIdFromTabId, type OpenTabsState, type ProjectFile, type ProjectFolder, terminalTabId } from '../types';
-import { GAME_PLAN_FILE, gameStartPoints, type ChatSessionMode, type WorkspaceContextItem } from '@openpixo/contracts';
+import { freshLookStage, GAME_PLAN_FILE, gameStartPoints, type ChatSessionMode, type WorkspaceContextItem } from '@openpixo/contracts';
+import { appAsk } from '../runtime/chat/app-ask';
 
 
 import { createTerminal, killTerminal, } from '../state/projects';
@@ -560,6 +561,9 @@ export function FileWorkspace({
     }
     return null;
   }, [messages, runInFlight]);
+
+  // What a button sent is no wish of theirs: the AI goes on by itself then, also while they play.
+  const askedAt = useMemo(() => messages.filter(({ role, content }) => role === 'user' && !appAsk(content, t) && !freshLookStage(content)).at(-1)?.createdAt, [messages, t]);
 
   // Known-file set for the side chat's file-link routing — same shape
   // ProjectView feeds its primary ChatPane.
@@ -1576,6 +1580,7 @@ export function FileWorkspace({
               onOpenAccount={onOpenAccount}
               refreshKey={filesRefreshKey}
               agentRunning={runInFlight}
+              askedAt={askedAt}
               notYet={notYet}
               plan={planDraft ? <PlanDraft key={planDraft.id} draft={planDraft.draft} projectId={projectId} fileNames={draftFileNames} resolvedDir={resolvedDir ?? null} onOpenItem={stableOpenFromDraft} /> : null}
               look={newGame?.look}

@@ -13,8 +13,8 @@
  */
 export type GamePageNews = 'waiting' | 'taking' | 'stopped' | 'goes-on' | 'loads' | 'shows';
 /**
- * `changed`: an agent run was taken in, which `news` answers at once. `take`: the user has just saved a value and wants to see it now, whoever plays.
+ * `changed`: an agent run was taken in, which `news` answers at once. `asked`: so many ms ago the user last wrote to the AI. Whoever has not touched the game since waits for the new one. `take`: the user has just saved a value and wants to see it now, whoever plays.
  * `hold`: the user draws on a picture of this moment and comes back to it, so nobody touches the game and it is still played. `free` ends that.
  */
 export type GamePageWord = 'changed' | 'take' | 'hold' | 'free';
-export interface GamePageMessage { openpixo: GamePageNews | GamePageWord; error?: string; neverStarted?: boolean }
+export interface GamePageMessage { openpixo: GamePageNews | GamePageWord; error?: string; neverStarted?: boolean; asked?: number }

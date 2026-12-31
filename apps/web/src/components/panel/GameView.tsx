@@ -61,6 +61,7 @@ export function GameView({
   probeHeld,
   refreshKey,
   agentRunning,
+  askedAt,
   notYet,
   plan,
   look,
@@ -86,6 +87,8 @@ export function GameView({
   refreshKey?: number;
   /** An agent turn is in flight in this project: it may start or stop the game, so watch the run closely. */
   agentRunning?: boolean;
+  /** When the user last wrote to the AI. */
+  askedAt?: number | undefined;
   /** A new game that is still being planned or built for the first time. */
   notYet?: GameNotYet | undefined;
   /** The plan that waits for the user's yes (`PlanDraft`). */
@@ -143,7 +146,7 @@ export function GameView({
   const [tuningOpen, setTuningOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const marking = useRef(false);
-  const version = useNewVersion({ url: liveUrl, refreshedAt: run.run.refreshedAt, filesChangedAt: run.run.filesChangedAt, keys, held: marking });
+  const version = useNewVersion({ url: liveUrl, refreshedAt: run.run.refreshedAt, filesChangedAt: run.run.filesChangedAt, askedAt, keys, held: marking });
   const guide = controls?.guide;
   // A step that points at a setting opens 调参 for it; the user can still close it.
   const guideTuningKey = guide?.tuning?.key ?? null;

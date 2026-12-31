@@ -24,8 +24,8 @@ export interface NewVersion {
   onLoaded: () => void;
 }
 
-export function tellGamePage(openpixo: GamePageWord): void {
-  gameFrame()?.contentWindow?.postMessage({ openpixo } satisfies GamePageMessage, '*');
+export function tellGamePage(openpixo: GamePageWord, more: Pick<GamePageMessage, 'asked'> = {}): void {
+  gameFrame()?.contentWindow?.postMessage({ openpixo, ...more } satisfies GamePageMessage, '*');
 }
 
 /**
@@ -33,8 +33,8 @@ export function tellGamePage(openpixo: GamePageWord): void {
  * of somebody who does. A page of ours decides that itself (`GamePageMessage`). For any other the view does it after an agent
  * run, and the page's own dev server between, as it always did.
  */
-export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: {
-  url: string | null; refreshedAt: number | undefined; filesChangedAt: number | undefined; keys: MutableRefObject<boolean>;
+export function useNewVersion({ url, refreshedAt, filesChangedAt, askedAt, keys, held }: {
+  url: string | null; refreshedAt: number | undefined; filesChangedAt: number | undefined; askedAt?: number | undefined; keys: MutableRefObject<boolean>;
   /** The user draws on a picture of the game and comes back to it (`GameMark`). */
   held: MutableRefObject<boolean>;
 }): NewVersion & { reloadKey: number; load: () => void } {
@@ -72,7 +72,7 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: 
     if (!url || !refreshedAt || before.refreshedAt === refreshedAt) return;
     // Most of a build's last minutes are checks: the game on screen has long been what the run made.
     if (filesChangedAt !== undefined && loadedAt.current > filesChangedAt + LOADING_MS) return;
-    tellGamePage('changed');
+    tellGamePage('changed', askedAt === undefined ? {} : { asked: Date.now() - askedAt });
     const toldAt = Date.now();
     const timer = window.setInterval(() => {
       if (answeredAt.current >= toldAt || loadedAt.current >= refreshedAt - DAEMON_SETTLE_MS) window.clearInterval(timer);
@@ -81,6 +81,7 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: 
       else load();
     }, LOOK_MS);
     return () => window.clearInterval(timer);
+  // Not `askedAt`: a message sent later has nothing to do with this version.
   }, [url, refreshedAt, filesChangedAt, held, load]);
 
   return { waiting, stopped, neverStarted, take, onLoaded, reloadKey, load };
