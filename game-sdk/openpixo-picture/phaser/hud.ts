@@ -6,7 +6,7 @@ import type { Picture } from './picture.js';
 import type { Stage } from './stage.js';
 import { tiled } from './build.js';
 import { onLetters } from './letters.js';
-import type { Box, Image, Part, Pt, XY } from './types.js';
+import { WHOLE, type Box, type Image, type Part, type Pt, type XY } from './types.js';
 
 const { hypot, abs, min, max, round, floor } = Math;
 const PRESS_SECONDS = 0.24, PRESS_DOWN = 0.09;
@@ -112,7 +112,7 @@ export class Hud {
 
   panel(id: string, x: number, y: number, w: number, h: number): Image {
     const p = this.picture.part(id), u = floor(p.w / 2), v = floor(p.h / 2);
-    return this.picture.scene.add.image(x, y, tiled(this.picture, p, w, h, [u - 2, u + 2], [v - 2, v + 2])).setDepth(1200);
+    return this.picture.scene.add.image(x, y, tiled(this.picture, p, w, h, [u - 2, u + 2], [v - 2, v + 2]), WHOLE).setDepth(1200);
   }
 
   button(target: string | Image, press: () => void): void {

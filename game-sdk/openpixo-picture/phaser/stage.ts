@@ -3,7 +3,7 @@
 import type Phaser from 'phaser';
 import type { Picture } from './picture.js';
 import { clamp } from './geometry.js';
-import { frameOf, type Image, type Part } from './types.js';
+import { frameOf, WHOLE, type Image, type Part } from './types.js';
 
 const { sin, abs, min, max, ceil, round, log } = Math;
 type Context = CanvasRenderingContext2D;
@@ -31,7 +31,7 @@ export class Stage {
 
   constructor(picture: Picture) {
     this.picture = picture;
-    this.backdrop = picture.scene.add.image(0, 0, picture.key + ':back').setOrigin(0).setDepth(-2);
+    this.backdrop = picture.scene.add.image(0, 0, picture.key + ':back', WHOLE).setOrigin(0).setDepth(-2);
   }
 
   /** Fit the whole picture into the window. One padded backing avoids cracks at fractional zoom. */
@@ -56,7 +56,7 @@ export class Stage {
     if (from > 0) this.soften(ctx, from, to, -1);
     if (to < canvasH) this.soften(ctx, from, to, 1);
     canvas.refresh();
-    this.backdrop.setTexture(name).setPosition(-padX, -padY).setDisplaySize(fullW, fullH);
+    this.backdrop.setTexture(name, WHOLE).setPosition(-padX, -padY).setDisplaySize(fullW, fullH);
     // A dock across the whole picture is a dock across the whole window.
     for (const p of data.parts) {
       if (p.does === 'panel' && p.w > w * 0.97) this.picture.image(p.id).setScale(max(1, (width / zoom + 4) / p.w), 1);
