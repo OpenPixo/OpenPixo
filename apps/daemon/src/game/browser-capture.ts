@@ -33,14 +33,14 @@ export function captureWithBrowserFallback(desktop?: GameWebCapture | null, fall
 }
 
 // Use an installed browser only. No downloads, project-supplied executables, shared user profiles or extensions.
-async function launch(end: number): Promise<Browser | undefined> {
+export async function launchInstalledBrowser(end: number, args: readonly string[] = []): Promise<Browser | undefined> {
   const { chromium } = await import('playwright-core');
   const channels = process.platform === 'win32' ? ['msedge', 'chrome', undefined] : ['chrome', 'msedge', undefined];
   for (const channel of channels) {
     if (Date.now() >= end) break;
     try {
       return await chromium.launch({ ...(channel ? { channel } : {}), headless: true, chromiumSandbox: true,
-        timeout: Math.max(1, Math.min(6000, end - Date.now())), args: ['--disable-extensions'] });
+        timeout: Math.max(1, Math.min(6000, end - Date.now())), args: ['--disable-extensions', ...args] });
     } catch { /* The channel may not be installed. */ }
   }
 }
@@ -112,7 +112,7 @@ const browserCapture: GameWebCapture = async input => {
     if (script && ((!script.fast && script.durationMs >= input.timeoutMs) || (script.viewport && !sameGameViewport(viewport, script.viewport)))) {
       throw new Error('Playtest exceeds capture time or has a different viewport');
     }
-    browser = await launch(end);
+    browser = await launchInstalledBrowser(end);
     if (!browser) return GAME_SCREENSHOT_HOST_UNAVAILABLE;
     const opened = browser, context = await openContext(browser, new URL(input.url).origin, viewport);
     const page = await context.newPage();

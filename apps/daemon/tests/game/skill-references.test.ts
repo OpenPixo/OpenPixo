@@ -68,12 +68,12 @@ describe('shipped skill references', () => {
 
   it('sends an agent to game-effects before it makes an effect, with every key of a file explained there', async () => {
     const catalog = await listSkills(['', SKILLS_ROOT]), ids = (engine: string) => selectDefaultProjectSkills({ catalog, engine }).map(({ id }) => id);
-    for (const engine of ['godot', 'phaser', 'web-generic']) expect(ids(engine), engine).toContain('game-effects');
-    for (const engine of ['unity', 'threejs']) expect(ids(engine), engine).not.toContain('game-effects');
+    for (const engine of ['godot', 'phaser', 'threejs', 'web-generic']) expect(ids(engine), engine).toContain('game-effects');
+    expect(ids('unity')).not.toContain('game-effects');
     for (const lean of [true, false]) {
       expect(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' }, lean })).toMatch(/ game effect`[^\n]+`game-effects` skill/u);
       expect(composeOpenPixoGamePrompt({ gamePlan: { status: 'planning' }, lean })).not.toContain('`game-effects`');
-      expect(composeOpenPixoGamePrompt({ gameSetup: { perspective: 'third-person-3d' }, lean })).not.toContain('`game-effects`');
+      expect(composeOpenPixoGamePrompt({ gamePlan: { status: 'approved' }, gameSetup: { perspective: 'third-person-3d' }, lean })).toContain('`game-effects`');
     }
     const guide = readFileSync(path.join(SKILLS_ROOT, 'game-effects', 'SKILL.md'), 'utf8');
     for (const key of GAME_EFFECT_LAYER_KEYS) expect(guide, key).toContain(`\`${key}\``);

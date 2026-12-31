@@ -1446,7 +1446,7 @@ export function composeOpenPixoGamePrompt(input: GameProjectPromptInput): string
   if (reviewOnly && canRunTools) parts.push(`${planTool ? 'Inspect project files with the `pixo_plan` tool’s `list` and `read` actions when available.' : 'Inspect project files with your own read-only file tools.'} Do not run commands, write files, generate assets or start a build.${input.gamePlan?.planFile && planTool ? ' A change to the plan that the user asks for is the one exception: the "Game plan" note of the turn says how to make it.' : ''}`);
   if (planBlock) parts.push(planBlock);
   parts.push([lean ? renderLeanShapeBlock(GAME_SHAPE_BLOCK_HEADING, !reviewOnly) : renderGameShapeBlock(canRunTools && !reviewOnly),
-    ...(canBuild ? [renderGameFontRule(HOST_CLI)] : []), ...(canBuild && !gameIs3d(input) ? [renderGameEffectRule(HOST_CLI, lean)] : [])].join('\n'));
+    ...(canBuild ? [renderGameFontRule(HOST_CLI)] : []), ...(canBuild ? [renderGameEffectRule(HOST_CLI, lean)] : [])].join('\n'));
   if (canRunTools && !reviewOnly && input.imageLook && !(planning && !planTool)) parts.push(planning
     ? 'To inspect a sample, use the `pixo_plan` action `look` with a project-relative `path` and a specific `question`. It uses task credits. If it fails, say you could not inspect the image.'
     : renderImageLookBlock());

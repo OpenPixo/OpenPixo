@@ -1,24 +1,24 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { GAME_EFFECT_GLOW, GAME_EFFECT_WORK_DIR, PRODUCT_CLI_NAME, gameEffectFaults, gameEffectGoesOn, gameEffectParts, isGameEffectName, type GameEffect, type GameEffectKitResponse, type GameEffectReport, type GameEffectResult,
-  type GameVerifyContext } from '@openpixo/contracts';
+import sharp from 'sharp';
+import { GAME_EFFECT_WORK_DIR, PRODUCT_CLI_NAME, gameEffectFaults, gameEffectGoesOn, gameEffectParts, isGameEffectName, type GameEffect, type GameEffectDrawRequest, type GameEffectDrawResponse, type GameEffectKitResponse, type GameEffectNames,
+  type GameEffectReport, type GameEffectResult, type GameVerifyContext } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../../daemon-url.js';
 import { inProject, installGameSdkFile, writeWhole } from '../sdk-file.js';
 import { cutSheet } from './cut.js';
-import { drawEffect, glow, readArt, standIn, type Art } from './draw.js';
-import { filmEffect } from './film.js';
+import { askPlayer } from './kit.js';
 
 const CLI = PRODUCT_CLI_NAME;
 export const GAME_EFFECT_USAGE = `${CLI} game effect [<name>] [--over <picture> [--zoom <n>]] [--at x,y] [--size <n>] [--aim <degrees>] [--from x,y --speed <pixels a second>] [--then <name>] [--project <id>] [--json]
        ${CLI} game effect add <setup> [--as <name>]
        ${CLI} game effect cut <sheet.png> --grid <columns>x<rows> --names a,b,-,c [--light]
-  Blows, explosions, spells and shots made of painted pieces that each have their own time. One file for each: effects/<name>.json (public/effects/ in a web game with a build step), its pictures in effects/art/.
+  Blows, explosions, spells and shots made of layers in 3D space that each have their own time, for 2D and 3D games. A shader draws them. One file for each: effects/<name>.json (public/effects/ in a web game with a build step), painted parts in effects/art/.
     add puts a setup to start from into the game, and the code that plays effects. Without a name the command lists the setups and the effects of the game.
-    <name> checks the effect and draws 12 of its moments in one picture. Parts that are not painted yet are plain blobs there, so that sizes and timing can be settled first.
+    <name> checks the effect and draws 12 of its moments in one picture.
       --over draws it over a picture of the game, such as a frame of a playtest. --at is then the spot in that picture, --zoom how many of its pixels one pixel of the game takes (default 1).
       --from makes it fly from there to --at, and --then plays another effect where it arrives.
-    cut turns a painted sheet into parts, trimmed and as large as the effects need them. --names go row by row, - skips a cell. --light is for light painted on black, everything else is made with --transparent.
+    cut turns a painted sheet into parts for layers with the look "art", trimmed and as large as the effects need them. --names go row by row, - skips a cell. --light is for light painted on black, everything else is made with --transparent.
   Exits with 1 while something is wrong.`;
 
 const pair = (text: string | undefined, name: string): [number, number] | undefined => {
@@ -27,6 +27,7 @@ const pair = (text: string | undefined, name: string): [number, number] | undefi
   if (parts.length !== 2 || !parts.every(Number.isFinite)) throw new Error(`--${name} takes two numbers, such as 640,400`);
   return parts as [number, number];
 };
+const PICTURE = 1600, PART = 512;
 const above = (text: string | undefined, name: string, none: number): number => {
   const value = text === undefined ? none : Number(text);
   if (!(value > 0) || !Number.isFinite(value)) throw new Error(`--${name} takes a number above 0`);
@@ -46,14 +47,14 @@ export async function runGameEffectCli(args: string[]): Promise<void> {
     if (positionals.length > (first === 'add' || first === 'cut' ? 2 : 1)) throw usage();
     if (!projectId) throw new Error(`Project id required. Usage: ${GAME_EFFECT_USAGE}`);
     const base = (await resolveDaemonUrl({ flagUrl: values['daemon-url'] ?? null })).replace(/\/$/u, ''), token = process.env.PIXO_TOOL_TOKEN;
-    const get = async <T>(url: string): Promise<T> => {
-      const response = await fetch(`${base}/api/projects/${encodeURIComponent(projectId)}${url}`, { headers: { Origin: new URL(base).origin, ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+    const ask = async <T>(url: string, body?: object): Promise<T> => {
+      const response = await fetch(`${base}/api/projects/${encodeURIComponent(projectId)}${url}`, { headers: { Origin: new URL(base).origin, ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) });
       const data = await response.json() as T & { error?: { message?: string } };
       if (!response.ok) throw new Error(data?.error?.message ?? `The request failed (${response.status})`);
       return data;
     };
-    const [{ projectDir }, kit] = [await get<GameVerifyContext>('/game/verify/context'), await get<GameEffectKitResponse>('/game/effects/kit')], game = new Effects(projectDir, kit);
-    // `projectile-hit` comes along with `projectile`.
+    const [{ projectDir }, kit] = [await ask<GameVerifyContext>('/game/verify/context'), await ask<GameEffectKitResponse>('/game/effects/kit')], player = await askPlayer(kit.script), game = new Effects(projectDir, kit, player);
+    // `projectile-hit` comes along with `projectile`, `swing-hit` with `swing`.
     const setups = Object.keys(kit.setups).filter(name => !(name.endsWith('-hit') && name.slice(0, -4) in kit.setups)), result: GameEffectResult = { effects: [], setups };
 
     if (first === 'add') {
@@ -84,20 +85,23 @@ export async function runGameEffectCli(args: string[]): Promise<void> {
       if (effect) {
         const zoom = above(values.zoom, 'zoom', 1), then = values.then === undefined ? undefined : await game.sound(values.then), picture = over ? await readPicture(over) : null;
         const inGame = ([x, y]: [number, number]): [number, number] => [x / zoom, y / zoom], end = at ? inGame(at) : picture ? inGame([picture.width / 2, picture.height / 2]) : [0, 0] as [number, number];
-        // Something that flies is shown flying, also when nobody says from where.
-        const aim = Number(values.aim ?? 0) * Math.PI / 180, start = from ? inGame(from) : gameEffectGoesOn(effect) && effect.layers.some(layer => layer.aimed) ? [end[0] - 340 * Math.cos(aim), end[1] - 340 * Math.sin(aim)] as const : undefined;
+        const aim = Number(values.aim ?? 0) * Math.PI / 180;
         if (!Number.isFinite(aim)) throw new Error('--aim takes degrees: 0 points right, -90 up');
-        const arts = await game.pictures([effect, ...(then ? [then] : [])]);
-        const frames = await filmEffect(kit.script, effect, { at: end, from: start, speed: above(values.speed, 'speed', 700), then, size: above(values.size, 'size', 1), aim }, art => arts.get(art)?.width ?? 0);
-        const sheet = await drawEffect(frames, arts, { over, zoom, flies: start !== undefined });
-        report.drawing = `${GAME_EFFECT_WORK_DIR}/${name}.jpg`;
-        Object.assign(report, { seconds: sheet.seconds, most: sheet.most, size: sheet.size });
-        await writeWhole(inProject(projectDir, report.drawing), sheet.image);
+        // Something that flies is shown flying, also when nobody says from where.
+        const start: [number, number] | undefined = from ? inGame(from) : gameEffectGoesOn(effect) && effect.layers.some(layer => layer.aimed) ? [end[0] - 340 * Math.cos(aim), end[1] - 340 * Math.sin(aim)] : undefined;
+        const { drawing } = await ask<GameEffectDrawResponse>('/game/effects/draw', { effect, at: end, speed: above(values.speed, 'speed', 700), size: above(values.size, 'size', 1), aim, art: await game.pictures([effect, ...(then ? [then] : [])]), ...(start ? { from: start } : {}), ...(then ? { then } : {}),
+          ...(picture ? { over: { image: picture.image, width: picture.width / zoom, height: picture.height / zoom } } : {}) } satisfies GameEffectDrawRequest);
+        if (drawing) {
+          report.drawing = `${GAME_EFFECT_WORK_DIR}/${name}.jpg`;
+          Object.assign(report, { seconds: drawing.seconds, most: drawing.most, size: drawing.size });
+          await writeWhole(inProject(projectDir, report.drawing), Buffer.from(drawing.image, 'base64'));
+        } else result.notes = ['It was checked but not drawn: that takes Microsoft Edge or Google Chrome on this computer. Look at it in the running game.'];
       }
       result.effects.push(report);
     } else for (const name of await game.names()) result.effects.push(await game.check(name));
 
     if (result.effects.length && kit.player) result.player = { file: kit.player.file, state: await installGameSdkFile(projectDir, kit.player) };
+    if (result.effects.length && kit.noise) await game.noise(kit.noise);
     if (!kit.player) result.notes = [...result.notes ?? [], 'There is no player for this engine. The file format is plain enough to play it with code of your own.'];
     if (json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`); else console.log(tell(result, first).join('\n'));
     if (result.effects.some(report => !report.ok)) process.exitCode = 1;
@@ -108,13 +112,17 @@ export async function runGameEffectCli(args: string[]): Promise<void> {
   }
 }
 
-async function readPicture(file: string): Promise<{ width: number; height: number }> {
-  return readArt(file).catch(() => { throw new Error(`${file} is no picture that can be read`); });
+/** A picture of the game, small enough to send, with the size it really has. */
+async function readPicture(file: string): Promise<{ width: number; height: number; image: string }> {
+  try {
+    const { width, height } = await sharp(file).metadata();
+    return { width, height, image: (await sharp(file).flatten({ background: '#000' }).resize({ width: PICTURE, height: PICTURE, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer()).toString('base64') };
+  } catch { throw new Error(`${file} is no picture that can be read`); }
 }
 
 /** The effects of one game. */
 class Effects {
-  constructor(private readonly dir: string, private readonly kit: GameEffectKitResponse) {}
+  constructor(private readonly dir: string, private readonly kit: GameEffectKitResponse, private readonly player: GameEffectNames & { noise(size: number): Uint8Array }) {}
   file(name: string): string { return `${this.kit.folder}/${name}.json`; }
   art(part: string): string { return `${this.kit.folder}/art/${part}.png`; }
   private there(file: string): Promise<boolean> { return lstat(inProject(this.dir, file)).then(info => info.isFile(), () => false); }
@@ -133,32 +141,29 @@ class Effects {
     return this.read(name);
   }
   async check(name: string): Promise<GameEffectReport> {
-    const effect = await this.read(name), faults = gameEffectFaults(effect), missing: GameEffectReport['missing'] = [];
-    if (!faults.length) for (const part of gameEffectParts(effect)) {
-      if (await this.there(this.art(part))) continue;
-      if (part === GAME_EFFECT_GLOW) { await writeWhole(inProject(this.dir, this.art(part)), await glow()); continue; }
-      const paint = effect.paint?.[part];
-      missing.push({ part, ...(paint ? { paint } : {}) });
-    }
+    const effect = await this.read(name), faults = gameEffectFaults(effect, this.player), missing: string[] = [];
+    if (!faults.length) for (const part of gameEffectParts(effect)) if (!await this.there(this.art(part))) missing.push(part);
     return { name, file: this.file(name), ok: !faults.length, faults, missing };
+  }
+  /** GDScript would take seconds to work the noise out, so the Godot player reads it. */
+  async noise(file: string): Promise<void> {
+    const size = 256;
+    if (!await this.there(file)) await writeWhole(inProject(this.dir, file), await sharp(this.player.noise(size), { raw: { width: size, height: size, channels: 4 } }).removeAlpha().png().toBuffer());
   }
   /** The largest every part is ever drawn, over all effects. */
   async largest(): Promise<Map<string, number>> {
     const most = new Map<string, number>(), top = (value: unknown): number => typeof value === 'number' ? value : Array.isArray(value) ? Math.max(...value.map(one => Array.isArray(one) ? Number(one[1]) : Number(one))) : 1;
     for (const name of await this.names()) {
       const effect = await this.read(name).catch(() => null);
-      if (!effect || gameEffectFaults(effect).length) continue;
-      for (const layer of effect.layers) for (const part of [layer.art].flat()) most.set(part, Math.max(most.get(part) ?? 0, top(layer.size ?? 100) * top(layer.grow) * top(layer.wide)));
+      if (!effect || gameEffectFaults(effect, this.player).length) continue;
+      for (const layer of effect.layers) for (const part of [layer.art ?? []].flat()) most.set(part, Math.max(most.get(part) ?? 0, top(layer.size ?? 100) * top(layer.grow) * top(layer.wide)));
     }
     return most;
   }
-  async pictures(effects: readonly GameEffect[]): Promise<Map<string, Art>> {
-    const arts = new Map<string, Art>();
-    for (const { layers } of effects) for (const layer of layers) for (const part of [layer.art].flat()) {
-      if (arts.has(part)) continue;
-      const file = this.art(part);
-      arts.set(part, await readArt(await this.there(file) ? await readFile(inProject(this.dir, file)) : standIn(layer.light === true)));
-    }
+  /** The painted parts there are, small enough to send. */
+  async pictures(effects: readonly GameEffect[]): Promise<Record<string, string>> {
+    const arts: Record<string, string> = {};
+    for (const part of new Set(effects.flatMap(gameEffectParts))) if (await this.there(this.art(part))) arts[part] = (await sharp(inProject(this.dir, this.art(part))).resize({ width: PART, height: PART, fit: 'inside', withoutEnlargement: true }).png().toBuffer()).toString('base64');
     return arts;
   }
 }
@@ -170,7 +175,7 @@ function tell({ effects, written, player, setups, notes }: GameEffectResult, fir
     ...effects.flatMap(({ file, faults, missing, drawing, seconds, most, size }) => [
       `${file}${seconds === undefined ? '' : `: ${seconds} s, at most ${most} pieces at once, reaches over ${size!.join(' by ')} pixels`}`,
       ...faults.map(fault => `  - ${fault}.`),
-      ...(missing.length ? ['  Still to paint:', ...missing.map(({ part, paint }) => `  - ${part}${paint ? `: ${paint}` : ''}`)] : []),
+      ...(missing.length ? [`  Still to paint: ${missing.join(', ')}.`] : []),
       ...(drawing ? [`  Look at ${drawing}. It is flat, so what lies on the ground or behind a figure covers it there.`] : []),
     ]),
     ...(notes ?? []),

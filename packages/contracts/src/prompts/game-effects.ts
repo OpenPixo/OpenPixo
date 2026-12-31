@@ -5,6 +5,6 @@
  */
 export function renderGameEffectRule(cli: string, lean: boolean): string {
   return '- What strikes, bursts, flies or is cast has the force its moment deserves and comes from this game\'s world. '
-    + `In a 2D game \`${cli} game effect\` builds it from painted pieces with their own timing: read the \`game-effects\` skill before you make or change an effect.`
-    + (lean ? '' : ' It works in Phaser, Godot and other web engines. Draw the effect over a picture of the game and look at it before you wire it in, then film it in the running game with a `burst` and compare it with what was there before.');
+    + `\`${cli} game effect\` builds it for 2D and 3D games from layers with their own timing, drawn by a shader: read the \`game-effects\` skill before you make or change an effect.`
+    + (lean ? '' : ' It works in Phaser, three.js, Godot and on a plain canvas. Draw the effect over a picture of the game and look at it before you wire it in, then film it in the running game with a `burst` and compare it with what was there before.');
 }

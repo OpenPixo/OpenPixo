@@ -6,138 +6,200 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
-import { GAME_EFFECT_GLOW, gameEffectFaults, gameEffectParts, type GameEffect } from '@openpixo/contracts';
-import type { Effect, EffectStage, PixoEffects as Player } from '../../../../../game-sdk/openpixo-effects/web/pixo-effects.js';
+import { gameEffectFaults, type GameEffect } from '@openpixo/contracts';
+
+// What is used of the web player. Its own types need those of a browser, which the daemon is checked without.
+type V3 = [number, number, number];
+interface View { right: V3; up: V3; back: V3; flat: boolean; place(from: { x: number; y: number; z: number; size: number }, at: V3): V3 }
+interface Run { move(x: number, y: number, z?: number): void; stop(): void }
+interface Batch { layer: object; order: number; art: string; place: string; behind: boolean; data: number[] }
+interface Core { readonly busy: boolean; readonly pieces: number; play(effect: string, spot: { x: number; y: number; z?: number }, options?: { size?: number; aim?: number | V3; seed?: number }): Run; advance(seconds: number): void; clear(): void; build(view: (run: Run) => View): Batch[] }
+interface Player {
+  PixoEffects: new (find: (name: string) => GameEffect, onCue: (cue: { do: string }) => void) => Core;
+  LOOKS: object; COLOURS: object; LOOK: string; CORNER: number;
+  noisePicture(size: number): Uint8Array; viewOf(run: Run): View; settings(batch: Batch): number[][]; inks(run: Run, layer: object): number[][];
+}
 
 const sdk = path.resolve(import.meta.dirname, '../../../../../game-sdk/openpixo-effects');
-const { PixoEffects } = await import(pathToFileURL(path.join(sdk, 'web/pixo-effects.ts')).href) as { PixoEffects: typeof Player };
+const { COLOURS, CORNER, inks, LOOK, LOOKS, noisePicture, PixoEffects, settings, viewOf } = await import(pathToFileURL(path.join(sdk, 'web/pixo-effects.ts')).href) as Player;
 const names = (await readdir(path.join(sdk, 'setups'))).map(file => file.slice(0, -5));
-const setups = Object.fromEntries(await Promise.all(names.map(async name => [name, JSON.parse(await readFile(path.join(sdk, 'setups', `${name}.json`), 'utf8')) as Effect] as const)));
-const WIDTH = 64;
+const setups: Record<string, GameEffect> = Object.fromEntries(await Promise.all(names.map(async name => [name, JSON.parse(await readFile(path.join(sdk, 'setups', `${name}.json`), 'utf8')) as GameEffect] as const)));
+const godotPlayer = await readFile(path.join(sdk, 'godot/pixo_effects.gd'), 'utf8');
 
-/** What lies on the screen, in the order it was thrown. */
-function watch(cues: string[] = []) {
-  const there = new Map<object, number[] | null>();
-  const stage: EffectStage = { width: () => WIDTH, add() {
-    const piece = { show: (x: number, y: number, turn: number, wide: number, tall: number, alpha: number) => { there.set(piece, [x, y, Math.cos(turn), Math.sin(turn), wide, tall, alpha]); }, remove: () => { there.delete(piece); } };
-    there.set(piece, null);
-    return piece;
-  } };
-  return { effects: new PixoEffects(stage, name => setups[name]!, cue => { cues.push(cue.do); }), there, shown: () => [...there.values()].filter(one => one !== null) };
+function start(cues: string[] = []) {
+  const core = new PixoEffects(name => setups[name]!, cue => { cues.push(cue.do); });
+  /** Every number of every corner, and how far to the right each of them lies. */
+  const corners = () => core.build(viewOf).map(batch => batch.data), across = () => corners().flatMap(data => data.filter((_, i) => i % CORNER === 0));
+  return { core, corners, across };
 }
 
 describe('the setups', () => {
-  it.each(names)('%s plays, and says what to paint for each of its parts', name => {
-    const effect = setups[name] as unknown as GameEffect, paint = { ...(setups[name.replace(/-hit$/u, '')]?.paint), ...effect.paint };
-    expect(gameEffectFaults(effect)).toEqual([]);
-    expect(gameEffectParts(effect).filter(part => part !== GAME_EFFECT_GLOW && !paint[part])).toEqual([]);
-    expect(Object.keys(effect.paint ?? {}).filter(part => !gameEffectParts(effect).includes(part))).toEqual([]);
+  it.each(names)('%s has nothing that a player does not know', name => {
+    expect(gameEffectFaults(setups[name], { looks: Object.keys(LOOKS), colours: Object.keys(COLOURS) })).toEqual([]);
   });
 });
 
 describe('the player a web game gets', () => {
   it('plays the same effect again from the same seed, and leaves nothing behind', () => {
-    const [one, two] = [watch(), watch()];
-    for (const { effects } of [one, two]) effects.play('heavy-hit', 200, 100, { seed: 5 });
-    expect(one.shown().length).toBeGreaterThan(10);
-    for (let i = 0; i < 200; i++) { one.effects.advance(1 / 60); two.effects.advance(1 / 60); expect(one.shown()).toEqual(two.shown()); }
-    expect(one.there.size).toBe(0);
-    expect(one.effects.busy).toBe(false);
+    const [one, two] = [start(), start()];
+    for (const { core } of [one, two]) core.play('heavy-hit', { x: 200, y: 100 }, { seed: 5 });
+    expect(one.corners().length).toBeGreaterThan(3);
+    for (let i = 0; i < 200; i++) { one.core.advance(1 / 60); two.core.advance(1 / 60); expect(one.corners()).toEqual(two.corners()); }
+    expect(one.core.pieces).toBe(0);
+    expect(one.core.busy).toBe(false);
   });
 
   it('comes to the same length on a slow and on a fast screen, with every cue once', () => {
-    for (const fps of [20, 60, 144]) {
-      const cues: string[] = [], { effects } = watch(cues);
-      effects.play('explosion', 0, 0, { seed: 3 });
+    const lengths = [20, 60, 144].map(fps => {
+      const cues: string[] = [], { core } = start(cues);
+      core.play('explosion', { x: 0, y: 0 }, { seed: 3 });
       let time = 0;
-      while (effects.busy) { effects.advance(1 / fps); time += 1 / fps; }
-      expect(time).toBeGreaterThan(0.8);
-      expect(time).toBeLessThan(1.3);
+      while (core.busy && time < 10) { core.advance(1 / fps); time += 1 / fps; }
       expect(cues).toEqual(['stop', 'shake']);
-    }
+      return time;
+    });
+    expect(Math.max(...lengths) - Math.min(...lengths)).toBeLessThan(0.1);
+    expect(lengths[0]).toBeLessThan(2.5);
   });
 
-  it('flies along until it is stopped, and lets its trail fade', () => {
-    const { effects, shown, there } = watch(), run = effects.play('projectile', 0, 0);
-    for (let i = 1; i <= 120; i++) { run.move(i * 10, 0, 0); effects.advance(1 / 60); }
-    // The bolt is where the game put it, and the trail behind it.
-    expect(shown().some(([x]) => x === 1200)).toBe(true);
-    expect(shown().length).toBeGreaterThan(12);
-    expect(Math.min(...shown().map(([x]) => x!))).toBeGreaterThan(900);
+  it('flies along until it is stopped, and lets what it threw live on', () => {
+    const { core, across } = start(), run = core.play('projectile', { x: 0, y: 0 });
+    for (let i = 1; i <= 120; i++) { run.move(i * 10, 0); core.advance(1 / 60); }
+    // Around where the game put it, with a wake behind it that is no longer than it should be.
+    expect(Math.max(...across())).toBeGreaterThan(1200);
+    expect(Math.min(...across())).toBeGreaterThan(700);
+    expect(Math.min(...across())).toBeLessThan(1000);
+    const before = core.pieces;
     run.stop();
-    effects.advance(1 / 60);
-    expect(shown().some(([x]) => x === 1200)).toBe(false);
-    expect(there.size).toBeGreaterThan(5);
-    for (let i = 0; i < 60; i++) effects.advance(1 / 60);
-    expect(there.size).toBe(0);
-    expect(effects.busy).toBe(false);
+    core.advance(1 / 60);
+    expect(core.pieces).toBeGreaterThan(5);
+    expect(core.pieces).toBeLessThan(before);
+    for (let i = 0; i < 60; i++) core.advance(1 / 60);
+    expect([core.pieces, core.busy]).toEqual([0, false]);
   });
 
   it('is taken off the screen at once', () => {
-    const { effects, there } = watch();
-    effects.play('explosion', 0, 0);
-    effects.clear();
-    expect([there.size, effects.busy]).toEqual([0, false]);
+    const { core, corners } = start();
+    core.play('explosion', { x: 0, y: 0 });
+    core.clear();
+    expect([corners(), core.busy]).toEqual([[], false]);
   });
 });
 
-/** `PIXO_TEST_GODOT` names a Godot 4 executable. */
-describe.runIf(process.env.PIXO_TEST_GODOT)('the Godot player', () => {
-  it('puts every piece where the web player puts it', { timeout: 120_000 }, async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'pixo-effects-'));
+describe('the Godot player', () => {
+  it('draws with the shader of the web player', () => {
+    expect(godotPlayer.replaceAll('\r', '')).toContain(`const LOOK := """${LOOK.replaceAll('\r', '').replaceAll('texture2D(', 'texture(')}\n"""`);
+  });
+
+  /** `PIXO_TEST_GODOT` names a Godot 4 executable. */
+  it.runIf(process.env.PIXO_TEST_GODOT)('puts every corner where the web player puts it, in the picture and in the world', { timeout: 240_000 }, async () => {
+    // What no setup has: every look and every colour, painted parts that take turns, and what only some games need.
+    const effects: Record<string, GameEffect> = { ...setups,
+      looks: { flat: 0.6, style: { steps: 5, pixel: 3 }, layers: Object.keys(LOOKS).map((look, i) => ({ look, colour: Object.keys(COLOURS)[i % Object.keys(COLOURS).length]!, life: 2, ...(look === 'art' ? { art: ['coin', 'leaf'], count: 3 } : {}) })) },
+      odd: { flat: 0.15, colours: { one: ['#ff8800'], two: ['000000', 'ffffff'] }, layers: [
+        { look: 'shell', aimed: true, colour: 'one', life: 2, size: 120, turn: 30, tilt: [10, 40], grow: [[0, 0.2], [1, 1]] },
+        { look: 'curtain', aimed: true, colour: 'two', count: 2, ring: 60, angle: [0, 360], life: 2, flare: 1.6, high: [80, 160], spin: [-60, 60], tilt: [10, 50] },
+        { look: 'petal', colour: ['ff0000', '00ff00', '0000ff'], count: 9, over: 0.3, flip: true, life: [0.5, 1.5], size: [10, 30], wide: [[0, 1], [0.5, 0.2], [1, 1]], angle: [0, 360], rise: [20, 80], speed: [100, 300], gravity: 600, bounce: 0.6, swirl: 90, pull: 40, stir: 300, spin: [-300, 300] },
+        { look: 'seal', place: 'among', aimed: true, life: 2, tilt: 35, flip: true, tall: 0.6, noise: { kind: 'cell', scale: [2, 3], pan: [0.1, 0.2], mix: 0.4, polar: true }, warp: 0.2, rim: 0.5, light: 0.3, bright: 1.5 },
+        { look: 'slash', life: 2, tilt: 75, sweep: 240, band: 0.3, open: [[0, 0], [0.5, 1]], flip: true, count: 3 },
+        // As a camera behind the figure needs it: the front lifted, then rolled over that.
+        { look: 'slash', aimed: true, life: 2, size: 200, turn: [0, 30], lean: [15, 35], tilt: [20, 60], count: 2 },
+      ] } };
+    const all = Object.keys(effects), shown = [0, 1, 5, 12, 30, 62, 80], dir = await mkdtemp(path.join(tmpdir(), 'pixo-effects-'));
     try {
       await mkdir(path.join(dir, 'effects/art'), { recursive: true });
-      const picture = await sharp({ create: { width: WIDTH, height: 32, channels: 4, background: '#fff' } }).png().toBuffer();
-      for (const [name, effect] of Object.entries(setups)) {
-        await writeFile(path.join(dir, 'effects', `${name}.json`), JSON.stringify(effect));
-        for (const part of gameEffectParts(effect as unknown as GameEffect)) await writeFile(path.join(dir, 'effects/art', `${part}.png`), picture);
-      }
-      await writeFile(path.join(dir, 'effects/pixo_effects.gd'), await readFile(path.join(sdk, 'godot/pixo_effects.gd'), 'utf8'));
+      for (const [name, effect] of Object.entries(effects)) await writeFile(path.join(dir, 'effects', `${name}.json`), JSON.stringify(effect));
+      for (const part of ['coin', 'leaf']) await sharp({ create: { width: 8, height: 8, channels: 4, background: '#fff' } }).png().toFile(path.join(dir, 'effects/art', `${part}.png`));
+      await sharp(Buffer.from(noisePicture(256)), { raw: { width: 256, height: 256, channels: 4 } }).png().toFile(path.join(dir, 'effects/pixo_effects_noise.png'));
+      await writeFile(path.join(dir, 'effects/pixo_effects.gd'), godotPlayer);
       await writeFile(path.join(dir, 'project.godot'), 'config_version=5\n');
       await writeFile(path.join(dir, 'ask.gd'), `extends SceneTree
+var cues := []
 func _process(_delta: float) -> bool:
-	var world := Node2D.new()
-	root.add_child(world)
-	var fx = load("res://effects/pixo_effects.gd").new()
-	world.add_child(fx)
-	fx.set_process(false)
-	var cues := []
-	fx.cue.connect(func(one): cues.append(one.do))
-	var said := {}
-	for effect in ${JSON.stringify(names)}:
-		var frames := []
-		var run = fx.play(effect, Vector2(300, 200), 1.5, 0.7, 11)
-		for i in 90:
-			run.move(Vector2(300 + i * 4, 200), 0.7)
-			if i == 60:
-				run.stop()
-			fx.advance(1.0 / 60)
-			var frame := []
-			for one in fx._live:
-				if one.node.visible:
-					var spot: Vector2 = one.node.position + (one.foot.position if one.has("foot") else Vector2.ZERO)
-					frame.append([spot.x, spot.y, cos(one.node.rotation), sin(one.node.rotation), one.node.scale.x, one.node.scale.y, one.node.modulate.a])
-			frames.append(frame)
-		said[effect] = frames
-		fx.clear()
-	FileAccess.open("res://said.json", FileAccess.WRITE).store_string(JSON.stringify([said, cues]))
+	var eye := Camera3D.new()
+	root.add_child(eye)
+	eye.look_at_from_position(Vector3(3, 5, 7), Vector3(0, 1, 0))
+	eye.make_current()
+	var said := { "eye": [eye.basis.x, eye.basis.y, eye.basis.z].map(func(v): return [v.x, v.y, v.z]) }
+	for deep in [false, true]:
+		var world: Node = Node3D.new() if deep else Node2D.new()
+		root.add_child(world)
+		var fx = load("res://effects/pixo_effects.gd").new()
+		world.add_child(fx)
+		fx.set_process(false)
+		fx.cue.connect(func(one): cues.append(one.do))
+		for effect in ${JSON.stringify(all)}:
+			var frames := []
+			var run = fx.play(effect, Vector3(3, 0.5, 2) if deep else Vector2(300, 200), 1.5, Vector3(1, 0.2, 2) if deep else 0.7, 11)
+			for i in 81:
+				if i in ${JSON.stringify(shown)}:
+					fx._show()
+					var piles: Array = fx._worlds if deep else [fx._ground, fx._halves[0], fx._halves[1], fx._front]
+					frames.append(piles.map(func(pile): return pile.sheets.slice(0, pile.used).map(tell)))
+				run.move(Vector3(3 + i * 0.15, 0.5, 2) if deep else Vector2(300 + i * 12, 200))
+				if i == 60:
+					run.stop()
+				fx.advance(1.0 / 60)
+			said["%s %s" % [effect, deep]] = frames
+			fx.clear()
+			if fx.busy():
+				push_error("%s goes on" % effect)
+		world.free()
+	said.cues = cues
+	FileAccess.open("res://said.json", FileAccess.WRITE).store_string(JSON.stringify(said, "", true, true))
 	return true
+func tell(sheet) -> Dictionary:
+	var flat := func(packed): return packed.to_byte_array().to_float32_array()
+	var set_to := func(key): var v = sheet.skin.get_shader_parameter(key); return [v.x, v.y, v.z] + ([v.w] if v is Vector4 else [])
+	return { "order": sheet.order, "origin": [sheet.origin.x, sheet.origin.y, sheet.origin.z], "points": flat.call(sheet.points), "uvs": flat.call(sheet.uvs), "life": flat.call(sheet.life), "body": flat.call(sheet.body), "clear": flat.call(sheet.clear), "corners": sheet.corners,
+		"set": ["uForm", "uGrain", "uKind", "uCut", "uFinish"].map(set_to), "inks": ["uC0", "uC1", "uC2", "uC3", "uC4"].map(set_to) }
 `);
       const { stdout, stderr } = await promisify(execFile)(process.env.PIXO_TEST_GODOT!, ['--headless', '--path', dir, '-s', 'ask.gd'], { env: { ...process.env, APPDATA: path.join(dir, 'user') }, windowsHide: true });
-      expect(stdout + stderr).not.toMatch(/SCRIPT ERROR|Parse Error|WARNING/u);
-      const [said, told] = JSON.parse(await readFile(path.join(dir, 'said.json'), 'utf8')) as [Record<string, number[][][]>, string[]], cues: string[] = [];
-      for (const name of names) {
-        const { effects, shown } = watch(cues), run = effects.play(name, 300, 200, { size: 1.5, aim: 0.7, seed: 11 });
-        for (let i = 0; i < 90; i++) {
-          run.move(300 + i * 4, 200, 0.7);
+      expect(stdout + stderr).not.toMatch(/ERROR|WARNING/u);
+      interface Sheet { order: number; origin: number[]; points: number[]; uvs: number[]; life: number[]; body: number[]; clear: number[]; corners: number[]; set: number[][]; inks: number[][] }
+      const said = JSON.parse(await readFile(path.join(dir, 'said.json'), 'utf8')) as Record<string, Sheet[][][]> & { eye: [V3, V3, V3]; cues: string[] }, cues: string[] = [];
+      const [right, up, back] = said.eye, eye: View = { right, up, back, flat: false, place: (from, [x, y, z]) => [from.x + x * from.size, from.y + y * from.size, from.z + z * from.size] };
+      /** The numbers of every corner in the order of its triangles, as the web player writes them. */
+      const numbers = ({ origin, points, uvs, life, body, clear, corners }: Sheet) => corners.flatMap(i => [...[0, 1, 2].map(k => points[i * 3 + k]! + origin[k]!), clear.length ? clear[i * 2]! : 1, ...uvs.slice(i * 2, i * 2 + 2), ...life.slice(i * 4, i * 4 + 4), ...body.slice(i * 4, i * 4 + 4)]);
+      for (const deep of [false, true]) for (const name of all) {
+        const core = new PixoEffects(one => effects[one]!, cue => { cues.push(cue.do); });
+        const run = deep ? core.play(name, { x: 3, y: 0.5, z: 2 }, { size: 1.5 * 0.018, aim: [1, 0.2, 2], seed: 11 }) : core.play(name, { x: 300, y: 200 }, { size: 1.5, aim: 0.7, seed: 11 });
+        let frame = 0;
+        for (let i = 0; i <= 80; i++) {
+          if (shown.includes(i)) {
+            const batches = core.build(deep ? () => eye : viewOf), godot = said[`${name} ${deep}`]![frame++]!;
+            // In the world the two halves of a layer are one, and depth sorts them.
+            const piles = deep ? [[...new Set(batches.map(one => `${one.order} ${one.art}`))].map(key => { const halves = batches.filter(one => `${one.order} ${one.art}` === key); return { ...halves[0]!, data: halves.flatMap(one => one.data) }; })]
+              : [batches.filter(one => one.place === 'ground'), batches.filter(one => one.place === 'among' && one.behind), batches.filter(one => one.place === 'among' && !one.behind), batches.filter(one => one.place === 'front')];
+            piles.forEach((pile, k) => {
+              const where = `${name}, ${deep ? 'world' : 'picture'}, frame ${i}, pile ${k}`;
+              expect((godot[k] ?? []).map(sheet => sheet.order), where).toEqual(pile.map(batch => batch.order));
+              pile.forEach((batch, n) => {
+                const sheet = godot[k]![n]!, [mine, theirs] = [numbers(sheet), batch.data].map(data => deep ? sorted(data) : data) as [number[], number[]];
+                expect(mine.length, `${where}, layer ${batch.order}`).toBe(theirs.length);
+                expect(furthest(mine, theirs, deep ? 0.0005 : 0.05), `${where}, layer ${batch.order}`).toBeNull();
+                expect(furthest(sheet.set.flat(), settings(batch).flat(), 1e-5), `${where}, settings of layer ${batch.order}`).toBeNull();
+                expect(furthest(sheet.inks.flat(), inks(run, batch.layer).flat(), 1e-5), `${where}, colours of layer ${batch.order}`).toBeNull();
+              });
+            });
+          }
+          if (deep) run.move(3 + i * 0.15, 0.5, 2); else run.move(300 + i * 12, 200);
           if (i === 60) run.stop();
-          effects.advance(1 / 60);
-          const web = shown(), godot = said[name]![i]!;
-          expect(godot.length, `${name} ${i}`).toBe(web.length);
-          web.forEach((piece, k) => piece.forEach((value, field) => expect(Math.abs(godot[k]![field]! - value), `${name}, frame ${i}, piece ${k}, field ${field}`).toBeLessThan(field < 2 ? 0.05 : 0.005)));
+          core.advance(1 / 60);
         }
       }
-      expect(told).toEqual(cues);
+      expect(said.cues).toEqual(cues);
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 });
+
+/** The first number that is further away than it may be: places by `near`, the rest by a hundredth of its size. */
+function furthest(mine: number[], theirs: number[], near: number): string | null {
+  const at = theirs.findIndex((value, i) => !(Math.abs(mine[i]! - value) <= (i % CORNER < 3 ? near : 0.003 * Math.max(1, Math.abs(value)))));
+  return at < 0 ? null : `corner ${Math.floor(at / CORNER)}, number ${at % CORNER}: ${mine[at]} instead of ${theirs[at]}`;
+}
+/** Triangles by piece and by where they are on the shape. */
+function sorted(data: number[]): number[] {
+  const each = Array.from({ length: data.length / CORNER / 3 }, (_, i) => data.slice(i * CORNER * 3, (i + 1) * CORNER * 3)), sum = (one: number[], k: number) => Math.round((one[k]! + one[k + CORNER]! + one[k + CORNER * 2]!) * 1000);
+  return each.sort((a, b) => Math.sign(Math.round((a[7]! - b[7]!) * 1e6)) || sum(a, 5) - sum(b, 5) || sum(a, 4) - sum(b, 4)).flat();
+}

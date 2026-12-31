@@ -1,108 +1,104 @@
-import sharp from 'sharp';
-import { FRAME, type Shown } from './film.js';
+import type { GameEffectDrawing, GameEffectDrawRequest } from '@openpixo/contracts';
+import { launchInstalledBrowser } from '../browser-capture.js';
 
-/** A picture with its halves, quarters and so on, so that a part drawn small stays clean. */
-export interface Art { width: number; height: number; levels: { width: number; height: number; pixels: Buffer }[] }
-const COLUMNS = 4, PICTURES = 12, TILE = 384, GAP = 4, CAPTION = 24, SHAPE = 0.75, SMALLEST = 280;
+const LIMIT_MS = 30_000;
 
-export async function readArt(file: string | Buffer): Promise<Art> {
-  const { width, height } = await sharp(file).metadata(), levels: Art['levels'] = [];
-  for (let part = 1; levels.length < 8; part /= 2) {
-    const w = Math.max(1, Math.round(width * part)), h = Math.max(1, Math.round(height * part));
-    levels.push({ width: w, height: h, pixels: await sharp(file).ensureAlpha().toColourspace('srgb').resize(w, h, { fit: 'fill' }).raw().toBuffer() });
-    if (w <= 4 || h <= 4) break;
-  }
-  return { width, height, levels };
-}
-/** For a part that nobody has painted yet: a plain blob as large as the part will be, so that the timing can be judged first. */
-export const standIn = (light: boolean): Buffer => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><defs><radialGradient id="a"><stop offset="0" stop-color="${light ? '#d0c090' : '#fff'}"/><stop offset=".6" stop-color="${light ? '#a08a50' : '#d8d2c8'}" stop-opacity=".9"/><stop offset="1" stop-color="${light ? '#ffb040' : '#8d877e'}" stop-opacity="${light ? 0 : 0.7}"/></radialGradient></defs><path d="M32 1 41 17 60 14 52 32 62 47 42 47 34 63 24 48 4 52 12 34 1 20 22 18Z" fill="url(#a)"/></svg>`);
-/** The soft round light that every setup uses. */
-export async function glow(): Promise<Buffer> {
-  const size = 128, pixels = Buffer.alloc(size * size * 4, 255);
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) pixels[(y * size + x) * 4 + 3] = Math.round(255 * Math.max(0, 1 - Math.hypot(x - 63.5, y - 63.5) / 64) ** 2.2);
-  return sharp(pixels, { raw: { width: size, height: size, channels: 4 } }).png().toBuffer();
-}
-
-/** Lays one picture on, turned and stretched. `left`, `top` and `scale` say which part of the game the canvas shows. */
-function lay(canvas: Buffer, width: number, height: number, art: Art, one: Shown, left: number, top: number, scale: number): void {
-  const wide = one.wide * scale, tall = one.tall * scale;
-  if (!wide || !tall) return;
-  const level = art.levels[Math.min(art.levels.length - 1, Math.max(0, Math.floor(-Math.log2(Math.max(Math.abs(wide), Math.abs(tall))) + 0.35)))]!;
-  const sx = wide * art.width / level.width, sy = tall * art.height / level.height, cos = Math.cos(one.turn), sin = Math.sin(one.turn), px = one.pivot[0] * level.width, py = one.pivot[1] * level.height;
-  const x0 = (one.x - left) * scale, y0 = (one.y - top) * scale, xs: number[] = [], ys: number[] = [];
-  for (const [u, v] of [[0, 0], [level.width, 0], [0, level.height], [level.width, level.height]] as const) {
-    const a = (u - px) * sx, b = (v - py) * sy;
-    xs.push(x0 + a * cos - b * sin);
-    ys.push(y0 + a * sin + b * cos);
-  }
-  const { pixels } = level, w = level.width, h = level.height, tint = one.tint ?? 0xffffff, shade = [(tint >> 16 & 255) / 255, (tint >> 8 & 255) / 255, (tint & 255) / 255] as const;
-  const at = (u: number, v: number, channel: number) => u < 0 || v < 0 || u >= w || v >= h ? 0 : pixels[(v * w + u) * 4 + channel]!;
-  for (let y = Math.max(0, Math.floor(Math.min(...ys))); y < Math.min(height, Math.ceil(Math.max(...ys))); y++) for (let x = Math.max(0, Math.floor(Math.min(...xs))); x < Math.min(width, Math.ceil(Math.max(...xs))); x++) {
-    const dx = x + 0.5 - x0, dy = y + 0.5 - y0, u = (dx * cos + dy * sin) / sx + px - 0.5, v = (dy * cos - dx * sin) / sy + py - 0.5;
-    if (u < -1 || v < -1 || u > w || v > h) continue;
-    const u0 = Math.floor(u), v0 = Math.floor(v), fu = u - u0, fv = v - v0, corners = [[u0, v0, (1 - fu) * (1 - fv)], [u0 + 1, v0, fu * (1 - fv)], [u0, v0 + 1, (1 - fu) * fv], [u0 + 1, v0 + 1, fu * fv]] as const;
-    let alpha = 0;
-    const colour = [0, 0, 0];
-    for (const [cu, cv, part] of corners) {
-      const a = at(cu, cv, 3) * part;
-      if (!a) continue;
-      alpha += a;
-      for (let c = 0; c < 3; c++) colour[c]! += at(cu, cv, c) * a;
+/** Plays the effect with the very player that a web game gets, and lays moments of it over a picture of the game. Runs inside the page. */
+const PAGE = `(async () => {
+  const { script, request } = given, { effect, then, at, from, speed, size, aim, over, art = {} } = request;
+  const COLUMNS = 4, PICTURES = 12, TILE = 384, GAP = 4, CAPTION = 24, SHAPE = 0.75, SMALLEST = 280, FRAME = 1 / 60, LONGEST = 6, LINGERS = 1.2;
+  const player = await import(URL.createObjectURL(new Blob([script], { type: 'text/javascript' })));
+  if (!document.createElement('canvas').getContext('webgl')) return null;
+  const picture = async (base64, type) => createImageBitmap(await (await fetch('data:' + type + ';base64,' + base64)).blob());
+  const disc = document.createElement('canvas');
+  disc.width = disc.height = 64;
+  const ink = disc.getContext('2d');
+  ink.fillStyle = '#cfc8bd';
+  ink.beginPath(); ink.arc(32, 32, 30, 0, 7); ink.fill();
+  const arts = new Map(await Promise.all(Object.entries(art).map(async ([name, base64]) => [name, await picture(base64, 'image/png')]))), scene = over ? { ...over, image: await picture(over.image, 'image/jpeg') } : null;
+  const way = from ? Math.hypot(at[0] - from[0], at[1] - from[1]) : 0, arrives = from ? way / speed : LINGERS, start = from ?? at, heading = from ? Math.atan2(at[1] - from[1], at[0] - from[0]) : aim;
+  // Played twice from the same seeds: first to see how long and how wide it is, then to draw.
+  const play = see => {
+    const fx = player.canvasEffects({ find: () => effect, picture: name => arts.get(name) ?? disc }), run = fx.play(effect, { x: start[0], y: start[1] }, { size, aim: heading, seed: 1 });
+    let gone = false, frame = 0;
+    see(fx, frame);
+    for (let time = FRAME; time <= LONGEST; time += FRAME) {
+      if (!gone) {
+        const part = from ? Math.min(1, time / arrives) : 0;
+        run.move(start[0] + (at[0] - start[0]) * part, start[1] + (at[1] - start[1]) * part);
+        if (time >= arrives) { gone = true; run.stop(); if (then) fx.play(then, { x: at[0], y: at[1] }, { size, aim: heading, seed: 2 }); }
+      }
+      fx.advance(FRAME);
+      see(fx, ++frame);
+      if (!fx.core.busy || (gone && !fx.core.busy)) break;
     }
-    if (alpha < 0.5) continue;
-    const cover = alpha / 255 * Math.min(1, Math.max(0, one.alpha)), i = (y * width + x) * 3;
-    for (let c = 0; c < 3; c++) {
-      const own = colour[c]! / alpha * shade[c]!, under = canvas[i + c]!;
-      canvas[i + c] = Math.min(255, Math.round(one.light ? under + own * cover : under + (own - under) * cover));
+  };
+  const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }, weights = [];
+  let most = 0;
+  play(fx => {
+    let weight = 0;
+    for (const { data, look } of fx.core.build(player.viewOf)) {
+      weight += data.length / player.CORNER / 6;
+      // Six corners at a time are one piece or a strip of one. A soft light is seen in the middle of its square only.
+      const seen = look.id === 0 || look.id === 13 ? 0.55 : 0.9;
+      for (let i = 0; i + 6 * player.CORNER <= data.length; i += 6 * player.CORNER) {
+        if (data[i + 8] < 0.12 || data[i + 9] > 0.8) continue;
+        const xs = [0, 1, 2, 3, 4, 5].map(k => data[i + k * player.CORNER]), ys = [0, 1, 2, 3, 4, 5].map(k => data[i + k * player.CORNER + 1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+        box.x0 = Math.min(box.x0, cx + (x0 - cx) * seen); box.x1 = Math.max(box.x1, cx + (x1 - cx) * seen); box.y0 = Math.min(box.y0, cy + (y0 - cy) * seen); box.y1 = Math.max(box.y1, cy + (y1 - cy) * seen);
+      }
     }
-  }
-}
-
-/** The part of the game that the effect reaches, in the shape of a tile. */
-function reach(frames: readonly Shown[][], arts: ReadonlyMap<string, Art>): { x0: number; y0: number; x1: number; y1: number } {
-  const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
-  for (const one of frames.flat()) {
-    if (one.alpha < 0.12) continue;
-    const { width, height } = arts.get(one.art)!, half = Math.hypot(width * one.wide, height * one.tall) / 2 * (one.light ? 0.6 : 0.8);
-    box.x0 = Math.min(box.x0, one.x - half); box.x1 = Math.max(box.x1, one.x + half); box.y0 = Math.min(box.y0, one.y - half); box.y1 = Math.max(box.y1, one.y + half);
-  }
-  return box;
-}
-
-/** Which frames are shown. Where many pieces are on the way the pictures lie close together, the quiet end gets few. */
-function moments(frames: readonly Shown[][], even: boolean): number[] {
-  const last = frames.length - 1, sums: number[] = [];
-  if (even) return [...new Set(Array.from({ length: PICTURES }, (_, i) => Math.round(last * i / (PICTURES - 1))))];
-  for (const frame of frames) sums.push((sums.at(-1) ?? 0) + frame.reduce((sum, one) => sum + Math.min(1, one.alpha), 0.2));
-  return [...new Set(Array.from({ length: PICTURES }, (_, i) => i === PICTURES - 1 ? last : sums.findIndex(sum => sum >= sums.at(-1)! * (i / (PICTURES - 1)) ** 1.3)))];
-}
-
-export interface Sheet { image: Buffer; seconds: number; most: number; size: [number, number] }
-/** Moments of an effect in one picture, over the game. `zoom` is how many pixels of `over` one pixel of the game takes. */
-export async function drawEffect(frames: readonly Shown[][], arts: ReadonlyMap<string, Art>, { over, zoom, flies }: { over: string | null; zoom: number; flies: boolean }): Promise<Sheet> {
-  const box = reach(frames, arts), middle = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2] as const, size: [number, number] = [Math.round(box.x1 - box.x0), Math.round(box.y1 - box.y0)];
-  const backdrop = over ? await sharp(over).metadata() : null, scene = backdrop ? { width: backdrop.width / zoom, height: backdrop.height / zoom } : null;
-  let wide = Math.max(SMALLEST, size[0] * 1.08, size[1] * 1.08 / SHAPE);
+    weights.push(weight);
+    most = Math.max(most, fx.core.pieces);
+  });
+  while (weights.length > 1 && !weights.at(-1)) weights.pop();
+  if (box.x0 > box.x1) Object.assign(box, { x0: at[0] - 50, x1: at[0] + 50, y0: at[1] - 50, y1: at[1] + 50 });
+  const reach = [Math.round(box.x1 - box.x0), Math.round(box.y1 - box.y0)], middle = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2];
+  let wide = Math.max(SMALLEST, reach[0] * 1.08, reach[1] * 1.08 / SHAPE);
   if (scene) wide = Math.min(wide, scene.width, scene.height / SHAPE);
-  const inside = (value: number, most: number) => Math.max(0, Math.min(value, most)), left = scene ? inside(middle[0] - wide / 2, scene.width - wide) : middle[0] - wide / 2, top = scene ? inside(middle[1] - wide * SHAPE / 2, scene.height - wide * SHAPE) : middle[1] - wide * SHAPE / 2;
-  const height = Math.round(TILE * SHAPE), scale = TILE / wide;
-  let ground: Buffer;
-  if (backdrop) {
-    const x = Math.floor(left * zoom), y = Math.floor(top * zoom);
-    ground = await sharp(over!).flatten({ background: '#000' }).toColourspace('srgb').extract({ left: x, top: y, width: Math.max(1, Math.min(backdrop.width - x, Math.round(wide * zoom))), height: Math.max(1, Math.min(backdrop.height - y, Math.round(wide * SHAPE * zoom))) }).resize(TILE, height, { fit: 'fill' }).removeAlpha().raw().toBuffer();
-  } else {
-    // Squares of 100 pixels, so that sizes can be read off.
-    ground = Buffer.alloc(TILE * height * 3);
-    for (let y = 0; y < height; y++) for (let x = 0; x < TILE; x++) ground.fill((Math.floor((x / scale + left) / 100) + Math.floor((y / scale + top) / 100)) % 2 ? 84 : 76, (y * TILE + x) * 3, (y * TILE + x) * 3 + 3);
-  }
-  const chosen = moments(frames, flies), rows = Math.ceil(chosen.length / COLUMNS), columns = Math.min(COLUMNS, chosen.length), full = { width: columns * (TILE + GAP) + GAP, height: rows * (height + CAPTION) + GAP };
-  const tiles = await Promise.all(chosen.map(async (frame, i) => {
-    const canvas = Buffer.from(ground);
-    for (const one of frames[frame]!) lay(canvas, TILE, height, arts.get(one.art)!, one, left, top, scale);
-    const x = GAP + i % columns * (TILE + GAP), y = GAP + Math.floor(i / columns) * (height + CAPTION);
-    return [{ input: await sharp(canvas, { raw: { width: TILE, height, channels: 3 } }).png().toBuffer(), left: x, top: y },
-      { input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${TILE}" height="${CAPTION}"><text x="4" y="17" font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#fff">${(frame * FRAME).toFixed(2)} s</text></svg>`), left: x, top: y + height }];
-  }));
-  const image = await sharp({ create: { ...full, channels: 3, background: '#1b1b22' } }).composite(tiles.flat()).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
-  return { image, seconds: Math.round((frames.length - 1) * FRAME * 100) / 100, most: Math.max(...frames.map(frame => frame.length)), size };
+  const inside = (value, limit) => Math.max(0, Math.min(value, limit)), left = scene ? inside(middle[0] - wide / 2, scene.width - wide) : middle[0] - wide / 2, top = scene ? inside(middle[1] - wide * SHAPE / 2, scene.height - wide * SHAPE) : middle[1] - wide * SHAPE / 2;
+  // Where much is on the way the pictures lie close together, the quiet end gets few. Something that flies is shown evenly.
+  const last = weights.length - 1, sums = [];
+  for (const weight of weights) sums.push((sums.at(-1) ?? 0) + Math.min(weight, 12) + 0.5);
+  const chosen = [...new Set(Array.from({ length: PICTURES }, (_, i) => i === PICTURES - 1 ? last : from ? Math.round(last * i / (PICTURES - 1)) : sums.findIndex(sum => sum >= sums.at(-1) * (i / (PICTURES - 1)) ** 1.5)))];
+  const high = TILE * SHAPE, columns = Math.min(COLUMNS, chosen.length), sheet = document.createElement('canvas'), tile = document.createElement('canvas'), paper = sheet.getContext('2d'), context = tile.getContext('2d'), scale = TILE * 2 / wide;
+  sheet.width = columns * (TILE + GAP) + GAP;
+  sheet.height = Math.ceil(chosen.length / columns) * (high + CAPTION) + GAP;
+  tile.width = TILE * 2;
+  tile.height = high * 2;
+  paper.fillStyle = '#1b1b22';
+  paper.fillRect(0, 0, sheet.width, sheet.height);
+  paper.font = '14px "Segoe UI", Arial, sans-serif';
+  paper.imageSmoothingQuality = 'high';
+  play((fx, frame) => {
+    const i = chosen.indexOf(frame);
+    if (i < 0) return;
+    context.resetTransform();
+    if (scene) {
+      const sx = scene.image.width / scene.width, sy = scene.image.height / scene.height;
+      context.drawImage(scene.image, left * sx, top * sy, wide * sx, wide * SHAPE * sy, 0, 0, tile.width, tile.height);
+    } else {
+      // Squares of 100 pixels, so that sizes can be read off.
+      const step = 100 * scale;
+      for (let y = Math.floor(top / 100); y * 100 < top + wide * SHAPE; y++) for (let x = Math.floor(left / 100); x * 100 < left + wide; x++) { context.fillStyle = (x + y) % 2 ? '#545454' : '#4c4c4c'; context.fillRect((x * 100 - left) * scale, (y * 100 - top) * scale, step + 1, step + 1); }
+    }
+    context.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
+    for (const place of ['ground', 'among', 'front']) fx.draw(context, place);
+    const x = GAP + i % columns * (TILE + GAP), y = GAP + Math.floor(i / columns) * (high + CAPTION);
+    paper.drawImage(tile, x, y, TILE, high);
+    paper.fillStyle = '#ffffff';
+    paper.fillText((frame * FRAME).toFixed(2) + ' s', x + 4, y + high + 17);
+  });
+  return { image: sheet.toDataURL('image/jpeg', 0.9).split(',')[1], seconds: Math.round(last * FRAME * 100) / 100, most, size: reach };
+})()`;
+
+/** Null when no installed browser can draw it. The effect is data in there: the page can reach nothing. */
+export async function drawEffect(script: string, request: GameEffectDrawRequest): Promise<GameEffectDrawing | null> {
+  const end = Date.now() + LIMIT_MS, browser = await launchInstalledBrowser(end, process.platform === 'win32' ? ['--use-angle=d3d11', '--ignore-gpu-blocklist'] : ['--enable-unsafe-swiftshader']);
+  if (!browser) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false, permissions: [], offline: true }), page = await context.newPage();
+    await page.evaluate(given => { Object.assign(globalThis, { given }); }, { script, request });
+    return await Promise.race([page.evaluate(PAGE) as Promise<GameEffectDrawing | null>, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Drawing the effect took too long')), Math.max(1, end - Date.now())); })]);
+  } finally { clearTimeout(timer); await browser.close().catch(() => {}); }
 }

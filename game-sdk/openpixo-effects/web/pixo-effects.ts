@@ -39,7 +39,7 @@ export interface EffectLayer {
   angle?: Span; rise?: Span; speed?: Span; drag?: number; gravity?: number; bounce?: number;
   /** Degrees a second around the middle, speed towards it, and how much the air stirs it. */
   swirl?: number; pull?: number; stir?: number;
-  turn?: Span; spin?: Span; tilt?: Span;
+  turn?: Span; spin?: Span; tilt?: Span; lean?: Span;
   /** Points where it flies, and is longer the faster it flies. */
   face?: boolean; stretch?: number;
   /** Turned with the direction given to play(). */
@@ -48,6 +48,8 @@ export interface EffectLayer {
   flare?: number; sweep?: number; band?: number; open?: Curve;
   /** Numbers of the look: `points` of a star or seal, `thin` lines or edges. */
   points?: number; thin?: number;
+  /** How far its colours part, as in a lens that gets too much light: 0.05. It is drawn three times, so only for short flashes. */
+  split?: number;
   /** Noise over the shape: which, how often it repeats, where it slides each second, how much of it shows. */
   noise?: { kind?: 'cloud' | 'streak' | 'cell'; scale?: [number, number]; pan?: [number, number]; mix?: number; polar?: boolean };
   /** How far the noise bends the shape. */
@@ -84,23 +86,24 @@ const look = (id: number, form: [number, number], light: number, edge: number, m
 /** `form` holds `points` and `thin`. */
 export const LOOKS: Record<string, Look> = {
   soft: look(0, [2, 0], 1, 1),
-  ring: look(1, [0, 0.04], 1, 0.35, 0.75, { mesh: 'floor', polar: true, scale: [6, 1], pan: [0, -0.5], kind: 'streak', warp: 0.05 }),
-  star: look(2, [4, 0.05], 1, 0.6),
-  rays: look(3, [0, 0], 1, 0.5, 0.35, { polar: true, scale: [5, 1], pan: [0, -0.8], kind: 'streak' }),
-  streak: look(4, [0, 0], 1, 0.5),
-  puff: look(5, [0, 0], 0, 0.12, 1, { scale: [0.55, 0.55], pan: [0, -0.05], warp: 0.1 }),
-  flame: look(6, [0, 0], 1, 0.2, 1, { scale: [0.8, 0.45], pan: [0, -0.8], warp: 0.14 }),
+  ring: look(1, [0, 0.026], 0.4, 0.5, 0.8, { mesh: 'floor', polar: true, scale: [2, 1], pan: [0, -0.3], kind: 'streak', warp: 0.05 }),
+  star: look(2, [4, 0.05], 1, 0.5),
+  rays: look(3, [9, 0.5], 0.8, 0.4),
+  streak: look(4, [0, 0], 0.6, 0.5),
+  puff: look(5, [0, 0], 0, 0.75, 1, { scale: [0.55, 0.55], pan: [0, -0.05], warp: 0.1 }),
+  flame: look(6, [0, 0], 0.45, 0.3, 1, { scale: [1.35, 0.7], pan: [0, -0.8], warp: 0.16 }),
   cracks: look(7, [0, 0.16], 0.75, 0.3, 1, { mesh: 'floor', scale: [1, 1], kind: 'cell', warp: 0.1 }),
-  slash: look(8, [0, 0], 1, 0.3, 0.7, { mesh: 'arc', scale: [1, 2], pan: [-0.7, 0], kind: 'streak', warp: 0.04 }),
+  slash: look(8, [0, 0], 0.35, 0.3, 1, { mesh: 'arc', scale: [1, 0.35], pan: [0, -0.5], kind: 'streak', warp: 0.05 }),
   bolt: look(9, [0, 0.03], 1, 0.4, 0, { mesh: 'beam' }),
-  seal: look(10, [6, 0.012], 1, 0.4, 0.3, { mesh: 'floor' }),
-  curtain: look(11, [0, 0], 1, 0.6, 0.85, { mesh: 'wall', scale: [4, 1], pan: [0, -0.7], kind: 'streak', warp: 0.05 }),
+  seal: look(10, [6, 0.012], 1, 0.6, 0.25, { mesh: 'floor' }),
+  curtain: look(11, [0, 0], 1, 0.8, 0.9, { mesh: 'wall', scale: [2, 0.25], pan: [0.06, -0.12], kind: 'streak', warp: 0.05 }),
   solid: look(12, [0, 0], 0, 0.02, 0, { mesh: 'chunk' }),
   mote: look(13, [0, 0], 1, 0.7),
   plus: look(14, [0, 0], 1, 0.2),
   petal: look(15, [0, 0.5], 0, 0.1),
   art: look(16, [0, 0], 0, 0.15),
-  shell: look(17, [0, 2], 1, 0.5, 0.6, { mesh: 'dome', scale: [3, 2], pan: [0.05, -0.25], warp: 0.06 }),
+  wake: look(18, [0, 0], 0.45, 0.35, 1, { mesh: 'trail', scale: [1, 0.35], pan: [0, -1.1], kind: 'streak', warp: 0.06 }),
+  shell: look(17, [0, 2], 1, 0.7, 0.5, { mesh: 'dome', scale: [2, 1], pan: [0.05, -0.2], warp: 0.06 }),
 };
 /** Colours from dark to bright that every effect can name. */
 export const COLOURS: Record<string, string[]> = {
@@ -130,7 +133,7 @@ export function flatView(flat: number): View {
 }
 
 interface Live {
-  layer: EffectLayer; look: Look; run: EffectRun; order: number; t: number; life: number; at: V3; go: V3; turn: number; spin: number; tilt: number; size: number; high: number; seed: number; flip: number; art: string; axis: V3; home: Middle; way: V3;
+  layer: EffectLayer; look: Look; run: EffectRun; order: number; t: number; life: number; at: V3; go: V3; turn: number; spin: number; tilt: number; lean: number; size: number; high: number; seed: number; flip: number; art: string; axis: V3; home: Middle; way: V3;
 }
 /** One effect that was started. Only one with `every` or `follows` has to be moved and stopped. */
 export class EffectRun {
@@ -241,7 +244,7 @@ export class PixoEffects {
       const { angle } = layer, yaw = (Array.isArray(angle) ? angle[0] + (angle[1] - angle[0]) * (i + 0.5 + (roll(run) - 0.5) * 0.9) / count : angle ?? 0) * RAD, rise = pick(run, layer.rise) * RAD;
       const way: V3 = [Math.cos(yaw) * Math.cos(rise), Math.sin(rise), Math.sin(yaw) * Math.cos(rise)], from: V3 = [pick(run, layer.from?.[0]), pick(run, layer.from?.[1]), pick(run, layer.from?.[2])];
       const ring = pick(run, layer.ring), speed = pick(run, layer.speed), turned = (v: V3): V3 => layer.aimed ? add(add([0, v[1], 0], run.ahead, v[0]), run.side, v[2]) : v;
-      const one: Live = { layer, look: made, run, order, t: -wait, life, at: turned(add(from, way, ring)), go: turned([way[0] * speed, way[1] * speed, way[2] * speed]), turn: pick(run, layer.turn) * RAD, spin: pick(run, layer.spin) * RAD, tilt: pick(run, layer.tilt) * RAD,
+      const one: Live = { layer, look: made, run, order, t: -wait, life, at: turned(add(from, way, ring)), go: turned([way[0] * speed, way[1] * speed, way[2] * speed]), turn: pick(run, layer.turn) * RAD, spin: pick(run, layer.spin) * RAD, tilt: pick(run, layer.tilt) * RAD, lean: pick(run, layer.lean) * RAD,
         size: pick(run, layer.size, 100), high: pick(run, layer.high, 100), seed: roll(run), flip: layer.flip && roll(run) < 0.5 ? -1 : 1, art: arts[(run.throws[order]! - 1 + i) % arts.length]!, axis: unit([roll(run) - 0.5, roll(run) - 0.5, roll(run) - 0.5]), home, way: turned(way) };
       if (step(one, late)) this.live.push(one);
     }
@@ -316,8 +319,9 @@ function draw(one: Live, view: View, out: (behind: boolean) => number[]): void {
   // In a 3D game what is in front comes half a figure nearer, out of the one that was hit. A wall still hides it.
   const at = layer.place === 'front' && !view.flat ? add(one.at, view.back, 55) : one.at;
   const corner = (to: number[], p: V3, u: number, v: number, lit: number, shape: number) => { const q = view.place(home, p); to.push(q[0], q[1], q[2], clear(p), u, v, a[0], a[1], a[2], a[3], heat, lit, shape, one.t); };
-  // In a 3D game a card would cut a hard line into the floor. It fades out just above it instead.
-  const clear = (p: V3) => view.flat || mesh !== 'card' ? 1 : p[1] / Math.min(14, one.size * 0.25);
+  // In a 3D game a card, or an arc that leans, would cut a hard line into the floor. It fades out above it instead, large ones over more height.
+  const soft = view.flat ? 0 : mesh === 'card' ? Math.min(one.size * 0.25, Math.max(14, one.size * 0.06)) : mesh === 'arc' && at[1] > 1 ? Math.min(20, at[1]) : 0;
+  const clear = (p: V3) => soft ? p[1] / soft : 1;
   /** Four corners as two triangles: position, u, v and light of each. */
   const quad = (c: readonly (readonly [V3, number, number, number])[], shape: number, behind: boolean) => { const to = out(behind); for (const i of [0, 1, 2, 0, 2, 3]) corner(to, c[i]![0], c[i]![1], c[i]![2], c[i]![3], shape); };
   if (mesh === 'card') {
@@ -329,10 +333,10 @@ function draw(one: Live, view: View, out: (behind: boolean) => number[]): void {
     quad([[p(-1, -1), -1, -1, 1], [p(1, -1), 1, -1, 1], [p(1, 1), 1, 1, 1], [p(-1, 1), -1, 1, 1]], shape, at[2] < 0);
     return;
   }
-  // The rest has a front, a side and an up of its own. `tilt` leans it over its front.
+  // The rest has a front, a side and an up of its own. `lean` lifts its front, then `tilt` rolls it over that.
   const yaw = one.turn, c = Math.cos(yaw), s = Math.sin(yaw), ahead: V3 = layer.aimed ? run.ahead : [1, 0, 0], side: V3 = layer.aimed ? run.side : [0, 0, 1], up0 = unit(cross(side, ahead));
-  const F = add(times(ahead, c), side, s);
-  let S = add(times(ahead, -s), side, c), U = up0;
+  let F = add(times(ahead, c), side, s), S = add(times(ahead, -s), side, c), U = up0;
+  if (one.lean) { const cl = Math.cos(one.lean), sl = Math.sin(one.lean), F0 = F, U0 = U; F = add(times(F0, cl), U0, sl); U = add(times(U0, cl), F0, -sl); }
   if (one.tilt) { const ct = Math.cos(one.tilt), st = Math.sin(one.tilt), S0 = S, U0 = U; S = add(times(S0, ct), U0, st); U = add(times(U0, ct), S0, -st); }
   const point = (x: number, y: number, z: number): V3 => add(add(add(at, F, x), U, y), S, z), radius = w / 2;
   if (mesh === 'floor') {
@@ -356,7 +360,8 @@ function draw(one: Live, view: View, out: (behind: boolean) => number[]): void {
     const line: V3[] = [];
     if (mesh === 'beam') { const parts = 12, long = one.high * grow * k; for (let i = 0; i <= parts; i++) line.push(add(at, one.way, long * i / parts)); }
     else {
-      const keep = typeof layer.high === 'number' ? layer.high : one.high, scale = run.size;
+      // A hair less than its length: a step that ends just there must not add a piece in one engine and none in another.
+      const keep = (typeof layer.high === 'number' ? layer.high : one.high) * 0.999, scale = run.size;
       let gone = 0, last: V3 = [run.x, run.y, run.z];
       const back: V3[] = [last];
       for (let i = run.path.length - 1; i >= 0 && gone < keep * scale; i--) { const p = run.path[i]!.at, l = Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]); if (l < 1.5 * scale) continue; gone += l; back.push(p); last = p; }
@@ -401,11 +406,11 @@ export function noisePicture(size = 256): Uint8Array {
     const turns = Array.from({ length: px * py }, () => next() * TAU), slope = (i: number, j: number, x: number, y: number) => { const q = turns[((j % py + py) % py) * px + (i % px + px) % px]!; return Math.cos(q) * x + Math.sin(q) * y; }, ease = (v: number) => v * v * v * (v * (v * 6 - 15) + 10);
     return (u: number, v: number) => { const x = u * px, y = v * py, i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, a = slope(i, j, fx, fy), b = slope(i + 1, j, fx - 1, fy), c = slope(i, j + 1, fx, fy - 1), d = slope(i + 1, j + 1, fx - 1, fy - 1), ex = ease(fx); return (a + (b - a) * ex) * (1 - ease(fy)) + (c + (d - c) * ex) * ease(fy); };
   };
-  const soft = [4, 8, 16, 32].map(n => layer(n, n)), long = [[10, 2], [20, 3], [40, 6]].map(([x, y]) => layer(x!, y!)), n = 6, dots = Array.from({ length: n * n }, () => [next(), next()] as const);
+  const soft = [3, 6, 12].map(n => layer(n, n)), long = [[5, 1], [9, 2], [17, 3]].map(([x, y]) => layer(x!, y!)), n = 5, dots = Array.from({ length: n * n }, () => [next(), next()] as const);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const u = x / size, v = y / size, at = y * size + x, bu = u + soft[0]!(v, u) * 0.06, bv = v + soft[0]!(u, v) * 0.06;
-    clouds[at] = soft.reduce((sum, one, i) => sum + one(bu, bv) / 2 ** i, 0);
-    streaks[at] = long.reduce((sum, one, i) => sum + (0.5 - Math.abs(one(bu, v))) / 1.7 ** i, 0);
+    const u = x / size, v = y / size, at = y * size + x, bu = u + soft[0]!(v, u) * 0.1, bv = v + soft[0]!(u, v) * 0.1;
+    clouds[at] = soft.reduce((sum, one, i) => sum + one(bu, bv) / 2.3 ** i, 0);
+    streaks[at] = long.reduce((sum, one, i) => sum + one(bu, bv) / 2.2 ** i, 0);
     // The two nearest dots: the line between their cells is where both are equally far.
     let near = 9, second = 9;
     const cx = Math.floor(u * n), cy = Math.floor(v * n);
@@ -424,16 +429,19 @@ export function noisePicture(size = 256): Uint8Array {
 export const LOOK = `
 float grain(vec2 q) { return dot(texture2D(uNoise, q).rgb, uKind.rgb); }
 float chance(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
-float lump(vec2 q) { vec3 c = texture2D(uNoise, q).rgb, d = texture2D(uNoise, q * 2.0 + 0.23).rgb; return sqrt(c.b) * 0.62 + sqrt(d.b) * 0.2 + c.r * 0.3; }
 float line(float d, float at, float thin) { return 1.0 - smoothstep(thin * 0.5, thin * 1.5, abs(d - at)); }
+// A stroke of light: a clean line in a halo of its own.
+float stroke(float d, float thin) { return exp(-d * d / (thin * thin)) + 0.42 * exp(-d / (thin * 3.2)); }
 vec3 ramp(float v) {
   v = clamp(v, 0.0, 1.0) * 4.0;
+  v = floor(v) + mix(fract(v), smoothstep(0.18, 0.82, fract(v)), 0.75);
   vec3 c = mix(uC0, uC1, clamp(v, 0.0, 1.0));
   c = mix(c, uC2, clamp(v - 1.0, 0.0, 1.0));
   c = mix(c, uC3, clamp(v - 2.0, 0.0, 1.0));
   return mix(c, uC4, clamp(v - 3.0, 0.0, 1.0));
 }
-vec4 look(vec2 p, vec4 a, vec4 b) {
+float turn_of(float x) { return x * 0.5; }
+vec4 shown(vec2 p, vec4 a, vec4 b) {
   float kind = uForm.x, points = uForm.y, thin = uForm.z, seed = a.y, gone = a.w, heat = b.x, lit = b.y, shape = b.z, age = b.w, edge = uCut.x;
   float r = length(p) + 0.0001, turn = atan(p.y, p.x + 0.00001) / 6.2831853;
   bool polar = uCut.w > 0.5, strip = kind == 8.0 || kind == 9.0 || kind == 11.0 || kind == 17.0;
@@ -441,78 +449,155 @@ vec4 look(vec2 p, vec4 a, vec4 b) {
   if (kind == 4.0) q.x *= min(shape, 6.0) * 0.5;
   vec2 where = q * vec2(1.0, 0.6) + drift.yx + pan * 0.35, bend = (vec2(texture2D(uNoise, where).r, texture2D(uNoise, where + vec2(0.31, 0.57)).r) - 0.5) * uCut.z;
   vec2 g = (q + bend) * uGrain.xy + drift + pan, s = p + bend * 2.0;
-  float n1 = grain(g), n2 = grain((q - bend.yx) * uGrain.xy * 2.0 + drift.yx + pan * 0.55), n = smoothstep(0.1, 0.8, sqrt(n1 * n2)), sr = length(s), m = 0.0, v = -1.0, fold = 0.0;
+  float n1 = grain(g), n2 = grain((q - bend.yx) * uGrain.xy * 2.0 + drift.yx + pan * 0.55), n = smoothstep(0.1, 0.8, sqrt(n1 * n2)), sr = length(s), m = 0.0, v = -1.0, fold = 0.0, halo = 0.0;
   vec4 painted = vec4(0.0);
   if (kind == 0.0) m = pow(max(0.0, 1.0 - r), points);
   else if (kind == 1.0) {
-    float at = 0.86 + (texture2D(uNoise, vec2(turn * 2.0 + seed, age * 0.3 + seed)).r - 0.5) * uCut.z * 1.4 + (n1 - 0.5) * uCut.z * 0.5, inside = clamp(1.0 - (at - r) / 0.5, 0.0, 1.0);
-    m = r > at ? pow(clamp(1.0 - (r - at) / (thin + 0.09 * n1 * n1), 0.0, 1.0), 2.0) : pow(inside, 2.6) * mix(1.0, 0.08 + n * 1.25, uKind.w);
-    m = max(m, line(r, at, thin * 0.45));
+    // A clean line that swells here and there. Behind it broad brushed points reach inwards, darker the further they go.
+    float swell = grain(vec2(turn * uGrain.x, seed)), wild = grain(vec2(turn * uGrain.x * 1.5 + 0.3, seed + 0.4)), reach = 0.05 + 0.44 * uKind.w * smoothstep(0.25, 0.85, wild), at = 0.8 + (texture2D(uNoise, vec2(turn, seed + age * 0.2)).r - 0.5) * uCut.z, d = r - at, wide = thin * (0.5 + 1.1 * swell);
+    float core = exp(-d * d / (wide * wide)), far = clamp(-d / reach, 0.0, 1.0);
+    m = max(core * 1.2, d < 0.0 ? 1.0 - smoothstep(0.3, 1.0, far + 0.35 * (swell - 0.5)) : 0.0);
+    v = max(1.15 * core, d < 0.0 ? 0.8 - 0.72 * pow(far, 0.7) : 0.0);
+    halo = (0.5 * exp(-abs(d) / 0.055) + 0.12 * exp(-abs(d) / 0.16)) * (0.6 + 0.6 * swell) * (1.0 - smoothstep(0.9, 1.0, r));
     n = 1.0;
   } else if (kind == 2.0) {
-    float cell = fract(turn * points + 0.5) - 0.5, d = abs(cell) / points * 6.2831853 * r, cell2 = fract(turn * points) - 0.5, d2 = abs(cell2) / points * 6.2831853 * r;
-    m = exp(-d / (thin * max(0.02, 1.0 - r))) * (1.0 - smoothstep(0.75, 1.0, r)) + 0.8 * exp(-d2 / (thin * max(0.02, 0.45 - r))) * (1.0 - smoothstep(0.3, 0.45, r)) + 1.2 * exp(-r * r / 0.02);
+    float cell = fract(turn * points + 0.5) - 0.5, d = abs(cell) / points * 6.2831853 * r, cell2 = fract(turn * points) - 0.5, d2 = abs(cell2) / points * 6.2831853 * r, one = max(0.0, 1.0 - r), two = max(0.0, 1.0 - r / 0.45);
+    m = 1.25 * exp(-pow(d / (thin * (0.06 + one) + 0.001), 1.6)) * smoothstep(0.0, 0.3, one) + 0.9 * exp(-pow(d2 / (thin * (0.05 + two) + 0.001), 1.6)) * smoothstep(0.0, 0.3, two) + 1.2 * exp(-r * r / 0.008);
+    halo = 0.55 * pow(one, 4.0) + 0.35 * exp(-d / (thin * 1.6)) * one * one;
   } else if (kind == 3.0) {
-    float ray = grain(vec2(turn * uGrain.x, seed * 5.0)), ray2 = grain(vec2(turn * uGrain.x * 2.0, seed * 9.0 + 0.4)), far = mix(0.22, 1.0, pow(ray * 0.65 + ray2 * 0.35, 1.6));
-    m = pow(clamp(1.0 - r / far, 0.0, 1.0), 0.75) + 0.7 * exp(-r * r / 0.03);
+    // Wedges of different length and width, two rounds of them, as one would cut them out by hand.
+    m = 0.0; v = 0.0;
+    for (int i = 0; i < 2; i++) {
+      float many = floor(points) + float(i) * 5.0, at = turn * many + seed * 9.0 + float(i) * 0.37, id = mod(floor(at), many), c1 = chance(id + seed * 40.0 + float(i) * 17.0), c2 = chance(id * 1.7 + seed * 23.0 + 5.0), far = mix(0.36, 1.0, c1 * c1) * (i == 0 ? 1.0 : 0.6), side = abs(fract(at) - 0.5 - (c2 - 0.5) * 0.34) * 6.2831853 / many * r;
+      float open = (thin * 0.13 + 0.05 * c2) * max(0.0, 1.0 - r / far) * min(1.0, 0.3 + r * 3.0), wedge = 1.0 - smoothstep(open * 0.7, open + 0.008, side);
+      m = max(m, wedge * step(r, far));
+      v = max(v, wedge * (1.2 - 0.75 * r / far));
+    }
+    v = max(v, 1.3 * exp(-r * r / 0.04)); m = max(m, exp(-r * r / 0.03));
+    halo = 0.6 * pow(max(0.0, 1.0 - r), 3.2) + 0.2 * pow(max(0.0, 1.0 - r), 1.6);
+    n = 1.0;
   } else if (kind == 4.0) {
-    float u = p.x * 0.5 + 0.5, half_wide = pow(u, 1.15) * sqrt(clamp((1.0 - u) * min(12.0, 3.0 * shape), 0.0, 1.0)), d = abs(p.y + bend.y * 2.0 * (1.0 - u)) / max(0.001, half_wide);
-    m = pow(clamp(1.0 - d, 0.0, 1.0), 0.8) * mix(0.35, 1.15, u);
+    // A splinter: sharp at both ends, white near its tip, dark where it comes from.
+    float u = p.x * 0.5 + 0.5, half_wide = 0.4 * pow(u, 1.3) * pow(clamp((1.0 - u) * 2.6, 0.0, 1.0), 0.85), d = abs(p.y + bend.y * 2.0 * (1.0 - u));
+    m = 1.0 - smoothstep(half_wide * 0.6, half_wide + 0.05 * min(1.0, half_wide * 8.0) + 0.002, d);
+    m *= smoothstep(0.0, 0.1, u) * (1.0 - smoothstep(0.9, 0.99, u));
+    v = 0.2 + 1.05 * smoothstep(0.1, 0.85, u) * (1.0 - 0.5 * clamp(d / max(0.01, half_wide), 0.0, 1.0));
+    halo = 0.5 * exp(-d / 0.28) * u * u * (1.0 - smoothstep(0.6, 1.0, d)) * (1.0 - smoothstep(0.7, 1.0, u));
+    n = 1.0;
   } else if (kind == 5.0) {
-    // Round heads of smoke: the middle of a cell stands out, and light falls on its slope.
-    vec2 f = (q + bend) * uGrain.xy + drift + pan, dx = vec2(0.022, 0.0), dy = vec2(0.0, 0.022);
-    float head = lump(f), wx = lump(f + dx) - head, wy = lump(f + dy) - head, fall = 1.0 - r * r;
-    vec3 way = normalize(vec3(p * 1.15 - vec2(wx, wy) * 3.2, 0.55 + 0.4 * fall));
-    float sun = clamp(0.5 + 0.62 * dot(way, normalize(vec3(-0.5, 0.8, 0.35))), 0.0, 1.0);
-    m = clamp((1.0 - r * 1.12) * 1.8 + (head - 0.45) * 1.3, 0.0, 1.0) * (1.0 - smoothstep(0.84, 1.0, r));
-    v = (0.3 + 0.7 * sun) * (0.5 + 0.62 * head);
-    fold = uCut.y * pow(clamp(1.3 - head * 1.2 - 0.3 * r + 0.3 * (seed - 0.5), 0.0, 1.0), 1.5) * clamp(heat * 1.9, 0.0, 1.0);
+    // Smoke as round heads that swell out of one body. They melt into each other, a few stand out, and light falls on them from above.
+    vec2 f = p + (vec2(texture2D(uNoise, p * 0.42 + drift + pan).r, texture2D(uNoise, p * 0.42 + drift + pan + vec2(0.37, 0.61)).r) - 0.5) * (0.06 + uCut.z);
+    float all = 0.0, top = -1.0;
+    vec2 slope = vec2(0.0);
+    for (int i = 0; i < 10; i++) {
+      float id = float(i), c1 = chance(id + seed * 31.0), c2 = chance(id * 2.3 + seed * 17.0 + 4.0), way = (id + c1 * 0.9) * 2.39996, wide = i == 0 ? 0.55 : 0.2 + 0.2 * c1 + 0.03 * sin(age * 2.4 + id * 1.9), out1 = i == 0 ? 0.0 : 0.93 - wide - 0.16 * c2;
+      vec2 d = (f - vec2(cos(way), sin(way)) * out1) / wide;
+      float high = (1.0 - dot(d, d)) * mix(0.45, 1.0, wide / 0.55), k = exp(high * 14.0);
+      slope += d * k; all += k; top = max(top, high);
+    }
+    float meet = clamp((log(all) - top * 14.0) * 1.3, 0.0, 1.0);
+    top = max(top, log(all) / 14.0 - 0.04);
+    vec2 lean = slope / all;
+    float body = smoothstep(0.0, 0.5, top), sun = clamp(0.52 + 0.42 * dot(lean, vec2(-0.45, 0.9)) + 0.16 * f.y, 0.0, 1.0);
+    // Smaller folds on the heads, lit from the same side, and an edge that they fray.
+    vec2 fine = f * 0.62 + drift + pan;
+    float bump = texture2D(uNoise, fine).r, small = texture2D(uNoise, fine * 2.1 + 0.4).r;
+    sun = clamp(sun + 0.8 * (bump - texture2D(uNoise, fine + vec2(-0.012, 0.024)).r) + 0.25 * (small - texture2D(uNoise, fine * 2.1 + 0.4 + vec2(-0.014, 0.028)).r), 0.0, 1.0);
+    m = sqrt(clamp((top - 0.3 * small * (1.0 - body)) * 1.5, 0.0, 1.0));
+    v = mix(0.24, 1.0, smoothstep(0.05, 0.95, sun)) * mix(0.7, 1.0, body) + 0.16 * (bump - 0.5);
+    // Heat glows out of the creases between the heads and from below, and leaves their lit tops first.
+    fold = uCut.y * (0.55 * meet * meet + 0.75 * (1.0 - sun) * (1.0 - sun)) * clamp(1.15 - 0.55 * length(p) + 1.5 * (small - 0.55), 0.0, 1.0) * clamp(heat * 2.2, 0.0, 1.0);
     n = 1.0;
   } else if (kind == 6.0) {
-    float y = p.y * 0.5 + 0.5, body = 0.5 * pow(clamp(1.0 - y, 0.0, 1.0), 0.62) * smoothstep(-0.02, 0.24, y), x = abs(p.x + bend.x * 3.2 * y);
-    float tongue = clamp(1.0 - x / max(0.001, body), 0.0, 1.0);
-    m = clamp(tongue * 1.35 + (n1 - 0.62) * (0.35 + 1.5 * y), 0.0, 1.0) * smoothstep(0.0, 0.12, tongue) * (1.15 - 0.45 * y);
+    // A tongue: hot low in the middle, darker outwards and upwards in clear steps. Large folds of the noise climb through it, split its tip and tear bits off.
+    float y = p.y * 0.5 + 0.5, foot = clamp((y - 0.02) / 0.3, 0.0, 1.0), body = 0.62 * pow(clamp(1.0 - y, 0.0, 1.0), 0.75) * sqrt(foot * (2.0 - foot)), x = abs(p.x + bend.x * 4.2 * y);
+    float tongue = 1.0 - x / max(0.001, body), lick = tongue + (n1 - 0.5) * (0.15 + 2.1 * y) - 0.3 * y;
+    m = smoothstep(0.0, 0.42, lick) * smoothstep(0.02, 0.06, y);
+    v = clamp(0.2 + 0.85 * smoothstep(0.0, 1.0, lick) + 0.35 * (n1 - 0.5), 0.0, 1.3) * (1.12 - 0.62 * y);
+    halo = 0.22 * smoothstep(-0.9, 0.5, tongue) * (1.0 - smoothstep(0.55, 1.0, abs(p.x))) * smoothstep(0.0, 0.3, y) * (1.0 - y);
     n = 1.0;
   } else if (kind == 7.0) {
-    vec2 way = vec2(turn * uGrain.x, log(r + 0.06) * 0.17 * uGrain.y) + bend * vec2(0.55, 1.0) + drift;
-    float cell = texture2D(uNoise, way).b, reach = 1.0 - smoothstep(0.35, 0.95, r + (texture2D(uNoise, vec2(turn * 3.0, seed)).r - 0.5) * 0.8);
-    m = clamp(1.15 - cell / max(0.01, thin * reach * (0.45 + 0.12 / (r + 0.12))), 0.0, 1.0) * sqrt(reach) + 0.5 * exp(-r * r / 0.008);
+    // Ground that breaks into plates: small ones at the blow, larger ones further out. The gaps are wide in the middle and end sharp, each as far out as it likes.
+    vec2 q = p / max(0.05, r) * pow(r, 0.62) * 3.4 + seed * 37.0, cell = floor(q), near = vec2(0.0);
+    float one = 9.0;
+    for (int i = 0; i < 9; i++) {
+      vec2 g = vec2(mod(float(i), 3.0) - 1.0, floor(float(i) / 3.0) - 1.0), id = cell + g, d = g + 0.5 + 0.42 * (vec2(chance(id.x * 1.7 + id.y * 9.1), chance(id.x * 5.3 + id.y * 2.9 + 3.0)) * 2.0 - 1.0) - fract(q);
+      float far = dot(d, d);
+      if (far < one) { one = far; near = d; }
+    }
+    float gap = 9.0;
+    for (int i = 0; i < 9; i++) {
+      vec2 g = vec2(mod(float(i), 3.0) - 1.0, floor(float(i) / 3.0) - 1.0), id = cell + g, d = g + 0.5 + 0.42 * (vec2(chance(id.x * 1.7 + id.y * 9.1), chance(id.x * 5.3 + id.y * 2.9 + 3.0)) * 2.0 - 1.0) - fract(q), way = d - near;
+      if (dot(way, way) > 0.0001) gap = min(gap, dot(0.5 * (d + near), normalize(way)));
+    }
+    float reach = mix(0.35, 1.0, smoothstep(0.25, 0.75, grain(vec2(turn * 1.5, seed)))), left = max(0.0, 1.0 - r / reach), open = thin * 0.75 * pow(left, 0.7);
+    m = (1.0 - smoothstep(open * 0.6, open + 0.02, gap)) * smoothstep(0.0, 0.12, left);
+    v = 0.55 + 0.6 * left;
+    halo = uFinish.x * 0.3 * exp(-gap / 0.12) * left;
     n = 1.0;
   } else if (kind == 8.0) {
-    float u = p.x * 0.5 + 0.5, w = p.y * 0.5 + 0.5 + bend.y, thick = sin(3.14159 * pow(clamp(u, 0.0, 1.0), 0.75)) * 0.92 + 0.08, body = clamp((w - 1.0 + thick) / thick, 0.0, 1.0);
-    m = pow(body, 1.7) * (1.0 - smoothstep(0.95, 1.0, w)) * smoothstep(0.0, 0.55, u) + 0.8 * line(w, 0.93, 0.03) * smoothstep(0.25, 0.8, u);
+    // A crescent: a white edge that blooms outwards, behind it steps of colour down to dark, torn into strokes along the way of the blade.
+    float u = clamp(p.x * 0.5 + 0.5, 0.0, 1.0), w = p.y * 0.5 + 0.5 + bend.y * 0.6, thick = (sin(3.14159 * pow(u, 0.72)) * 0.9 + 0.03) * 0.8, back = (0.8 - w) / thick;
+    float drawn = grain(vec2(w * 1.3 * uGrain.x + seed, u * uGrain.y + seed + uGrain.w * age)), hair = grain(vec2(w * 3.1 * uGrain.x + seed * 2.0, u * uGrain.y * 0.7 + seed + uGrain.w * age * 1.4)), torn = mix(0.5, drawn * 0.6 + hair * 0.4, uKind.w), lead = smoothstep(0.0, 0.6, u);
+    v = (1.25 - 1.12 * pow(clamp(back, 0.0, 1.0), 0.5) + 0.5 * (torn - 0.5) * smoothstep(0.05, 0.4, back)) * mix(0.5, 1.0, lead);
+    m = clamp((1.12 - back - 1.15 * torn * smoothstep(0.1, 0.9, back) - 0.9 * torn * (1.0 - smoothstep(0.0, 0.55, u))) * 1.6, 0.0, 1.0) * (1.0 - smoothstep(0.785, 0.815, w)) * smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.98, 1.0, u));
+    halo = (0.75 * exp(-abs(w - 0.79) / 0.05) + 0.22 * exp(-abs(w - 0.79) / 0.14)) * lead * (1.0 - smoothstep(0.9, 1.0, w)) * smoothstep(0.0, 0.06, 1.0 - u);
+    n = 1.0;
   } else if (kind == 9.0) {
-    float u = p.x * 0.5 + 0.5, tick = floor(age * 20.0) * 0.173, y = ((texture2D(uNoise, vec2(u * 0.35 * shape * 0.25 + seed, tick + seed)).r - 0.5) * 1.1 + (texture2D(uNoise, vec2(u * shape * 0.3, tick * 2.0 + seed)).r - 0.5) * 0.4) * sin(3.14159 * u), d = abs(p.y - y);
-    m = exp(-d / thin) + 0.4 * exp(-d / (thin * 5.0));
-    m *= 1.0 - smoothstep(0.7, 1.0, abs(p.y));
+    float u = p.x * 0.5 + 0.5, tick = floor(age * 20.0 + 0.01) * 0.173, y = ((texture2D(uNoise, vec2(u * 0.35 * shape * 0.25 + seed, tick + seed)).r - 0.5) * 1.1 + (texture2D(uNoise, vec2(u * shape * 0.3, tick * 2.0 + seed)).r - 0.5) * 0.4) * sin(3.14159 * u), d = abs(p.y - y);
+    m = exp(-d * d / (thin * thin)) * 1.25;
+    halo = (0.6 * exp(-d / (thin * 3.0)) + 0.16 * exp(-d / (thin * 11.0))) * (1.0 - smoothstep(0.7, 1.0, abs(p.y))) * (1.0 - smoothstep(0.6, 1.0, abs(p.x)));
+    m *= (1.0 - smoothstep(0.7, 1.0, abs(p.y))) * (1.0 - smoothstep(0.75, 1.0, p.x));
   } else if (kind == 10.0) {
     float step1 = 6.2831853 / points, ang = turn * 6.2831853, side1 = cos(floor(0.5 + ang / step1 * 2.0) * step1 * 0.5 - ang), tri = 6.2831853 / (points * 0.5);
     float d1 = cos(floor(0.5 + ang / tri) * tri - ang) * r, d2 = cos(floor(0.5 + (ang + tri * 0.5) / tri) * tri - ang - tri * 0.5) * r, in1 = 0.62 * cos(tri * 0.5);
     m = line(r, 0.96, thin) + line(r, 0.9, thin * 0.7) + line(r, 0.64, thin) + (line(d1, in1, thin) + line(d2, in1, thin)) * step(r, 0.65) + line(r, 0.2, thin) + 0.6 * line(side1 * r, 0.2, thin) * step(r, 0.24);
-    float cells = 22.0, at = turn * cells, id = floor(at), x = fract(at) * 2.0 - 1.0, y = (r - 0.77) / 0.075, c1 = chance(id + 3.0), c2 = chance(id * 1.7 + 9.0);
-    float rune = line(x, c1 * 0.8 - 0.4, 0.14) * step(abs(y), 0.9) + line(y, c2 * 1.2 - 0.6, 0.16) * step(abs(x), 0.6) + line(y - x * (c1 - 0.5) * 3.0, 0.0, 0.18) * step(abs(x), 0.6) * step(0.4, c2);
+    float cells = 18.0, at = turn * cells, id = floor(at), x = (fract(at) * 2.0 - 1.0) * 1.15, y = (r - 0.77) / 0.075, c1 = chance(id + 3.0), c2 = chance(id * 1.7 + 9.0), arm = c1 > 0.5 ? x : -x;
+    float rune = line(x, 0.0, 0.1) * step(abs(y), 0.9) + line(y, 0.75 - c2 * 0.9 - arm * 0.9, 0.17) * step(0.0, arm) * step(arm, 0.55) + line(y, -0.55 + c1 * 0.5 + arm * (c2 > 0.5 ? 0.9 : -0.9), 0.17) * step(0.0, arm) * step(arm, 0.55) * step(0.35, c2);
     m = min(1.0, m) + 0.85 * min(1.0, rune) * step(abs(y), 1.0);
-    m = m * (1.0 - smoothstep(0.97, 1.0, r)) + 0.12 * (1.0 - r) + 0.1 * smoothstep(0.6, 0.95, r) * step(r, 0.96);
+    m = m * (1.0 - smoothstep(0.97, 1.0, r)) ;
+    halo = (0.34 * exp(-abs(r - 0.93) / 0.045) + 0.26 * exp(-abs(r - 0.64) / 0.045) + 0.06) * (1.0 - smoothstep(0.96, 1.0, r));
   } else if (kind == 11.0) {
-    float y = p.y * 0.5 + 0.5;
-    m = pow(1.0 - y, 1.5) * smoothstep(0.0, 0.04, y) * smoothstep(0.0, 0.4, lit) + 0.5 * (1.0 - smoothstep(0.0, 0.1, y)) * smoothstep(0.0, 0.2, lit);
+    // Shafts of light, each as wide and as high as it likes, and a soft glow at the foot.
+    float y = p.y * 0.5 + 0.5, shaft = grain(vec2(turn_of(p.x) * uGrain.x + uGrain.z * age + seed, y * uGrain.y + uGrain.w * age + seed)), thinner = grain(vec2(turn_of(p.x) * uGrain.x * 2.0 - uGrain.z * age, y * uGrain.y + seed * 3.0)), high = 0.5 + 0.5 * shaft;
+    float light = pow(shaft, 1.6) * 0.85 + pow(shaft * thinner, 1.5) * 0.7, up = clamp(1.0 - y / high, 0.0, 1.0);
+    m = (mix(0.6, light, uKind.w) * pow(up, 1.25) + 0.28 * exp(-y / 0.1)) * smoothstep(0.0, 0.03, y) * smoothstep(0.02, 0.6, lit);
+    n = 1.0;
   } else if (kind == 12.0) { m = 1.0; v = lit; }
-  else if (kind == 13.0) { float d = sqrt(abs(p.x)) + sqrt(abs(p.y)); m = clamp(1.0 - d, 0.0, 1.0) * 2.2 + 0.8 * exp(-r * r / 0.03); }
-  else if (kind == 14.0) { vec2 c = abs(p); float d = min(max(c.x * 3.0, c.y), max(c.y * 3.0, c.x)); m = (1.0 - smoothstep(0.66, 0.74, d)) * 0.85 + 0.35 * pow(max(0.0, 1.0 - r), 2.0); }
-  else if (kind == 15.0) { float body = (1.0 - p.x * p.x) * thin, d = abs(p.y) / max(0.001, body); m = 1.0 - smoothstep(0.85, 1.0, d); v = 0.62 + 0.25 * sign(p.y - 0.1 * p.x) + 0.12 * p.x; }
+  else if (kind == 13.0) { float d = sqrt(abs(p.x)) + sqrt(abs(p.y)); m = clamp(1.0 - d, 0.0, 1.0) * 2.4 + exp(-r * r / 0.02); halo = 0.6 * pow(max(0.0, 1.0 - r), 3.0); }
+  else if (kind == 14.0) { vec2 c = abs(p); float d = min(max(c.x * 3.0, c.y), max(c.y * 3.0, c.x)); m = (1.0 - smoothstep(0.62, 0.68, d)) * 0.9; halo = 0.5 * pow(max(0.0, 1.0 - r), 1.8); }
+  else if (kind == 15.0) { float body = (1.0 - p.x * p.x) * thin, d = abs(p.y) / max(0.001, body); m = 1.0 - smoothstep(0.85, 1.0, d); v = 0.62 + 0.2 * smoothstep(-0.05, 0.05, p.y - 0.1 * p.x) - 0.1 + 0.16 * p.x; }
   else if (kind == 16.0) {
     painted = texture2D(uArt, vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5));
     m = 1.0;
+  } else if (kind == 18.0) {
+    // What flies draws it behind itself: white and closed at the head, then strands of its colour that part, thin out and end dark.
+    float u = clamp(p.x * 0.5 + 0.5, 0.0, 1.0), wide = 0.78 * pow(u, 0.55) * sqrt(clamp((1.0 - u) * 7.0, 0.0, 1.0)) + 0.01, at = p.y + bend.y * 3.0 * (1.0 - u), back = abs(at) / wide;
+    float strand = grain(vec2(at * 0.55 * uGrain.x + seed, u * uGrain.y + seed + uGrain.w * age)), hair = grain(vec2(at * 1.5 * uGrain.x + seed * 2.0, u * uGrain.y * 0.6 + seed + uGrain.w * age * 1.5)), torn = mix(0.5, strand * 0.6 + hair * 0.4, uKind.w);
+    v = (1.3 - 0.75 * back) * mix(0.12, 1.0, pow(u, 1.5)) + 0.9 * (torn - 0.5) * (1.0 - 0.6 * u);
+    m = clamp((1.15 - back - 1.7 * torn * pow(1.0 - u, 0.8)) * 2.2, 0.0, 1.0) * smoothstep(0.0, 0.1, u);
+    halo = 0.5 * exp(-max(0.0, back - 0.7) * wide / 0.16) * u * u * (1.0 - smoothstep(0.75, 1.0, abs(p.y))) * (1.0 - smoothstep(0.85, 1.0, u));
+    n = 1.0;
   } else { m = pow(clamp(1.0 - lit, 0.0, 1.0), thin) * smoothstep(-1.0, -0.8, p.y) + 0.12; }
   m = clamp(m, 0.0, 1.6);
-  float body = kind == 5.0 ? m : m * mix(1.0, 0.2 + n * 1.25, uKind.w), eaten = body - gone * (1.0 + edge) * (kind == 5.0 ? 1.0 : 0.35 + 0.65 * (1.0 - n * 0.6)), cover = smoothstep(0.0, edge, eaten);
-  float value = (v < 0.0 ? body : v) * heat + (kind == 5.0 ? fold : uCut.y * (1.0 - smoothstep(edge, edge + 0.22, eaten)) * step(0.001, gone));
+  float body = kind == 5.0 ? m : m * mix(1.0, 0.2 + n * 1.25, uKind.w), eaten = body - gone * (1.0 + edge) * (kind == 5.0 ? 1.0 : 0.4 + 0.9 * (1.0 - grain(q * vec2(1.0, 0.9) + drift.yx)));
+  // An arc or a wake is eaten in strokes along its way, its oldest end first.
+  if (kind == 8.0 || kind == 18.0) { float last = 0.8 * clamp(0.45 * smoothstep(0.2, 0.8, grain(vec2(q.x * 0.5, q.y * 0.7) + drift.yx)) + 0.5 * smoothstep(0.2, 0.8, grain(vec2(q.x * 0.35, q.y * 2.6) + drift)) + 0.45 * q.x + 0.1, 0.0, 1.0); eaten = body * (1.0 - smoothstep(last, last + 0.2, gone)); }
+  float cover = smoothstep(0.0, edge, eaten);
+  float value = (v <= -1.0 ? body : max(0.0, v)) * heat + (kind == 5.0 ? fold : uCut.y * (1.0 - smoothstep(edge, edge + 0.22, eaten)) * step(0.001, gone));
   if (uFinish.z > 0.5) { value = floor(value * uFinish.z + 0.5) / uFinish.z; cover = uFinish.x > 0.5 ? floor(cover * uFinish.z + 0.5) / uFinish.z : step(0.5, cover); }
   cover *= a.z;
-  vec3 seen = ramp(value);
+  // Light that leaves the shape is only added: it hides nothing.
+  vec3 seen = ramp(value), glow = ramp(0.62) * halo * clamp(heat * 1.2, 0.0, 1.3) * (1.0 - gone) * a.z * uFinish.y * (uFinish.z > 0.5 ? 0.6 : 1.0);
   if (kind == 16.0) { cover = painted.a * a.z * smoothstep(0.0, edge, 1.0 - gone * (1.0 + edge) + (n1 - 0.5) * step(0.001, gone)); seen = painted.rgb * heat; value = 0.0; }
   // Bright light also hides a little of what is behind, so that layers keep their colour where many lie on each other.
-  return vec4(seen * uFinish.y * cover, cover * (1.0 - uFinish.x * (1.0 - 0.6 * clamp(value, 0.0, 1.0))));
+  return vec4(seen * uFinish.y * cover + glow, cover * (1.0 - uFinish.x * (1.0 - 0.6 * clamp(value, 0.0, 1.0))));
+}
+vec4 look(vec2 p, vec4 a, vec4 b) {
+  vec4 c = shown(p, a, b);
+  // Light so strong that the lens parts its colours: red a little outside, blue a little inside. For the frames of an impact.
+  if (uForm.w > 0.0) { c.r = shown(p / (1.0 + uForm.w), a, b).r; c.b = shown(p / (1.0 - uForm.w), a, b).b; }
+  return c;
 }`;
 const SETTINGS = ['uForm', 'uGrain', 'uKind', 'uCut', 'uFinish'] as const, INKS = ['uC0', 'uC1', 'uC2', 'uC3', 'uC4'] as const;
 const uniforms = `uniform sampler2D uNoise, uArt;\nuniform vec4 ${SETTINGS.join(', ')};\nuniform vec3 ${INKS.join(', ')};\n`;
@@ -534,7 +619,7 @@ export function inks(run: EffectRun, layer: EffectLayer): V3[] {
 /** The five settings of the shader for one layer. `pixel` is how many points of the canvas one pixel of the game takes. */
 export function settings({ layer, look: made, run }: Batch, pixel = 1): [number, number, number, number][] {
   const { noise = {}, points = made.form[0], thin = made.form[1] } = layer, scale = noise.scale ?? made.scale, pan = noise.pan ?? made.pan, kind = noise.kind ?? made.kind, style = run.effect.style ?? {};
-  return [[made.id, points, thin, 0], [scale[0], scale[1], pan[0], pan[1]], [kind === 'cloud' ? 1 : 0, kind === 'streak' ? 1 : 0, kind === 'cell' ? 1 : 0, noise.mix ?? made.mix],
+  return [[made.id, points, thin, layer.split ?? 0], [scale[0], scale[1], pan[0], pan[1]], [kind === 'cloud' ? 1 : 0, kind === 'streak' ? 1 : 0, kind === 'cell' ? 1 : 0, noise.mix ?? made.mix],
     [layer.edge ?? made.edge, layer.rim ?? 0, layer.warp ?? made.warp, (noise.polar ?? made.polar) ? 1 : 0], [layer.light ?? made.light, layer.bright ?? 1, style.steps ?? 0, (style.pixel ?? 0) * pixel]];
 }
 /** Every picture an effect needs. Most need none. */

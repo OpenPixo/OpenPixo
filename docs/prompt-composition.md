@@ -699,7 +699,7 @@ signed in comes from the command.
 ## Effects
 
 One line names `pixo game effect` and the [game-effects](../skills/game-effects/SKILL.md) skill in the lean and the detailed
-prompt (`renderGameEffectRule` in `prompts/game-effects.ts`). It is there in every turn that can write to a game that is not in 3D.
+prompt (`renderGameEffectRule` in `prompts/game-effects.ts`). It is there in every turn that can write to a game, in 2D and in 3D.
 See [effects](game-effects.md).
 
 ## Host contracts that remain
