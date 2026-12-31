@@ -12,10 +12,13 @@ export const UNKNOWN_ELAPSED_BELOW_MS = 100;
 /** 工具行、任务步骤:0.4s / 18.2s / 1m 12s */
 export function formatElapsed(ms: number | null | undefined): string | null {
   if (ms == null || !(ms >= 0)) return null;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  const m = Math.floor(ms / 60_000);
-  const s = Math.round((ms % 60_000) / 1000);
-  return `${m}m ${s}s`;
+  return ms < 59_950 ? `${(ms / 1000).toFixed(1)}s` : minutesAndSeconds(ms);
+}
+
+/** Rounds the whole time first: rounded beside the minutes, 7 min 59.8 s read "7m 60s". */
+function minutesAndSeconds(ms: number): string {
+  const total = Math.round(ms / 1000);
+  return `${Math.floor(total / 60)}m ${total % 60}s`;
 }
 
 /**
@@ -25,10 +28,7 @@ export function formatElapsed(ms: number | null | undefined): string | null {
 export function formatShellElapsed(ms: number | null | undefined): string | null {
   if (ms == null || !(ms >= 1000)) return null;
   if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
-  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
-  const m = Math.floor(ms / 60_000);
-  const s = Math.round((ms % 60_000) / 1000);
-  return `${m}m ${s}s`;
+  return ms < 59_500 ? `${Math.round(ms / 1000)}s` : minutesAndSeconds(ms);
 }
 
 /**
