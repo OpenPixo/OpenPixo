@@ -10,6 +10,8 @@
   justify-content: flex-start;
   gap: 8px;
   width: 100%;
+  /* Without this a button keeps the height of every other button. */
+  height: auto;
   min-height: var(--shell-subheader-height);
   padding: 6px var(--shell-gutter);
   border: 0;
