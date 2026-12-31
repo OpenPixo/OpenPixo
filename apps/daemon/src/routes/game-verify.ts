@@ -1,11 +1,12 @@
 import { PRODUCT_CLI_NAME, GAME_SCREENSHOT_HOST_UNAVAILABLE, parseGameCaptureCondition, parseGameCaptureWait, parseGameCompareTarget, parseGameUrlQuery,
   parseGameViewport } from '@openpixo/contracts';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import { GAME_VERIFY_STEPS, type EngineProfile, type GameInstallDepsResult, type GameVerifyContext, type GameVerifyResult, type GameVerifyRequest, type GameWebCaptureRequest } from '@openpixo/contracts';
 import { readAppConfig } from '../app-config.js';
 import { getProject } from '../db.js';
+import { gameChangedSince } from '../game/changed-since.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { writeFontCache } from '../game/font-cache.js';
 import { gameDependenciesInstalled, resolveGameCommandDirectory } from '../game/install-deps.js';
@@ -158,11 +159,14 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
       const dir = gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, String(req.params.id));
       res.setHeader('Cache-Control', 'no-store');
       try {
-        const result = JSON.parse(await readFile(path.join(dir, 'latest.json'), 'utf8')) as GameVerifyResult;
-        const id = String(req.params.id), meta = getProject(ctx.db, id)?.metadata;
+        const latest = path.join(dir, 'latest.json');
+        const result = JSON.parse(await readFile(latest, 'utf8')) as GameVerifyResult;
+        const id = String(req.params.id), meta = getProject(ctx.db, id)?.metadata, live = req.get('X-OpenPixo-Live') === '1';
+        const projectDir = resolveProjectDir(ctx.paths.PROJECTS_DIR, id, meta);
         const target = meta?.templateId === 'phaser3-vite' ? meta.gamePlan?.visualTarget : undefined;
-        // Live polls pick up frames cheaply. Re-read all required assets once the turn settles.
-        if (target && req.get('X-OpenPixo-Live') !== '1') await withFirstScreen(result, dir, resolveProjectDir(ctx.paths.PROJECTS_DIR, id, meta), target);
+        // Live polls pick up frames cheaply. Look through the game's files once the turn settles.
+        if (target && !live) await withFirstScreen(result, dir, projectDir, target);
+        if (!live && await gameChangedSince(projectDir, (await stat(latest)).mtimeMs)) result.gameChangedSince = true;
         res.json(await withLatestPicture(dir, result));
       }
       catch (caught) { if ((caught as NodeJS.ErrnoException).code === 'ENOENT') res.json(await onlyLatestPicture(dir)); else throw caught; }

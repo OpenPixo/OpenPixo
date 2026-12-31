@@ -106,7 +106,7 @@ export function GameView({
   useEffect(() => { if (playRequest && !guided && !giveKeysToGame()) keys.current = true; }, [playRequest, guided]);
   // Playtests own the chosen screen size; Run + screenshot uses the same one.
   const playtest = useGamePlaytest({ projectId, enabled: verifyEnabled });
-  const verify = useGameVerify({ projectId, replayAt: playtest.completedAt, watch: !!agentRunning && !hidden, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
+  const verify = useGameVerify({ projectId, replayAt: playtest.completedAt, filesKey: refreshKey, watch: !!agentRunning && !hidden, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
   const maps = useGameMaps(projectId, verifyEnabled && !hidden, refreshKey ?? 0);
   const [editorOpen, setEditorOpen] = useState(false);
   const shareAvailable = useShareAvailable(projectId, runEnabled && !viewerOnly, refreshKey ?? 0);

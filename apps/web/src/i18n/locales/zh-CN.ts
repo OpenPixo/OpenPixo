@@ -5336,6 +5336,8 @@ export const zhCN: Dict = {
   'gameVerify.status.failed': '失败',
   'gameVerify.status.unavailable': '不可用',
   'gameVerify.status.skipped': '已跳过',
+  'gameVerify.changedSince': '之后游戏又改过',
+  'gameVerify.changedSinceDetail': '这次验证（{status}）看的是改动之前的游戏。想知道现在的游戏行不行，请重新验证。',
   // Game playtest
   "gamePlaytest.open": "试玩",
   "gamePlaytest.title": "游戏试玩",

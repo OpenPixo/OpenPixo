@@ -36,9 +36,11 @@ export function GameStepPill({ status, label }: { status: GameResultStatus; labe
  * outcome and time that expands, with the shared accordion pair, into its
  * logs or frames.
  */
-export function GameSummaryRow({ label, status, meta, completedAt, now, expanded, onToggle, busy, testId, children }: {
+export function GameSummaryRow({ label, status, statusText, meta, completedAt, now, expanded, onToggle, busy, testId, children }: {
   label: string;
   status: GameResultStatus;
+  /** Instead of the status in a word. */
+  statusText?: string;
   meta?: ReactNode;
   completedAt?: number;
   now: number;
@@ -62,7 +64,7 @@ export function GameSummaryRow({ label, status, meta, completedAt, now, expanded
       <span className={styles.status} data-status={status}>
         {busy ? <LoaderCircle size={13} aria-hidden="true" className={styles.spinner} /> : <GameStatusIcon status={status} />}
         {/* The row's verdict lives here, once; the body lists only the steps. */}
-        <span className={styles.statusText}>{t(`gameVerify.status.${status}`)}</span>
+        <span className={styles.statusText}>{statusText ?? t(`gameVerify.status.${status}`)}</span>
       </span>
       <span className={styles.meta}>{meta}</span>
       {completedAt ? <time className={styles.time} dateTime={new Date(completedAt).toISOString()}

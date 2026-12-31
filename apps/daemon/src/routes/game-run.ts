@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import { readAppConfig } from '../app-config.js';
 import { getProject } from '../db.js';
+import { touchWithCheck } from '../game/changed-since.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { GameRunManager, type InstantGame } from '../game/run.js';
 import type { GameInstallDepsResult, GameRunStatus } from '@openpixo/contracts';
@@ -10,6 +12,7 @@ import { recordProjectGameRun } from '../project-start/game-run-record.js';
 import { showsOnlyItsStarter } from '../game/starter-only.js';
 import { readInstantPackages } from '../game/templates.js';
 import { gameToolResolver } from '../game/verify.js';
+import { gameVerifyArtifactDir } from '../game/verify-store.js';
 import { recheckUserApproval } from '../http/user-approval.js';
 import { bearerTokenFromRequest } from '../http/tool-request-auth.js';
 import { subscribe as subscribeFileEvents } from '../project-watchers.js';
@@ -222,7 +225,12 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
       install?.controller.abort();
       await Promise.allSettled([manager.stop(projectId), install?.pending]);
     },
-    refresh: (projectId: string, files: readonly string[]) => manager.refresh(projectId, files),
+    refresh: async (projectId: string, files: readonly string[]) => {
+      const project = getProject(ctx.db, projectId);
+      if (!project || manager.status(projectId).status !== 'running') return false;
+      return touchWithCheck(path.join(gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, projectId), 'latest.json'),
+        resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, project.metadata), files, () => manager.refresh(projectId, files));
+    },
     installPackages,
   } });
 }

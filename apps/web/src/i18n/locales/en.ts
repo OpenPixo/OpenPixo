@@ -5357,6 +5357,8 @@ export const en = {
   'gameVerify.status.failed': 'Failed',
   'gameVerify.status.unavailable': 'Unavailable',
   'gameVerify.status.skipped': 'Skipped',
+  'gameVerify.changedSince': 'The game has changed since',
+  'gameVerify.changedSinceDetail': 'This check ({status}) looked at the game before the change. Verify again to learn how it stands now.',
   // Game playtest
   "gamePlaytest.open": "Playtest",
   "gamePlaytest.title": "Game playtest",

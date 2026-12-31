@@ -543,3 +543,33 @@ it.each([['while a new game is built for the first time', 'building'], ['while i
   view.rerenderGame({ agentRunning: false, notYet: undefined });
   expect(await screen.findByTestId('game-verify-summary')).toBeTruthy();
 });
+
+it('stops calling a game passed or failed once its files changed after the check', async () => {
+  // An undo left a game that could not start, over a green "Passed" from before it (undo1, 2026-12-31).
+  for (const status of ['passed', 'failed'] as const) {
+    let changed = false;
+    const steps: GameVerifyResult['steps'] = [{ name: 'run', status, argv: [], exitCode: status === 'passed' ? 0 : 1, durationMs: 1, logRef: 'a-log', timedOut: false }];
+    vi.stubGlobal('fetch', routeFetch(path => path.endsWith('/game/verify/latest')
+      ? Response.json({ ...passed, status, steps, ...(changed ? { gameChangedSince: true } : {}) }) : undefined));
+    const view = renderGameView({ refreshKey: 1 });
+    await flush();
+    const row = () => screen.getByTestId('game-verify-summary');
+    const verdict = status === 'passed' ? 'Passed' : 'Failed';
+    expect(row().textContent).toContain(verdict);
+
+    changed = true;
+    view.rerenderGame({ refreshKey: 2 });
+    await waitFor(() => expect(row().textContent).toContain('The game has changed since'));
+    expect(row().textContent).not.toContain(verdict);
+    expect(row().dataset.status).toBe('skipped');
+    // Opened, it still tells what it found then.
+    fireEvent.click(within(row()).getAllByRole('button', { expanded: false })[0]!);
+    expect(screen.getByTestId('game-verify-older').textContent).toContain(verdict);
+
+    // Checked again: the line speaks for the game as it is.
+    changed = false;
+    view.rerenderGame({ refreshKey: 3 });
+    await waitFor(() => expect(row().dataset.status).toBe(status));
+    view.unmount();
+  }
+});

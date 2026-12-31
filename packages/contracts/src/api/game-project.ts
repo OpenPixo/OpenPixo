@@ -217,6 +217,11 @@ export interface GameVerifyResult {
    * took it. A replay is stored apart from this result, and a plain check takes no picture.
    */
   picture?: GameVerifyScreenshot;
+  /**
+   * Set by the daemon for the game view: a file of the game is newer than this check, whoever wrote it.
+   * An undo writes files too. The outcome then speaks for the game as it was, good or bad.
+   */
+  gameChangedSince?: true;
   missingTools: string[];
   /** Authoritative tool guidance, also retained in registered CLI results. */
   missingToolGuidance?: GameVerifyToolGuidance[];

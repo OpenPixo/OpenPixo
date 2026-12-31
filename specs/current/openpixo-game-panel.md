@@ -123,6 +123,9 @@ toolbar: [▶ 运行 | ■ 停止]  [指给 AI 看]  [验证]  [试玩 ▾preset
   shows the picture approved with the plan and says what it is. It stays there
   while a run installs and starts, and while `GameRunStatus.starterOnly` says that
   the code is still the untouched starter: its placeholder is not their game.
+- **上次验证** speaks only for the files it was made with. Once a file of the game is
+  newer, whoever wrote it, an undo included, the line says that the game has changed
+  since, neither passed nor failed. Opened, it still tells what it found then.
 - **上次验证** stays one line when the agent checked the game. Only a check the
   user ran here opens by itself, and only when something is wrong.
 - **One address per game.** A browser keeps saves and best scores for an
