@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { wideCanvas } from '../../../src/game/picture/beyond.js';
 import { StillPainting } from '../../../src/game/picture/edits.js';
 import { writeRgb } from '../../../src/game/picture/images.js';
-import type { Painter } from '../../../src/game/picture/painter.js';
+import { PaintFailed, type Painter } from '../../../src/game/picture/painter.js';
+import { pictureStopped } from '../../../src/game/picture/picture-cli.js';
 import { peel } from '../../../src/game/picture/peel.js';
 import { installPicturePlayer } from '../../../src/game/picture/player.js';
 import { pictureEditCount, pictureEdits, STAY } from '../../../src/game/picture/requests.js';
@@ -21,7 +22,7 @@ beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), 'pixo-picture-
 afterEach(() => rm(root, { recursive: true, force: true }));
 
 const fakePainter = (answer?: Parameters<typeof painterIn>[1]) => painterIn(root, answer);
-const open = async (painter: Painter | null, wanted = list) => { const shop = new PictureWorkshop(root, 'level', wanted, { painter, until: Date.now() + 60_000 }); await shop.open(); return shop; };
+const open = async (painter: Painter | null, wanted = list) => { const shop = new PictureWorkshop(root, 'level', wanted, { painter, until: Date.now() + 60_000, rest: 0 }); await shop.open(); return shop; };
 
 describe('the folder where a picture is taken apart', { timeout: 60_000 }, () => {
   it('asks for each edit once, and a changed list repaints only what it changes', async () => {
@@ -85,6 +86,31 @@ describe('the folder where a picture is taken apart', { timeout: 60_000 }, () =>
     await again.paint();
     expect(slow.keys().filter(key => key === 'plate1')).toHaveLength(1);
     expect(slow.orders.length - asked).toBe(2);
+  });
+
+  it('asks once more for an edit that failed for a passing reason, and goes on as if nothing had been', async () => {
+    let failures = 1;
+    const shaky = fakePainter(key => { if (key === 'map1' && failures-- > 0) throw new PaintFailed('The painter could not start.', true); return saved[key]!; }), shop = await open(shaky.painter);
+    await shop.paint();
+    expect(shaky.keys().filter(key => key === 'map1')).toHaveLength(2);
+    expect(shop.progress().done).toBe(6);
+  });
+
+  it('keeps what is there when an edit does not come, says so, and asks only for that one the next time', async () => {
+    for (const again of [true, false]) {
+      await rm(path.join(root, 'art/picture'), { recursive: true, force: true });
+      const broken = fakePainter(key => { if (key === 'map2') throw new PaintFailed('The painter could not start.', again); return saved[key]!; }), shop = await open(broken.painter);
+      const error = await shop.paint().then(() => null, (problem: Error) => problem);
+      expect(error).toBeInstanceOf(PaintFailed);
+      // One that would cost something, or that would be refused again, is left to whoever asked.
+      expect(broken.keys().filter(key => key === 'map2')).toHaveLength(again ? 2 : 1);
+      const said = pictureStopped(error as PaintFailed, shop.progress());
+      expect(said).toContain('The painter could not start. 4 of 7 picture edits are there and stay.');
+      expect(said.includes('Run the same command again')).toBe(again);
+      const later = fakePainter();
+      await (await open(later.painter)).paint();
+      expect(later.keys()).toEqual(['map2']);
+    }
   });
 
   it('asks once more for a plate that moved the scene, and keeps the better one', async () => {

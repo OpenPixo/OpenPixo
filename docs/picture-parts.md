@@ -62,6 +62,10 @@ better of both answers stays. That edit goes on from the first answer, so what w
 | A listed thing stands there still, or its frame does | All four sides of its outline are on the empty stage | To remove it whole |
 | Another one like a listed thing stands there | Its lines fit somewhere else on the stage | To remove that one too, with its place in percent |
 
+An edit that never came, because the painter could not start or was cut off, is asked for once more by itself where that
+costs nothing. If it still does not come, the command says how many edits are there, that they stay, and that running it
+again asks only for the rest.
+
 The others of a kind become parts called `<id>2`, `<id>3` and so on. One that stood on a listed panel stays painted on
 that panel, because no picture shows what is under it, and the command says so.
 
