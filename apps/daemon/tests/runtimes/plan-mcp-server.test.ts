@@ -88,6 +88,7 @@ describe('structured planning operations', () => {
         const { text } = answer.result!.content[0]!;
         expect(text).toMatch(/nothing is missing/i);
         expect(text).toMatch(/image model[^.]*set/i);
+        expect(text).toMatch(/rule[^.]*already read still holds/i);
         expect(text).toMatch(/if the user asked for this file[^.]*tell them/i);
         expect(text).not.toContain('marker');
       }

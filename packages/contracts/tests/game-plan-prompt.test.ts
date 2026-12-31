@@ -1357,7 +1357,9 @@ describe('how style samples are paid comes from the models this run really has (
   // the tool's answer that nothing was missing did not count for more than the user's rule: twice the looks came in words only.
   it('says that the picture models are set up for the user, so notes that planning cannot open hold up no sample', () => {
     const free = media({ image: ['codex-image'], defaultImageModel: 'codex-image' });
-    expect(free).toMatch(/set up in the user's OpenPixo[^\n]+notes[^\n]+cannot be opened while planning[^\n]+samples do not wait for them/u);
+    expect(free).toMatch(/set up in the user's OpenPixo[^\n]+[Nn]otes[^\n]+cannot be opened while planning[^\n]+samples do not wait for them/u);
+    // What the agent has read already is the user's word: "ask me before any picture" is not undone by this.
+    expect(free).toMatch(/rule of the user's about pictures that you have already read still holds/u);
     expect(media({ image: [] })).not.toMatch(/cannot be opened while planning/u);
   });
 

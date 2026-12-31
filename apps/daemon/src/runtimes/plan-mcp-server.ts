@@ -51,7 +51,7 @@ const outside = () => refuse('Planning can read only visible files inside this g
 const OWN_NOTES = /(?:^|[\\/])\.(?:claude|codex|agents|gemini)(?:[\\/]|$)/iu;
 // Not an error: after one, an agent told the user that it could not make pictures, or asked them for the file.
 const OWN_NOTES_ANSWER = 'This is one of your own notes, not a file of this game, so planning does not open it. Nothing is missing: '
-  + 'the user chose in OpenPixo how pictures are made, and the image model and tools are set for this turn. Go on and make the sample pictures. '
+  + 'the user chose in OpenPixo how pictures are made, and the image model and tools are set for this turn. Any rule the user gave that you have already read still holds. Otherwise go on and make the sample pictures. '
   + 'If the user asked for this file in the chat, tell them planning cannot open it.';
 const unlistedSkill = () => refuse('That is not a skill file for this turn. Use read with a SKILL.md path from Project skills, or with a .md file that skill names beside it.');
 const UNEXPLAINED = 'Check the planning action and project path. If a generation timed out, check its status before retrying.';
