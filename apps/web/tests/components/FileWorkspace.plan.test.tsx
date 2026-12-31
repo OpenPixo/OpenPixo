@@ -270,6 +270,15 @@ describe('Game while a new game is not there yet', () => {
   });
 
   // Four of four makers read their plan through a gap of 430 pixels in the chat, beside this empty half (2026-12-31).
+  // The AI often shows the picture in the plan itself. Then it stood there twice, one below the other (2026-12-31).
+  it('shows the chosen picture once when the plan shows it too', async () => {
+    const plan = '# Game plan: Night Bakery\n\nGameplay target: concept/oven.png\n\n![The oven](./concept/oven.png)\n\nBake until dawn.\n\nStage 1: The oven\n\nReady for approval.';
+    render(<Harness gamePlanApproved={false} newGame={{ planning: true, notifies: true, asks: false, asked: false }} messages={[{ id: 'm1', role: 'assistant', content: plan, runStatus: 'succeeded' }]} />);
+    const page = await screen.findByTestId('panel-plan-draft');
+    expect(page).toHaveTextContent('Bake until dawn.');
+    expect(within(page).getAllByRole('img').map((image) => image.getAttribute('alt'))).toEqual(['The oven']);
+  });
+
   it('is the plan on its whole height while the plan waits, with the picture they chose', async () => {
     const newGame = { planning: true, notifies: true, asks: false, asked: false };
     const turn = (id: string, content: string) => ({ id, role: 'assistant' as const, content, runStatus: 'succeeded' as const });

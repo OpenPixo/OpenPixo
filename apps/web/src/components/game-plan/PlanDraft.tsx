@@ -16,11 +16,13 @@ export function PlanDraft({ draft, ...place }: { draft: GamePlanDraft } & PlanTe
   const { projectId, fileNames, resolvedDir, onOpenItem } = place;
   const scope = useMemo<PlanTextScope>(() => ({ projectId, fileNames, resolvedDir, onOpenItem }), [projectId, fileNames, resolvedDir, onOpenItem]);
   const [lost, setLost] = useState(false);
+  // The AI often puts the picture into the plan itself, and it would stand there twice.
+  const above = draft.picture && !new RegExp(`\\]\\(<?(?:\\./)?${draft.picture.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}[>)\\s]`, 'u').test(draft.text) ? draft.picture : null;
   return (
     // The keyboard scrolls it: nothing in it takes the focus.
     <div className={`${plans.scroll} ${plans.draft}`} data-testid="panel-plan-draft" tabIndex={0} role="region" aria-label={t('chat.gamePlan.title')}>
       <article className={plans.page}>
-        {draft.picture && !lost ? <img className={plans.draftPicture} src={projectRawUrl(projectId, draft.picture)} alt={t('chat.gamePlan.target')} onError={() => setLost(true)} /> : null}
+        {above && !lost ? <img className={plans.draftPicture} src={projectRawUrl(projectId, above)} alt={t('chat.gamePlan.target')} onError={() => setLost(true)} /> : null}
         <h2 className={plans.progress}>{draft.title ?? t('chat.gamePlan.title')}</h2>
         <PlanText text={draft.text} scope={scope} />
         {draft.notes ? <PlanDisclosure label={t('gamePlan.builderNotes')} testId="plan-draft-notes"><PlanText text={draft.notes} scope={scope} /></PlanDisclosure> : null}
