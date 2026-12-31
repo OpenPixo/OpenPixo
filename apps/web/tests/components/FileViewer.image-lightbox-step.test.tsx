@@ -48,6 +48,17 @@ describe('file pane image lightbox', () => {
     expect(shown.some(src => src?.includes('walk_2.png') && src.includes('v=22'))).toBe(true);
   });
 
+  // 2026-12-31: the arrows stood after the file name and moved with its length, so a second click on one hit the other.
+  it('keeps the arrows in front of the file name, where no name can move them', () => {
+    render(<Pane start={FILES[0]!} />);
+    fireEvent.click(screen.getByTestId('image-viewer-expand'));
+    const heading = lightbox().getByRole('heading', { name: 'walk_1.png' });
+    for (const name of ['Previous image', 'Next image']) {
+      const arrow = lightbox().getByRole('button', { name });
+      expect(arrow.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
   it('shows the open image, not the folder\'s first, when the file list does not have it yet', () => {
     render(<Pane start={FILES[2]!} names={NAMES.slice(0, 2)} />);
     fireEvent.click(screen.getByTestId('image-viewer-expand'));

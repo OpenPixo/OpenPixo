@@ -191,18 +191,7 @@ export function ImageLightbox({
     >
       <header className={styles.header}>
         <div className={styles.titleGroup}>
-          <h2 className={styles.title} title={item.projectPath ?? item.title}>
-            {item.title}
-          </h2>
-          <span className={styles.meta}>
-            {natural ? t('fileViewer.imageViewer.dimensions', { width: natural.width, height: natural.height }) : null}
-            {typeof item.sizeBytes === 'number'
-              ? `${natural ? ' · ' : ''}${humanSize(item.sizeBytes)}`
-              : null}
-            {item.sprite?.frameCount
-              ? ` · ${t('chat.assets.frames', { count: item.sprite.frameCount })}`
-              : null}
-          </span>
+          {/* First, so that the arrows stay under the pointer whatever the next file is called. */}
           {many ? (
             <span className={styles.stepper}>
               <Button
@@ -230,6 +219,18 @@ export function ImageLightbox({
               </Button>
             </span>
           ) : null}
+          <h2 className={styles.title} title={item.projectPath ?? item.title}>
+            {item.title}
+          </h2>
+          <span className={styles.meta}>
+            {natural ? t('fileViewer.imageViewer.dimensions', { width: natural.width, height: natural.height }) : null}
+            {typeof item.sizeBytes === 'number'
+              ? `${natural ? ' · ' : ''}${humanSize(item.sizeBytes)}`
+              : null}
+            {item.sprite?.frameCount
+              ? ` · ${t('chat.assets.frames', { count: item.sprite.frameCount })}`
+              : null}
+          </span>
         </div>
 
         <div className={styles.actions}>
