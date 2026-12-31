@@ -22,6 +22,8 @@ extends Node
 ##     run.shape("blade", [hilt, tip])            # in every frame. Layers with "along": "blade" begin on it, trails follow it
 ##     run.shape("body", fx.outline(sprite))      # an outline in 2D, fx.surface(model) in 3D
 ##
+## What is thrown once, at the start, needs it with the call: fx.play("snap", at, 1.0, null, { "to": end, "shapes": { "rope": [at, end] } })
+##
 ## In 2D the places are those of the node this one is a child of. Pieces among the figures lie there too, in two halves just
 ## above and just below the spot of the effect. Turn on "Y Sort Enabled" of that node, and whoever stands on the spot
 ## stands between them. In 3D the places are those of the world, and the camera is the one the picture is taken with.
@@ -655,10 +657,12 @@ func _warm(raw: Dictionary, looks: Dictionary) -> void:
 
 
 ## `effect` is the name of a file, or the same data. `aim` turns every layer with "aimed": in 2D radians on the screen, in 3D
-## a direction in the world. The same `dice` throws the same pieces again. `colours` are others than the effect's own, by the
-## same names.
-func play(effect: Variant, at: Variant, size := 1.0, aim: Variant = null, dice := 0, colours := {}) -> Run:
+## a direction in the world. `more` is what the first pieces have to know already: "to", "dials" and "shapes" as the run takes
+## them later, "colours" instead of the effect's own, by the same names, and "dice", which throws the same pieces again.
+func play(effect: Variant, at: Variant, size := 1.0, aim: Variant = null, more := {}) -> Run:
 	var run := Run.new()
+	var dice: int = more.get("dice", 0)
+	var colours: Dictionary = more.get("colours", {})
 	run.effect = read(effect)
 	run.deep = at is Vector3
 	run.size = size * figure / 100.0 if run.deep else size
@@ -666,6 +670,11 @@ func play(effect: Variant, at: Variant, size := 1.0, aim: Variant = null, dice :
 	run.skins = {} if colours or run.effect.alive else run.effect.skins
 	run.dials = run.effect.dials.duplicate()
 	run.move(at, aim)
+	for dial: String in more.get("dials", {}):
+		run.set_dial(dial, more.dials[dial])
+	if more.has("to"):
+		run.to(more.to)
+	run.shapes.merge(more.get("shapes", {}))
 	if dice == 0:
 		_played += 1
 		dice = _played

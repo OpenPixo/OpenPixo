@@ -173,6 +173,10 @@ moves, `band` of it wide and `keep` seconds long (0.15). A line that never chang
 `scale` makes it larger or smaller, and `at`, `from` as three numbers, and `place` go with it. Make a good piece once and use it in many effects. Colours of the same name are
 those of the outer effect, so it fits in.
 
+**What lasts** is made from the same parts. A tether, a vine or a lash of light between two figures is a `beam` from the spot of the effect to
+its target. Its look repeats along `p.x`, as often as `points` says, and bends when it moves `p.y`. A dial that the game turns draws it tight or
+lets it glow. What it bursts into is a second effect, thrown `along` the same line. One run has one target, so several of them are several runs.
+
 Build it up layer by layer and draw it after each, so that you see what every one adds.
 
 ## The file
@@ -278,8 +282,8 @@ run.move(at);  run.stop();  fx.play("bolt-hit", at, 1.0, aim)
 In 2D its floor layers lie at `z_index` -1, so the background needs a lower one. A game that sorts by `z_index` instead of by height sets
 `fx.z.among = func(foot): return int(foot)`.
 
-**While it runs** the game tells it what goes on, in every frame if it changes. A dial, a target or a shape can also be given to `play()`
-in the browser: `{ dials: { charge: 0.5 }, to: enemy, shapes: { ... } }`.
+**While it runs** the game tells it what goes on, in every frame if it changes. What a layer throws once, at the start, has to know it from
+`play()`: `{ dials: { charge: 0.5 }, to: enemy, shapes: { ... } }`, in Godot as the last argument.
 
 ```ts
 run.set('charge', held / 1.2);  run.to(enemy.x, enemy.y);      // three.js: run.to(x, y, z)
@@ -291,6 +295,7 @@ run.shape('body', this.fx.outline(this.hero));                 // Phaser. three.
 run.set_dial("charge", held / 1.2);  run.to(enemy.global_position)
 run.shape("blade", [hilt.global_position, tip.global_position])
 run.shape("body", fx.outline(sprite))                          # 2D. 3D: fx.surface(model)
+fx.play("snap", at, 1.0, null, { "to": end, "shapes": { "rope": [at, end] } })
 ```
 
 Start a weapon trail with the swing, give it the blade in every frame of it, and stop it when the swing is over: what hangs in the air fades by itself.

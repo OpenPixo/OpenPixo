@@ -13,7 +13,7 @@ const CLI = PRODUCT_CLI_NAME;
 export const GAME_EFFECT_USAGE = `${CLI} game effect [<name>] [--over <picture> [--zoom <n>]] [--at x,y] [--size <n>] [--aim <degrees>] [--from x,y --speed <pixels a second>] [--then <name>] [--to x,y] [--set <dial>=<n>[..<n>],...] [--project <id>] [--json]
        ${CLI} game effect add <setup> [--as <name>]
        ${CLI} game effect cut <sheet.png> --grid <columns>x<rows> --names a,b,-,c [--light]
-  Blows, explosions, spells and shots made of layers in 3D space that each have their own time, for 2D and 3D games. A shader draws them. One file for each: effects/<name>.json (public/effects/ in a web game with a build step), painted parts in effects/art/.
+  Visual effects made of layers in 3D space that each have their own time, for 2D and 3D games: what bursts, strikes or flies, and what lasts, holds, connects two spots or follows the game while it runs. Shaders draw them, also ones of your own. One file for each: effects/<name>.json (public/effects/ in a web game with a build step), painted parts in effects/art/.
     add puts a setup to start from into the game with the effects that it uses, and the code that plays effects. Without a name the command lists the setups and the effects of the game.
     <name> checks the effect and draws 12 of its moments in one picture.
       --over draws it over a picture of the game, such as a frame of a playtest. --at is then the spot in that picture, --zoom how many of its pixels one pixel of the game takes (default 1).

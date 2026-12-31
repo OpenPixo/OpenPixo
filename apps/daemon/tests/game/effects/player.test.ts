@@ -119,6 +119,11 @@ describe('the Godot player', () => {
         { name: 'bit', of: 'ball', when: 'ends', look: 'streak', aimed: true, face: true, count: 4, angle: [-40, 40], speed: [100, 200], gravity: 900, breaks: true, life: 2, size: 15 },
         { of: 'bit', when: 'lands', look: 'plus', life: 0.2, at: 0.05, size: 12 },
       ], cues: [{ do: 'thud', of: 'ball', when: 'lands' }, { do: 'crack', of: 'ball', when: 'ends', at: 0.05 }] },
+      // Thrown once, at the start, from what `play` was given.
+      given: { dials: { power: 0 }, colours: { own: ['000000', 'ffffff'] }, layers: [
+        { look: 'mote', colour: 'own', along: 'line', count: 12, speed: [50, 90], life: 2, size: 20, by: { power: { count: [[0, 0], [1, 1]] } } },
+        { look: 'star', there: true, life: 2, size: 30 },
+      ] },
       // Every value that a dial can turn, a target, shapes of the game and a line of its own.
       live: { dials: { a: 0.5, b: 1 }, looks: { spots: ['float d = noise_cell(p + seed) * points * 0.2;', 'm = d * (1.0 - r);', 'v = t + noise_cloud(rotated(p, 30.0)) * TAU * 0.1;'] }, layers: [
         { look: 'spots', follows: true, there: true, split: 0.1, by: { a: { grow: [[0, 0.5], [1, 2]], thin: [[0, 1], [1, 3]], points: 2, split: [[0, 0], [1, 1]], edge: 0.5, warp: 2, light: [[0, 1], [1, 0.2]], bright: [[0, 1], [1, 2]] }, b: { grow: 0.5, heat: [[0, 0], [1, 1]] } } },
@@ -157,7 +162,8 @@ func _process(_delta: float) -> bool:
 		fx.cue.connect(func(one): cues.append(one.do))
 		for effect in ${JSON.stringify(all)}:
 			var frames := []
-			var run = fx.play(effect, Vector3(3, 0.5, 2) if deep else Vector2(300, 200), 1.5, Vector3(1, 0.2, 2) if deep else 0.7, 11)
+			var run = fx.play(effect, Vector3(3, 0.5, 2) if deep else Vector2(300, 200), 1.5, Vector3(1, 0.2, 2) if deep else 0.7, { "dice": 11 } if effect != "given" else { "dice": 11, "dials": { "power": 0.75 }, "colours": { "own": ["203040", "f0e0d0"] },
+				"to": Vector3(5, 2, 1) if deep else Vector2(420, 90), "shapes": { "line": [Vector3(3, 0, 2), Vector3(5, 2, 1)] if deep else [Vector2(300, 200), Vector2(420, 90)] } })
 			if effect in ["live", "beam"]:
 				run.to(Vector3(6, 1, -3) if deep else Vector2(620, 340))
 			for i in 81:
@@ -198,7 +204,8 @@ func tell(sheet) -> Dictionary:
       const numbers = ({ origin, points, uvs, life, body, clear, corners }: Sheet) => corners.flatMap(i => [...[0, 1, 2].map(k => points[i * 3 + k]! + origin[k]!), clear.length ? clear[i * 2]! : 1, ...uvs.slice(i * 2, i * 2 + 2), ...life.slice(i * 4, i * 4 + 4), ...body.slice(i * 4, i * 4 + 4)]);
       for (const deep of [false, true]) for (const name of all) {
         const core = new PixoEffects(one => effects[one]!, cue => { cues.push(cue.do); }, deep);
-        const run = deep ? core.play(name, { x: 3, y: 0.5, z: 2 }, { size: 1.5 * 0.018, aim: [1, 0.2, 2], seed: 11 }) : core.play(name, { x: 300, y: 200 }, { size: 1.5, aim: 0.7, seed: 11 });
+        const line = deep ? [{ x: 3, y: 0, z: 2 }, { x: 5, y: 2, z: 1 }] : [{ x: 300, y: 200 }, { x: 420, y: 90 }], more = { seed: 11, ...(name === 'given' ? { dials: { power: 0.75 }, colours: { own: ['203040', 'f0e0d0'] }, to: line[1]!, shapes: { line } } : {}) };
+        const run = deep ? core.play(name, { x: 3, y: 0.5, z: 2 }, { size: 1.5 * 0.018, aim: [1, 0.2, 2], ...more }) : core.play(name, { x: 300, y: 200 }, { size: 1.5, aim: 0.7, ...more });
         if (['live', 'beam'].includes(name)) { if (deep) run.to(6, 1, -3); else run.to(620, 340); }
         let frame = 0;
         for (let i = 0; i <= 80; i++) {
