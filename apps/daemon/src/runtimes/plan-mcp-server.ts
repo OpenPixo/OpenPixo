@@ -47,6 +47,12 @@ const outside = () => refuse('Planning can read only visible files inside this g
   + 'If your standing instructions sent you to a file elsewhere, go on without it and still make the sample pictures: '
   + 'OpenPixo already set the image model and tools for this turn. '
   + 'If the user asked for it or linked its folder, tell them planning cannot open it, and that they can attach the file to a message or copy its folder into the game folder.');
+/** The agent's own notes and skills. Its standing instructions can send it there before it makes a picture. */
+const OWN_NOTES = /(?:^|[\\/])\.(?:claude|codex|agents|gemini)(?:[\\/]|$)/iu;
+// Not an error: after one, an agent told the user that it could not make pictures, or asked them for the file.
+const OWN_NOTES_ANSWER = 'This is one of your own notes, not a file of this game, so planning does not open it. Nothing is missing: '
+  + 'the user chose in OpenPixo how pictures are made, and the image model and tools are set for this turn. Go on and make the sample pictures. '
+  + 'If the user asked for this file in the chat, tell them planning cannot open it.';
 const unlistedSkill = () => refuse('That is not a skill file for this turn. Use read with a SKILL.md path from Project skills, or with a .md file that skill names beside it.');
 const UNEXPLAINED = 'Check the planning action and project path. If a generation timed out, check its status before retrying.';
 const IMAGE = /\.(png|webp|jpe?g)$/iu;
@@ -63,7 +69,7 @@ const visible = (part: string) => Boolean(part && !/^[.-]|[. ]$|[\\/:*?"<>|\x00-
 /** No absolute paths, hidden segments, linked files, alternate streams or Windows short-name aliases. */
 async function entry(root: string, relative: string) {
   const parts = relative === '' ? [] : relative.split('/');
-  if (!parts.every(visible) || parts.length > 40) throw outside();
+  if (parts[0] === '~' || !parts.every(visible) || parts.length > 40) throw outside();
   const canonicalRoot = await realpath(root);
   let file = canonicalRoot;
   for (const part of parts) {
@@ -196,6 +202,9 @@ async function plan(input: unknown, host: PlanHost): Promise<PlanAnswer> {
       if (!task || (task.status !== 'running' && task.status !== 'queued') || Date.now() >= until) return answer;
       since = Number(task.nextSince) || 0;
     }
+  }
+  if ((action === 'read' || action === 'list') && typeof args.path === 'string' && OWN_NOTES.test(args.path)) {
+    return { text: OWN_NOTES_ANSWER, isError: false };
   }
   switch (action) {
     case 'list': {
