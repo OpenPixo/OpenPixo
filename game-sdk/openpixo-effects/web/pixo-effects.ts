@@ -653,7 +653,7 @@ function draw(one: Live, view: View, out: (behind: boolean) => number[]): void {
     for (let i = 0; i < parts; i++) quad([spot(i, -1), spot(i + 1, -1), spot(i + 1, 1), spot(i, 1)], sweep / (1 - inner), point(Math.cos(((i + 0.5) / parts * open - 0.5) * sweep * one.flip), 0, Math.sin(((i + 0.5) / parts * open - 0.5) * sweep * one.flip))[2] < at[2]);
   } else if (mesh === 'beam' || mesh === 'trail') {
     const line: V3[] = [];
-    if (mesh === 'beam') { const parts = 12, long = (layer.there ? 1 : one.high) * grow * k, way = layer.there && layer.follows ? run.goal : one.way, sag = fixed('sag', 0); for (let i = 0; i <= parts; i++) { const u = i / parts; line.push(add(add(at, way, long * u), [0, -1, 0], sag * 4 * u * (1 - u))); } }
+    if (mesh === 'beam') { const parts = 12, long = (layer.there ? 1 : one.high) * grow * k, way = layer.there && layer.follows ? run.goal : one.way, sag = fixed('sag', 0) * grow * k; for (let i = 0; i <= parts; i++) { const u = i / parts; line.push(add(add(at, way, long * u), [0, -1, 0], sag * 4 * u * (1 - u))); } }
     else if (typeof layer.along === 'string') {
       // The way of a blade. Its bright edge runs where the tip was, and light may leave it outwards.
       const rows = sweepOf(run.traces[layer.along] ?? [], run.time, topOf(layer.high ?? 1e9) * run.size, layer.keep ?? 0.15), band = fixed('band', 0.45);

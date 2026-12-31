@@ -82,13 +82,15 @@ describe('the player a web game gets', () => {
 
   it('lets a beam hang down whichever way it goes', () => {
     // How far below its two ends the middle of the beam is, in the picture, where down is more.
-    const hangs = (to: number, sag?: number) => {
-      const core = new PixoEffects(() => ({ flat: 0, dials: { pull: 1 }, layers: [{ look: 'bolt', there: true, follows: true, size: 4, ...(sag ? { sag } : {}), by: { pull: { sag: [[0, 1], [1, 0.5]] } } }] }), () => {});
+    const hangs = (to: number, sag?: number, tall = 1) => {
+      const core = new PixoEffects(() => ({ flat: 0, dials: { pull: 1 }, layers: [{ look: 'bolt', there: true, follows: true, size: 4, tall, ...(sag ? { sag } : {}), by: { pull: { sag: [[0, 1], [1, 0.5]] } } }] }), () => {});
       core.play('line', { x: 0, y: 0 }, { to: { x: to, y: 0 } });
       const ys = core.build(viewOf).flatMap(({ data }) => Array.from({ length: data.length / CORNER }, (_, i) => data[i * CORNER + 1]!));
       return Math.round((Math.max(...ys) + Math.min(...ys)) / 2);
     };
     expect([hangs(300), hangs(300, 80), hangs(-300, 80), hangs(300, -80)]).toEqual([0, 20, 20, -20]);
+    // One that is only half there yet hangs half as far.
+    expect(hangs(300, 80, 0.5)).toBe(10);
   });
 
   it('is taken off the screen at once', () => {

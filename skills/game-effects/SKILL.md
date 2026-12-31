@@ -175,7 +175,8 @@ those of the outer effect, so it fits in.
 
 **What lasts** is made from the same parts. A tether, a vine or a lash of light between two figures is a `beam` from the spot of the effect to
 its target. Its look repeats along `p.x`, as often as `points` says, and `sag` lets it hang. A dial that the game turns draws it tight, lets
-it glow, or lets it shoot out: `tall` and `points` together. What it bursts into is a second effect, thrown `along` the same line. One run has one target, so several of them are several runs.
+it glow, or lets it shoot out: `tall` and `points` together. What it bursts into is a second effect, thrown `along` the same line. One run has
+one target, so several of them are several runs.
 
 Build it up layer by layer and draw it after each, so that you see what every one adds.
 

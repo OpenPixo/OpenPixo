@@ -1580,7 +1580,7 @@ func _lay(run: Run, layer: Layer, view: View) -> void:
 			var line := PackedVector3Array()
 			var way := run.goal() if layer.there and layer.follows else one.way
 			var long := lay * way * ((1.0 if layer.there else one.high) * grow * k * size)
-			var down := lay * Vector3.DOWN * (sag * size)
+			var down := lay * Vector3.DOWN * (sag * grow * k * size)
 			for i in 13:
 				var u := i / 12.0
 				line.append(mid + long * u + down * (4 * u * (1 - u)))
