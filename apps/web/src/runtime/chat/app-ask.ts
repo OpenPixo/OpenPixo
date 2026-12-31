@@ -5,7 +5,7 @@
  * "Continuing in this new conversation: The plan is approved…" as something they were supposed to have typed.
  */
 import { nextStageKickoffIn, parseFormAnswersHeader, writtenLanguage } from '@openpixo/contracts';
-import { tForLanguageTag, tInEveryLocale } from '../../i18n';
+import { tForLanguageTag, tInEveryLocale } from '../../i18n/translate';
 import type { Dict } from '../../i18n/types';
 import type { ChatMessage } from '../../types';
 
