@@ -614,6 +614,12 @@ export function rememberStudio(studio: string): void {
   try { if (studio.trim()) localStorage.setItem(STUDIO_KEY, studio.trim()); } catch { /* the next draft starts empty */ }
 }
 
+/**
+ * The size marked for somebody's first game: one that is finished the same day. With the middle one marked, people
+ * who had come to try it read "3–15 days" before anything else, and took it for the wait.
+ */
+export const FIRST_GAME_SCOPE: GameScope = 'quick';
+
 /** The size chosen for the last game, preselected for the next one. */
 export function rememberedScope(): GameScope | '' {
   try {
@@ -623,7 +629,7 @@ export function rememberedScope(): GameScope | '' {
 }
 
 export function rememberScope(scope: WizardDraft['scope']): void {
-  try { if (scope) localStorage.setItem(SCOPE_KEY, scope); } catch { /* the next game starts at the middle size */ }
+  try { if (scope) localStorage.setItem(SCOPE_KEY, scope); } catch { /* the next game starts as a first one does */ }
 }
 
 /** A Windows- and engine-safe file name under `art/references/`. */

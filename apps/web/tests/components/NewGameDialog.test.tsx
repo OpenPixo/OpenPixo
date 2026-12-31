@@ -220,7 +220,8 @@ describe('NewGameDialog (1-screen launcher)', () => {
         name: 'my-game',
         projectName: '3D cozy floating-island builder',
         setup: expect.objectContaining({
-          scope: 'crafted',
+          // The first game: "3 to 15 days" stood marked here, and a beginner nearly left (2026-12-31).
+          scope: 'quick',
           pitch: 'A 3D cozy floating-island builder',
         }),
       }),

@@ -98,6 +98,7 @@ import {
   lookDimension,
   perspectiveDimension,
   recommendedStarter,
+  FIRST_GAME_SCOPE,
   rememberScope,
   rememberStudio,
   rememberedScope,
@@ -183,7 +184,7 @@ function queueKickoff(projectId: string, prompt: string, documents: readonly str
 
 function createInitialDraft(initialTemplateId: string, initialPrompt: string): WizardDraft {
   const pitch = initialPrompt.trim();
-  const scope: GameScope = rememberedScope() || 'crafted';
+  const scope: GameScope = rememberedScope() || FIRST_GAME_SCOPE;
   return {
     ...emptyDraft(initialTemplateId),
     studio: rememberedStudio(),
@@ -696,7 +697,7 @@ export function NewGameDialog({
         ? { target: { parentDir: trimmedParent, name: trimmedName, ...(createParent ? { createParent: true } : {}) }, token, result }
         : await preflight();
       if (checked.result.status !== 'available') { focusBlockedField(checked.result); return; }
-      const enrichedDraft = withSuggestedSetup({ ...draft, scope: draft.scope || 'crafted' }, templateId, installedLooks);
+      const enrichedDraft = withSuggestedSetup({ ...draft, scope: draft.scope || FIRST_GAME_SCOPE }, templateId, installedLooks);
       if (!supportsModules) delete enrichedDraft.modules;
       const setup = draftToSetup(enrichedDraft);
       // Outside the desktop app the one system dialog for the game lists these, and the
@@ -917,7 +918,7 @@ export function NewGameDialog({
                   direction={draft.direction} onDirection={direction => update({ direction })}
                   pictures={references.some(item => item.file.type.startsWith('image/'))}
                   startsIn={starter ? templateDimension(starter) : null} />
-                <ScopePicker value={draft.scope || 'crafted'} onChange={scope => update({ scope })} disabled={settled} />
+                <ScopePicker value={draft.scope || FIRST_GAME_SCOPE} onChange={scope => update({ scope })} disabled={settled} />
               </>
             ) : null}
 

@@ -114,6 +114,21 @@ describe('LookPicker', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  // Two makers scrolled on to the size of the game. A picture slid under the resting mouse, grew and covered it.
+  it('stays small under a mouse that rests while the page is scrolled, until the mouse moves', () => {
+    vi.useFakeTimers();
+    try {
+      render(<Host />);
+      fireEvent.scroll(document);
+      fireEvent.pointerEnter(tile('Look 0'), { pointerType: 'mouse' });
+      act(() => vi.advanceTimersByTime(2000));
+      expect(screen.queryByTestId('look-preview')).toBeNull();
+      fireEvent.pointerMove(tile('Look 0'), { pointerType: 'mouse' });
+      act(() => vi.advanceTimersByTime(300));
+      expect(screen.getByTestId('look-preview').textContent).toContain('Look 0');
+    } finally { vi.useRealTimers(); }
+  });
+
   it('falls back to the palette when a picture is broken', () => {
     render(<Host />);
     const picture = tile('Look 0').querySelector('img')!;

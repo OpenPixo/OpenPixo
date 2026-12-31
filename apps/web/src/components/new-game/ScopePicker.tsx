@@ -19,7 +19,7 @@ export function ScopePicker({ value, onChange, disabled }: { value: GameScope; o
           </button>
         ))}
       </div>
-      {/* The times above are for the whole game. To someone new, "3–15 days" read as the wait before they could play. */}
+      {/* The times above are for the whole game. To someone new they read as the wait before they could play. */}
       <p className={styles.scopeFirst}>{t('game.launcher.scopeFirst')}</p>
     </fieldset>
   );
