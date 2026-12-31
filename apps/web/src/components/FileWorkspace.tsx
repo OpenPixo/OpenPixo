@@ -45,6 +45,8 @@ import { ChangeDiffViewer } from './changes/ChangeDiffViewer';
 import type { ShowAi } from './game/GameMark';
 import { GameView, type GameViewControls } from './panel/GameView';
 import { LibraryView } from './panel/LibraryView';
+import { PlanDraft } from './game-plan/PlanDraft';
+import { latestPlanDraft } from '../runtime/chat/review-turn';
 import { PlanView } from './panel/PlanView';
 import { PanelHeader } from './panel/PanelHeader';
 import type { PanelMenuItem } from './panel/PanelMenu';
@@ -443,6 +445,7 @@ export function FileWorkspace({
     : !projectRunning ? (newGame.asks ? 'asks' : undefined)
     // A stage with pictures starts by asking which ones to make.
     : !newGame.asked && planView!.stages[0]!.pictures ? 'building-asks-soon' : newGame.notifies ? 'building-notifies' : 'building';
+  const planDraft = notYet === 'planning' ? latestPlanDraft(messages) : null;
   useEffect(() => {
     if (panelState.projectId === projectId) writeStoredPanelView(projectId, panelState.nav.view);
   }, [panelState.projectId, panelState.nav.view, projectId]);
@@ -1205,6 +1208,9 @@ export function FileWorkspace({
   const stableOpenFileReplacing = useStableHandler(openFileReplacing);
   const stableOpenFile = useStableHandler(openFile);
   const stableOpenInPlan = useStableHandler((name: string) => openInPanel(name, 'plan'));
+  // While the plan waits there is no plan view to open a file on.
+  const stableOpenFromDraft = useStableHandler((name: string) => openInPanel(name, 'library'));
+  const draftFileNames = useMemo(() => new Set(planDraft ? visibleFiles.map((file) => file.name) : []), [planDraft, visibleFiles]);
   // Only image viewers read this; a stable list keeps other viewers' memo intact.
   const imageFileNames = useMemo(
     () => files.filter((entry) => entry.kind === 'image').map((entry) => entry.name),
@@ -1565,6 +1571,7 @@ export function FileWorkspace({
               refreshKey={filesRefreshKey}
               agentRunning={runInFlight}
               notYet={notYet}
+              plan={planDraft ? <PlanDraft key={planDraft.id} draft={planDraft.draft} projectId={projectId} fileNames={draftFileNames} resolvedDir={resolvedDir ?? null} onOpenItem={stableOpenFromDraft} /> : null}
               look={newGame?.look}
               onShowAi={onShowAi}
               onOpenFileAtLine={(path, line) => openFileAtLine(path, line)}

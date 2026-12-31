@@ -4620,7 +4620,7 @@ export const zhCN: Dict = {
   // Sent for the user.
   'chat.nextStage.startHereMessage': "请按已批准的计划开始做阶段 {stage} / 共 {total}。",
   'chat.nextStage.failed': "没能开始新对话。可以再试一次，或者在这里继续。",
-  'chat.nextStage.approveHint': "阶段 1 会在新对话中开始，带上已批准的计划和项目笔记。这里的聊天会保留。",
+  'chat.nextStage.approveHint': "你批准之后才会开始做。阶段 1 会在新对话里开始，这里的聊天会保留。",
   'chat.gamePlan.failed': "没能批准计划，请稍后再试。",
   'chat.gamePlan.failedOutdated': "这份计划之后对话又继续了。让 AI 重发一次计划，再来批准。",
   'chat.gamePlan.outdated': "计划发出之后，对话又继续了。让 AI 重发最新的计划，就能在这里批准。",

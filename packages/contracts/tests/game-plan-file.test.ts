@@ -12,6 +12,7 @@ import {
   renderGamePlanFile,
   renderGamePlanText,
   type GamePlanDocument,
+  GAME_PLAN_FILE_MAX_CHARS,
 } from '../src/api/game-plan-file.js';
 
 const ENGLISH = `I checked the starter first.
@@ -409,7 +410,7 @@ describe('the plan file', () => {
   it.each([
     ['no-stages', () => 'Just notes.'],
     ['merge-conflict', (text: string) => `<<<<<<< HEAD\n${text}`],
-    ['too-long', (text: string) => text + 'x'.repeat(60_000)],
+    ['too-long', (text: string) => text + 'x'.repeat(GAME_PLAN_FILE_MAX_CHARS)],
     ['too-many-stages', (text: string) => text + Array.from({ length: 12 }, (_, i) => `\n## New stage: more ${i}\n`).join('')],
   ])('says why it cannot be read: %s', (problem, edit) => {
     const document = plan();

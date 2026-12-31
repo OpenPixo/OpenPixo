@@ -58,6 +58,7 @@ export function GameView({
   refreshKey,
   agentRunning,
   notYet,
+  plan,
   look,
   onShowAi,
   onOpenEngineSettings,
@@ -80,6 +81,8 @@ export function GameView({
   agentRunning?: boolean;
   /** A new game that is still being planned or built for the first time. */
   notYet?: GameNotYet | undefined;
+  /** The plan that waits for the user's yes (`PlanDraft`). */
+  plan?: ReactNode;
   /** The picture the user approved with the plan, by its path in the project. */
   look?: string | undefined;
   /** Sends the AI a picture of the game that the user drew on, with their words. */
@@ -199,7 +202,7 @@ export function GameView({
             reloadKey={version.reloadKey} newVersion={version}
             onFix={onShowAi && runEnabled && !viewerOnly && notYet === undefined ? error => { void onShowAi(t('panel.game.stoppedPrompt', { error }), []); } : undefined}
             startingLabel={runEnabled && (run.installing || run.run.status === 'starting') ? run.statusLabel : undefined}
-            notYet={notYet} lookSrc={look ? projectRawUrl(projectId, look) : undefined} playable={verify.result?.status === 'passed'}
+            notYet={notYet} plan={plan} lookSrc={look ? projectRawUrl(projectId, look) : undefined} playable={verify.result?.status === 'passed'}
             ring={stage.kind === 'live' && !mark.taking && !mark.picture ? guide?.stageRing ?? undefined : undefined}
             bare={mark.taking && stage.kind === 'live'} cover={mark.picture ? <GameMarkSheet mark={mark} /> : undefined} />
           {guide ? guide.render(run.installing ? 'installing' : run.run.status === 'starting' ? 'starting'

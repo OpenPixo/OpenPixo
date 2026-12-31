@@ -116,9 +116,9 @@ export function GamePlanBar({
               <ul className={styles.problems}>{problems.map((problem, index) => <li key={index}>{problemText(t, problem)}</li>)}</ul>
             </div>
           ) : outdated ? <p className={styles.notice} role="status" data-testid="game-plan-outdated">{t('chat.gamePlan.outdated')}</p>
-            : <p className={styles.notice}>{failure ? <span role="alert">{t(failure)}</span> : t('chat.gamePlan.notice')}</p>}
-          {proposal?.visualTarget && <p className={styles.hint}>{t('chat.gamePlan.target')} <bdi>{proposal.visualTarget}</bdi></p>}
-          {opensConversation && !problems.length && !outdated ? <p className={styles.hint} id={hintId}>{t('chat.nextStage.approveHint')}</p> : null}
+            : failure ? <p className={styles.notice}><span role="alert">{t(failure)}</span></p>
+            // One line: whatever stands here is taken from the plan above it.
+            : <p className={styles.hint} id={hintId}>{t(opensConversation ? 'chat.nextStage.approveHint' : 'chat.gamePlan.notice')}</p>}
           {outdated ? (
             <div className={styles.foot}>
               <Button size="sm" variant="primary" disabled={busy || !onAsk} data-testid="game-plan-ask-again" onClick={() => { void send(ask('chat.gamePlan.askAgainMessage')); }}>
@@ -132,7 +132,7 @@ export function GamePlanBar({
                 variant={problems.length ? 'secondary' : 'primary'}
                 disabled={busy || !proposal}
                 tabIndex={proposal ? 0 : -1}
-                aria-describedby={opensConversation && !problems.length ? hintId : undefined}
+                aria-describedby={proposal && !failure ? hintId : undefined}
                 data-testid="game-plan-approve"
                 onClick={() => { void approve(); }}
               >

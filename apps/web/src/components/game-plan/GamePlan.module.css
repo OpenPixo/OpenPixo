@@ -37,6 +37,14 @@
 .progress:focus {
   outline: none;
 }
+.draftPicture {
+  display: block;
+  width: 100%;
+  max-height: 46cqw;
+  margin-bottom: 20px;
+  border-radius: var(--shell-radius);
+  object-fit: cover;
+}
 .now {
   color: var(--text-strong);
   overflow-wrap: anywhere;

@@ -4629,7 +4629,7 @@ export const en = {
   // Sent for the user.
   'chat.nextStage.startHereMessage': "Build stage {stage} of {total} of the approved plan now.",
   'chat.nextStage.failed': "The new conversation could not be started. Try again, or continue here.",
-  'chat.nextStage.approveHint': "Stage 1 starts in a new conversation with the approved plan and project notes. This chat stays here.",
+  'chat.nextStage.approveHint': "Nothing gets built until you approve. Stage 1 then starts in a new chat, and this one stays here.",
   'chat.gamePlan.failed': "The plan could not be approved. Try again in a moment.",
   'chat.gamePlan.failedOutdated': "The chat has moved on since this plan. Ask for the plan again, then approve it.",
   'chat.gamePlan.outdated': "The chat went on after the plan. Get the up-to-date plan to approve it here.",

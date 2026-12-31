@@ -128,7 +128,6 @@ describe('the plan approval bar', () => {
     expect(url).toBe('/api/projects/p1/game-plan/approve');
     expect(init!.method).toBe('POST');
     expect(JSON.parse(String(init!.body))).toEqual({ proposal: { messageId: 'msg', content: latestTurn.content } });
-    expect(screen.getByText('concept/hero.png')).toBeTruthy();
   });
 
   // First-time user, 2026-12-30: "approve and stay in this chat" beside "approve and start building", and no way to tell them apart.

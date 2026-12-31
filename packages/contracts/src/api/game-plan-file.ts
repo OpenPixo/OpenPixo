@@ -7,15 +7,16 @@
 //
 // Everything here is pure: the format, reading it back, and comparing two plans.
 import { parseGameCompareTarget } from './game-compare.js';
-import { GAME_PLAN_APPROVE_LABELS } from './game-plan.js';
+import { GAME_PLAN_APPROVE_LABELS, gamePlanProposalCheck } from './game-plan.js';
 import { FENCE, fencedLines, HEADING, isPlanLabel, plain, planInReply, planNotesStart, PROPOSED_STAGE, STAGE_ID } from './game-plan-reply.js';
 import { GAME_STAGE_MAX } from './game-stage.js';
+import { approvedVisualTarget, gameVisualTargetLines } from './game-visual.js';
 
 /** In the root of the game's folder. */
 export const GAME_PLAN_FILE = 'openpixo-plan.md';
 
-/** The most of the file the daemon reads. The approved text alone may be 16,000 characters. */
-export const GAME_PLAN_FILE_MAX_CHARS = 60_000;
+/** The most of the file the daemon reads. The approved text alone may be 48,000 characters, and the build adds to it. */
+export const GAME_PLAN_FILE_MAX_CHARS = 120_000;
 
 export type GamePlanLocale = 'zh-CN' | 'en';
 
@@ -329,6 +330,32 @@ export function gamePlanForReader(reply: string): { plan: string; notes: string;
   const notes = lines.slice(from + 1), last = lastIndex(notes, line => Boolean(line.trim()));
   const ready = last >= 0 && READY.test(plain(notes[last]!));
   return { plan: gameStageTextWithoutScreens(lines.slice(0, from).join('\n')), notes: notes.slice(0, ready ? last : undefined).join('\n').trim(), ending: ready ? notes[last]!.trim() : '' };
+}
+
+/** A plan that waits for the user's yes, as a page to read. */
+export interface GamePlanDraft {
+  /** The game's name, when the plan opens with it. */
+  title?: string;
+  /** What the user reads: the plan without what was said before it, its picture line and the line that asks for approval. */
+  text: string;
+  /** The part only the builder needs. Empty when the plan has none. */
+  notes: string;
+  /** The picture the user chose, inside the project. */
+  picture?: string;
+}
+
+/** The plan in a turn, also one that cannot be approved yet, or null for a turn that has none. */
+export function gamePlanDraft(turn: Parameters<typeof gamePlanProposalCheck>[0]): GamePlanDraft | null {
+  const { proposal, problems } = gamePlanProposalCheck(turn);
+  if (!proposal && !problems.length) return null;
+  const { title, lines } = planInReply(turn!.content);
+  const picture = approvedVisualTarget(lines.join('\n'));
+  const read = lines.filter((line) => !READY.test(plain(line)) && !(picture && gameVisualTargetLines(line).length));
+  const notes = planNotesStart(read), told = (part: string[]) => part.join('\n').trim();
+  return {
+    ...(title ? { title } : {}), ...(picture ? { picture } : {}),
+    text: told([gameStageTextWithoutScreens((notes < 0 ? read : read.slice(0, notes)).join('\n'))]), notes: notes < 0 ? '' : told(read.slice(notes + 1)),
+  };
 }
 
 /** Whether a stage says how it came out: its `Built:` note, and for each of its screens that has a picture what that one still lacks. */

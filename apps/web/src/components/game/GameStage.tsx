@@ -55,7 +55,7 @@ export function gameStageContent({ running, liveUrl, shot, engine, starterOnly }
  * game. A canvas engine's page never scrolls, whatever the project's own CSS
  * does; a page-based web game may need to.
  */
-export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, lookSrc, playable, ring, keys, newVersion, onFix, bare, cover }: {
+export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, plan, lookSrc, playable, ring, keys, newVersion, onFix, bare, cover }: {
   content: GameStageContent;
   /**
    * Set while the game is installing or starting. The stage then says so, also over
@@ -63,6 +63,8 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
    */
   startingLabel?: string | undefined;
   notYet?: GameNotYet | undefined;
+  /** The plan that waits for the user's yes, to read while there is no game. */
+  plan?: ReactNode;
   /** The picture the user approved with the plan. The first build takes long, and this is what they are waiting for. */
   lookSrc?: string | undefined;
   /** The AI's last check of the unfinished game passed. A first build takes about an hour, and the game runs long before its end. */
@@ -121,7 +123,7 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
       <LoaderCircle size={20} aria-hidden="true" className={`${styles.icon} ${styles.spinner}`} />
       <p className={styles.title}>{startingLabel}</p>
     </div> : null}
-    {content.kind === 'empty' && !startingLabel && notYet ? <div className={look ? `${styles.empty} ${styles.overLook}` : styles.empty} data-not-yet={notYet}>
+    {content.kind === 'empty' && !startingLabel && notYet === 'planning' && plan ? plan : content.kind === 'empty' && !startingLabel && notYet ? <div className={look ? `${styles.empty} ${styles.overLook}` : styles.empty} data-not-yet={notYet}>
       {look ? null : <Icon name="play" size={20} className={styles.icon} />}
       <p className={styles.title}>{t(look ? 'panel.game.lookTitle' : 'panel.game.notYetTitle')}</p>
       <p className={styles.body}>{t(notYet === 'planning' ? 'panel.game.planningBody' : notYet === 'asks' ? 'panel.game.asksBody' : content.runsEmpty ? 'panel.game.runsEmptyBody' : 'panel.game.buildingBody')}</p>
