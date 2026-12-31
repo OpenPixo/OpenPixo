@@ -191,6 +191,7 @@ export function GameView({
           {verifyEnabled ? <GamePlaytestNotice playtest={playtest} onOpenSettings={onOpenEngineSettings} /> : null}
           <GameStage content={stage} keys={keys} onRun={showRun ? play : undefined} runDisabled={!runEnabled || run.installing || !!run.busy}
             reloadKey={version.reloadKey} newVersion={version}
+            onFix={onShowAi && runEnabled && !viewerOnly && notYet === undefined ? error => { void onShowAi(t('panel.game.stoppedPrompt', { error }), []); } : undefined}
             startingLabel={runEnabled && (run.installing || run.run.status === 'starting') ? run.statusLabel : undefined}
             notYet={notYet} lookSrc={look ? projectRawUrl(projectId, look) : undefined} playable={verify.result?.status === 'passed'}
             ring={stage.kind === 'live' && !mark.taking && !mark.picture ? guide?.stageRing ?? undefined : undefined}

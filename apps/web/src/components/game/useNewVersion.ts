@@ -14,6 +14,8 @@ const LOADING_MS = 1_000;
 export interface NewVersion {
   /** Another version of the game is there, and somebody plays the one on screen. */
   waiting: boolean;
+  /** The error that stopped the game on screen, for the AI. */
+  stopped: string | null;
   /** The user asks for it: the game is loaded again and gets the keys. */
   take: () => void;
   /** Every loading of the frame, also one the page did by itself. */
@@ -36,9 +38,10 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: 
 }): NewVersion & { reloadKey: number; load: () => void } {
   const [reloadKey, setReloadKey] = useState(0);
   const [waiting, setWaiting] = useState(false);
+  const [stopped, setStopped] = useState<string | null>(null);
   const loadedAt = useRef(0);
   const answeredAt = useRef(0);
-  const onLoaded = useCallback(() => { loadedAt.current = Date.now(); setWaiting(false); }, []);
+  const onLoaded = useCallback(() => { loadedAt.current = Date.now(); setWaiting(false); setStopped(null); }, []);
   const load = useCallback(() => { onLoaded(); setReloadKey(value => value + 1); }, [onLoaded]);
   const take = useCallback(() => { keys.current = true; load(); }, [keys, load]);
 
@@ -47,6 +50,8 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: 
       const frame = gameFrame();
       if (!frame || source !== frame.contentWindow) return;
       const news = data?.openpixo;
+      if (news === 'stopped') setStopped(typeof data?.error === 'string' ? data.error : '');
+      if (news === 'goes-on') setStopped(null);
       if (news !== 'waiting' && news !== 'taking') return;
       answeredAt.current = Date.now();
       setWaiting(news === 'waiting');
@@ -60,7 +65,7 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: 
     const before = shown.current;
     shown.current = { url, refreshedAt };
     // A game that has just come on screen was loaded with everything there is.
-    if (before.url !== url) { setWaiting(false); return; }
+    if (before.url !== url) { setWaiting(false); setStopped(null); return; }
     if (!url || !refreshedAt || before.refreshedAt === refreshedAt) return;
     // Most of a build's last minutes are checks: the game on screen has long been what the run made.
     if (filesChangedAt !== undefined && loadedAt.current > filesChangedAt + LOADING_MS) return;
@@ -75,5 +80,5 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, keys, held }: 
     return () => window.clearInterval(timer);
   }, [url, refreshedAt, filesChangedAt, held, load]);
 
-  return { waiting, take, onLoaded, reloadKey, load };
+  return { waiting, stopped, take, onLoaded, reloadKey, load };
 }

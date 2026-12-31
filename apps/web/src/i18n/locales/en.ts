@@ -3591,6 +3591,10 @@ export const en = {
   // While somebody plays, beside the game. The button starts the game anew.
   'panel.game.newVersionNote': "The AI changed the game. You are still playing the version from before.",
   'panel.game.newVersionTake': "Start the new one",
+  'panel.game.stoppedNote': "The game hit an error and stopped.",
+  'panel.game.stoppedAgain': "Start again",
+  'panel.game.stoppedFix': "Let the AI fix it",
+  'panel.game.stoppedPrompt': "The game stopped with an error while I was playing, and nothing worked any more. Find the cause and fix it, and anything else in the game that could stop it in the same way.\n\n```\n{error}\n```",
   'panel.changes.emptyTitle': "No changes yet",
   'panel.changes.emptyBody': "When the agent changes files, they show up here with the exact lines.",
   'panel.changes.scope': "Show changes from",

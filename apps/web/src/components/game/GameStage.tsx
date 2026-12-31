@@ -55,7 +55,7 @@ export function gameStageContent({ running, liveUrl, shot, engine, starterOnly }
  * game. A canvas engine's page never scrolls, whatever the project's own CSS
  * does; a page-based web game may need to.
  */
-export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, lookSrc, playable, ring, keys, newVersion, bare, cover }: {
+export function GameStage({ content, onRun, runDisabled, reloadKey = 0, startingLabel, notYet, lookSrc, playable, ring, keys, newVersion, onFix, bare, cover }: {
   content: GameStageContent;
   /**
    * Set while the game is installing or starting. The stage then says so, also over
@@ -78,6 +78,8 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   keys?: MutableRefObject<boolean>;
   /** Whether a newer version waits for somebody who plays this one. */
   newVersion?: NewVersion;
+  /** Has the AI repair the error that stopped the game. Absent while it builds the game, and where nobody can write. */
+  onFix?: ((error: string) => void) | undefined;
   /** Nothing of ours lies over the game while its picture is taken. */
   bare?: boolean;
   /** Lies over the whole stage (`GameMark`). A running game stands still out of sight meanwhile and goes on afterwards. */
@@ -90,6 +92,8 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   const dimmed = content.kind === 'shot' && (Boolean(startingLabel) || (Boolean(onRun) && !content.shot.asked));
   // A game runs long before it is made, and looks finished then. Its faults of that hour are not the game's.
   const building = notYet?.startsWith('building') === true;
+  const stopped = newVersion?.stopped ?? null;
+  const [sent, setSent] = useState<string | null>(null);
   return <>
   {building && content.kind === 'live' ? <p key="building" className={styles.building} role="note">{t('panel.game.stillBuildingNote')}</p> : null}
   <div key="stage" className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind} data-bare={bare || undefined} data-covered={cover ? true : undefined}>
@@ -124,7 +128,12 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
       {notYet === 'building-notifies' || notYet === 'building-asks-soon'
         ? <p className={styles.body}>{t(notYet === 'building-notifies' ? 'panel.game.buildingNotice' : 'panel.game.asksSoonNotice')}</p> : null}
     </div> : null}
-    {content.kind === 'live' && newVersion?.waiting ? <div className={`${styles.starterNote} ${styles.newVersion}`} role="status" data-testid="panel-game-new-version">
+    {content.kind === 'live' && newVersion && stopped !== null ? <div className={`${styles.starterNote} ${styles.newVersion}`} role="alert" data-testid="panel-game-stopped">
+      <span>{t('panel.game.stoppedNote')}</span>
+      <Button size="sm" variant="secondary" onClick={newVersion.take}>{t('panel.game.stoppedAgain')}</Button>
+      {onFix && sent !== stopped ? <Button size="sm" variant="primary" onClick={() => { setSent(stopped); onFix(errorForAi(stopped)); }}>{t('panel.game.stoppedFix')}</Button> : null}
+    </div> : null}
+    {content.kind === 'live' && newVersion?.waiting && stopped === null ? <div className={`${styles.starterNote} ${styles.newVersion}`} role="status" data-testid="panel-game-new-version">
       <span>{t('panel.game.newVersionNote')}</span>
       <Button size="sm" variant="secondary" onClick={newVersion.take}>{t('panel.game.newVersionTake')}</Button>
     </div> : null}
@@ -142,6 +151,9 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
   </div>
   </>;
 }
+
+/** Where in the game's own files, without the address it is played from. */
+const errorForAi = (error: string) => error.replaceAll(/https?:\/\/[^/\s)]+\//g, '').replaceAll(/\?[\w=&.%-]*(?=:\d)/g, '');
 
 /** One loading of the game. The next one takes its place, and keeps the keys if this one had them. */
 function GameFrame({ url, fixedPage, keys, onLoaded }: { url: string; fixedPage: boolean; keys: MutableRefObject<boolean>; onLoaded: (() => void) | undefined }) {

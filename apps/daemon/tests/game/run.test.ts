@@ -32,7 +32,7 @@ beforeEach(async () => {
       if (process.env.PIXO_GAME_RUN_TEST_MODE === 'import-hangs') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
       fs.mkdirSync('.godot', { recursive: true });
       if (fs.existsSync('hero.png')) fs.writeFileSync('hero.png.import', 'imported');
-      console.log('hero.png: broken picture');
+      console.log('\\u001b[31mhero.png\\u001b[39m: broken picture');
       process.exit(process.env.PIXO_GAME_RUN_TEST_MODE === 'import-fails' ? 1 : 0);
     }
     if (process.env.PIXO_GAME_RUN_TEST_MODE === 'exit') { console.error('game ended'); process.exit(0); }
@@ -323,7 +323,7 @@ it('starts a Godot game whose import fails, with its errors in the log', async (
   vi.stubEnv('PIXO_GAME_RUN_TEST_MODE', 'import-fails');
   const runs = manager();
   await runs.start('game', async () => importFirst());
-  await vi.waitFor(() => expect(runs.status('game')).toMatchObject({ status: 'running', logTail: expect.stringMatching(/broken picture[\s\S]*import did not finish \(1\)[\s\S]*Godot is running/u) }), { timeout: 10_000 });
+  await vi.waitFor(() => expect(runs.status('game')).toMatchObject({ status: 'running', logTail: expect.stringMatching(/hero\.png: broken picture[\s\S]*import did not finish \(1\)[\s\S]*Godot is running/u) }), { timeout: 10_000 });
 });
 
 it('stops a Godot import with the run, and starts the game when the import never ends', async () => {
@@ -365,7 +365,8 @@ async function runUntilDeadline(says: string): Promise<{ state: GameRunStatus; a
   const runs = manager();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   await runs.start('game', async () => context());
-  const printed = says.split(/PORT|CLOSED|BOTH|SIX/u)[0]!;
+  // The log is read by people, so it comes without the colours of a terminal.
+  const printed = says.split(/PORT|CLOSED|BOTH|SIX/u)[0]!.replace(/\u001b\[\d+m/gu, '');
   // The real child has to have said it before the virtual startup deadline.
   await vi.waitFor(() => expect(runs.status('game').logTail).toContain(printed), { timeout: 10_000 });
   expect(runs.status('game').status).toBe('starting');

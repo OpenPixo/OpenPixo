@@ -72,16 +72,22 @@ describe('which games get a page that waits for its player', () => {
 /** The script in a page of its own, with a clock and a server the test controls. */
 function page({ framed = true, script = LIVE_PAGE, ...more }: { framed?: boolean; script?: string; hot?: object } = {}) {
   let clock = 0, focused = true, answers = true;
-  const listeners = new Map<string, (event: object) => void>(), ticks: (() => void)[] = [], said: string[] = [], overlays = [{ remove: vi.fn() }];
-  const parent = { postMessage: ({ openpixo }: { openpixo: string }) => said.push(openpixo) };
+  const listeners = new Map<string, (event: object) => void>(), ticks: (() => void)[] = [], said: string[] = [], errors: string[] = [], overlays = [{ remove: vi.fn() }];
+  let drawing: (() => void)[] = [];
+  const parent = { postMessage: ({ openpixo, error }: { openpixo: string; error?: string }) => { said.push(openpixo); if (error) errors.push(error); } };
   const reload = vi.fn(), pads = vi.fn((): object[] => []);
   const scope: Record<string, unknown> = { ...more, setTimeout: (run: () => void) => setImmediate(run), performance: { now: () => clock }, document: { hasFocus: () => focused, querySelector: () => null, querySelectorAll: () => overlays },
     navigator: { getGamepads: pads }, location: { href: 'http://127.0.0.1:5173/', reload }, setInterval: (tick: () => void) => ticks.push(tick),
+    requestAnimationFrame: (draw: () => void) => drawing.push(draw),
     fetch: async () => { if (!answers) throw new TypeError('Failed to fetch'); },
     addEventListener: (type: string, listener: (event: object) => void) => listeners.set(type, listener) };
   scope.window = scope; scope.parent = framed ? parent : scope;
   const live = runInNewContext(`${script}; openpixo`, scope) as { change: () => void; played: () => boolean };
-  return { live, reload, pads, said, overlay: overlays[0]!, load: () => listeners.get('load')!({}), focus: (value: boolean) => { focused = value; }, server: (value: boolean) => { answers = value; },
+  /** The browser draws so many pictures. An error in one is reported to the page and ends only what threw it. */
+  const draw = (pictures: number) => { for (; pictures > 0; pictures--) { const now = drawing; drawing = []; for (const picture of now) { try { picture(); } catch (error) { fail(error as Error); } } } };
+  const fail = (error: Error) => listeners.get('error')?.({ error, message: `Uncaught ${error}` });
+  const ask = (picture: () => void) => (scope.requestAnimationFrame as (draw: () => void) => void)(picture);
+  return { live, reload, pads, said, errors, draw, ask, fail, overlay: overlays[0]!, load: () => listeners.get('load')!({}), focus: (value: boolean) => { focused = value; }, server: (value: boolean) => { answers = value; },
     press: (type = 'keydown') => listeners.get(type)!({ type }),
     hear: (openpixo: string, source: object = parent) => listeners.get('message')!({ source, data: { openpixo } }),
     wait: async (ms: number) => { for (let left = ms; left > 0; left -= 250) { clock += 250; for (const tick of ticks) tick(); await new Promise(resolve => setImmediate(resolve)); } } };
@@ -187,6 +193,45 @@ describe('the page of a running game', () => {
     expect([reload.mock.calls.length, said]).toEqual([0, []]);
     await wait(32_000);
     expect(reload).toHaveBeenCalledOnce();
+  });
+});
+
+// 2026-12-31: a tower game died in its boss fight. An effect changed the picture of something that was gone, Phaser asked for
+// no further picture, and nothing worked any more. The app went on saying that the game runs and that its check had passed.
+describe('a game that an error stops', () => {
+  /** A game that draws all the time. `asksFirst`: it asks for the next picture before it does its work, as many three.js games do. */
+  const game = (shown: ReturnType<typeof page>, asksFirst = false) => {
+    const state = { broken: false };
+    const loop = () => { if (asksFirst) shown.ask(loop); if (state.broken) throw new TypeError("Cannot read properties of undefined (reading 'sys')"); if (!asksFirst) shown.ask(loop); };
+    shown.ask(loop);
+    return state;
+  };
+
+  it.each([['asks for no further picture', false], ['fails in every picture', true]])('says so, once and with the error, when it %s', (_, asksFirst) => {
+    const shown = page(), state = game(shown, asksFirst);
+    shown.draw(500);
+    expect(shown.said).toEqual([]);
+    state.broken = true;
+    shown.draw(500);
+    expect(shown.said).toEqual(['stopped']);
+    expect(shown.errors).toHaveLength(1);
+    expect(shown.errors[0]).toContain("TypeError: Cannot read properties of undefined (reading 'sys')");
+    expect(shown.errors[0]).toContain('live-page.test.ts');
+  });
+
+  it('is none that goes on after an error, or that never draws by itself', () => {
+    const shown = page(); game(shown);
+    shown.draw(10); shown.fail(new Error('a sound that is not there')); shown.draw(500);
+    expect(shown.said).toEqual([]);
+    const still = page();
+    still.fail(new Error('a button of a page')); still.draw(500);
+    expect(still.said).toEqual([]);
+  });
+
+  it('takes it back when the game draws again after all', () => {
+    const shown = page(), state = game(shown, true);
+    shown.draw(10); state.broken = true; shown.draw(200); state.broken = false; shown.draw(200);
+    expect(shown.said).toEqual(['stopped', 'goes-on']);
   });
 });
 

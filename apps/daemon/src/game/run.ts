@@ -152,7 +152,7 @@ export class GameRunManager {
 
   status(projectId: string): GameRunStatus {
     const entry = this.entries.get(projectId);
-    return entry ? { ...entry.state, ...(entry.state.logRef ? { logTail: entry.log.toString('utf8') } : {}) } : { status: 'idle' };
+    return entry ? { ...entry.state, ...(entry.state.logRef ? { logTail: entry.log.toString('utf8').replace(/\x1b\[[0-9;]*m/g, '') } : {}) } : { status: 'idle' };
   }
 
   log(projectId: string, ref: string): string | null {

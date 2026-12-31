@@ -6,11 +6,14 @@
  * itself: it takes a newer version when nobody plays, and otherwise says that one waits. Any other page never answers.
  */
 
-/** `waiting`: a newer version is there and somebody plays this one, said again for as long as that is so. `taking`: nobody plays, so the page loads itself again. */
-export type GamePageNews = 'waiting' | 'taking';
+/**
+ * `waiting`: a newer version is there and somebody plays this one, said again for as long as that is so. `taking`: nobody plays, so the page loads itself again.
+ * `stopped`: an error ended the game's drawing, or comes with every picture, so nothing moves any more; `error` says which. `goes-on` takes that back.
+ */
+export type GamePageNews = 'waiting' | 'taking' | 'stopped' | 'goes-on';
 /**
  * `changed`: an agent run was taken in, which `news` answers at once. `take`: the user has just saved a value and wants to see it now, whoever plays.
  * `hold`: the user draws on a picture of this moment and comes back to it, so nobody touches the game and it is still played. `free` ends that.
  */
 export type GamePageWord = 'changed' | 'take' | 'hold' | 'free';
-export interface GamePageMessage { openpixo: GamePageNews | GamePageWord }
+export interface GamePageMessage { openpixo: GamePageNews | GamePageWord; error?: string }
