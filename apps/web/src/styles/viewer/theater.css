@@ -73,9 +73,12 @@
   width: auto;
   max-width: 100%;
   height: auto;
-  padding: 3px 8px;
+  padding: 3px 10px;
   white-space: normal;
   overflow-wrap: anywhere;
+  /* The one step that goes on, not a remark: as grey words nobody took it for a button. */
+  border: 1px solid var(--border);
+  color: var(--text);
 }
 
 .assistant-copy-button:hover {
@@ -409,6 +412,11 @@
 .assistant-footer {
   display: flex;
   width: 100%;
+}
+/* With a sentence behind the state there is no room for all of it on one line beside a game. */
+.assistant-footer:has(> .assistant-label-detail) {
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 /* 跑完了:一枚勾,和执行记录里那枚是同一张图(--tick-img,全局 token) */
 /* 稿子 `729fa43ce7:components.css:2776`:
