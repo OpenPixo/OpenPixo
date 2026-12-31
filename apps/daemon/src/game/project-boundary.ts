@@ -15,8 +15,9 @@ import path from 'node:path';
  * from the file's own folder, the deepest base a script could mean, so a climb is
  * reported only when even that base leaves the project. A project inside a git
  * repository may use the rest of that repository (a shared `tsconfig`, a local
- * package). An absolute path outside the project is always reported: no other
- * computer has it.
+ * package). An absolute path outside the project is reported wherever a game or a
+ * tool may use it: no other computer has it. In a data file it may be a mere record,
+ * such as where a picture came from, and is one when no code reads that entry.
  */
 export interface OutsideProjectReference {
   /** Project-relative, with forward slashes. */
@@ -40,6 +41,11 @@ const SCANNED_EXTENSIONS = new Set([
   '.py', '.sh', '.bash', '.ps1', '.psm1', '.bat', '.cmd',
   '.gd', '.cs', '.vdf', '.toml', '.yml', '.yaml',
 ]);
+const CODE = /\.(?:[cm]?[jt]s|[jt]sx|py|sh|bash|ps1|psm1|bat|cmd|gd|cs)$/i;
+/** Tests name an entry also to make sure that it stays out of the game. */
+const TEST_CODE = /(?:^|\/)(?:tests?|specs?|__tests__)\/|(?:^|\/)test_[^/]*$|[._-](?:test|spec)\.\w+$/i;
+/** JSON that a tool reads by itself, so that no code of the project names its entries. */
+const TOOL_JSON = /(?:^|\/)(?:package|[jt]sconfig(?:\.[^/]+)?|electron-builder|[^/]+\.conf(?:ig)?)\.json$/i;
 const LOCKFILE = /(?:^|-)lock\.(?:json|ya?ml)$|^npm-shrinkwrap\.json$/i;
 const MAX_FILES = 4000;
 const MAX_FILE_BYTES = 1_000_000;
@@ -148,11 +154,46 @@ async function scannedFiles(projectRoot: string): Promise<string[]> {
   return files;
 }
 
+/** Every text in a JSON file, with the nearest name around it. None when the file is not readable as JSON. */
+function namedTexts(json: string): Array<{ name: string; text: string }> {
+  const texts: Array<{ name: string; text: string }> = [];
+  const walk = (value: unknown, name: string): void => {
+    if (typeof value === 'string') texts.push({ name, text: slashes(value) });
+    else if (Array.isArray(value)) for (const item of value) walk(item, name);
+    else if (value && typeof value === 'object') for (const [key, item] of Object.entries(value)) walk(item, key);
+  };
+  try { walk(JSON.parse(json), ''); } catch { return []; }
+  return texts;
+}
+
+/** Whether code of the game, its tests aside, names an entry of a data file. */
+function codeReader(projectRoot: string, files: readonly string[]): (name: string) => Promise<boolean> {
+  let code: Promise<string[]> | undefined;
+  const read = async () => {
+    const texts: string[] = [];
+    for (const file of files) {
+      const relative = slashes(path.relative(projectRoot, file));
+      if (CODE.test(relative) && !TEST_CODE.test(relative)) texts.push(await readFile(file, 'utf8').catch(() => ''));
+    }
+    return texts;
+  };
+  const known = new Map<string, boolean>([['', true]]);
+  return async name => {
+    if (!known.has(name)) {
+      const word = new RegExp(`(?<![\\w$])${name.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\w$])`);
+      known.set(name, (await (code ??= read())).some(text => word.test(text)));
+    }
+    return known.get(name)!;
+  };
+}
+
 export async function findOutsideProjectReferences(projectDir: string): Promise<OutsideProjectReference[]> {
   const projectRoot = path.resolve(projectDir);
   const workTree = await gitWorkTree(projectRoot);
   const references: OutsideProjectReference[] = [];
-  for (const file of await scannedFiles(projectRoot)) {
+  const files = await scannedFiles(projectRoot);
+  const readByCode = codeReader(projectRoot, files);
+  for (const file of files) {
     let text: string;
     try {
       if ((await stat(file)).size > MAX_FILE_BYTES) continue;
@@ -160,6 +201,8 @@ export async function findOutsideProjectReferences(projectDir: string): Promise<
     } catch { continue; }
     if (text.includes('\0')) continue;
     const base = path.dirname(file);
+    const relativeFile = slashes(path.relative(projectRoot, file));
+    let data: ReturnType<typeof namedTexts> | undefined = relativeFile.toLowerCase().endsWith('.json') && !TOOL_JSON.test(relativeFile) ? undefined : [];
     const lines = text.split(/\r?\n/);
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index]!;
@@ -169,7 +212,9 @@ export async function findOutsideProjectReferences(projectDir: string): Promise<
           ? insideAbsolute(projectRoot, reference)
           : inside(projectRoot, path.resolve(base, reference)) || (workTree !== null && inside(workTree, path.resolve(base, reference)));
         if (allowed) continue;
-        references.push({ file: slashes(path.relative(projectRoot, file)), line: index + 1, reference: reference.slice(0, 160) });
+        const written = slashes(reference), names = (data ??= namedTexts(text)).filter(entry => entry.text.includes(written)).map(entry => entry.name);
+        if (names.length && !(await Promise.all(names.map(readByCode))).includes(true)) continue;
+        references.push({ file: relativeFile, line: index + 1, reference: reference.slice(0, 160) });
         if (references.length >= MAX_REFERENCES) return references;
       }
     }
@@ -183,6 +228,6 @@ export function formatOutsideProjectReferences(references: readonly OutsideProje
   return [
     'These game files point outside the project folder, so the game would build or run only on this computer:',
     ...shown,
-    'Keep what the game needs inside the project: declare tools such as electron in its package.json at an exact version, load them from the project, and use paths inside the project folder.',
+    'Keep what the game needs inside the project: declare tools such as electron in its package.json at an exact version, load them from the project, and use paths inside the project folder. A note of where something came from is no such path: leave it as it is.',
   ].join('\n');
 }
