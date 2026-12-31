@@ -86,7 +86,7 @@ import {
 } from '../runtime/chat/attachment-nav';
 import type { Dict } from '../i18n/types';
 import { copyToClipboard } from '../lib/copy-to-clipboard';
-import { FreshLookMessage, StageEndContext } from './chat/FreshLookMessage';
+import { FreshLookMessage, StageEndContext, openAtAnswer, takeOpenAtAnswer } from './chat/FreshLookMessage';
 import { SteeredNote } from './chat/SteeredNote';
 import { UserMessageEditor } from './chat/UserMessageEditor';
 import type { ComposerSlashAction } from './ChatComposer';
@@ -2079,7 +2079,11 @@ export function ChatPane({
     chatSurfaceRef.current?.markFirstPaint({
       renderedRowCount: el.querySelectorAll(':scope > *').length,
     });
+    // Asked for by the fresh look's button: the answer from its start. Its question then counts as shown.
+    const answerEl = takeOpenAtAnswer(activeConversationId) ? [...el.querySelectorAll<HTMLElement>('.msg.assistant')].at(-1) : undefined;
+    answerEl?.querySelectorAll<HTMLElement>('[data-form-id]').forEach((form) => scrolledToFormRef.current.add(questionFormKey(form)));
     requestAnimationFrame(() => {
+      if (answerEl) return scrollCardToTop(el, answerEl);
       // If the last assistant message contains a question form, scroll to
       // the form instead of the bottom, so the user sees the form first.
       const lastAssistantMsg = [...displayMessages].reverse().find((m) => m.role === 'assistant');
@@ -3485,7 +3489,7 @@ export function ChatPane({
     const opened = conversations.find(({ id }) => id === activeConversationId)?.createdAt ?? Infinity;
     return (own ?? others.filter(({ createdAt }) => createdAt < opened).sort((a, b) => b.createdAt - a.createdAt)[0])?.id ?? null;
   }, [messages, conversations, activeConversationId]);
-  const openStageEnd = useMemo(() => (stageEndConversationId ? () => onSelectConversation(stageEndConversationId) : null), [stageEndConversationId, onSelectConversation]);
+  const openStageEnd = useMemo(() => (stageEndConversationId ? () => { openAtAnswer(stageEndConversationId); onSelectConversation(stageEndConversationId); } : null), [stageEndConversationId, onSelectConversation]);
   const stageCard = useMemo<StageCard | null>(() => {
     if (!latestTurn || !gamePlan.view || !(cardBusy || cardHeld || (onCard && planSettled))) return null;
     if (cardBusy) return { messageId: latestTurn.id, held: true, note: t('chat.nextStage.cardBusy'), ...(lookConversationId ? { onWatch: () => onSelectConversation(lookConversationId) } : {}) };

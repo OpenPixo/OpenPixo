@@ -512,6 +512,21 @@ describe('the next stage from the plan', () => {
       } as never);
       fireEvent.click(await screen.findByRole('button', { name: en['chat.freshLook.howToPlay'] }));
       expect(onSelectConversation).toHaveBeenCalledWith('stage');
+
+      // It used to open at the question, with how to play somewhere above it. A later visit opens at the question again.
+      const reached: string[] = [];
+      vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function reach(this: Element) {
+        if (this.matches('[data-form-id]')) reached.push('question');
+        if (this.matches('[data-assistant-message-id]')) reached.push('answer');
+      });
+      for (const expected of ['answer', 'question']) {
+        cleanup();
+        reached.length = 0;
+        show({ messages: reply(`Tap a dragon to lead it home.\n${card}`), activeConversationId: 'stage' });
+        await waitFor(() => expect(reached.length).toBeGreaterThan(0));
+        await settle();
+        expect(new Set(reached)).toEqual(new Set([expected]));
+      }
     });
 
     // Going on there would have put a second agent to work on the same files.

@@ -12,6 +12,21 @@ import styles from './FreshLookMessage.module.css';
 /** Opens the conversation that built the stage. A context, as with `StageCardContext`. */
 export const StageEndContext = createContext<(() => void) | null>(null);
 
+/**
+ * The conversation the button asked for. It opens at the start of its answer, which says how to play, and not at the
+ * question below it. Kept outside React, because the chat is built anew for every conversation.
+ */
+let askedForAnswer: string | null = null;
+export function openAtAnswer(conversationId: string): void {
+  askedForAnswer = conversationId;
+}
+/** True once, for the conversation that was asked for. */
+export function takeOpenAtAnswer(conversationId: string | null): boolean {
+  if (askedForAnswer === null || askedForAnswer !== conversationId) return false;
+  askedForAnswer = null;
+  return true;
+}
+
 export function FreshLookMessage({ content, t }: { content: string; t: ReturnType<typeof useT> }) {
   const openStageEnd = useContext(StageEndContext);
   const { stage, total } = freshLookStage(content) ?? { stage: 1, total: null };
