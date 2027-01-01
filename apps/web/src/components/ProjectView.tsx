@@ -6909,6 +6909,9 @@ export function ProjectView({
       messagesRef.current = kept;
       setMessages(kept);
       if (result.files.restored) void refreshProjectFiles();
+      if (result.files.restored && result.files.lostFiles?.length) {
+        setProjectActionsToast({ message: t('checkpoint.undoLost', { count: result.files.lostFiles.length }), details: null, tone: 'success', ttlMs: 8000, scope: 'chat-pane' });
+      }
       void handleSend(
         text,
         original.attachments ?? [],
@@ -6924,7 +6927,7 @@ export function ProjectView({
       );
       return { ok: true, files: result.files };
     },
-    [activeConversationId, currentConversationBusy, projectReadsHeld, project.id, refreshProjectFiles, handleSend],
+    [activeConversationId, currentConversationBusy, projectReadsHeld, project.id, refreshProjectFiles, handleSend, t],
   );
 
   const openChatSettings = useCallback((section?: SettingsSection) => {

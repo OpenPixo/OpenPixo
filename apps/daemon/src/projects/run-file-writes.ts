@@ -89,6 +89,8 @@ export function reportedWriteKeys(folders: readonly string[], reported: Iterable
 export interface RunSteps {
   /** The files its edits name, by call. A failed edit is taken out; one the run was stopped at stays. */
   edits: Map<string, string[]>;
+  /** What those edits did, by call, as far as the agent says it. Absent for one that names several files. */
+  said: Map<string, EditText>;
   /** The commands it ran and what it told its other tools. */
   texts: Set<string>;
   chars: number;
@@ -96,13 +98,18 @@ export interface RunSteps {
   last?: string;
 }
 
+/** What an edit did to its file: the whole new text, texts put in place of others, or a unified diff. */
+export type EditText = { content: string } | { replace: { from: string; to: string; all: boolean }[] } | { patch: string };
+
 /** Past this no more is kept. What the rest names then counts as unknown, which an undo leaves alone. */
 const MAX_STEP_CHARS = 2_000_000;
+/** The same for what edits say. A file whose edits are not all known is not looked at (`alsoEdited`). */
+const MAX_EDIT_CHARS = 8_000_000;
 /** A longer value given to another tool is content or a prompt, not a path. */
 const MAX_TOOL_VALUE_CHARS = 1_000;
 const MAX_SCRIPT_BYTES = 256 * 1024;
 
-export const createRunSteps = (): RunSteps => ({ edits: new Map(), texts: new Set(), chars: 0 });
+export const createRunSteps = (): RunSteps => ({ edits: new Map(), said: new Map(), texts: new Set(), chars: 0 });
 
 const READING_TOOL = /^(?:read|view|glob|ls|list|grep|search|notebookread|web_?(?:fetch|search)|todo(?:write|read)|askuserquestion|skill|schedule|\w*pixo_plan__plan)$/iu;
 
@@ -111,13 +118,18 @@ const EDITING_TOOL = /^(?:write|edit|multi_?edit|notebook_?edit|patch|apply_?pat
 /** Keeps what one tool event of a run can have changed: a call (`tool_in_flight` too, since it may be stopped), or its failure. */
 export function noteRunStep(steps: RunSteps, event: Record<string, unknown>): void {
   const { type, id, name, input } = event;
-  if (type === 'tool_result' && event.isError === true) steps.edits.delete(String(event.toolUseId));
+  if (type === 'tool_result' && event.isError === true) {
+    steps.edits.delete(String(event.toolUseId));
+    steps.said.delete(String(event.toolUseId));
+  }
   if ((type !== 'tool_use' && type !== 'tool_in_flight') || typeof name !== 'string' || READING_TOOL.test(name) || !input || typeof input !== 'object') return;
   if (EDITING_TOOL.test(name)) {
     const { file_path, filePath, notebook_path, path: plain, patchText } = input as Record<string, unknown>;
     const patched = typeof patchText === 'string' ? Array.from(patchText.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\r?$/gmu), match => match[1]) : [];
     const files = [file_path, filePath, notebook_path, plain, ...patched].filter(file => typeof file === 'string');
     if (files.length) steps.edits.set(String(id), files);
+    const said = files.length === 1 ? editText(input as Record<string, unknown>) : null;
+    if (said && [...steps.said.values(), said].reduce((total, edit) => total + editChars(edit), 0) <= MAX_EDIT_CHARS) steps.said.set(String(id), said);
     return;
   }
   const command = (input as { command?: unknown }).command;
@@ -131,6 +143,40 @@ export function noteRunStep(steps: RunSteps, event: Record<string, unknown>): vo
     steps.chars += text.length;
   }
 }
+
+/** From the input of Claude's Write, Edit and MultiEdit, of OpenCode's write and edit, and of a patch of Codex (normalize.ts). */
+function editText(input: Record<string, unknown>): EditText | null {
+  if (typeof input.content === 'string') return { content: input.content };
+  if (typeof input.patch === 'string') return { patch: input.patch };
+  const replace = (Array.isArray(input.edits) ? input.edits as unknown[] : [input]).map(edit => {
+    const { old_string, oldString, new_string, newString, replace_all, replaceAll } = (edit ?? {}) as Record<string, unknown>;
+    return { from: old_string ?? oldString, to: new_string ?? newString, all: (replace_all ?? replaceAll) === true };
+  });
+  const known = replace.filter((edit): edit is { from: string; to: string; all: boolean } => typeof edit.from === 'string' && typeof edit.to === 'string');
+  return known.length && known.length === replace.length ? { replace: known } : null;
+}
+
+const editChars = (edit: EditText): number => 'content' in edit ? edit.content.length : 'patch' in edit ? edit.patch.length
+  : edit.replace.reduce((total, { from, to }) => total + from.length + to.length, 0);
+
+/** A command that can rewrite files without naming them: a formatter, a pattern or a walk through folders, Git putting files back. */
+const REWRITES_UNNAMED = /\*[.*/]|\/\*|\bglob(?:sync)?\b|\bos\.walk\b|readdir|get-childitem|\bgci\b|\bxargs\b|\s-exec|(?<!-)\b(?:gd)?format\b|clang-format|\w*fmt\b|prettier|\bblack\b|--fix\b|--write\b|\bgit\b.*\b(?:apply|am|checkout|restore|stash|merge|pull|reset|revert|rebase|cherry-pick|switch)\b/iu;
+
+/** What the run's edits did to each file, by key and in order, for the files of which all edits are known. */
+export function knownEdits(folders: readonly string[], steps: RunSteps): Map<string, EditText[]> {
+  const known = new Map<string, EditText[]>();
+  const unclear = new Set<string>();
+  for (const [id, files] of steps.edits) {
+    const said = steps.said.get(id);
+    for (const key of reportedWriteKeys(folders, files)) {
+      if (said) known.set(key, [...known.get(key) ?? [], said]); else unclear.add(key);
+    }
+  }
+  for (const key of unclear) known.delete(key);
+  return known;
+}
+
+export const rewritesUnnamedFiles = (steps: RunSteps): boolean => [...steps.texts].some(text => REWRITES_UNNAMED.test(text));
 
 function toolValues(input: object): string[] {
   return Object.values(input).flatMap(value => typeof value === 'string' ? (value && value.length <= MAX_TOOL_VALUE_CHARS ? [value] : [])
@@ -240,16 +286,25 @@ function partKind(part: string): 'acts' | 'reads' | 'data' {
 /** Commands and calls that take whole folders: naming a folder or a pattern then names what is in it. */
 const MOVES_FOLDERS = /\b(?:rm|rmdir|rd|del|erase|ri|mv|move|mi|ren|cp|copy|xcopy|robocopy|clean|checkout|restore|(?:remove|move|copy|rename)-item|rmtree|copytree|unlink|rmSync|cpSync|renameSync|unlinkSync|delete)\b/iu;
 const RUNS_AS_SCRIPT = /\.(?:[cm]?[jt]s|py|ps1|sh|bat|cmd|rb|gd|cs|lua)$/iu;
-/** An engine writes these beside a file it imports. They belong to whoever that file belongs to. */
+/** An engine writes these beside a file it imports: `.import`, `.uid` and `.meta`, which can also hold the user's choices for it. */
 const ENGINE_COMPANION = /\.(?:import|uid|meta)$/iu;
+/** Godot compiles these from a table, one for each language: `ui.en.translation` from `ui.csv`. */
+const ENGINE_COMPILED = /\.[^./]+\.translation$/iu;
+
+/** The file that an engine made `file` from, by its name. It belongs to whoever that one belongs to. `compiled`: nothing in it is anybody's own. */
+export function engineSource(file: string): { path: string; compiled: boolean } | null {
+  if (ENGINE_COMPANION.test(file)) return { path: file.replace(ENGINE_COMPANION, ''), compiled: false };
+  return ENGINE_COMPILED.test(file) ? { path: file.replace(ENGINE_COMPILED, '.csv'), compiled: true } : null;
+}
 const WORDS = /[^\p{L}\p{N}_.-]+|\.(?![\p{L}\p{N}_])/u;
 
 /**
  * The files among `changes` that a step names, as keys (see `writePathKey`): by path or by name in a
  * command, by its folder or a pattern when the command deletes or moves, or inside a script the run
- * both wrote (`written`) and ran.
+ * both wrote (`written`) and ran. What an engine makes of a file goes with that file, and when a run
+ * before this one wrote it (`earlier`), the engine has only now come to it.
  */
-export async function filesNamedInSteps(folders: readonly string[], changes: readonly CheckpointFileChange[], written: ReadonlySet<string>, steps: RunSteps): Promise<Set<string>> {
+export async function filesNamedInSteps(folders: readonly string[], changes: readonly CheckpointFileChange[], written: ReadonlySet<string>, steps: RunSteps, earlier: ReadonlySet<string> = new Set()): Promise<Set<string>> {
   const texts = [...steps.texts].map(stepKey);
   const words = new Set(texts.flatMap(text => text.split(WORDS)));
   for (const { path: file, status } of changes) {
@@ -275,8 +330,9 @@ export async function filesNamedInSteps(folders: readonly string[], changes: rea
   const named = new Set<string>();
   for (const { path: file, status } of changes) {
     const key = stepKey(file);
-    const beside = key.replace(ENGINE_COMPANION, '');
-    if (isNamed(key, status) || (beside !== key && (written.has(beside) || isNamed(beside, status)))) named.add(writePathKey(file));
+    const source = engineSource(key);
+    if (isNamed(key, status) || (source && (written.has(source.path) || isNamed(source.path, status)
+      || (earlier.has(source.path) && (source.compiled || status === 'added'))))) named.add(writePathKey(file));
   }
   return named;
 }

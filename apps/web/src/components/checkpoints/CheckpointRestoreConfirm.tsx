@@ -57,7 +57,10 @@ function RunUndoFiles({ preview, includeUnknown, onIncludeUnknown }: {
   const kept = (reason: 'user' | 'unknown') => (preview.keptFiles ?? []).filter(file => file.reason === reason);
   const unknown = kept('unknown');
   const own = kept('user');
-  const edited = (preview.editedFiles ?? []).map(path => ({ path }));
+  const named = (paths: readonly string[] | undefined) => (paths ?? []).map(path => ({ path }));
+  const merged = named(preview.mergedFiles);
+  const edited = named(preview.editedFiles);
+  const mixed = named(preview.mixedFiles);
   const unnamed = preview.currentChanges.filter(file => preview.unknownFiles?.includes(file.path));
   const back = includeUnknown ? [...preview.currentChanges, ...unknown] : preview.currentChanges.filter(file => !unnamed.includes(file));
   const goesBackToo = <label className={styles.switchRow}>
@@ -70,16 +73,24 @@ function RunUndoFiles({ preview, includeUnknown, onIncludeUnknown }: {
       <FileList files={back} />
     </div> : <p>{t('checkpoint.undoNothing')}</p>}
     {preview.laterRunCount ? <p>{t('checkpoint.undoLater')}</p> : null}
+    {merged.length ? <div data-testid="undo-merged">
+      <p>{t('checkpoint.undoMerged')}</p>
+      <FileList files={merged} />
+    </div> : null}
     {edited.length ? <div className={styles.overlap} role="note" data-testid="undo-edited">
       <p>{t('checkpoint.undoEdited')}</p>
       <FileList files={edited} />
+    </div> : null}
+    {mixed.length ? <div className={styles.overlap} role="note" data-testid="undo-mixed">
+      <p>{t('checkpoint.undoMixed')}</p>
+      <FileList files={mixed} />
     </div> : null}
     <CheckpointOverlapNotes preview={preview} />
     {unknown.length ? <div data-testid="undo-unknown">
       <p>{t('checkpoint.undoUnknown')}</p>
       <FileList files={unknown} />
       {goesBackToo}
-    </div> : unnamed.length ? <details className={styles.unnamed} open={own.length > 0 || edited.length > 0} data-testid="undo-unnamed">
+    </div> : unnamed.length ? <details className={styles.unnamed} open={own.length > 0 || edited.length > 0 || merged.length > 0} data-testid="undo-unnamed">
       <summary>{t('checkpoint.undoUnnamed', { count: unnamed.length })}</summary>
       <p>{t('checkpoint.undoUnnamedBody')}</p>
       <FileList files={unnamed} />
@@ -92,11 +103,12 @@ function RunUndoFiles({ preview, includeUnknown, onIncludeUnknown }: {
   </>;
 }
 
-/** What an undo did, in one line. */
-export function undoneMessage(t: ReturnType<typeof useT>, { restoredFiles, keptFiles }: RestoreProjectCheckpointResponse): string {
-  return keptFiles?.length
+/** What an undo did, and where to find what it could not keep. */
+export function undoneMessage(t: ReturnType<typeof useT>, { restoredFiles, keptFiles, lostFiles }: RestoreProjectCheckpointResponse): string {
+  const done = keptFiles?.length
     ? t('panel.changes.restoredKept', { count: restoredFiles.length, kept: keptFiles.length })
     : t('panel.changes.restored', { count: restoredFiles.length });
+  return lostFiles?.length ? `${done} ${t('checkpoint.undoLost', { count: lostFiles.length })}` : done;
 }
 
 export function checkpointErrorKey(error: unknown) {

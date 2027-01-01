@@ -27,9 +27,22 @@ export interface ProjectCheckpoint {
    * they count as the run's and are in `runChanges` too. Absent from older checkpoints.
    */
   unknownChanges?: CheckpointFileChange[];
+  /** Files of `runChanges` that changed meanwhile by more than what the run's own edits say. */
+  alsoEdited?: CheckpointAlsoEditedFile[];
   completedAt: string | null;
   /** Set at completion when other runs of the project ran at the same time; absent otherwise. */
   overlap?: CheckpointRunOverlap;
+}
+
+/**
+ * A file the run edited and that changed during the run by more than those edits.
+ * - `kept`: the rest is the user's. Undoing the run takes only its own lines out.
+ * - Otherwise nobody can tell whose the rest is, a script's or the user's, and undoing the run puts
+ *   the file back whole.
+ */
+export interface CheckpointAlsoEditedFile {
+  path: string;
+  kept: boolean;
 }
 
 /** Another run of the same project that ran while a checkpoint's run did. */
@@ -63,7 +76,8 @@ export interface CheckpointRunOverlap {
  * - `project`: the whole project returns to the snapshot, later edits included (snapshot history).
  * - `run`: undo one run. Takes back what it and the runs after it changed. Everything else stays as
  *   it is (`CheckpointKeptFile`), also in a file one of them changed later on: that returns to how
- *   it was just before.
+ *   it was just before. In a text file that the user changed as well only the runs' lines go, as
+ *   far as the two can be told apart (`mergedFiles`).
  */
 export type CheckpointRestoreScope = 'project' | 'run';
 
@@ -111,8 +125,12 @@ export interface GetProjectCheckpointResponse {
   keptFiles?: CheckpointKeptFile[];
   /** `run` scope: files in `currentChanges` that no step of a run names. `includeUnknown: false` leaves them alone. */
   unknownFiles?: string[];
-  /** `run` scope: files in `currentChanges` that changed again while no run was going. Those later edits go too. */
+  /** `run` scope: files in `currentChanges` from which only the runs' lines go. What else changed in them stays. */
+  mergedFiles?: string[];
+  /** `run` scope: files in `currentChanges` that were changed again after a run. Those later edits cannot be kept and go too. */
   editedFiles?: string[];
+  /** `run` scope: files in `currentChanges` that perhaps the user edited too while a run was going (`alsoEdited`, not `kept`). Such edits go too. */
+  mixedFiles?: string[];
   /** `run` scope: how many later runs have changes in `currentChanges`. */
   laterRunCount?: number;
 }
@@ -144,6 +162,10 @@ export interface RestoreProjectCheckpointResponse {
   restoredFiles: CheckpointFileChange[];
   /** `run` scope: files that differ from before the run and were left as they are. */
   keptFiles?: CheckpointKeptFile[];
+  /** `run` scope: as in the preview. */
+  mergedFiles?: string[];
+  /** `run` scope: files with changes that are, or may be, the user's and could not be kept. They are in `backupCheckpoint`. */
+  lostFiles?: string[];
 }
 
 export interface EnableProjectCheckpointsRequest {

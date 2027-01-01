@@ -6893,7 +6893,7 @@ Common options:
       const data = await resp.json();
       if (flags.json) return process.stdout.write(JSON.stringify(data, null, 2) + '\n');
       const files = data.files?.restored
-        ? `files restored (${data.files.restoredFiles.length})`
+        ? `files restored (${data.files.restoredFiles.length})${data.files.lostFiles?.length ? `; changes that may be the user's could not be kept in ${data.files.lostFiles.join(', ')} and are in the newest before_restore checkpoint` : ''}`
         : `files kept (${data.files?.reason ?? 'unknown'})`;
       console.log(`[conversation] removed ${data.removedMessageIds?.length ?? 0} message(s); ${files}`);
       return;
