@@ -4,7 +4,8 @@
  *
  * GET says whether the project can be exported and which HTML file is the game, so
  * the export menu offers it there. POST builds (unless the caller already did),
- * reads the build output and answers with the file itself. The daemon never writes
+ * reads the build output, packs its pictures (`game/export-pictures.ts`) and answers
+ * with the file itself. The daemon never writes
  * the export anywhere: the UI saves it where the user picks, the CLI where it is told.
  * An agent builds inside its own CLI process first, like publishing.
  */
@@ -12,9 +13,10 @@ import JSZip from 'jszip';
 import path from 'node:path';
 import type { Express, Response } from 'express';
 import {
-  GAME_EXPORT_FILES_HEADER, GAME_EXPORT_LIMITS, GAME_EXPORT_ROOT_PATHS_HEADER, PRODUCT_CLI_NAME, gameExportFileName,
+  GAME_EXPORT_FILES_HEADER, GAME_EXPORT_LIMITS, GAME_EXPORT_ROOT_PATHS_HEADER, GAME_EXPORT_SAVED_HEADER, PRODUCT_CLI_NAME, gameExportFileName,
   type GameExportErrorCode, type GameExportRequest, type GameFileReview, type GameExportStatusResponse,
 } from '@openpixo/contracts';
+import { readPackedFiles } from '../game/export-pictures.js';
 import { buildPlayableHtml, GameExportError } from '../game/export-playable.js';
 import { recheckUserApproval, userApprovalForRequest } from '../http/user-approval.js';
 import { PublishBuildError } from '../publish/build.js';
@@ -130,12 +132,15 @@ export function registerGameExportRoutes(app: Express, ctx: RegisterGameExportRo
         throw error;
       }
       const bundle = await collectBundle(output, { local: true, ...(request.publicFiles ? { publicFiles: request.publicFiles } : {}) });
-      if (bundle.files.length > GAME_EXPORT_LIMITS.files || bundle.totalBytes > GAME_EXPORT_LIMITS.totalBytes) {
+      const packed = bundle.files.length > GAME_EXPORT_LIMITS.files ? null
+        : await readPackedFiles(bundle.files, file => readPublicFile(bundle.rootDir, file, true),
+          { limit: GAME_EXPORT_LIMITS.totalBytes, clearStaysClear: context.profile.engine === 'phaser' });
+      if (!packed) {
         fail(res, 422, 'GAME_EXPORT_TOO_LARGE', 'The game is too large to export. Remove unused assets and try again.');
         return;
       }
-      const files = new Map<string, Buffer>();
-      for (const file of bundle.files) files.set(file.path, await readPublicFile(bundle.rootDir, file, true));
+      const { files } = packed;
+      res.setHeader(GAME_EXPORT_SAVED_HEADER, String(packed.savedBytes));
       if (request.format === 'zip') {
         const zip = new JSZip();
         for (const [key, bytes] of files) zip.file(key, bytes, { createFolders: false });
