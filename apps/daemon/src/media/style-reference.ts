@@ -7,7 +7,7 @@ export function referenceLimit(model: MediaModel): number {
   if (!model.caps.includes('i2i')) return 0;
   switch (model.provider) {
     case 'openpixo': return model.id === 'openpixo-image-edit' ? 4 : 0;
-    case 'openai': return model.id === 'gpt-image-2' ? 5 : 0;
+    case 'openai': return model.id === 'gpt-image-2.5-flare' ? 5 : 0;
     case 'custom-image':
     case 'codex-cli':
     case 'stub': return 5;

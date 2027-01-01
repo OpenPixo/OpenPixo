@@ -1113,7 +1113,7 @@ describe('ProjectView API empty response handling', () => {
         model: 'deepseek-chat',
       }),
       byokMediaDefaults: {
-        imageModel: 'gpt-image-2',
+        imageModel: 'gpt-image-2.5-flare',
         speechModel: 'gpt-4o-mini-tts',
       },
       mediaExecution: {

@@ -258,14 +258,14 @@ describe('project asset index', () => {
       vi.stubGlobal('fetch', fetchMock);
       const { generateMedia } = await import('../src/media/index.js');
       const generated = await generateMedia({ projectRoot: f.dir, projectsRoot: f.projectsRoot, projectId: 'game', metadata: f.metadata,
-        surface: 'image', model: 'gpt-image-2', prompt: 'a game hero', image: 'assets/hero.png', output: 'assets/generated.png' });
+        surface: 'image', model: 'gpt-image-2.5-flare', prompt: 'a game hero', image: 'assets/hero.png', output: 'assets/generated.png' });
       f.db.exec("CREATE TABLE projects (id TEXT PRIMARY KEY); INSERT INTO projects(id) VALUES ('game')");
       migrateMediaTasks(f.db);
       insertMediaTask(f.db, { id: 'task-generated', projectId: 'game', runId: 'run-generated' });
       updateMediaTask(f.db, 'task-generated', { status: 'done', file: generated });
       updateMediaTask(f.db, 'task-generated', { status: 'done' });
       expect(listAssetProvenance(f.db, 'game', { relPath: generated.name })).toEqual([expect.objectContaining({
-        origin: 'generated', runId: 'run-generated', mediaTaskId: 'task-generated', provider: 'openai', model: 'gpt-image-2',
+        origin: 'generated', runId: 'run-generated', mediaTaskId: 'task-generated', provider: 'openai', model: 'gpt-image-2.5-flare',
         promptText: 'a game hero', contentHash: await hashAssetFile(path.join(f.root, generated.name)),
         referenceHashes: [await hashAssetFile(path.join(f.root, 'assets/hero.png'))], params: expect.objectContaining({ surface: 'image' }),
       })]);

@@ -13,16 +13,17 @@ import type { Recipe } from '@openpixo/contracts';
 
 describe('image model defaults', () => {
 
-  it('preserves explicit OpenAI BYOK model selection', () => {
-    expect(canonicalMediaModelId('gpt-image-2')).toBe('gpt-image-2');
-    expect(findMediaModel('gpt-image-2')?.provider).toBe('openai');
+  it('draws with GPT Image 2.5 Flare on the user\'s own OpenAI key', () => {
+    expect(IMAGE_MODELS.filter(model => model.provider === 'openai').map(model => model.id)).toEqual(['gpt-image-2.5-flare', 'dall-e-3']);
+    expect(findMediaModel('gpt-image-2.5-flare')).toMatchObject({ provider: 'openai', caps: ['t2i', 'i2i', 'inpaint'] });
   });
 });
 
 const retiredModels = [
-  ['gpt-image-1', 'gpt-image-2'],
-  ['gpt-image-1.5', 'gpt-image-2'],
-  ['gpt-image-1-mini', 'gpt-image-2'],
+  ['gpt-image-1', 'gpt-image-2.5-flare'],
+  ['gpt-image-1.5', 'gpt-image-2.5-flare'],
+  ['gpt-image-1-mini', 'gpt-image-2.5-flare'],
+  ['gpt-image-2', 'gpt-image-2.5-flare'],
   ['openai/gpt-image-1.5', 'openai/gpt-image-2'],
   ['dall-e-2', 'dall-e-3'],
   ['senseaudio-image-1.0-260319', 'senseaudio-image-2.0-260319'],
@@ -78,7 +79,7 @@ describe('superseded media models', () => {
     const recipe = { surface: 'image', models: { requires: ['t2i'], recommended: ['dall-e-2'], fallback: [] } } as unknown as Recipe;
     const providers = new Set(['openai']);
     expect(selectRecipeModel(recipe, IMAGE_MODELS, providers).id).toBe('dall-e-3');
-    expect(selectRecipeModel(recipe, IMAGE_MODELS, providers, 'gpt-image-1').id).toBe('gpt-image-2');
+    expect(selectRecipeModel(recipe, IMAGE_MODELS, providers, 'gpt-image-1').id).toBe('gpt-image-2.5-flare');
     recipe.models = { ...recipe.models!, recommended: [], fallback: ['dall-e-2'] };
     expect(selectRecipeModel(recipe, IMAGE_MODELS, providers).id).toBe('dall-e-3');
   });

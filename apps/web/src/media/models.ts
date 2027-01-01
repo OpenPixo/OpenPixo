@@ -95,7 +95,7 @@ export const MEDIA_PROVIDERS: MediaProvider[] = [
   {
     id: 'openai',
     label: 'OpenAI',
-    hint: 'gpt-image-2 / dall-e-3',
+    hint: 'gpt-image-2.5-flare / dall-e-3',
     integrated: true,
     defaultBaseUrl: 'https://api.openai.com/v1',
     docsUrl: 'https://platform.openai.com/api-keys',
@@ -329,9 +329,9 @@ export interface MediaModel {
 export const IMAGE_MODELS: MediaModel[] = [
   // OpenAI — fully integrated path.
   {
-    id: 'gpt-image-2',
-    label: 'gpt-image-2',
-    hint: 'OpenAI · 4K, native multimodal',
+    id: 'gpt-image-2.5-flare',
+    label: 'gpt-image-2.5-flare',
+    hint: 'OpenAI · GPT Image 2.5 Flare',
     provider: 'openai',
     caps: ['t2i', 'i2i', 'inpaint'],
   },

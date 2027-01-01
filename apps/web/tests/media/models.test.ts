@@ -35,7 +35,7 @@ describe('media catalogue successor compatibility', () => {
   });
 
   it('resolves old model ids and preserves custom models', () => {
-    expect(canonicalMediaModelId('gpt-image-1')).toBe('gpt-image-2');
+    expect(canonicalMediaModelId('gpt-image-1')).toBe('gpt-image-2.5-flare');
     expect(canonicalMediaModelId('custom-deployment')).toBe('custom-deployment');
     expect(canonicalMediaModelId('constructor')).toBe('constructor');
   });

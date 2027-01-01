@@ -61,7 +61,7 @@ export const MEDIA_PROVIDERS: MediaProvider[] = [
   { id: 'codex-cli', label: 'Codex (ChatGPT sign-in)', hint: 'image_gen · ChatGPT sign-in', integrated: true, credentialsRequired: false },
   // Hosted by OpenPixo and paid with credits: needs a sign-in and a confirmed quote, never an API key.
   { id: 'openpixo', label: 'OpenPixo cloud (credits)', hint: 'Hosted image, audio and 3D generation paid with OpenPixo credits', integrated: true, credentialsRequired: false, settingsVisible: false },
-  { id: 'openai', label: 'OpenAI', hint: 'gpt-image-2 / dall-e-3', integrated: true, defaultBaseUrl: 'https://api.openai.com/v1' },
+  { id: 'openai', label: 'OpenAI', hint: 'gpt-image-2.5-flare / dall-e-3', integrated: true, defaultBaseUrl: 'https://api.openai.com/v1' },
   { id: 'volcengine', label: 'Volcengine Ark (Doubao)', hint: 'Seedance 2.0 / Seedream', integrated: true, defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
   { id: 'grok', label: 'xAI Grok Imagine', hint: 'grok-imagine — image + video with native audio', integrated: true, defaultBaseUrl: 'https://api.x.ai/v1' },
   { id: 'hyperframes', label: 'HyperFrames', hint: 'Local HTML -> MP4 renderer', integrated: true, credentialsRequired: false, settingsVisible: false },
@@ -115,7 +115,7 @@ export const MEDIA_PROVIDERS: MediaProvider[] = [
 ];
 
 export const IMAGE_MODELS: MediaModel[] = [
-  { id: 'gpt-image-2', label: 'gpt-image-2', hint: 'OpenAI · 4K, native multimodal', provider: 'openai', caps: ['t2i', 'i2i', 'inpaint'] },
+  { id: 'gpt-image-2.5-flare', label: 'gpt-image-2.5-flare', hint: 'OpenAI · GPT Image 2.5 Flare', provider: 'openai', caps: ['t2i', 'i2i', 'inpaint'] },
   { id: 'dall-e-3', label: 'dall-e-3', hint: 'OpenAI · classic', provider: 'openai', caps: ['t2i'] },
   { id: 'doubao-seedream-3-0-t2i-250415', label: 'seedream-3.0', hint: 'ByteDance · Doubao image', provider: 'volcengine', caps: ['t2i'] },
   { id: 'doubao-seededit-3-0-i2i-250628', label: 'seededit-3.0', hint: 'ByteDance · image edit', provider: 'volcengine', caps: ['i2i'] },
