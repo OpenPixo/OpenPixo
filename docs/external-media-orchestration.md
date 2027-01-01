@@ -66,7 +66,7 @@ use allowlists:
   "mediaExecution": {
     "mode": "enabled",
     "allowedSurfaces": ["image"],
-    "allowedModels": ["gpt-image-2"]
+    "allowedModels": ["gpt-image-2.5-flare"]
   }
 }
 ```

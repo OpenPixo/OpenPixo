@@ -79,6 +79,7 @@ import type {
   DesktopRenderFramesResult,
 } from '@openpixo/sidecar-proto';
 import {
+  canonicalMediaModelId,
   AUDIO_DURATIONS_SEC,
   type AudioKind,
   type MediaModel,
@@ -1024,7 +1025,7 @@ async function generateMediaFile(args: {
   // from the stub renderer — either as the intentional fallback for an
   // unintegrated (provider, surface) pair, or because a real-provider
   // call failed and we wrote a placeholder. Real-provider successes keep
-  // the renderer's own note (e.g. "openai/gpt-image-2 · 1:1 · 1.2 MB")
+  // the renderer's own note (e.g. "openai/gpt-image-2.5-flare · 1:1 · 1.2 MB")
   // untouched so the FileViewer toolbar shows the truth.
   if (intentionalStub || usedStubFallback) {
     providerNote = `[stub] ${providerNote}`;
@@ -1203,7 +1204,7 @@ function defaultAspectFor(surface: MediaSurface): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// Provider: OpenAI Images API (gpt-image-2, dall-e-3 …)
+// Provider: OpenAI Images API (gpt-image-2.5-flare, dall-e-3 …)
 //
 // We support both the canonical OpenAI endpoint AND Azure-hosted
 // OpenAI deployments behind the same provider slot — Azure is detected
@@ -1260,7 +1261,7 @@ async function renderOpenAIImage(ctx: MediaContext, credentials: ProviderConfig)
   if (!azure) {
     body.model = ctx.wireModel;
   }
-  if (ctx.model === 'gpt-image-2' && ctx.imageRefs.length) {
+  if (ctx.model === 'gpt-image-2.5-flare' && ctx.imageRefs.length) {
     // Edit the normalized URL to retain the deployment path and API version.
     url = buildOpenAIImageEditUrl(url);
     body.images = ctx.imageRefs.map(ref => ({ image_url: ref.dataUrl }));
@@ -1427,7 +1428,7 @@ async function renderCustomOpenAIImage(ctx: MediaContext, credentials: ProviderC
     prompt: ctx.prompt || 'A high-quality reference image.',
     model: wireModel,
     n: 1,
-    size: openaiSizeFor('gpt-image-2', ctx.aspect),
+    size: openaiSizeFor('gpt-image-2.5-flare', ctx.aspect),
   };
   let url = buildOpenAIImageUrl(baseUrl, false);
   if (ctx.imageRefs.length) {
@@ -1470,7 +1471,8 @@ function customImageOverridesOpenAIModel(
   const baseUrl = credentials?.baseUrl?.trim();
   const model = credentials?.model?.trim();
   if (!baseUrl || !model) return false;
-  return model === ctx.model || model === ctx.wireModel;
+  // The user's own service may still run a model OpenAI retired. It keeps the name saved for it.
+  return model === ctx.model || model === ctx.wireModel || canonicalMediaModelId(model) === ctx.model;
 }
 
 async function parseOpenAICompatibleJson(resp: Response, providerTag: string): Promise<any> {

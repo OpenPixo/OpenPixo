@@ -35,18 +35,18 @@ describe('saved media model migration', () => {
       aihubmix: { model: 'gpt-image-1' },
       'custom-image': { model: 'gpt-image-1' },
     } });
-    expect(await resolveProviderConfig(root, 'openai')).toMatchObject({ apiKey: 'test-key', model: 'gpt-image-2' });
+    expect(await resolveProviderConfig(root, 'openai')).toMatchObject({ apiKey: 'test-key', model: 'gpt-image-2.5-flare' });
     expect((await resolveProviderConfig(root, 'media-gateway')).model).toBe('veo-3-gateway');
     expect((await resolveProviderConfig(root, 'aihubmix')).model).toBe('gpt-image-1');
     expect((await resolveProviderConfig(root, 'custom-image')).model).toBe('gpt-image-1');
-    expect((await readMaskedConfig(root)).providers.openai?.model).toBe('gpt-image-2');
+    expect((await readMaskedConfig(root)).providers.openai?.model).toBe('gpt-image-2.5-flare');
     expect((await stored()).providers.openai.model).toBe('gpt-image-1');
   });
 
   it('persists successors when settings submit a saved retired model', async () => {
     const result = await writeConfig(root, { providers: { openai: { apiKey: 'test-key', model: 'gpt-image-1.5' } } });
-    expect(result.providers.openai?.model).toBe('gpt-image-2');
-    expect((await stored()).providers.openai).toMatchObject({ apiKey: 'test-key', model: 'gpt-image-2' });
+    expect(result.providers.openai?.model).toBe('gpt-image-2.5-flare');
+    expect((await stored()).providers.openai).toMatchObject({ apiKey: 'test-key', model: 'gpt-image-2.5-flare' });
   });
 
   it('migrates a seeded provider model', async () => {
@@ -78,18 +78,18 @@ describe('saved media model migration', () => {
 
   it('keeps deployment aliases while explicit successor aliases and environment overrides take precedence', async () => {
     await save({ providers: {}, aliases: {
-      'gpt-image-2': 'current-deployment', 'gpt-image-1': 'legacy-deployment', 'dall-e-2': 'dalle-deployment',
+      'gpt-image-2.5-flare': 'current-deployment', 'gpt-image-1': 'legacy-deployment', 'dall-e-2': 'dalle-deployment',
     } });
     expect(await resolveModelAlias(root, 'gpt-image-1')).toBe('current-deployment');
     expect(await resolveModelAlias(root, 'dall-e-2')).toBe('dalle-deployment');
-    expect((await readAliasMap(root)).stored).toEqual({ 'gpt-image-2': 'current-deployment', 'dall-e-3': 'dalle-deployment' });
+    expect((await readAliasMap(root)).stored).toEqual({ 'gpt-image-2.5-flare': 'current-deployment', 'dall-e-3': 'dalle-deployment' });
     vi.stubEnv('PIXO_MEDIA_MODEL_ALIASES', JSON.stringify({ 'gpt-image-1': 'environment-deployment' }));
-    expect(await resolveModelAlias(root, 'gpt-image-2')).toBe('environment-deployment');
-    expect((await readAliasMap(root)).effective['gpt-image-2']).toBe('environment-deployment');
+    expect(await resolveModelAlias(root, 'gpt-image-2.5-flare')).toBe('environment-deployment');
+    expect((await readAliasMap(root)).effective['gpt-image-2.5-flare']).toBe('environment-deployment');
   });
 
   it.each([
-    { aliases: {}, expected: 'gpt-image-2' },
+    { aliases: {}, expected: 'gpt-image-2.5-flare' },
     { aliases: { 'gpt-image-1': 'custom-deployment' }, expected: 'custom-deployment' },
   ])('dispatches a saved gpt-image-1 selection using $expected on the wire', async ({ aliases, expected }) => {
     await save({ providers: { openai: { apiKey: 'test-key' } }, aliases });

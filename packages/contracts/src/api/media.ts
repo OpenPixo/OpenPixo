@@ -26,9 +26,11 @@ export type MediaSurface = (typeof MEDIA_SURFACES)[number];
 
 /** Retired catalogue ids only map to an already registered sibling on the same provider. */
 export const MEDIA_MODEL_SUCCESSORS: Readonly<Record<string, string>> = Object.freeze({
-  'gpt-image-1': 'gpt-image-2',
-  'gpt-image-1.5': 'gpt-image-2',
-  'gpt-image-1-mini': 'gpt-image-2',
+  'gpt-image-1': 'gpt-image-2.5-flare',
+  'gpt-image-1.5': 'gpt-image-2.5-flare',
+  'gpt-image-1-mini': 'gpt-image-2.5-flare',
+  // OpenAI shuts gpt-image-2 down on 2027-02-10.
+  'gpt-image-2': 'gpt-image-2.5-flare',
   'openai/gpt-image-1.5': 'openai/gpt-image-2',
   'dall-e-2': 'dall-e-3',
   'senseaudio-image-1.0-260319': 'senseaudio-image-2.0-260319',

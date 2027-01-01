@@ -1556,7 +1556,7 @@ Scaffold:
 
 Generate required:
   --surface  image | video | audio | model3d (model3d needs one --image and writes a .glb)
-  --model    Model id from /api/media/models (e.g. gpt-image-2, doubao-seedance-2-0-260128, suno-v5).
+  --model    Model id from /api/media/models (e.g. gpt-image-2.5-flare, doubao-seedance-2-0-260128, suno-v5).
              Saved retired model ids resolve to a newer sibling on the same provider.
   --project  Project id. Auto-resolved from PIXO_PROJECT_ID when invoked by the daemon.
 
@@ -1574,7 +1574,7 @@ ${OPENPIXO_CLI_HELP}
                             Creates parent directories. Auto-named if omitted.
   --aspect 1:1|16:9|9:16|4:3|3:4
   --quality <tier>          OpenPixo Cloud images only: published quality tier
-                            (gpt-image-2 accepts low|medium|high). Omit to let the
+                            (such as low|medium|high). Omit to let the
                             model's own default tier decide — tiers are priced
                             differently, so this is a billing choice.
   --resolution <res>        OpenPixo Cloud images only: published output resolution

@@ -2,7 +2,7 @@
 name: image-poster
 description: |
   Single-image generation skill for posters, key art, and editorial
-  illustrations. Defaults to gpt-image-2 but is provider-agnostic — the
+  illustrations. Defaults to gpt-image-2.5-flare but is provider-agnostic — the
   same workflow drives Flux, Imagen, or Midjourney via the active
   upstream tooling. Output is one or more PNG/JPEG files saved to the
   project folder.
@@ -92,7 +92,7 @@ picks it up automatically.
 
 Reply with a one-paragraph summary of the prompt you used and the
 filename returned by the dispatcher (e.g. *I generated `hero-poster.png`
-with `gpt-image-2` at 1:1.*). Do **not** emit an `<artifact>` tag.
+with `gpt-image-2.5-flare` at 1:1.*). Do **not** emit an `<artifact>` tag.
 
 ## Hard rules
 

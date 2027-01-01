@@ -10,7 +10,7 @@ describe('the image models the user can pick for the agent', () => {
     const choices = agentImageModelChoices({ usableProviders: ['openai', 'codex-cli'], signedIn: true, selected: undefined });
     expect(choices.selected).toBeNull();
     expect(choices.automatic).toBe('codex-image');
-    expect(choices.options.map((option) => option.id)).toEqual(['codex-image', 'gpt-image-2', 'dall-e-3', 'openpixo-image']);
+    expect(choices.options.map((option) => option.id)).toEqual(['codex-image', 'gpt-image-2.5-flare', 'dall-e-3', 'openpixo-image']);
     expect(choices.options.at(-1)).toMatchObject({ hosted: true, available: true });
     // Edits need a reference image, so they cannot be the default model.
     expect(choices.options.some((option) => option.id === 'openpixo-image-edit')).toBe(false);
@@ -23,10 +23,10 @@ describe('the image models the user can pick for the agent', () => {
   });
 
   it('keeps a saved pick that cannot run in the list, marked, with the reason', () => {
-    const choices = agentImageModelChoices({ usableProviders: ['codex-cli'], signedIn: false, selected: 'gpt-image-2' });
-    expect(choices.selected).toBe('gpt-image-2');
+    const choices = agentImageModelChoices({ usableProviders: ['codex-cli'], signedIn: false, selected: 'gpt-image-2.5-flare' });
+    expect(choices.selected).toBe('gpt-image-2.5-flare');
     expect(choices.selectedUnavailable).toBe('not-connected');
-    expect(choices.options.find((option) => option.id === 'gpt-image-2')).toMatchObject({ available: false });
+    expect(choices.options.find((option) => option.id === 'gpt-image-2.5-flare')).toMatchObject({ available: false });
     expect(agentImageModelChoices({ usableProviders: ['codex-cli'], signedIn: false, selected: 'openpixo-image' }).selectedUnavailable).toBe('needs-art-budget');
     expect(agentImageModelChoices({ usableProviders: ['codex-cli'], signedIn: false, selected: 'flux-dev-fal' }).selected).toBe('flux-dev-gateway');
   });
