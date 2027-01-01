@@ -69,7 +69,7 @@ import { promisify } from 'node:util';
 import { Agent as UndiciAgent } from 'undici';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import { load as loadHtml } from 'cheerio';
-import { ImageOutputSizeError, isOpenPixoRemoveBgService, OPENPIXO_REMOVE_BG_PROMPT, SETTINGS_MEDIA_PROVIDERS_PATH, type GeneratedProjectAssetFile, type MediaDrawnBox, type MediaSheetPiece, type MediaSheetResult, type OpenPixoGenerationAspect, type OpenPixoGenerationResolution, type ProjectMetadata, hostedResolution } from '@openpixo/contracts';
+import { ImageOutputSizeError, isOpenPixoRemoveBgService, OPENPIXO_GENERATION_DEFAULT_RESOLUTION, OPENPIXO_IMAGE_SIZES, OPENPIXO_REMOVE_BG_PROMPT, parseOpenPixoResolution, SETTINGS_MEDIA_PROVIDERS_PATH, type GeneratedProjectAssetFile, type MediaDrawnBox, type MediaSheetPiece, type MediaSheetResult, type OpenPixoGenerationAspect, type OpenPixoGenerationResolution, type ProjectMetadata, hostedResolution } from '@openpixo/contracts';
 import {
   findRealTagOffset,
   HTML_TAG_PATTERNS,
@@ -1252,7 +1252,7 @@ async function renderOpenAIImage(ctx: MediaContext, credentials: ProviderConfig)
   const body: Record<string, unknown> = {
     prompt: ctx.prompt || 'A high-quality reference image.',
     n: 1,
-    size: openaiSizeFor(ctx.model, ctx.aspect),
+    size: ctx.model === 'gpt-image-2.5-flare' ? hostedImageSizeFor(ctx.aspect, ctx.resolution) : openaiSizeFor(ctx.model, ctx.aspect),
   };
   // For non-Azure calls, include `model` in the body. Azure infers it
   // from the deployment in the path so omitting it keeps payloads
@@ -1274,8 +1274,8 @@ async function renderOpenAIImage(ctx: MediaContext, credentials: ProviderConfig)
     body.response_format = 'b64_json';
     body.quality = ctx.model === 'dall-e-3' ? 'hd' : 'standard';
   } else {
-    // gpt-image-* accepts quality 'high' | 'medium' | 'low'.
-    body.quality = 'high';
+    // The same picture as OpenPixo credits buy: that model, medium quality, those sizes. High costs four times as much.
+    body.quality = 'medium';
   }
 
   const headers: Record<string, string> = {
@@ -1607,6 +1607,13 @@ function buildOpenAIImageEditUrl(baseUrl: string): string {
 
 function buildOpenAIVideoUrl(baseUrl: string): string {
   return buildOpenAICompatibleGenerationUrl(baseUrl, 'videos');
+}
+
+/** The size a hosted picture of this shape has, 1K unless the caller names 2K or 4K. */
+function hostedImageSizeFor(aspect?: string, resolution?: string): string {
+  const sizes = OPENPIXO_IMAGE_SIZES[parseOpenPixoResolution(resolution) ?? OPENPIXO_GENERATION_DEFAULT_RESOLUTION];
+  const { width, height } = sizes[aspect as OpenPixoGenerationAspect] ?? sizes['1:1'];
+  return `${width}x${height}`;
 }
 
 function openaiSizeFor(model: string, aspect?: string): string {

@@ -1577,7 +1577,7 @@ ${OPENPIXO_CLI_HELP}
                             (such as low|medium|high). Omit to let the
                             model's own default tier decide — tiers are priced
                             differently, so this is a billing choice.
-  --resolution <res>        OpenPixo Cloud images only: published output resolution
+  --resolution <res>        OpenPixo Cloud and OpenAI images only: published output resolution
                             (e.g. 1K, 2K). Must name a resolution the model publishes
                             for --aspect. Omit to use the model's default profile.
   --length <seconds>        Video length.
