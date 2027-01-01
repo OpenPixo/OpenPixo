@@ -61,6 +61,17 @@ export function createGodotErrorCollector(options: GodotErrorCollectorOptions = 
 }
 
 /**
+ * Why a round on the fast clock has no picture, when Godot named no error. Godot says its version first of all, and
+ * again when it crashes. Without that, and without the file of the round, the engine never ran and nothing is known
+ * about the game. Its console program only prints `CreateProcess failed, error N` when Windows refuses to start it.
+ */
+export function godotRoundMissingText(log: string, exitCode: number | null, wroteRound: boolean): string {
+  if (wroteRound || /Godot Engine v\d/.test(log)) return 'The Godot round never started. Check the log and the project autoloads.';
+  const said = log.replace(/\x1b\[[0-9;]*m/g, '').trim().split(/\s*\r?\n\s*/).at(-1)!.slice(0, 300).replace(/\.$/, '');
+  return `Godot itself did not start (exit code ${exitCode ?? 'unknown'}${said ? `: ${said}` : ', and it printed nothing'}). The game was not judged, so do not look for a fault in it. Run the playtest again. If Godot still does not start, tell the user.`;
+}
+
+/**
  * Whether a Godot project has C#: a `.csproj` or `.sln` in its folder (Godot
  * writes one when C# is added) or the C# feature in `project.godot`. Read at run
  * time, not from the stored engine profile, which may predate the first script.
