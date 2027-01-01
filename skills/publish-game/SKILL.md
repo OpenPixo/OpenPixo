@@ -44,7 +44,7 @@ pixo:
 
 Add `--project <id>` when `PIXO_PROJECT_ID` is absent, `--title <text>` (up to 80 characters) to name the game, and `--no-build` to upload the existing build output as it is. Never pass `--accept-terms` or `--pay-extra-game` yourself: they are the creator's agreement and the creator's credits.
 
-To send a single offline file instead of a link, `pixo game export --out releases/game.html --json` bundles a single-page web build into one standalone HTML file. For a Windows app, see [A Windows desktop build](#a-windows-desktop-build).
+To send a single offline file instead of a link, `pixo game export --out releases/game.html --json` bundles a single-page web build into one standalone HTML file, with its PNG pictures packed smaller and the same pixels. For a Windows app, see [A Windows desktop build](#a-windows-desktop-build).
 
 Other commands:
 

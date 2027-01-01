@@ -8,8 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import JSZip from 'jszip';
+import sharp from 'sharp';
 import type { PublicGameFile } from '@openpixo/contracts';
-import { GAME_EXPORT_FILES_HEADER, GAME_EXPORT_ROOT_PATHS_HEADER, type GameExportStatusResponse } from '@openpixo/contracts';
+import { GAME_EXPORT_FILES_HEADER, GAME_EXPORT_LIMITS, GAME_EXPORT_ROOT_PATHS_HEADER, GAME_EXPORT_SAVED_HEADER, type GameExportStatusResponse } from '@openpixo/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeDatabase, openDatabase, updateProject } from '../../src/db.js';
 import { sendApiError } from '../../src/http/api-errors.js';
@@ -138,6 +139,52 @@ describe('exporting a web game as one offline file', () => {
     expect(Object.keys((await JSZip.loadAsync(await zip.arrayBuffer())).files)).toEqual(expect.arrayContaining(['art/boat.fbx', 'art/sea.glsl', 'art/film.mp4']));
     await expect(collectBundle({ rootDir: path.join(projectDir, 'dist'), staticRoot: false })).rejects.toMatchObject({ code: 'PUBLISH_REFUSED' });
   });
+
+  // 2027-01-02: of a 536 MB game 513 MB were PNG pictures, and each export carried them at full size.
+  it('sends the pictures packed smaller under their own names and leaves the project alone', async () => {
+    const art = path.join(projectDir, 'dist', 'art', 'hero.png');
+    const before = await sharp(Buffer.from(Array.from({ length: 120 * 90 * 4 }, (_, at) => at % 4 === 3 ? 255 : Math.floor(at / 7) % 256)),
+      { raw: { width: 120, height: 90, channels: 4 } }).png().toBuffer();
+    await writeFile(art, before);
+    const zip = await request('POST', { format: 'zip' });
+    const inside = await (await JSZip.loadAsync(await zip.arrayBuffer())).file('art/hero.png')!.async('nodebuffer');
+    expect(inside.length).toBeLessThan(before.length);
+    expect(zip.headers.get(GAME_EXPORT_SAVED_HEADER)).toBe(String(before.length - inside.length));
+    const pixels = (bytes: Buffer) => sharp(bytes).ensureAlpha().raw().toBuffer();
+    expect((await pixels(inside)).equals(await pixels(before))).toBe(true);
+    const html = await (await request('POST', {})).text();
+    // The page hands the picture to the game with this type, so it has to be the real one.
+    expect(html).toContain(`"art/hero.png":["image/webp","${inside.toString('base64')}"]`);
+    expect((await readFile(art)).equals(before)).toBe(true);
+  });
+
+  it('packs by what the engine shows of a picture', async () => {
+    const clear = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 200, g: 40, b: 10, alpha: 0 } } }).png({ compressionLevel: 0 }).toBuffer();
+    await writeFile(path.join(projectDir, 'dist', 'art', 'hero.png'), clear);
+    expect(Number((await request('POST', { format: 'zip' })).headers.get(GAME_EXPORT_SAVED_HEADER))).toBeGreaterThan(0);
+    // The effects player draws with its own shader, also on top of Phaser.
+    await mkdir(path.join(projectDir, 'dist', 'effects', 'art'), { recursive: true });
+    await writeFile(path.join(projectDir, 'dist', 'effects', 'art', 'glow.png'), clear);
+    const archive = await JSZip.loadAsync(await (await request('POST', { format: 'zip' })).arrayBuffer());
+    expect((await archive.file('effects/art/glow.png')!.async('nodebuffer')).equals(clear)).toBe(true);
+    await writeFile(path.join(projectDir, 'package.json'), JSON.stringify({ scripts: { build: 'vite build' }, dependencies: { three: '0.180.0' } }));
+    expect((await request('POST', { format: 'zip' })).headers.get(GAME_EXPORT_SAVED_HEADER)).toBe('0');
+  });
+
+  it('counts a game by what it exports, not by what lies in the project', async () => {
+    const flat = await sharp({ create: { width: 5400, height: 5000, channels: 3, background: 'teal' } }).png({ compressionLevel: 0 }).toBuffer();
+    expect(flat.length * 2).toBeGreaterThan(GAME_EXPORT_LIMITS.totalBytes);
+    for (const name of ['sky', 'sea']) await writeFile(path.join(projectDir, 'dist', 'art', `${name}.png`), flat);
+    const zip = await request('POST', { format: 'zip' });
+    expect(zip.status).toBe(200);
+    expect(Number(zip.headers.get('content-length'))).toBeLessThan(1024 * 1024);
+    // What cannot be packed still counts in full.
+    const film = await open(path.join(projectDir, 'dist', 'art', 'film.mp4'), 'w');
+    await film.truncate(GAME_EXPORT_LIMITS.totalBytes); await film.close();
+    const refused = await request('POST', { format: 'zip' });
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ error: { code: 'GAME_EXPORT_TOO_LARGE' } });
+  }, 30_000);
 
   it('offers those files for a static export and leaves them out of a public link', async () => {
     await rm(path.join(projectDir, 'package.json'));

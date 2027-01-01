@@ -7,6 +7,8 @@
  *   GET  /api/projects/:id/game/export  → GameExportStatusResponse
  *   POST /api/projects/:id/game/export  → HTML or a hosting ZIP (an attachment), or an error
  *
+ * PNG pictures leave as lossless WebP under their own names, and the project keeps its PNG files.
+ *
  * Files that stop an export come back as `VALIDATION_FAILED` (422), named in the message
  * and in `error.details.refusedFiles`.
  *
@@ -54,6 +56,9 @@ export interface GameExportRequest {
 /** Response header on a successful export: how many built files the HTML carries. */
 export const GAME_EXPORT_FILES_HEADER = 'x-openpixo-export-files';
 
+/** Response header on a successful export: how many bytes its PNG pictures became smaller, with the same pixels. */
+export const GAME_EXPORT_SAVED_HEADER = 'x-openpixo-export-saved-bytes';
+
 /** Set to `1` on a ZIP whose page or code asks for the game's files at the top of the site, so it breaks in a subfolder. */
 export const GAME_EXPORT_ROOT_PATHS_HEADER = 'x-openpixo-export-root-paths';
 
@@ -68,7 +73,7 @@ export const GAME_EXPORT_ERROR_CODES = [
 ] as const;
 export type GameExportErrorCode = (typeof GAME_EXPORT_ERROR_CODES)[number];
 
-/** What the export may embed. A single page past this is slow to open and awkward to send. */
+/** What the export may embed, counted with its pictures packed. A single page past this is slow to open and awkward to send. */
 export const GAME_EXPORT_LIMITS = { totalBytes: 150 * 1024 * 1024, files: 2000 } as const;
 
 /** The exported file's name: the game's title, made safe for every file system. */

@@ -34,6 +34,11 @@ export function mimeForPath(relative: string): string {
   return MIME[relative.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream';
 }
 
+/** The type of a file in the page. An export packs its pictures as WebP and keeps their names (`export-pictures.ts`). */
+function mimeOf(key: string, bytes: Buffer): string {
+  return bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : mimeForPath(key);
+}
+
 /** A page reference as a key of `files`, or null when it points outside the build. */
 function localKey(reference: string, files: ReadonlyMap<string, Buffer>, from = ''): string | null {
   if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/iu.test(reference)) return null;
@@ -51,7 +56,8 @@ function localKey(reference: string, files: ReadonlyMap<string, Buffer>, from = 
 }
 
 function dataUri(key: string, files: ReadonlyMap<string, Buffer>): string {
-  return `data:${mimeForPath(key)};base64,${files.get(key)!.toString('base64')}`;
+  const bytes = files.get(key)!;
+  return `data:${mimeOf(key, bytes)};base64,${bytes.toString('base64')}`;
 }
 
 /** Inline code must not end its own script element. */
@@ -195,7 +201,7 @@ export function buildPlayableHtml(indexHtml: string, files: ReadonlyMap<string, 
   const embedded: Record<string, [string, string]> = {};
   for (const [key, bytes] of files) {
     if (key === 'index.html' || inlined.has(key)) continue;
-    embedded[key] = [mimeForPath(key), bytes.toString('base64')];
+    embedded[key] = [mimeOf(key, bytes), bytes.toString('base64')];
   }
   const loader = `<script>${LOADER.replace('__FILES__', () => JSON.stringify(embedded).replace(/</gu, '\\u003c'))}</script>`;
   const head = $('head')[0]?.sourceCodeLocation?.startTag?.endOffset;

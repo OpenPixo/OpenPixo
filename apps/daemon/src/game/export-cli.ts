@@ -6,7 +6,7 @@
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { GAME_EXPORT_FILES_HEADER, GAME_EXPORT_ROOT_PATHS_HEADER, PRODUCT_CLI_NAME, type GameExportRequest, type GameVerifyContext } from '@openpixo/contracts';
+import { GAME_EXPORT_FILES_HEADER, GAME_EXPORT_ROOT_PATHS_HEADER, GAME_EXPORT_SAVED_HEADER, PRODUCT_CLI_NAME, type GameExportRequest, type GameVerifyContext } from '@openpixo/contracts';
 import { resolveDaemonUrl } from '../daemon-url.js';
 import { suggestedExportFilename } from '../export-cli-request.js';
 import { FILE_REVIEW_USAGE, readPublicSelection } from '../publish/file-selection-cli.js';
@@ -17,6 +17,7 @@ import { gameToolResolver } from './verify.js';
 export const GAME_EXPORT_USAGE = `${PRODUCT_CLI_NAME} game export [--project <id>] [--out <file>] [--zip] [--no-build] [--json]
   Builds the web game and writes it as one HTML file that plays offline (double-click it, or send it).
   --zip writes the same public files as a ZIP for hosting.
+  PNG pictures are packed smaller with the same pixels and keep their names. The project's own files stay as they are.
   ${FILE_REVIEW_USAGE}
   Default output: exports/<game title>.html under the current folder.`;
 
@@ -77,13 +78,15 @@ export async function runGameExportCli(args: string[]): Promise<void> {
       throw new Error('The default exports folder is a link. Choose a destination with --out.');
     }
     await writeFile(out, bytes, { flag: values.out === undefined ? 'wx' : 'w' });
-    const files = Number(response.headers.get(GAME_EXPORT_FILES_HEADER) ?? 0);
+    const files = Number(response.headers.get(GAME_EXPORT_FILES_HEADER) ?? 0), savedBytes = Number(response.headers.get(GAME_EXPORT_SAVED_HEADER) ?? 0);
+    const mb = (size: number) => `${(size / (1024 * 1024)).toFixed(1)} MB`;
     const warning = response.headers.get(GAME_EXPORT_ROOT_PATHS_HEADER)
       ? 'The game asks for its files at the top of the site, so in a subfolder, as on itch.io, it stays blank or loses pictures and sounds. Use relative paths, then export again.' : undefined;
     if (warning && !json) console.error(`Warning: ${warning}`);
-    if (json) process.stdout.write(`${JSON.stringify({ path: out, bytes: bytes.length, files, ...(warning ? { warning } : {}) }, null, 2)}\n`);
-    else if (values.zip) console.log(`Exported: ${out} (${files} files for hosting).`);
-    else console.log(`Exported: ${out} (${(bytes.length / (1024 * 1024)).toFixed(1)} MB, ${files} files inside). Double-click it to play; it needs no internet.`);
+    if (json) process.stdout.write(`${JSON.stringify({ path: out, bytes: bytes.length, files, savedBytes, ...(warning ? { warning } : {}) }, null, 2)}\n`);
+    else if (values.zip) console.log(`Exported: ${out} (${mb(bytes.length)}, ${files} files for hosting).`);
+    else console.log(`Exported: ${out} (${mb(bytes.length)}, ${files} files inside). Double-click it to play; it needs no internet.`);
+    if (!json && savedBytes >= 1024 * 1024) console.log(`Its pictures are ${mb(savedBytes)} smaller than in the project, with the same pixels.`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (json) process.stdout.write(`${JSON.stringify({ error: { message, code: (error as { code?: string }).code } })}\n`);

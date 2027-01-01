@@ -87,6 +87,7 @@ Inspect the actual `pixo game verify` build command and output: detection may ch
 
 Read the existing Vite config and build script. Always keep `--configLoader native` on Vite commands (`npx vite build --configLoader native --base=./`) so Windows sandboxes never fail with esbuild parent-directory traversal (`Cannot read directory "../../../../../.."`). Write any custom Vite config as `vite.config.mjs`.
 For a single self-contained offline HTML file instead of a multi-file ZIP, run `pixo game export --out releases/game.html --json`.
+For a ZIP of a web game, `pixo game export --zip --out releases/game.zip --json` builds it with relative paths and packs its PNG pictures into fewer bytes: the same pixels as lossless WebP, still named `.png`, which browsers read. The project keeps its PNG files. Inspect and test that ZIP as below.
 Keep bundler-imported asset URLs as returned; files under `public/` omit `public/` in their served URL (`assets/...`, never leading `/assets/...` on subpath hosts like itch.io—including `GLTFLoader.load('assets/hero.glb')` in Three.js!).
 
 ```ts

@@ -75,6 +75,20 @@ it('exports a hosting ZIP from the same edited file list', async () => {
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+it('says how much smaller the pictures of an exported game became', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'openpixo-packed-export-'));
+  try {
+    const out = path.join(dir, 'game.html'), saved = 30 * 1024 * 1024;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('game', { headers: { 'x-openpixo-export-files': '12', 'x-openpixo-export-saved-bytes': String(saved) } })));
+    const written = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    await runGameExportCli(['export', '--no-build', '--out', out, '--json']);
+    expect(JSON.parse(String(written.mock.calls[0]![0]))).toEqual({ path: out, bytes: 4, files: 12, savedBytes: saved });
+    written.mockRestore();
+    await runGameExportCli(['export', '--no-build', '--out', out]);
+    expect(output.mock.calls.flat().join('\n')).toContain('30.0 MB smaller than in the project, with the same pixels');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 it('publishes, waits for the job and prints the final status as JSON', async () => {
   const final = status(finished, { game });
   replies([202, { job: running }], [200, status({ ...running, phase: 'uploading', filesDone: 1, filesTotal: 2 })], [200, status(finished)], [200, final]);
