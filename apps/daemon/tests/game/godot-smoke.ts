@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { copyFile, cp } from 'node:fs/promises';
+import { copyFile, cp, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -43,4 +43,14 @@ export async function godotSmokeRunner(executable: string, scratch: string, proj
     exec(godot, ['--headless', '--path', project, ...args], { env: { ...env, ...extra }, timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true })
       // Which check failed is in what Godot said, and that is not part of the error's own words.
       .catch((error: Error & { stdout?: string; stderr?: string }) => { error.message += `\n${error.stdout ?? ''}\n${error.stderr ?? ''}`.slice(-4000); throw error; });
+}
+
+/** The warnings about scripts that this Godot can turn into errors, in its own words, so that those of a later version are among them. */
+export async function godotWarnings(executable: string, scratch: string): Promise<{ names: string[]; /** Since 4.6 a game can have its add-ons checked and others not. */ perFolder: boolean }> {
+  const ask = path.join(scratch, 'ask');
+  await mkdir(ask);
+  await writeFile(path.join(ask, 'project.godot'), 'config_version=5\n');
+  await writeFile(path.join(ask, 'ask.gd'), 'extends SceneTree\nfunc _init() -> void:\n\tfor one in ProjectSettings.get_property_list():\n\t\tif one.name.begins_with("debug/gdscript/warnings/") and one.type == TYPE_INT:\n\t\t\tprint("warning ", one.name.get_file())\n\tprint("folders ", ProjectSettings.has_setting("debug/gdscript/warnings/directory_rules"))\n\tquit()\n');
+  const { stdout } = await (await godotSmokeRunner(executable, scratch, ask))(['-s', 'ask.gd']);
+  return { names: [...stdout.matchAll(/^warning (\w+)/gmu)].map(match => match[1]!), perFolder: /^folders true/mu.test(stdout) };
 }

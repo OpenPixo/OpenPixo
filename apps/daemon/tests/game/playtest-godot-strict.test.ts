@@ -7,7 +7,7 @@ import type { EngineProfile } from '@openpixo/contracts';
 import { playtestGame } from '../../src/game/playtest.js';
 import { withoutGodotWarnings } from '../../src/game/playtest-godot-tools.js';
 import { verifyGame } from '../../src/game/verify.js';
-import { godotSmokeRunner } from './godot-smoke.js';
+import { godotWarnings } from './godot-smoke.js';
 
 /** `PIXO_TEST_GODOT` names a Godot 4 executable. */
 const GODOT = process.env.PIXO_TEST_GODOT;
@@ -76,15 +76,9 @@ let perFolder = false;
 beforeAll(async () => {
   if (!GODOT) return;
   root = await mkdtemp(path.join(tmpdir(), 'pixo-godot-strict-'));
-  // The engine names its own warnings, so that those of a later version are among them.
-  const ask = path.join(root, 'ask');
-  await mkdir(ask);
-  await writeFile(path.join(ask, 'project.godot'), 'config_version=5\n');
-  await writeFile(path.join(ask, 'ask.gd'), 'extends SceneTree\nfunc _init() -> void:\n\tfor one in ProjectSettings.get_property_list():\n\t\tif one.name.begins_with("debug/gdscript/warnings/") and one.type == TYPE_INT:\n\t\t\tprint("warning ", one.name.get_file())\n\tprint("folders ", ProjectSettings.has_setting("debug/gdscript/warnings/directory_rules"))\n\tquit()\n');
-  const { stdout } = await (await godotSmokeRunner(GODOT, root, ask))(['-s', 'ask.gd']);
-  const names = [...stdout.matchAll(/^warning (\w+)/gmu)].map(match => match[1]!);
+  const warnings = await godotWarnings(GODOT, root), { names } = warnings;
   expect(names).toEqual(expect.arrayContaining(['untyped_declaration', 'inferred_declaration', 'integer_division', 'unsafe_method_access', 'return_value_discarded']));
-  perFolder = /^folders true/mu.test(stdout);
+  perFolder = warnings.perFolder;
   all = names.map(name => `gdscript/warnings/${name}=2\n`).join('');
 }, 60_000);
 afterAll(async () => { if (root) await rm(root, { recursive: true, force: true, maxRetries: 3 }); });

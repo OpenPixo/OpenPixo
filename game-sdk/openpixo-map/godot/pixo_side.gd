@@ -196,7 +196,7 @@ func build() -> Node2D:
 		depth += 1
 	var sides := StaticBody2D.new()
 	sides.name = "Sides"
-	for side in [[Vector2.ZERO, Vector2.RIGHT], [Vector2(size.x, 0), Vector2.LEFT]]:
+	for side: Array in [[Vector2.ZERO, Vector2.RIGHT], [Vector2(size.x, 0), Vector2.LEFT]]:
 		_edge = CollisionShape2D.new()
 		_edge.shape = WorldBoundaryShape2D.new()
 		_edge.shape.normal = side[1]

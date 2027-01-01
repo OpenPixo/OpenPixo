@@ -44,7 +44,7 @@ func open(dir: String) -> bool:
 	if bin.is_empty():
 		push_error("%s misses its positions" % dir)
 		return false
-	for n in data.pics:
+	for n: String in data.pics:
 		var image := Image.new()
 		if image.load_png_from_buffer(FileAccess.get_file_as_bytes(dir + "/" + data.pics[n].file)) != OK:
 			push_error("%s misses %s" % [dir, data.pics[n].file])
@@ -53,7 +53,7 @@ func open(dir: String) -> bool:
 		image.fix_alpha_edges()
 		image.generate_mipmaps()
 		_pictures[n] = ImageTexture.create_from_image(image)
-	for n in data.tracks:
+	for n: String in data.tracks:
 		var track: Dictionary = data.tracks[n]
 		var raw := bin.slice(int(track.at), int(track.at) + int(track.bytes)).decompress(int(track.raw), FileAccess.COMPRESSION_DEFLATE)
 		var corners := int(track.rows) * int(track.cols)
@@ -87,7 +87,7 @@ func take_off(slot: String) -> void:
 
 ## Changes into a saved outfit.
 func put_on_outfit(outfit: String) -> bool:
-	for o in data.get("outfits", []):
+	for o: Dictionary in data.get("outfits", []):
 		if o.name == outfit:
 			wear = o.wear.duplicate()
 			return true
@@ -252,7 +252,7 @@ func _places(track: String, picture: String, expression: String, helmet: bool) -
 	var shift := Vector2(p.x, p.y)
 	if helmet and t.has("off"): shift += Vector2(t.off[expression][0], t.off[expression][1])
 	var out := PackedVector2Array()
-	for i in source.size() / 2: out.append((Vector2(source[i * 2], source[i * 2 + 1]) - shift) / Vector2(p.w, p.h))
+	for i in source.size() >> 1: out.append((Vector2(source[i * 2], source[i * 2 + 1]) - shift) / Vector2(p.w, p.h))
 	_uv[key] = out
 	return out
 
