@@ -367,14 +367,12 @@ func style(title: String, area: Rect2, margin: int) -> void:
     'stretched ui/cramped.png', 'stretched ui/panel.png', 'stretched ui/panel.png', 'stretched ui/potion.png', 'stretched ui/puppet.png', 'stretched ui/wings.png']);
 });
 
-it.runIf(GODOT)('compares a game whose own rules refuse the script that looks at it, only without measures', { timeout: 120_000 }, async () => {
+it.runIf(GODOT)('measures a game that takes script warnings as errors as well', { timeout: 120_000 }, async () => {
   await writeFile(path.join(game, 'screen.txt'), '2');
   await writeFile(path.join(game, 'project.godot'), PROJECT + '[debug]\ngdscript/warnings/untyped_declaration=2\ngdscript/warnings/integer_division=2\n');
   try {
     const result = await verifyGame({ profile, projectDir: game, artifactDir, resolveTool: () => GODOT!, request: { steps: ['run'], screenshot: true, waitMs: 300, compare: TARGET } });
-    expect(result.steps[0]!.message).toBeUndefined();
-    expect(result).toMatchObject({ status: 'passed', comparison: { target: TARGET } });
-    expect(result).not.toHaveProperty('drawing');
+    expect(result).toMatchObject({ comparison: { target: TARGET }, drawing: FAULTS });
   } finally { await writeFile(path.join(game, 'project.godot'), PROJECT); }
 });
 

@@ -233,7 +233,7 @@ export async function verifyGame(options: {
         if (godotRunsAtRoot(argv) && (needsCopy || compareFile)) {
           const made = await copyGodotGame(options.projectDir, movieDir, command.cwd, viewport).catch(error => { if (needsCopy) throw error; return null; });
           if (made) game = { dir: made.copy, cwd: '.' };
-          if (made && compareFile) drawnInGodot = await watchGodotScreen(made.copy, made.config, Math.ceil(recordedMs * GODOT_MOVIE_FPS / 1000) - 1);
+          if (made && compareFile) drawnInGodot = await watchGodotScreen(made, Math.ceil(recordedMs * GODOT_MOVIE_FPS / 1000) - 1);
         }
       }
       step.argv = argv;

@@ -332,7 +332,7 @@ it.each([[true, '.'], [false, '.'], [true, 'client']] as const)('isolates Godot 
     assert.notEqual(process.cwd(), ${JSON.stringify(game)});
     assert.match(fs.readFileSync('project.godot','utf8'), /Existing/);
     assert.match(fs.readFileSync('override.cfg','utf8'), /config\\/name="test"/);
-    const schedule = fs.readdirSync('.').find(name => /^pixo_input_.*[.]json$/.test(name));
+    const schedule = fs.readdirSync('addons').map(name => 'addons/' + name + '/input.json').find(file => fs.existsSync(file));
     assert(schedule);
     assert(JSON.parse(fs.readFileSync(schedule)).events.length > 1);
     fs.writeFileSync(process.argv[process.argv.indexOf('--write-movie')+1], Buffer.from('${movie(30)}','base64'));

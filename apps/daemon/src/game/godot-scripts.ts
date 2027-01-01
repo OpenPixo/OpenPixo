@@ -8,25 +8,26 @@ import path from 'node:path';
  */
 const MARK = 'PIXO_UNREADABLE_SCRIPT';
 // The names go where Godot's errors go. On the other stream one could land between an error and its line number.
+// A game can take every warning as an error, also in this file, which lies outside of it: each type is written out and no value is dropped.
 const LOADER = `extends SceneTree
 
 func _initialize() -> void:
-	for file in _scripts("res://"):
-		var script := load(file) as Script
+	for file: String in _scripts("res://"):
+		var script: Script = load(file) as Script
 		if script == null or not (script.can_instantiate() or script.is_abstract()): printerr("${MARK} ", file)
 	quit()
 
 func _scripts(folder: String) -> PackedStringArray:
-	var found := PackedStringArray()
+	var found: PackedStringArray = PackedStringArray()
 	if FileAccess.file_exists(folder.path_join(".gdignore")): return found
-	for file in DirAccess.get_files_at(folder):
-		if file.get_extension() == "gd" and not _for_the_editor(folder.path_join(file)): found.append(folder.path_join(file))
-	for name in DirAccess.get_directories_at(folder):
-		if not name.begins_with(".") and folder.path_join(name) != "res://addons": found.append_array(_scripts(folder.path_join(name)))
+	for file: String in DirAccess.get_files_at(folder):
+		if file.get_extension() == "gd" and not _for_the_editor(folder.path_join(file)): found.append_array([folder.path_join(file)])
+	for inner: String in DirAccess.get_directories_at(folder):
+		if not inner.begins_with(".") and folder.path_join(inner) != "res://addons": found.append_array(_scripts(folder.path_join(inner)))
 	return found
 
 func _for_the_editor(file: String) -> bool:
-	var text := FileAccess.get_file_as_string(file)
+	var text: String = FileAccess.get_file_as_string(file)
 	return "EditorPlugin" in text or "EditorScript" in text or "EditorInterface" in text
 `;
 
