@@ -6,11 +6,13 @@ import { useT } from '../../i18n';
 import { projectRawUrl } from '../../providers/registry';
 import { Icon } from '../Icon';
 import { GameRunButton, GameRunNotice, useGameRunController } from '../game/GameRun';
+import { GameHudSummary } from '../game/GameHud';
 import { GameMapsSummary, useGameMaps } from '../game/GameMaps';
 import { GameVerifyNotice, GameVerifySummary, useGameVerify } from '../game/GameVerify';
 import { GamePlaytestEditor, GamePlaytestNotice, GamePlaytestSummary, useGamePlaytest } from '../game/GamePlaytest';
 import { GameMarkButton, GameMarkSheet, useGameMark, type ShowAi } from '../game/GameMark';
 import { gameHasKeys, gamepadActive, giveKeysAfterClick, giveKeysToGame } from '../game/game-keys';
+import { useGameHud } from '../game/useGameHud';
 import { tellGamePage, useNewVersion } from '../game/useNewVersion';
 import { GameViewportSelect } from '../game/GameViewportSelect';
 import { GameStage, gameStageContent, type GameNotYet, type GameStageShot } from '../game/GameStage';
@@ -146,6 +148,17 @@ export function GameView({
   const playtest = useGamePlaytest({ projectId, enabled: verifyEnabled });
   const verify = useGameVerify({ projectId, replayAt: playtest.completedAt, filesKey: refreshKey, watch: !!agentRunning && !hidden, enabled: verifyEnabled, startRequest: start?.kind === 'verify' ? start.nonce : 0, viewport: playtest.viewport });
   const maps = useGameMaps(projectId, verifyEnabled && !hidden, refreshKey ?? 0);
+  // While the game is still planned or built for the first time, there is no fight to dress.
+  const hudEnabled = verifyEnabled && notYet === undefined;
+  // It tells what the last playtest showed, and an agent's is there by the end of its turn.
+  const hud = useGameHud(projectId, hudEnabled && !hidden, [refreshKey, playtest.completedAt, agentRunning].join());
+  const lastPlaytest = useRef<HTMLDivElement>(null);
+  const showPlaytest = () => {
+    const row = lastPlaytest.current?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    if (row?.getAttribute('aria-expanded') === 'false') row.click();
+    row?.scrollIntoView?.({ block: 'start' });
+    row?.focus({ preventScroll: true });
+  };
   const [editorOpen, setEditorOpen] = useState(false);
   const shareAvailable = useShareAvailable(projectId, runEnabled && !viewerOnly, refreshKey ?? 0);
   const [shareOpen, setShareOpen] = useState(false);
@@ -267,8 +280,9 @@ export function GameView({
         ) : null}
         <div className={styles.bottom} data-split={splitOpen ? 'true' : undefined} data-testid="panel-game-bottom">
           {verifyEnabled && !unfinishedCheck ? <GameVerifySummary verify={verify} now={now} /> : null}
-          {verifyEnabled ? <GamePlaytestSummary playtest={playtest} now={now} /> : null}
+          {verifyEnabled ? <div ref={lastPlaytest}><GamePlaytestSummary playtest={playtest} now={now} /></div> : null}
           {maps ? <GameMapsSummary found={maps} now={now} /> : null}
+          {hudEnabled && hud ? <GameHudSummary key={projectId} found={hud} playtest={playtest} now={now} readOnly={viewerOnly === true} onShowPlaytest={showPlaytest} onRefreshFiles={onRefreshFiles} /> : null}
           {hasTuning ? (
             <Disclosure label={t('gameTuning.tab')} testId="panel-game-tuning-toggle" disabled={held} open={!held && tuningOpen} onToggle={() => setTuningOpen((value) => !value)}>
               {(open) => (

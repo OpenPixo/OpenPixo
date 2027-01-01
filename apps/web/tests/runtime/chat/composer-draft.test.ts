@@ -47,6 +47,15 @@ describe('composer draft extras · 存取', () => {
     expect(back.context.skillIds).toEqual(['deck']);
   });
 
+  it('点选的专题跟着它的技能存下来,坏的那几条丢掉', () => {
+    const topic = { skillId: 'game-ui-hud', file: 'references/health-bars.md' };
+    saveComposerDraftExtras(KEY, extras({
+      context: { skillIds: ['game-ui-hud'], skillTopics: [topic, { skillId: 'game-ui-hud' }, null] as never, mcpServerIds: [], workspaceItems: [] },
+    }));
+    expect(loadComposerDraftExtras(KEY).context).toEqual({ skillIds: ['game-ui-hud'], skillTopics: [topic], mcpServerIds: [], workspaceItems: [] });
+    expect(sanitizeComposerDraftExtras({ context: { skillTopics: 'x' } }).context).not.toHaveProperty('skillTopics');
+  });
+
   it('从没存过的 key 什么都读不出来(而不是读出上一份)', () => {
     saveComposerDraftExtras(KEY, extras({ quotes: [{ id: 'q1', text: '存过的', messageId: 'm1' }] }));
 

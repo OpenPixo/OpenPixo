@@ -46,3 +46,12 @@
   white-space: nowrap;
 }
 
+/* A picked topic shows its whole name: the chip of its skill beside it may be cut short. */
+.topicName {
+  max-width: 150px;
+  overflow: hidden;
+  color: var(--text);
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

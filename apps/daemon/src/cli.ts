@@ -5767,7 +5767,7 @@ async function runRun(args) {
   ${PRODUCT_CLI_NAME} run start --project <projectId> [--conversation <id>] [--message "<text>"]
                [--prompt-file <path|->]
                [--client-request-id <id>]
-               [--skill <id>[,<id>]] [--plugin <id>] [--inputs <json>] [--grant-caps a,b]
+               [--skill <id>[/<topic>][,<id>]] [--plugin <id>] [--inputs <json>] [--grant-caps a,b]
                [--agent <id>] [--model <id>] [--reasoning <effort>] [--service-tier <id>]
                [--byok-protocol <protocol>] [--byok-base-url <url>]
                [--byok-api-version <version>] [--byok-key-env <env>] [--byok-keyless]
@@ -6072,7 +6072,19 @@ Common options:
       if (message) body.message = message;
       if (flags.plugin) body.pluginId = flags.plugin;
       if (flags.skill) {
-        const selectedSkillIds = splitCommaSeparatedIds(flags.skill);
+        const { pickedSkillTopics, skillFlagSelection } = await import('./services/skill-topics.js');
+        const { skillIds: selectedSkillIds, skillTopics } = skillFlagSelection(splitCommaSeparatedIds(flags.skill));
+        // The daemon leaves out a topic it does not know. Whoever typed one should hear about it.
+        for (const ref of skillTopics) {
+          const resp = await fetch(`${base}/api/skills/${encodeURIComponent(ref.skillId)}`, { headers: requestHeaders });
+          if (!resp.ok) return structuredHttpFailure(resp);
+          const skill = await resp.json();
+          if (pickedSkillTopics([ref], [skill]).length > 0) continue;
+          const known = (skill.subSkills ?? []).map((topic) => topic.id).join(', ');
+          console.error(`There is no topic ${ref.skillId}/${basename(ref.file, '.md')}. ${known ? `Topics of ${ref.skillId}: ${known}.` : `${ref.skillId} has no topics.`}`);
+          process.exit(2);
+        }
+        if (skillTopics.length > 0) body.context = { skillIds: selectedSkillIds, skillTopics };
         if (selectedSkillIds.length === 1) body.skillId = selectedSkillIds[0];
         if (selectedSkillIds.length > 1) {
           body.skillId = selectedSkillIds[0];
@@ -7336,6 +7348,7 @@ async function runResourceList(name, args) {
       for (const row of rows) {
         const label = row.title ?? row.name ?? row.id ?? row.label;
         console.log(`${row.id}\t${label}`);
+        for (const topic of row.subSkills ?? []) console.log(`  ${row.id}/${topic.id}\t${Object.values(topic.displayName).join(' · ')}`);
       }
       return;
     }
@@ -7370,8 +7383,8 @@ async function runSkills(args) {
   if (!args[0] || args[0] === 'help' || args.includes('--help') || args.includes('-h')) {
     console.log(`Usage:
   ${PRODUCT_CLI_NAME} skill install <https://github.com/owner/repo|github:owner/repo|https://…tar.gz|https://…tgz> [--json]
-  ${PRODUCT_CLI_NAME} skill list
-  ${PRODUCT_CLI_NAME} skill show <id>
+  ${PRODUCT_CLI_NAME} skill list             With the topics of each skill, as \`run start --skill <id>/<topic>\` takes them.
+  ${PRODUCT_CLI_NAME} skill show <id>        One skill with its topics (\`subSkills\`) and its text, as JSON.
   ${PRODUCT_CLI_NAME} skill uninstall <id>
 
 \`${PRODUCT_CLI_NAME} skills …\` remains an alias for compatibility.`);

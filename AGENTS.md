@@ -64,6 +64,7 @@ and [Windows setup](docs/windows-troubleshooting.md).
 | Places of isometric games, `pixo game map` | [Isometric maps](docs/isometric-maps.md) |
 | Ground and places of side-view games, `pixo game map` | [Side-view maps](docs/side-view-maps.md) |
 | Visual effects of games, `pixo game effect` | [Effects](docs/game-effects.md) |
+| Damage numbers, health bars and hearts, `pixo game hud` | [HUD treatments](docs/game-hud.md) |
 | Free music and sound effects for games | [Sound library](docs/sound-library.md) |
 | Free Chinese and English fonts for games | [Font library](docs/font-library.md) |
 | Characters, moving characters or SDK players | [Characters](docs/characters.md) |

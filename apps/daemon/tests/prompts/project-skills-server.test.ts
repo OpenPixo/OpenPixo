@@ -188,6 +188,48 @@ describe.each(RULES)('default skills on a project nobody configured, with the $r
     expect(indexedPath(prompt, 'game-feel-juice')).toBeNull();
     expect(indexedPath(prompt, 'player-controller-2d')).toBeTruthy();
   }, 30_000);
+
+  const TOPIC_LINE = /^The user picked the topic .*$/gmu;
+  const topicFile = (prompt: string) => prompt.match(TOPIC_LINE)?.[0].match(/`([^`]+\.md)`/u)?.[1] ?? '';
+
+  it('names the topic the user picked for one message, beside the cached prompt and only when it is one of that skill', async () => {
+    const context = await setup();
+    const skillIds = ['game-ui-hud'];
+    const without = await run(context, { skillIds });
+    expect(without.prompt).toContain('## Project skills');
+    expect(without.prompt).not.toMatch(TOPIC_LINE);
+
+    const picked = await run(context, { skillIds, context: { skillIds, skillTopics: [
+      { skillId: 'game-ui-hud', file: 'references/health-bars.md' },
+      { skillId: 'game-ui-hud', file: '../../../package.json' },
+      { skillId: 'game-ui-hud', file: 'SKILL.md' },
+      // A topic of a skill that is not part of this message.
+      { skillId: 'game-feel-juice', file: 'references/reward-moments.md' },
+      null,
+    ] } });
+    // The agent's session already has the stable prompt. It goes out again only when it changed.
+    expect(picked.prompt).not.toContain('## Project skills');
+    expect(picked.prompt.match(TOPIC_LINE)).toHaveLength(1);
+    expect(topicFile(picked.prompt)).toMatch(/^\.pixo-skills\/game-ui-hud-[0-9a-f]{10}\/references\/health-bars\.md$/u);
+    expect(await readFile(path.resolve(picked.cwd, topicFile(picked.prompt)), 'utf8')).toContain('en_name:');
+    expect(picked.prompt).not.toContain('package.json`');
+    expect(picked.events).toContain('"topics":["game-ui-hud/health-bars"]');
+
+    const next = await run(context, { skillIds });
+    expect(next.prompt).not.toMatch(TOPIC_LINE);
+    expect(next.events).not.toContain('"topics"');
+  }, 60_000);
+
+  it('names a picked topic in a planning turn by a path the planning tool opens', async () => {
+    const context = await setup({}, { planning: true });
+    const { prompt, cwd, mcp, scratch } = await run(context, { skillIds: ['game-ui-hud'], context: { skillTopics: [{ skillId: 'game-ui-hud', file: 'references/health-bars.md' }] } });
+    expect(prompt.match(TOPIC_LINE)?.[0]).toContain('`pixo_plan`');
+    const copy = path.join(context.dataDir, 'default-skill-fixtures', randomUUID() + '.json');
+    await writeFile(copy, scratch[path.basename(mcp!.mcpServers.pixo_plan!.env.PIXO_PLAN_SKILLS!)]!);
+    const read = await handlePlanRequest({ id: 1, method: 'tools/call', params: { name: 'plan', arguments: { action: 'read', path: topicFile(prompt) } } },
+      { project: cwd, projectId: context.projectId, token: 'none', base: started!.url, request: fetch, skills: planSkillFolders(copy) });
+    expect(JSON.stringify(read)).toContain('en_name:');
+  }, 30_000);
 });
 
 describe('server project skill composition', () => {

@@ -202,7 +202,8 @@ export type SkillSource = 'built-in' | 'user';
  * A focused job inside a skill, such as health bars inside the HUD skill: a
  * `references/<id>.md` side file whose frontmatter names it (`en_name`, `zh_name`).
  * Display data only. The chat labels a read of that file "<skill> › <sub-skill>";
- * sub-skills never enter the composed prompt. See specs/current/secondary-skills.md.
+ * sub-skills never enter the stable prompt, and a turn's own notes name only the ones the user
+ * picked for that message (`SkillTopicRef`). See specs/current/secondary-skills.md.
  */
 export interface SkillSubSkill {
   /** File stem: `health-bars` for `references/health-bars.md`. */

@@ -26,7 +26,9 @@ import type { Dict } from '../i18n/types';
 import {
   localizeSkillDescription,
   localizeSkillName,
+  localizeSubSkillName,
 } from '../i18n/content';
+import { toggleTopic, topicRefs, withTopics, type StagedSkill } from '../runtime/chat/skill-topics';
 import { useAnalytics } from '../analytics/provider';
 import {
   trackChatPanelClick,
@@ -51,7 +53,7 @@ import { fetchMcpServers } from "../state/mcp";
 import type { McpServerConfig } from "../state/mcp";
 import { listPlugins } from "../state/projects";
 import type { AppConfig, ChatAttachment, Project, ProjectFile, ProjectMetadata, SkillSummary } from "../types";
-import type { ContextItem, AppliedPluginSnapshot, ChatAnalyticsEntryFrom, ChatSessionMode, InstalledPluginRecord, ResearchOptions, RunContextSelection, WorkspaceContextItem } from '@openpixo/contracts';
+import type { ContextItem, AppliedPluginSnapshot, ChatAnalyticsEntryFrom, ChatSessionMode, InstalledPluginRecord, ResearchOptions, RunContextSelection, SkillSubSkill, WorkspaceContextItem } from '@openpixo/contracts';
 import { Icon, type IconName } from "./Icon";
 import { ChatCloseIcon, ChatFileIcon } from "./chat/primitives/icons";
 import { ComposerPlusMenu, PLUS_SUBMENU_RESOURCE_KIND, type PlusMenuSubmenu } from './ComposerPlusMenu';
@@ -228,7 +230,7 @@ export type ChatSendOutcome = void | 'restore-draft';
 /** Committed composer content other than the editor text, mirrored for stale send closures. */
 interface ComposerContent {
   staged: ChatAttachment[];
-  stagedSkills: SkillSummary[];
+  stagedSkills: StagedSkill[];
   stagedMcpServers: McpServerConfig[];
   stagedWorkspaceContexts: WorkspaceContextItem[];
   activeAppliedPlugin: AppliedPluginSnapshot | null;
@@ -240,7 +242,7 @@ interface ComposerSendSnapshot {
   draft: string;
   staged: ChatAttachment[];
   nextAttachmentOrder: number;
-  stagedSkills: SkillSummary[];
+  stagedSkills: StagedSkill[];
   stagedMcpServers: McpServerConfig[];
   stagedWorkspaceContexts: WorkspaceContextItem[];
   workspaceLinkedDirAdds: Record<string, TrackedWorkspaceLinkedDir>;
@@ -607,7 +609,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
     // Skills the user has @-mentioned for this turn. We dedupe on id and
     // strip the chip when the user removes the corresponding `@<skill>`
     // token from the draft, keeping draft and chips in sync.
-    const [stagedSkills, setStagedSkills] = useState<SkillSummary[]>([]);
+    const [stagedSkills, setStagedSkills] = useState<StagedSkill[]>([]);
     // External "+"-menu open request — nonce-keyed so every request re-opens
     // even after the menu was dismissed.
     const [plusMenuOpenRequest, setPlusMenuOpenRequest] = useState<
@@ -884,7 +886,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
       const nextSkills = resolveStagedById(pending.skillIds, skills);
       const nextMcp = resolveStagedById(pending.mcpServerIds, mcpServers);
       if (nextSkills.resolved.length > 0) {
-        setStagedSkills((current) => mergeStagedById(current, nextSkills.resolved));
+        setStagedSkills((current) => mergeStagedById(current, withTopics(nextSkills.resolved, pending.skillTopics)));
       }
       if (nextMcp.resolved.length > 0) {
         setStagedMcpServers((current) => mergeStagedById(current, nextMcp.resolved));
@@ -893,6 +895,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
         nextSkills.unresolved.length + nextMcp.unresolved.length > 0
           ? {
               skillIds: nextSkills.unresolved,
+              skillTopics: pending.skillTopics,
               mcpServerIds: nextMcp.unresolved,
               workspaceItems: [],
             }
@@ -922,6 +925,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
         quotes: quotes ?? [],
         context: {
           skillIds: stagedSkills.map((item) => item.id),
+          skillTopics: topicRefs(stagedSkills),
           mcpServerIds: stagedMcpServers.map((item) => item.id),
           // 只存**用户自己挂上去的**那几条(@ 提到的,或在首页选的)。
           // 打开着的那个标签页本身从来不算。
@@ -1212,7 +1216,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
           // 队列这条路径是**一次性**解析:点「编辑」时懒加载的列表早就回来了,
           // 对不上就是真的没了。刷新那条路径首屏列表还是空的,处理方式不同 ——
           // 见 `pendingRestoredContextRef`。
-          setStagedSkills(resolveStagedById(ctx?.skillIds, skills).resolved);
+          setStagedSkills(withTopics(resolveStagedById(ctx?.skillIds, skills).resolved, ctx?.skillTopics));
           setStagedMcpServers(resolveStagedById(ctx?.mcpServerIds, mcpServers).resolved);
           pendingRestoredContextRef.current = null;
           setStagedWorkspaceContexts(ctx?.workspaceItems ?? []);
@@ -1281,11 +1285,13 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
 
     function currentRunContextMeta(): ChatSendMeta | undefined {
       const skillIds = stagedSkills.map((s) => s.id);
+      const skillTopics = topicRefs(stagedSkills);
       const pluginIds = activeAppliedPlugin ? [activeAppliedPlugin.pluginId] : [];
       const mcpServerIds = stagedMcpServers.map((s) => s.id);
       const workspaceItems = selectedWorkspaceContexts;
       const context: RunContextSelection = {
         ...(skillIds.length > 0 ? { skillIds } : {}),
+        ...(skillTopics.length > 0 ? { skillTopics } : {}),
         ...(pluginIds.length > 0 ? { pluginIds } : {}),
         ...(mcpServerIds.length > 0 ? { mcpServerIds } : {}),
         ...(workspaceItems.length > 0 ? { workspaceItems } : {}),
@@ -1724,6 +1730,12 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
         entity: { id: skill.id, kind: 'skill', label: skill.name },
       });
       setMention(null);
+    }
+
+    /** A topic goes out with its skill, so picking one picks the skill too. */
+    function toggleSkillTopic(skill: SkillSummary, topic: SkillSubSkill) {
+      if (!stagedSkills.some((s) => s.id === skill.id)) void insertSkillMention(skill);
+      setStagedSkills((prev) => prev.map((s) => (s.id === skill.id ? toggleTopic(s, topic) : s)));
     }
 
     // Fills the fixed page/area/project context for the rest of the composer
@@ -2682,6 +2694,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
               }
               onRemoveWorkspace={removeWorkspaceContext}
               onRemoveSkill={removeStagedSkill}
+              onRemoveTopic={toggleSkillTopic}
               onRemoveMcp={removeStagedMcpServer}
               onRemovePlugin={() => {
                 pluginsSectionRef.current?.clear();
@@ -3066,6 +3079,10 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
             skillId={detailsSkill.id}
             summary={detailsSkill.summary}
             onClose={() => setDetailsSkill(null)}
+            topicPick={{
+              files: stagedSkills.find((skill) => skill.id === detailsSkill.id)?.topics?.map(({ file }) => file) ?? [],
+              onToggle: toggleSkillTopic,
+            }}
           />
         ) : null}
         {projectReferenceOpen ? (
@@ -3331,6 +3348,7 @@ function StagedRunContexts({
   pluginChip,
   onRemoveWorkspace,
   onRemoveSkill,
+  onRemoveTopic,
   onRemoveMcp,
   onRemovePlugin,
   onPluginDetails,
@@ -3341,17 +3359,19 @@ function StagedRunContexts({
   /** The project's own skill, sent with every message until removed. */
   projectSkill?: { id: string; name: string } | null;
   onRemoveProjectSkill?: () => void;
-  skills: SkillSummary[];
+  skills: StagedSkill[];
   mcpServers: McpServerConfig[];
   pluginChip?: { id: string; title: string } | null;
   onRemoveWorkspace: (id: string) => void;
   onRemoveSkill: (id: string) => void;
+  onRemoveTopic: (skill: SkillSummary, topic: SkillSubSkill) => void;
   onRemoveMcp: (id: string) => void;
   onRemovePlugin?: () => void;
   onPluginDetails?: (id: string) => void;
   onSkillDetails?: (id: string) => void;
   t: TranslateFn;
 }) {
+  const { locale } = useI18n();
 
   return (
     <div
@@ -3442,7 +3462,7 @@ function StagedRunContexts({
           </button>
         </div>
       ) : null}
-      {skills.map((s) => (
+      {skills.flatMap((s) => [
         <div
           key={s.id}
           className={`staged-chip staged-context staged-context--skill staged-skill-${s.source ?? 'built-in'}`}
@@ -3466,8 +3486,23 @@ function StagedRunContexts({
           >
             <Icon name="close" size={11} />
           </button>
-        </div>
-      ))}
+        </div>,
+        ...(s.topics ?? []).map((topic) => {
+          const name = localizeSubSkillName(locale, topic);
+          const label = t('chat.turnSkills.subSkill', { skill: s.name, subSkill: name });
+          return (
+            <div key={`${s.id}/${topic.id}`} className="staged-chip staged-context staged-context--skill">
+              <button type="button" className="staged-context-open" onClick={() => onSkillDetails?.(s.id)} title={label} aria-label={label}>
+                <span className={styles.topicName}>{name}</span>
+              </button>
+              <button type="button" className="staged-remove pixo-tooltip" onClick={() => onRemoveTopic(s, topic)}
+                title={t('common.delete')} data-tooltip={t('common.delete')} aria-label={t('chat.removeAria', { name })}>
+                <Icon name="close" size={11} />
+              </button>
+            </div>
+          );
+        }),
+      ])}
       {mcpServers.map((server) => {
         const label = server.label || server.id;
         return (

@@ -30,6 +30,8 @@ export interface GameWatchBlow {
 export interface GameWatchDead { on: string; times: number; dead: number }
 /** A number that popped up beside the health it announced. */
 export interface GameWatchNumber { field: string; times: number; wrong: number; shown: number; took: number; atMs: number }
+/** Numbers that popped up beside one single loss, and how many of them said what it was. `off` is the first that did not. */
+export interface GameWatchTold { times: number; fits: number; off?: { field: string; shown: number; took: number; atMs: number } }
 /** A figure that keeps one picture while it acts. */
 export interface GameWatchStiff { figure: string; times: number; pictures: number; ms: number }
 /** A blow that already lies on the other one, and only later costs it anything. */
@@ -41,6 +43,8 @@ export interface GameWatchReport {
   clicks: GameWatchDead[];
   presses: GameWatchDead[];
   numbers: GameWatchNumber[];
+  /** Absent when no number could be laid beside a loss. Then an empty `numbers` says nothing about them. */
+  told?: GameWatchTold;
   stiff: GameWatchStiff[];
   late: GameWatchLate[];
   /** What a player could not see the hero behind, the worst first (`game-hidden.ts`). */
@@ -92,6 +96,8 @@ const said = (value: unknown): string => typeof value === 'string' ? value.slice
 const middle = (values: number[]): number => { const sorted = [...values].sort((a, b) => a - b); return sorted[sorted.length >> 1] ?? 0; };
 /** A number that pops up over somebody: "15", "-15", "15!", "暴击 15". A plus is a gain. */
 const damage = (words: string): number | null => { const found = /^(?:[^\d+]{0,8})(\d{1,6})\s*[!！]?$/u.exec(words.trim()); return found && !words.includes('+') ? Number(found[1]) : null; };
+/** More than a rounding apart. */
+const differs = ({ shown, took }: { shown: number; took: number }): boolean => Math.abs(shown - took) >= Math.max(1, shown * 0.08);
 
 export class GameWatcher {
   private pictures = new Map<number, Picture>();
@@ -407,12 +413,17 @@ export class GameWatcher {
       if (this.numbers.length < 2000) this.numbers.push({ field: fall?.field ?? '', over: pop.over, shown: pop.value, took: fall ? Math.round(fall.by * 10) / 10 : 0, atMs: Math.round(pop.ms) });
     }
   }
+  /** Repeated faults are in `counted`. This only says whether there was anything to compare at all. */
+  private told(): GameWatchTold | undefined {
+    const beside = this.numbers.filter(one => one.field), off = beside.find(differs);
+    return beside.length ? { times: beside.length, fits: beside.filter(one => !differs(one)).length, ...(off ? { off: { field: off.field, shown: off.shown, took: off.took, atMs: off.atMs } } : {}) } : undefined;
+  }
   private counted(): GameWatchNumber[] {
     const found: GameWatchNumber[] = [];
     for (const some of grouped(this.numbers, one => one.over).values()) {
       // Whose health it is: the one that mostly falls when a number pops up there.
       const [field, mine] = [...grouped(some.filter(one => one.field), one => one.field)].sort(([, a], [, b]) => b.length - a.length)[0] ?? ['', []];
-      const all = [...mine, ...some.filter(one => !one.field)], wrong = all.filter(({ shown, took }) => Math.abs(shown - took) >= Math.max(1, shown * 0.08)).sort((a, b) => a.atMs - b.atMs), shares = wrong.map(({ shown, took }) => took / shown), share = middle(shares);
+      const all = [...mine, ...some.filter(one => !one.field)], wrong = all.filter(differs).sort((a, b) => a.atMs - b.atMs), shares = wrong.map(({ shown, took }) => took / shown), share = middle(shares);
       // Numbers that hardly ever fit belong to something else, unless they are always wrong by the same part.
       if (mine.length < 2 || wrong.length < 2 || wrong.length / all.length < 0.2 || wrong.length / all.length > 0.6 && !(wrong.length >= 3 && share > 0 && shares.every(one => Math.abs(one - share) < 0.06))) continue;
       found.push({ field, times: all.length, wrong: wrong.length, shown: wrong[0]!.shown, took: wrong[0]!.took, atMs: wrong[0]!.atMs });
@@ -421,8 +432,8 @@ export class GameWatcher {
   }
 
   report(): GameWatchReport {
-    const hidden = gameHiddenOf(this.unseen), course = this.course.report(this.now);
-    return { looks: this.looks, blows: this.blows(), clicks: this.dead('click'), presses: this.dead('press'), numbers: this.counted(), stiff: this.stiffness(), late: this.lateness(), ...(hidden.length ? { hidden } : {}), ...(this.round ? { round: this.round } : {}), ...(course ? { course } : {}) };
+    const hidden = gameHiddenOf(this.unseen), course = this.course.report(this.now), told = this.told();
+    return { looks: this.looks, blows: this.blows(), clicks: this.dead('click'), presses: this.dead('press'), numbers: this.counted(), ...(told ? { told } : {}), stiff: this.stiffness(), late: this.lateness(), ...(hidden.length ? { hidden } : {}), ...(this.round ? { round: this.round } : {}), ...(course ? { course } : {}) };
   }
 }
 
@@ -446,6 +457,12 @@ export function checkedGameWatchReport(value: unknown): GameWatchReport | null {
     stiff: list('stiff', ({ figure, times, pictures, ms }) => plain(figure) && count(times, 1) && count(pictures, 1) && count(ms) ? { figure, times, pictures, ms } : null),
     late: list('late', ({ figure, field, times, late, ms }) => plain(figure) && plain(field) && count(times, 1) && count(late, 1) && late <= times && count(ms) ? { figure, field, times, late, ms } : null),
   };
+  if (input.told !== undefined) {
+    const { times, fits, off } = (input.told ?? {}) as Partial<GameWatchTold>, one = off as Record<string, unknown> | undefined;
+    if (count(times, 1) && count(fits) && fits <= times && (one === undefined ? fits === times : fits < times && plain(one.field) && count(one.shown) && real(one.took) && one.took >= 0 && count(one.atMs)))
+      report.told = { times, fits, ...(off ? { off: { field: off.field, shown: off.shown, took: off.took, atMs: off.atMs } } : {}) };
+    else wrong = true;
+  }
   if (input.hidden !== undefined) { if (Array.isArray(input.hidden) && input.hidden.length <= GAME_HIDDEN.things && input.hidden.every(isGameHidden)) report.hidden = input.hidden.map(({ name, seconds, times, at }) => ({ name, seconds, times, at })); else wrong = true; }
   if (input.round !== undefined) { const round = checkedGameBlindRound(input.round); if (round) report.round = round; else wrong = true; }
   if (input.course !== undefined) { const course = checkedGameCourse(input.course); if (course) report.course = course; } // Only a drawing: without it the notes still stand.

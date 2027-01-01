@@ -113,10 +113,17 @@ A `plain` provider receives enabled workflows inline and is told companion files
 ## Shipped: the chat label
 
 - `listSkills` (`apps/daemon/src/skills.ts`) reads each `references/*.md` whose frontmatter has `en_name` and returns it as `subSkills: [{ id, file, displayName }]` on the skill (`SkillSubSkill` in `packages/contracts/src/api/registry.ts`). Parses share SKILL.md's mtime-keyed cache. Unnamed side files are left out.
-- Nothing in prompt composition reads `subSkills`. A test composes the index and the text-only fallback with and without the field and requires identical bytes, and pins a fixture's index to `renderProjectSkillIndex` of the five index fields alone.
+- Nothing in the stable prompt reads `subSkills`. The notes of one turn name only the topics that the user picked for that message (`renderSkillTopicsTurnNote`, below). A test composes the index and the text-only fallback with and without the field and requires identical bytes, and pins a fixture's index to `renderProjectSkillIndex` of the five index fields alone.
 - `skillNamesIn` (`runtime/chat/host-calls.ts`) maps a read of `.pixo-skills/<skill>-<hash>/references/<topic>.md` to `<skill>/<topic>`, for the Read tool and for shell reads alike. `turnSkillIds` folds the parent into its sub-skills, so the line says "游戏 HUD › 血条" rather than both.
 - `SkillNames.tsx` labels `<skill>/<topic>` with `chat.turnSkills.subSkill` ("{skill} › {subSkill}") in the interface language. A side file the catalogue does not name shows as its parent. The execution record's "Used skill" rows use the same labels.
 - The id comes from the persisted event's path alone, so a restored conversation shows the same label as the live one; a test compares the live in-flight event sequence with its JSON round trip.
+
+## Shipped: finding and picking a topic
+
+- Skill search in the app matches topic ids and both localized names, and the row says which topics it found. The details of a skill list them, and so does `pixo skill list`.
+- In the composer, the details of a skill let the user pick topics for one message. `pixo run start --skill game-ui-hud/health-bars` does the same. The request carries `context.skillTopics: [{ skillId, file }]`.
+- `pickedSkillTopics` (`apps/daemon/src/services/skill-topics.ts`) keeps only files that the catalogue lists for a skill whose full text is in this turn. `renderSkillTopicsTurnNote` adds one line for each, with the staged path, to the notes of the turn. The stable prompt does not change.
+- Picked is not read. `skills_loaded` carries the picks as `topics`, and the chat shows them as "Topics you picked" until a read of the file is seen. Then they move to the skills used.
 
 ## Verification
 

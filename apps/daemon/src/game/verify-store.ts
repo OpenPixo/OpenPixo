@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { writePrivateFileAtomic } from '../storage/private-file.js';
 import path from 'node:path';
-import { checkedGameDrawingFaults, checkedGameEnlargedReport, checkedGameShippingNotes, GAME_BURST, GAME_PLAYTEST_LIMITS, opensLater, parseGameCaptureSettings, parseGameCompareTarget, parseGameUrlQuery, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GameVerifyComparison, type GameVerifyResult,
+import { checkedGameDrawingFaults, checkedGameEnlargedReport, checkedGameShippingNotes, GAME_BURST, GAME_PLAYTEST_LIMITS, opensLater, parseGameCaptureSettings, parseGameCompareTarget, parseGameUrlQuery, type GameFirstScreenChange, type GameFirstScreenReview, type GamePlaytestComparison, type GamePlaytestReport, type GameVerifyComparison, type GameVerifyResult,
   type GameVerifyScreenshot } from '@openpixo/contracts';
 import { VERIFY_LOG_LIMIT } from './verify.js';
 import { auditVisualScreen, checkedVisualReport } from './visual-check.js';
@@ -227,6 +227,15 @@ async function hasReplay(dir: string, result: GameVerifyResult): Promise<boolean
   if (replay.assertions?.ok === false || replay.pageErrors.length || replay.console.some(item => item.level === 'error')) return false;
   for (const frame of replay.frames) await gameVerifyImage(dir, frame.ref);
   return true;
+}
+
+/** The newest playtest of the game as it is, by an agent or the user, and when it was kept. */
+export async function latestPlaytest(dir: string): Promise<{ report: GamePlaytestReport; atMs: number } | null> {
+  const file = path.join(dir, 'latest-playtest.json');
+  try {
+    const { playtest } = JSON.parse(await readFile(file, 'utf8')) as GameVerifyResult;
+    return playtest ? { report: playtest, atMs: (await lstat(file)).mtimeMs } : null;
+  } catch { return null; }
 }
 
 /** Only registration with a validated, project-scoped tool token supplies run lineage. */

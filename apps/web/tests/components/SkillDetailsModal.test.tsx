@@ -8,6 +8,7 @@ vi.mock('../../src/providers/registry', () => ({
   fetchSkill: vi.fn(),
 }));
 
+import { I18nProvider } from '../../src/i18n';
 import { SkillDetailsModal } from '../../src/components/SkillDetailsModal';
 import { fetchSkill } from '../../src/providers/registry';
 
@@ -61,5 +62,30 @@ describe('SkillDetailsModal', () => {
     expect(await screen.findByText('SKILL.md')).toBeTruthy();
     expect(screen.getByText(/Detailed instructions/)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  const topics = [
+    { id: 'health-bars', file: 'references/health-bars.md', displayName: { en: 'Health bars', 'zh-CN': '血条设计' } },
+    { id: 'minimap', file: 'references/minimap.md', displayName: { en: 'Minimap', 'zh-CN': '小地图' } },
+  ];
+
+  it('lists the topics in the interface language, with nothing to pick where no message is written', async () => {
+    mockedFetchSkill.mockResolvedValue({ ...DETAIL, subSkills: topics });
+    render(<I18nProvider initial="zh-CN"><SkillDetailsModal skillId="brand-copy" summary={SUMMARY} onClose={() => undefined} /></I18nProvider>);
+    const section = await screen.findByTestId('skill-details-topics');
+    expect(section.textContent).toContain('血条设计');
+    expect(section.textContent).toContain('小地图');
+    expect(section.querySelector('button')).toBeNull();
+  });
+
+  it('picks topics for the message being written', async () => {
+    mockedFetchSkill.mockResolvedValue({ ...DETAIL, subSkills: topics });
+    const onToggle = vi.fn();
+    render(<SkillDetailsModal skillId="brand-copy" summary={SUMMARY} onClose={() => undefined} topicPick={{ files: [topics[1]!.file], onToggle }} />);
+    expect((await screen.findByRole('button', { name: 'Minimap' })).getAttribute('aria-pressed')).toBe('true');
+    const bars = screen.getByRole('button', { name: 'Health bars' });
+    expect(bars.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(bars);
+    expect(onToggle).toHaveBeenCalledWith(expect.objectContaining({ id: 'brand-copy' }), topics[0]);
   });
 });

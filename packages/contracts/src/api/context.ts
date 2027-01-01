@@ -1,5 +1,17 @@
+/**
+ * A topic of a skill (`SkillSummary.subSkills`) the user picked for one message. The daemon takes the
+ * file from its own catalogue: a reference that names none of that skill's topics is dropped.
+ */
+export interface SkillTopicRef {
+  skillId: string;
+  /** `SkillSubSkill.file`, such as `references/health-bars.md`. */
+  file: string;
+}
+
 export interface RunContextSelection {
   skillIds?: string[];
+  /** Topics of the skills that go out in full with this message (`ChatRequest.skillId` and `skillIds`). */
+  skillTopics?: SkillTopicRef[];
   pluginIds?: string[];
   mcpServerIds?: string[];
   connectorIds?: string[];

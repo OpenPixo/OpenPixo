@@ -108,6 +108,10 @@ describe('watching a round from outside', () => {
     expect(play(blow => blow % 3 ? 15 : 10).numbers).toMatchObject([{ field: 'enemy_hp', times: 12, wrong: 4, shown: 15, took: 10 }]);
     expect(play(blow => blow % 3 ? 15 : 0).numbers).toMatchObject([{ field: 'enemy_hp', times: 12, wrong: 4, shown: 15, took: 0 }]);
     expect(play(() => 15).numbers).toEqual([]);
+    // A quiet report proves something only when there was something to compare.
+    expect(play(() => 15).told).toEqual({ times: 12, fits: 12 });
+    expect(play(blow => blow % 3 ? 15 : 10).told).toMatchObject({ times: 12, fits: 8, off: { field: 'enemy_hp', shown: 15, took: 10 } });
+    expect(play(() => 0).told).toBeUndefined();
   });
 
   it('passes over whatever is not a note', () => {
@@ -123,6 +127,9 @@ describe('a watch report from an agent\'s own process', () => {
     round: { player: 'still', menus: 2, playedMs: 4000, over: true, screen: 'victory', atMs: 6000 } };
   it('is copied field by field', () => {
     expect(checkedGameWatchReport(JSON.parse(JSON.stringify(report)))).toEqual(report);
+    const told = { times: 3, fits: 2, off: { field: 'hp', shown: 12, took: 7, atMs: 600 } };
+    expect(checkedGameWatchReport({ ...report, told })).toEqual({ ...report, told });
+    for (const wrong of [null, { times: 0, fits: 0 }, { times: 2, fits: 3 }, { times: 3, fits: 2 }, { times: 3, fits: 3, off: told.off }, { ...told, off: { ...told.off, field: '' } }]) expect(checkedGameWatchReport({ ...report, told: wrong })).toBeNull();
     expect(checkedGameWatchReport({ ...report, extra: 1, clicks: [{ on: 'raider', times: 15, dead: 13, html: '<b>' }] })).toEqual(report);
   });
   it('opens one that was stored with findings of an older build', () => {

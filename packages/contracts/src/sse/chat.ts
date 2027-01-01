@@ -347,8 +347,10 @@ export type DaemonAgentPayload =
    * recipe's or a plugin's, or a text-only provider's inline fallback. Sent once,
    * before the agent starts.
    * A skill the agent reads on its own shows up in its tool calls instead.
+   * `topics`: what the user picked inside those skills for this message, as `<skill>/<topic>`. The
+   * prompt only names their files, so a topic counts as read once the agent opens it.
    */
-  | { type: 'skills_loaded'; skillIds: string[] }
+  | { type: 'skills_loaded'; skillIds: string[]; topics?: string[] }
   /**
    * Running totals for a run on the OpenPixo-credits agent model, sent after each
    * metered request (`OpenPixoAgentUsageEvent`). Clients render the latest one.

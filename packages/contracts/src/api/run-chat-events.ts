@@ -292,7 +292,8 @@ export const AGENT_EVENTS = {
     delivery: 'both',
     toChatEvent: (data) => {
       const skillIds = nonBlankStrings(data.skillIds);
-      return skillIds.length > 0 ? { kind: 'skills_loaded', skillIds } : null;
+      const topics = nonBlankStrings(data.topics);
+      return skillIds.length > 0 ? { kind: 'skills_loaded', skillIds, ...(topics.length > 0 ? { topics } : {}) } : null;
     },
   },
   hosted_usage: {

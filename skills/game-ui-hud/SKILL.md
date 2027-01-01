@@ -2,9 +2,9 @@
 name: game-ui-hud
 en_name: Game HUD, menus and input focus
 zh_name: 游戏 HUD、菜单与输入焦点
-description: "Implement in-game HUD, title and start screens, pause and settings menus, and menu screens such as character, inventory, shop and upgrade, with keyboard and controller focus in Godot 4, Unity 6, Phaser 3, Three.js or a plain web game, styled to fit the game. Use for playable game UI, its look and scaling; not a website dashboard or image-only UI mockup."
-en_description: "Implement in-game HUD, title and start screens, pause and settings menus, and menu screens such as character, inventory, shop and upgrade, with keyboard and controller focus in Godot 4, Unity 6, Phaser 3, Three.js or a plain web game, styled to fit the game. Use for playable game UI, its look and scaling; not a website dashboard or image-only UI mockup."
-zh_description: "在 Godot 4、Unity 6、Phaser 3、Three.js 或普通网页游戏中实现游戏 HUD、标题与开始界面、暂停和设置菜单、角色/背包/商店/锻造等二级界面及键盘和手柄焦点，并让界面风格贴合游戏；处理可玩界面的外观与缩放，不用于网站仪表盘或纯图片 UI 效果图。"
+description: "Build in-game HUDs, health bars, damage numbers, title screens, pause and settings menus, inventory, shops, upgrades and controller focus. Match the game’s art, scaling and keyboard navigation in Godot 4, Unity 6, Phaser 3, Three.js and plain web games."
+en_description: "Build in-game HUDs, health bars, damage numbers, title screens, pause and settings menus, inventory, shops, upgrades and controller focus. Match the game’s art, scaling and keyboard navigation in Godot 4, Unity 6, Phaser 3, Three.js and plain web games."
+zh_description: "制作游戏 HUD、血条、伤害数字、标题页、暂停和设置菜单、背包、商店、升级界面及手柄焦点。适配 Godot 4、Unity 6、Phaser 3、Three.js 和普通网页游戏的美术风格、缩放和键盘导航。"
 triggers:
   - game HUD
   - pause menu
@@ -57,7 +57,7 @@ Preserve the user's requested UI, project visual and input conventions, engine a
 
 1. Use the player's current goal and choices to select the readouts and actions. Find the authoritative state for each. Render changing values, labels and availability at runtime. Initialize from current values and subscribe once.
 2. Fit the controls to the game's viewport and input devices. Take the arrangement from the screen's layout image. Keep HUD cameras/layers at `zoom = 1` outside world zoom or camera shake.
-3. Give one owner responsibility for pause, input consumption and focus restoration. The local pause examples below apply when play can stop. In an online session, follow the shared simulation's pause rules and keep updating live status while a local menu is open.
+3. Give one owner responsibility for pause, input consumption and focus restoration. In an online session, follow the shared simulation's pause rules and keep updating live status while a local menu is open.
 4. Run `pixo game verify` (`--steps check` on Godot, `--steps check,build` on Unity, `--steps check,build,run --screenshot` on web). Exercise affected actions with `pixo game playtest` on supported engines or in the editor when available. Inspect frames directly or use `pixo look` (text-only runs on OpenPixo credits only).
 
 ## Focused design jobs
@@ -67,6 +67,7 @@ When the task is one of these, read its companion file before building; the game
 | Job | Read |
 | --- | --- |
 | Health, shield or boss bars, hearts, low-health warning | [references/health-bars.md](references/health-bars.md) |
+| Pause, resume, controller navigation or restoring input focus | [references/pause-and-focus.md](references/pause-and-focus.md) |
 | Minimap, full world map, objective markers, roguelike run map | [references/minimap-world-map.md](references/minimap-world-map.md) |
 | Floating damage or heal numbers | [references/damage-numbers.md](references/damage-numbers.md) |
 | Inventory grid, hotbar, item details | [references/inventory-grids.md](references/inventory-grids.md) |
@@ -104,67 +105,9 @@ A card, puzzle or strategy game, or a portrait screen, has its own arrangement. 
 - **Crisp text at zoom 1:** even in pixel-art games, keep the HUD Scene / `CanvasLayer` at `zoom = 1` so CJK and Latin text never pixel-shatter; style panels with integer-scaled 9-slice art or Workshop UI packs (`assets/packs/`). On web, await `document.fonts.ready` before measuring custom fonts.
 - **Title screens** ([title-screens.md](references/title-screens.md)) use full-bleed cover art, a stylized logo or display font and a clear entry action. Show only supported choices.
 
-## Godot 4.3: pause and focus
+## Engine setup
 
-Put a full-rect `Control` under a `CanvasLayer` (`process_mode = Node.PROCESS_MODE_ALWAYS`, `MOUSE_FILTER_IGNORE` on passive HUD, `MOUSE_FILTER_STOP` on modal panels):
-
-```gdscript
-extends CanvasLayer
-@onready var menu: Control = $Menu
-@onready var resume_button: Button = $Menu/Resume
-var previous_focus: Control
-
-func _ready() -> void:
-	process_mode = Node.PROCESS_MODE_ALWAYS
-	menu.hide()
-	resume_button.pressed.connect(func() -> void: set_paused(false))
-
-func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed(&"pause") and not event.is_echo():
-		set_paused(not get_tree().paused)
-		get_viewport().set_input_as_handled()
-
-func set_paused(paused: bool) -> void:
-	if paused == get_tree().paused:
-		return
-	if paused:
-		previous_focus = get_viewport().gui_get_focus_owner()
-	get_tree().paused = paused
-	menu.visible = paused
-	if paused:
-		resume_button.grab_focus() # Keys start here.
-	elif is_instance_valid(previous_focus) and previous_focus.is_visible_in_tree():
-		previous_focus.grab_focus()
-```
-
-Validate `AudioServer.get_bus_index("Music") != -1` before setting bus volume, and clear `get_tree().paused = false` before changing scenes from a pause menu!
-
-## Phaser 3: isolated HUD & pause scenes
-
-Keep HUD in its own zoom-1 Scene (`this.scene.launch('Hud')`) so `cameras.main.shake` and world zoom never affect HUD text. Pause gameplay from an active `Pause` scene:
-
-```ts
-// From Game scene on Escape/Start edge (guard !this.scene.isActive('Pause')):
-this.scene.launch('Pause', { gameKey: 'Game' });
-this.scene.pause('Game');
-
-// Inside Pause scene Resume action:
-this.scene.resume(gameKey);
-this.scene.stop();
-```
-
-Share one `selectedIndex` (`Phaser.Math.Wrap`) across `pointerover`, keyboard edges (`JustDown`) and gamepad, and detach `registry` / `scale` / `window` listeners on `Phaser.Scenes.Events.SHUTDOWN`.
-
-## Unity 6: uGUI / UI Toolkit pause and focus
-
-Extend the project's existing UI system (uGUI `Canvas` with `Scale With Screen Size` `1280×720`, or UI Toolkit). Route `Time.timeScale` through the single time owner if hit-stop also exists, switch `PlayerInput` between `"Gameplay"` and `"UI"` maps, reselect `resume` if a background click clears `EventSystem.current.currentSelectedGameObject`, use `UnscaledTime` for menu animations, and reset `Time.timeScale = 1f` in `OnDestroy()`.
-
-## Three.js and plain web games: in-canvas HUD
-
-Draw HUD, title and pause inside the canvas:
-
-- **Three.js:** render a HUD scene with an `OrthographicCamera` after the 3D pass (`renderer.autoClear = false; renderer.clearDepth(); renderer.render(hudScene, hudCam)`). Fill it with planes textured from the UI art, an offscreen 2D `<canvas>` in a `THREE.CanvasTexture` (`tex.colorSpace = THREE.SRGBColorSpace`), or both. Redraw the canvas when state or menu selection changes, hit-test pointer coordinates mapped to the HUD's own design size, and open Pause automatically on `pointerlockchange` when pointer lock exits.
-- **2D Canvas:** draw the world, reset `ctx.setTransform(dpr, 0, 0, dpr, 0, 0)`, and draw HUD/menus in logical screen coordinates; clamp/discard paused elapsed time on resume so physics never jumps.
+Keep passive HUD elements clear of input. Use a Godot `CanvasLayer`, a Phaser HUD scene, the existing Unity UI, or a screen-space pass on web. Keep the gameplay clock separate from menu animation. Consume the opening press, focus an enabled control and restore the previous focus and clock state on close. For implementation examples see [pause and input focus](references/pause-and-focus.md).
 
 ## Done when
 

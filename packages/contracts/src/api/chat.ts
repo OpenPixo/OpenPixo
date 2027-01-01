@@ -1024,8 +1024,9 @@ export type PersistedAgentEvent =
   // The run stopped at a limit with work left; the turn's footer says which one and offers to continue.
   | { kind: 'turn_cut_short'; reason: TurnCutShortReason }
   // Skills the host put into the prompt in full. With the skills the agent read, they
-  // make up the turn's "used these skills" line.
-  | { kind: 'skills_loaded'; skillIds: string[] }
+  // make up the turn's "used these skills" line. `topics` (`<skill>/<topic>`) are the user's picks
+  // inside them, which the prompt only names.
+  | { kind: 'skills_loaded'; skillIds: string[]; topics?: string[] }
   // Running OpenPixo-credits totals for the run; the latest one is the run's total.
   | {
       kind: 'hosted_usage';

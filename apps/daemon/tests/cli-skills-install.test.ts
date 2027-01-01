@@ -26,6 +26,7 @@ describe(`${PRODUCT_CLI_NAME} skill CLI`, () => {
     id: 'complete-skill',
     name: 'complete-skill',
     body: '# Complete skill\n\n1. Reuse existing inputs.\n2. Fetch missing inputs.\n\n```text\nFinal section stays intact.\n```\n',
+    subSkills: [{ id: 'first-topic', file: 'references/first-topic.md', displayName: { en: 'First topic', 'zh-CN': '第一个专题' } }],
   };
   let server: http.Server;
   let baseUrl: string;
@@ -120,6 +121,13 @@ describe(`${PRODUCT_CLI_NAME} skill CLI`, () => {
       body: '',
     });
     expect(JSON.parse(result.stdout)).toEqual(completeSkill);
+  });
+
+  it('lists the topics under their skill, by the id `run start --skill` takes', async () => {
+    const text = await runCli(['skill', 'list', '--daemon-url', baseUrl]);
+    expect(text.stdout.split(/\r?\n/u)).toEqual(['complete-skill\tcomplete-skill', '  complete-skill/first-topic\tFirst topic · 第一个专题', '']);
+    const json = await runCli(['skill', 'list', '--daemon-url', baseUrl, '--json']);
+    expect(JSON.parse(json.stdout).skills).toEqual([completeSkill]);
   });
 
   it('fails when show cannot find the requested skill', async () => {

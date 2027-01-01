@@ -39,6 +39,7 @@ export const ALLOWED_WHILE_PLANNING: Readonly<Record<string, string>> = {
   'POST /api/projects/:id/export/image': EXPORT,
   'POST /api/projects/:id/export/pdf-image': EXPORT,
   'POST /api/projects/:id/game/effects/draw': 'Draws an effect it is sent in a browser without a network, and keeps nothing',
+  'POST /api/projects/:id/game/hud/preview': 'Draws a made-up fight with settings that are there already, and writes nothing',
 };
 
 export const WRITE_ROUTE_EXCEPTIONS: Readonly<Record<string, WriteRouteException>> = {

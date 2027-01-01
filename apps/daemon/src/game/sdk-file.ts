@@ -3,6 +3,7 @@ import nodeModule from 'node:module';
 import { lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PRODUCT_CLI_NAME, type EngineProfile } from '@openpixo/contracts';
+import { resolveSafeReal } from '../projects.js';
 import { renameHeld } from '../held-rename.js';
 import { isWebProject, webProjectCwd } from '../publish/web-project.js';
 
@@ -11,6 +12,11 @@ const plain = (text: string) => text.replace(/\r\n/gu, '\n');
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const isFolder = (dir: string) => lstat(dir).then(info => info.isDirectory(), () => false);
 export const inProject = (projectDir: string, relative: string): string => path.join(projectDir, ...relative.split('/'));
+
+/** Validate both caller paths and any existing directory links before reading or creating SDK files. */
+export function gamePath(projectDir: string, file: string): Promise<string> {
+  return resolveSafeReal(projectDir, path.relative(projectDir, path.resolve(projectDir, file)).split(path.sep).join('/'), { baseDir: projectDir });
+}
 
 export async function writeWhole(file: string, data: string | Buffer): Promise<void> {
   const part = `${file}.${randomBytes(4).toString('hex')}.tmp`;
@@ -24,7 +30,7 @@ export async function gameDataFolder(projectDir: string, profile: EngineProfile,
   if (!isWebProject(profile, projectDir)) return name;
   const game = webProjectCwd(profile), dir = inProject(projectDir, game);
   // A bundler serves `public` as the root of the page. A plain page serves its own folder.
-  const served = await isFolder(path.join(dir, 'public')) || /\bvite\b/u.test(await readFile(path.join(dir, 'package.json'), 'utf8').catch(() => ''));
+  const served = await isFolder(path.join(dir, 'public')) || /\bvite\b/u.test(await readFile(await gamePath(projectDir, path.join(dir, 'package.json')), 'utf8').catch(() => ''));
   return path.posix.join(game, served ? 'public' : '.', name);
 }
 
@@ -45,13 +51,16 @@ export async function gameSdkFile({ projectDir, sdkDir, profile, home, godot, we
   if (profile.engine === 'godot') return { file: path.posix.join(godotFolder, godot), text: note('#', await readSdkFile(sdkDir, home, 'godot', godot)) };
   if (!isWebProject(profile, projectDir)) return null;
   const game = webProjectCwd(profile), dir = inProject(projectDir, game), source = await readSdkFile(sdkDir, home, 'web', `${web}.ts`);
-  const typed = await lstat(path.join(dir, 'tsconfig.json')).then(() => true, () => false) || /"typescript"\s*:/u.test(await readFile(path.join(dir, 'package.json'), 'utf8').catch(() => ''));
+  const typed = await lstat(path.join(dir, 'tsconfig.json')).then(() => true, () => false) || /"typescript"\s*:/u.test(await readFile(await gamePath(projectDir, path.join(dir, 'package.json')), 'utf8').catch(() => ''));
   const folder = await isFolder(path.join(dir, 'src')) ? 'src' : '.';
   return typed ? { file: path.posix.join(game, folder, `${web}.ts`), text: note('//', source) } : { file: path.posix.join(game, folder, `${web}.js`), text: note('//', asJavaScript(source)) };
 }
 
 export async function installGameSdkFile(projectDir: string, { file, text }: GameSdkFile): Promise<'installed' | 'current' | 'changed'> {
-  const target = inProject(projectDir, file), before = await readFile(target, 'utf8').then(plain, () => null);
+  const target = await gamePath(projectDir, file), before = await readFile(target, 'utf8').then(plain, (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
   if (before === text) return 'current';
   if (before !== null && NOTE.exec(before)?.[1] !== hash(before.replace(NOTE, ''))) return 'changed';
   await writeWhole(target, text);

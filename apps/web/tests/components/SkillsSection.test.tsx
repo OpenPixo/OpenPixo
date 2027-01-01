@@ -627,4 +627,32 @@ describe('SkillsSection', () => {
     expect(screen.queryByTestId('skill-row-user-skill')).toBeNull();
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/skills')).toHaveLength(1);
   });
+
+  const HUD = makeSkill({
+    id: 'hud', name: 'hud', displayName: { en: 'Game HUD', 'zh-CN': '游戏 HUD' },
+    subSkills: [
+      { id: 'health-bars', file: 'references/health-bars.md', displayName: { en: 'Health bars', 'zh-CN': '血条设计' } },
+      { id: 'minimap', file: 'references/minimap.md', displayName: { en: 'Minimap', 'zh-CN': '小地图' } },
+    ],
+  });
+
+  it.each([['Health BARS', 'en'], ['血条', 'en'], ['health-bars', 'zh-CN']] as const)('finds a skill by the topic “%s” and says which one it was (%s)', async (query, locale) => {
+    renderSkillsSection([HUD, makeSkill({ id: 'other', name: 'Other' })], { locale });
+    await screen.findByTestId('skill-row-other');
+    expect(screen.queryByTestId('skill-found-topics')).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText((locale === 'en' ? en : zhCN)['settings.librarySearch']), { target: { value: query } });
+    expect(screen.queryByTestId('skill-row-other')).toBeNull();
+    const found = within(screen.getByTestId('skill-row-hud')).getByTestId('skill-found-topics').textContent;
+    expect(found).toContain(locale === 'en' ? 'Health bars' : '血条设计');
+    expect(found).not.toMatch(/Minimap|小地图/u);
+  });
+
+  it('does not claim a topic when the skill itself matched, and lists them all in the open row', async () => {
+    renderSkillsSection([HUD], { locale: 'en' });
+    const row = await screen.findByTestId('skill-row-hud');
+    fireEvent.change(screen.getByPlaceholderText(en['settings.librarySearch']), { target: { value: 'game hud' } });
+    expect(within(row).queryByTestId('skill-found-topics')).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { expanded: false }));
+    expect(await within(row).findByText('Health bars · Minimap')).toBeTruthy();
+  });
 });

@@ -201,6 +201,7 @@ import {
   UNKNOWN_APP_VERSION,
 } from './app-version.js';
 import { composeProjectSkillContext, findSkillById, listSkills, resolveSkillId } from './skills.js';
+import { pickedSkillTopics, renderSkillTopicsTurnNote, skillTopicId } from './services/skill-topics.js';
 
 
 import { validateLinkedDirs } from './linked-dirs.js';
@@ -452,6 +453,7 @@ import { registerDaemonRoutes } from './routes/daemon.js';
 import { registerDoctorRoutes } from './routes/doctor.js';
 import { registerHostToolsRoutes } from './routes/host-tools.js';
 import { registerGameEffectRoutes } from './routes/game-effects.js';
+import { registerGameHudRoutes } from './routes/game-hud.js';
 import { registerGameMapRoutes } from './routes/game-map.js';
 import { registerGamePictureRoutes } from './routes/game-picture.js';
 import { registerGameVerifyRoutes, type RegisterGameVerifyRoutesDeps } from './routes/game-verify.js';
@@ -2914,6 +2916,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   registerGameWorkerRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, guides: gameWorkerGuides });
   registerGameMapRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
   registerGameEffectRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
+  registerGameHudRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot, publicFileMutations, midChange });
   registerGamePictureRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
   registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, midChange });
   registerGameContentRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, midChange });
@@ -3889,6 +3892,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     projectId,
     skillId,
     skillIds,
+    skillTopics,
     streamFormat,
     locale,
     sessionMode,
@@ -4137,6 +4141,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       defaultSkills,
       selectedSkillDirs,
       selectedSkillIds,
+      // By folder: a plugin can bring its own skill under an id the catalogue also has.
+      pickedTopics: selectedSkillDirs.length > 0 && Array.isArray(skillTopics)
+        ? pickedSkillTopics(skillTopics, (await loadAllSkills()).filter((skill) => selectedSkillDirs.includes(skill.dir)))
+        : [],
       promptTelemetryParts: {
         skillPrompt: skillBody ?? '',
         pluginStagePrompt: typeof pluginBlock === 'string' && pluginBlock.trim().length > 0 ? pluginBlock : '',
@@ -4169,6 +4177,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         projectExtensions,
         skillId,
         skillIds,
+        skillTopics: context?.skillTopics,
         streamFormat: def?.streamFormat ?? 'plain',
         locale,
         sessionMode: turn.sessionMode,
@@ -4191,6 +4200,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       defaultSkills,
       selectedSkillDirs,
       selectedSkillIds,
+      pickedTopics,
       promptTelemetryParts: selectedSkillTelemetryParts,
       stableSectionInputs: selectedSkillSectionInputs,
     } = promptContext;
@@ -4929,6 +4939,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           ?? renderGamePlanTurnNote(projectRecord?.metadata?.gamePlan?.status, typeof locale === 'string' ? locale : undefined, planTurn),
         planTurn?.note,
         firstScreenNote,
+        renderSkillTopicsTurnNote(pickedTopics, { stagedSkillDirs, planTool, readable: !textOnly && (planTool || !turn.readOnly) }),
         renderProjectNotesTurnNote(openCodeProjectNotes.changedSinceSnapshot),
         includeStableInstructions ? systemPrompt : '',
       ]
@@ -6370,7 +6381,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     // The skills this prompt carries in full. The agent never has to read these,
     // so its tool calls would not show that they were used.
     const loadedSkillIds = [...new Set([...selectedSkillIds, ...projectSkillContext.loadedSkillIds])];
-    if (loadedSkillIds.length > 0) send('agent', { type: 'skills_loaded', skillIds: loadedSkillIds });
+    if (loadedSkillIds.length > 0) {
+      send('agent', { type: 'skills_loaded', skillIds: loadedSkillIds, ...(pickedTopics.length > 0 ? { topics: pickedTopics.map(skillTopicId) } : {}) });
+    }
     noteAgentActivity();
 
     let child;

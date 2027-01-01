@@ -202,6 +202,11 @@ describe('an agent reconnecting to its model', () => {
     expect(isAgentOutput({ kind: 'done_key', key: 'k' })).toBe(false);
     expect(isAgentOutput({ kind: 'skills_loaded', skillIds: ['a'] })).toBe(false);
   });
+
+  it('keeps the topics the user picked beside the skills in the prompt', () => {
+    expect(live({ type: 'skills_loaded', skillIds: ['a'], topics: ['a/b', ' ', 7] })).toEqual({ kind: 'skills_loaded', skillIds: ['a'], topics: ['a/b'] });
+    expect(live({ type: 'skills_loaded', skillIds: ['a'] })).toEqual({ kind: 'skills_loaded', skillIds: ['a'] });
+  });
 });
 
 describe('anything else on the wire', () => {

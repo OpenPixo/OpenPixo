@@ -26,13 +26,19 @@ You decide size, motion, merging and caps. Ask first with `<question-form>` if n
 - **Spread so they do not stack.** Random horizontal offset of ±10–20 px and a slight arc; alternate left and right per target.
 - **Outline, always.** A 1–2 px outline or hard shadow from the palette's darkest tone, so the number reads over any background. Tabular figures; no decimals unless damage is fractional and small.
 - **Short formats.** 1,250 becomes `1.2K` once numbers pass four digits. Heals get a `+`.
-- **Caps.** At most about 30 numbers alive; when the cap is hit, merge into the newest number on that target or drop the smallest. Survivor-style games often need an option to turn numbers off.
+- **Caps.** At most about 30 numbers alive; when the cap is hit, drop the oldest one that is not critical. Survivor-style games often need an option to turn numbers off.
 - **Never over the player's own character** or the HUD. Numbers spawn at the target's hit point, not its origin.
 - **Reduced motion:** no shake, shorter rise.
 
+## Choose the look
+
+For a tactical duel, set an outlined value beside the hit and let it rise just clear of the target. For a crowded battle, merge repeated ticks per target and reserve the larger pop for a critical hit. Compare both at the same busy moment. Keep the treatment that lets the player identify the target, the important hit and the next threat. Check reduced motion with the same input.
+
 ## Build it
 
-Spawn numbers from the event where damage was accepted (after armour and immunity), with the final amount and a variant. Pool the objects: survivor-style games spawn hundreds a minute.
+Spawn numbers from the event where damage was accepted (after armour and immunity), with the final amount and a variant. Reuse the existing combat event and text pool. If the game already uses the OpenPixo combat module, `applyDamage` returns remaining HP. For a display of health lost, subtract that result from the previous HP. Never apply the hit again to compute the label.
+
+In Phaser 3 and 2D Godot 4 the tested version of all this is one command away. `pixo game hud preview --preset duel --preset crowd --scenario flurry` plays the same hits in both treatments and writes a picture of it. `pixo game hud apply --preset <id>` puts the code and its settings (`hud/damage-numbers.json`) into the game and prints the steps that connect it. Fill font, size and colours from the game's own look. Keep numbers or a pool that the game already has when they do the job. For other engines, or your own version:
 
 - **Godot 4:** a pooled `Label` (or `RichTextLabel` only if you need inline icons) with a `LabelSettings` holding font, outline size and outline colour. Place it in world space under a node that is not affected by the target's flip or scale, or in a `CanvasLayer` at `get_viewport().get_canvas_transform() * world_pos`. Tween `position:y`, `scale` and `modulate:a` in one parallel tween; return to the pool on finish.
 - **Phaser 3:** a pool from `this.add.group({ classType: Phaser.GameObjects.Text, maxSize: 40 })` or `BitmapText` for pixel fonts (crisper and cheaper). `group.get(x, y)`, set text and style, then one tween on `y`, `scale` and `alpha` whose `onComplete` calls `group.killAndHide(text)`. In world space so they move with the camera; set `depth` above enemies.
@@ -41,24 +47,30 @@ Spawn numbers from the event where damage was accepted (after armour and immunit
 
 ## Verify in a playtest
 
-After the parent's `pixo game verify` step, cause a burst of hits on one target and on several, and capture mid-burst:
+After the parent's `pixo game verify` step, run `pixo game playtest --fast --script <file> --duration 6 --json` on Godot 4 or web. Use the real attack binding and cooldown. Single hits come first and apart, so that each number can be laid beside its own loss. Film one target, then repeat with several.
 
 ```json
 [
   {"wait": 500},
+  {"burst": "damage-pop", "seconds": 1.2, "zoom": 1},
   {"key": "Space", "press": true},
   {"wait": 120},
   {"capture": "first-hit"},
+  {"wait": 800},
+  {"key": "Space", "press": true},
+  {"wait": 800},
+  {"key": "Space", "press": true},
+  {"wait": 800},
   {"key": "Space", "press": true},
   {"key": "Space", "press": true},
   {"wait": 120},
-  {"capture": "burst"},
-  {"wait": 1000},
+  {"capture": "repeated-hits"},
+  {"wait": 1400},
   {"capture": "cleared"}
 ]
 ```
 
-Use the game's own attack binding. Check that numbers do not overlap into a smear, the cap holds in the busiest wave, the `cleared` frame has none left, and they read at the smallest target resolution. Replay the script on Godot 4 or web and log the pool size. Test Unity by hand.
+In Phaser and 2D Godot, save that JSON and run `pixo game hud check <file>`: it keeps what was seen, what looks wrong and what nobody saw apart. Repeated mismatches are also in `playtest.watch.numbers`. A quiet report cannot verify merged, abbreviated or simultaneous hits. Compare the accepted hits with the visible total on one target. Check overlap at the smallest target resolution, measure peak pool use against its cap and confirm the labels clear after the last hit. Report anything you could not observe. Test Unity by hand.
 
 ## Common mistakes
 

@@ -78,4 +78,17 @@ describe('TurnSkills', () => {
     line('zh-CN', []);
     expect(screen.queryByTestId('turn-skills')).toBeNull();
   });
+
+  it('names a topic the user picked on a line of its own, never as used', () => {
+    render(
+      <I18nProvider initial="zh-CN">
+        <SkillNamesProvider skills={skills}><TurnSkills skillIds={['game-ui-hud']} /><TurnSkills skillIds={['game-ui-hud/health-bars']} picked /></SkillNamesProvider>
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId('turn-skills').textContent).not.toContain('血条设计');
+    const picked = screen.getByTestId('turn-picked-topics').textContent;
+    expect(picked).toContain('你选的专题');
+    expect(picked).toContain('游戏 HUD › 血条设计');
+    expect(picked).not.toContain('这一轮用了');
+  });
 });

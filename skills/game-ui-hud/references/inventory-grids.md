@@ -5,7 +5,7 @@ zh_name: 背包与物品格
 
 # Inventory grids
 
-Part of the game-ui-hud skill; read its SKILL.md first, including its pause and focus section for the engine. The game's style reference, the confirmed plan and the parent's look rules decide how slots and panels look. This file decides the grid's shape, selection, details and the actions on an item. Colours named below are roles (selected, equipped, rarity, unusable), filled from the game's palette.
+Part of the game-ui-hud skill. Read its SKILL.md first and [pause and input focus](pause-and-focus.md) for the engine when the grid takes control. The game's style reference, the confirmed plan and the parent's look rules decide how slots and panels look. This file decides the grid's shape, selection, details and the actions on an item. Colours named below are roles (selected, equipped, rarity, unusable), filled from the game's palette.
 
 ## Decide first
 

@@ -51,6 +51,35 @@ describe('shipped skill references', () => {
     }
   });
 
+  it('names combat HUD work in the short index even without the detailed triggers', async () => {
+    const catalog = await listSkills(['', SKILLS_ROOT]);
+    const defaults = selectDefaultProjectSkills({ catalog, engine: 'phaser' });
+    const { stablePrompt } = composeProjectSkillContext({
+      skills: [], defaultSkills: defaults, lean: true, streamFormat: 'claude-stream-json',
+      stagedSkillDirs: new Map(defaults.map(skill => [skill.dir, `.pixo-skills/${skill.id}`])),
+    });
+    const line = stablePrompt.split('\n').find(entry => entry.startsWith('- game-ui-hud: ')) ?? '';
+    expect(line).toMatch(/health bars/i);
+    expect(line).toMatch(/damage numbers/i);
+    expect(line).toMatch(/pause/i);
+    expect(line).toMatch(/focus/i);
+    expect(stablePrompt).not.toContain('references/health-bars.md');
+  });
+
+  it.each(['health-bars', 'damage-numbers'])('gives %s a runnable playtest script for the hit and its aftermath', (topic) => {
+    const text = readFileSync(path.join(SKILLS_ROOT, 'game-ui-hud', 'references', `${topic}.md`), 'utf8');
+    const example = text.match(/```json\r?\n([\s\S]*?)```/);
+    expect(example).toBeTruthy();
+    const script = JSON.parse(example![1]!) as GamePlaytestStep[];
+    const request = parseGamePlaytestRequest({ script, durationMs: 6000 });
+    const burst = request.script.findIndex(step => 'burst' in step);
+    const action = request.script.findIndex(step => 'key' in step);
+    expect(burst).toBeGreaterThanOrEqual(0);
+    expect(action).toBeGreaterThan(burst);
+    expect(request.script.slice(action + 1, -1).some(step => 'capture' in step)).toBe(true);
+    expect(request.script.at(-1)).toHaveProperty('capture');
+  });
+
   // An agent picks a skill from its index line. "Tune feedback on existing events" read as later
   // polish, so a new game built its jackpot without it.
   it('offers game-feel-juice for building big moments, and ships the files the prompt names', async () => {

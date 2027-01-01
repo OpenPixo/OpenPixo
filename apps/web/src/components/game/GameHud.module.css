@@ -1,0 +1,70 @@
+/* Numbers and health of a fight, in the 游戏 view (specs/current/openpixo-game-panel.md §4). */
+.meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.body { display: grid; gap: 20px; padding-top: 4px; font-size: 13px; line-height: 20px; }
+.body :is(p, ul, h4, h5) { margin: 0; }
+.body p { overflow-wrap: anywhere; }
+.body h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text-muted); font-size: 13px; font-weight: 500; }
+.body summary { width: fit-content; cursor: pointer; color: var(--text-muted); }
+.body summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.body [role='alert'] { color: var(--danger); }
+.body :is(div, section)[tabindex='-1'] { outline: none; }
+.body pre {
+  max-height: 260px; margin: 6px 0 0; padding: 8px 10px; overflow: auto; border-radius: var(--shell-radius);
+  background: var(--bg-fill-tertiary); color: var(--text); font: 400 13px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+.part { display: grid; gap: 8px; min-width: 0; }
+.part > ul { display: grid; gap: 16px; padding: 0; list-style: none; }
+.preset { display: grid; gap: 2px; min-width: 0; }
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 2px; }
+.head strong { color: var(--text-strong); font-size: 14px; font-weight: 500; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.soft { color: var(--text-muted); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.preset > .row { margin-top: 4px; }
+
+.look, .use { display: grid; gap: 8px; min-width: 0; padding: 10px 0 4px; }
+.look { container-type: inline-size; }
+.look > p { color: var(--text-muted); }
+.choices { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.choices label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.choices select { width: auto; max-width: 220px; height: 28px; padding-top: 0; padding-bottom: 0; }
+.wait { display: flex; align-items: center; gap: 6px; color: var(--text-muted); }
+
+/* As high as the page in it: two thirds of a fight's width, and its name and controls, which take more lines in a narrow
+   panel. There two fights stand below each other. */
+.frame {
+  display: block; width: min(100%, 504px); height: calc((min(100cqw, 504px) - 24px) * 2 / 3 + 176px);
+  border: 0; border-radius: var(--shell-radius); box-shadow: 0 0 0 1px var(--line);
+}
+.frame[data-sides='2'] { width: min(100%, 996px); height: calc((100cqw - 24px) * 4 / 3 + 212px); }
+.frame[aria-busy='true'] { opacity: 0.55; }
+@container (min-width: 360px) {
+  .frame { height: calc((min(100cqw, 504px) - 24px) * 2 / 3 + 148px); }
+  .frame[data-sides='2'] { height: calc((100cqw - 24px) * 4 / 3 + 184px); }
+}
+/* Two fights stand side by side from here on, as the page lays them out. */
+@container (min-width: 516px) {
+  .frame[data-sides='2'] { height: calc((min(100cqw, 996px) - 36px) / 3 + 148px); }
+}
+/* The controls fit on one line. */
+@container (min-width: 640px) {
+  .frame[data-sides='2'] { height: calc((min(100cqw, 996px) - 36px) / 3 + 120px); }
+}
+
+.files { display: grid; gap: 2px; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.files code { color: var(--text-strong); font: 400 13px/20px var(--mono); }
+.files span { margin-left: 6px; color: var(--text-muted); }
+.use > ul:not(.files), .evidence ul { padding-left: 18px; overflow-wrap: anywhere; }
+.choice { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.choice legend { margin-bottom: 4px; padding: 0; overflow-wrap: anywhere; }
+.choice label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.choice input { flex: none; width: auto; margin: 0; accent-color: var(--accent); }
+
+.evidence { display: grid; gap: 8px; min-width: 0; }
+.evidence > p, .evidence h5 { color: var(--text-strong); font-size: 13px; font-weight: 500; }
+.evidence a { color: var(--accent); }
+
+.spinner { flex-shrink: 0; animation: game-hud-spin 1s linear infinite; }
+@keyframes game-hud-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }

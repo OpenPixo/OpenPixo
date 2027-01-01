@@ -12,6 +12,17 @@ A skill holds the way to do something, so that the prompt only has to name it. W
 measured or computed is a `pixo` command that the skill calls. See
 [prompt composition](../docs/prompt-composition.md#rule-tool-or-skill).
 
+For a specialized job, answer these four questions before adding files.
+
+| Question | Where the answer goes |
+| --- | --- |
+| What does the agent need to know? | A focused reference with the decision, exceptions and when to ask the creator. |
+| Which behavior must be identical every time? | Reuse the game's owner or an editable game SDK helper. Keep one source of gameplay state. |
+| What can we observe or assert? | An existing tool and a small reproducible fixture. Say when the evidence is insufficient. |
+| Which choice depends on art direction? | Compare two treatments of the same in-game moment and explain the tradeoff. |
+
+Skip layers a job does not need. See the [HUD examples and implementation plan](../specs/current/specialized-game-skills.md).
+
 ## Adding a skill
 
 1. Create `skills/<id>/SKILL.md`. Use a unique lowercase kebab-case `name`,
@@ -39,6 +50,9 @@ measured or computed is a `pixo` command that the skill calls. See
 - Triggers help agents choose what to read. Explicitly selected workflows
   enter the prompt in full. Plain text providers get a bounded fallback for
   enabled skills and no default index. See [prompt composition](../docs/prompt-composition.md#project-skills-and-progressive-disclosure).
+- Put the most recognizable jobs in the first sentence of the description.
+  The [short index](../packages/contracts/src/prompts/skill-index.ts) uses up to
+  170 characters of that sentence and omits triggers. Check its actual output.
 
 ## Sub-skills for focused design jobs
 

@@ -1,0 +1,11 @@
+/* A row grows with its lines: the shared button height fits two, and the found topics are a third. */
+.summary {
+  height: auto;
+}
+
+.topics {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}

@@ -30,9 +30,15 @@ You decide layout, timing and representation. Ask first with `<question-form>` w
 - **Boss bar** is screen space, 40–60 % of the width, centred at the top or bottom, with the name above it and notches at phase thresholds. Its entrance belongs to the boss intro (`enemy-ai-state-machines`, `references/boss-intros.md`, when that skill is listed).
 - **Pixel art.** Round fill widths to whole pixels and draw hard edges; a smooth sub-pixel fill shimmers.
 
+## Choose the look
+
+Keep the representation the game already teaches. For a five-heart adventure, leave an empty socket after a hit so the loss is countable. For a boss with continuous health, crop the painted fill and hold a lighter trail behind it. Compare the same hit against a busy scene at playing size. Keep the version where the remaining health is clear even while the trail is moving.
+
 ## Build it
 
-The bar observes the health owner's change event (`current`, `max`, `delta`) and keeps only presentation state: displayed fill, trail value and its timer. It never changes health.
+The bar observes the health owner's change event (`current`, `max`, `delta`) and keeps only presentation state: displayed fill, trail value and its timer. It never changes health. If the project already uses the OpenPixo combat module, observe the result of `applyDamage` or `heal` once. Reuse the game's existing HUD layer and anchoring. Only screen-space bars stay fixed when the camera moves.
+
+In Phaser 3, `pixo game hud apply --preset trail` (or `crisp`, or `hearts`) adds a tested bar or hearts with its settings (`hud/health-bar.json`, `hud/hearts.json`), and `pixo game hud preview --preset crisp --preset trail` shows both on the same boss. Give it the game's own art. Keep a bar that the game already has when it does the job. For other engines, or your own version:
 
 - **Godot 4:** a `TextureProgressBar` from the art (or a nine-patch) for the fill, a second one under it for the trail. On change: set the fill's `value`, kill the trail's previous tween, then `create_tween().tween_interval(0.4)` and `tween_property(trail, "value", new_value, 0.25)`. Pixel art: `texture_filter = TEXTURE_FILTER_NEAREST`.
 - **Phaser 3:** in the HUD scene, left-anchor bars with `setOrigin(0, 0.5)` and crop textured bars with `fill.setCrop(0, 0, Math.round(w * ratio), h)` (or resize plain rectangles with `fill.width = Math.round(w * ratio)`), drawing the trail bar underneath. Tween a plain `{ ratio }` object with `delay: 400, duration: 250` and redraw in `onUpdate`; stop the old tween first. World bars follow the enemy in `update` and are destroyed with it.
@@ -41,11 +47,13 @@ The bar observes the health owner's change event (`current`, `max`, `delta`) and
 
 ## Verify in a playtest
 
-After the parent's `pixo game verify` step, drive damage through the real route. On Godot 4 or web, walk into the first enemy and capture twice to see the instant drop and the trail.
+After the parent's `pixo game verify` step, run `pixo game playtest --fast --script <file> --duration 6 --json` on Godot 4 or web. Start close to the enemy and adjust the input so the hit falls inside the burst. Keep the whole window in view for a corner HUD.
 
 ```json
 [
   {"wait": 500},
+  {"capture": "before-hit"},
+  {"burst": "health-loss", "seconds": 1.5, "zoom": 1},
   {"key": "ArrowRight", "press": true, "holdMs": 900},
   {"capture": "hit"},
   {"wait": 700},
@@ -53,7 +61,7 @@ After the parent's `pixo game verify` step, drive damage through the real route.
 ]
 ```
 
-Adapt keys and timing to the game; points are in the 1280 × 720 capture viewport. Replay on Godot 4 or web. Test Unity by hand. Check: full, low, zero and a raised maximum; ten enemy bars at once; the smallest target resolution; restart resets the bar without a drain animation.
+Use the game's own health field in `playtest.states` when available. Confirm a loss occurred. In the burst sheet check that the fill reflects the new health while the trail still shows the old value. A capture name alone proves nothing. If the timing falls between samples, verify it in the implementation and say so. Check low and empty health, a changed maximum if supported, the smallest target size and restart without a stale trail. Test Unity by hand.
 
 ## Common mistakes
 

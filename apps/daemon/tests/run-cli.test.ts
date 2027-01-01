@@ -104,6 +104,14 @@ async function startRunStubServer(
         return;
       }
 
+      if (captured.method === 'GET' && captured.url === '/api/skills/game-ui-hud') {
+        res.end(JSON.stringify({ id: 'game-ui-hud', subSkills: [
+          { id: 'health-bars', file: 'references/health-bars.md', displayName: { en: 'Health bars' } },
+          { id: 'damage-numbers', file: 'references/damage-numbers.md', displayName: { en: 'Damage numbers' } },
+        ] }));
+        return;
+      }
+
       if (captured.method === 'POST' && captured.url === '/api/runs') {
         res.statusCode = createResponse?.status ?? 200;
         res.end(JSON.stringify(createResponse?.body ?? {
@@ -418,6 +426,24 @@ describe(`${PRODUCT_CLI_NAME} run CLI`, () => {
       skillId: 'frontend-design',
       skillIds: ['frontend-design', 'imagegen'],
     });
+  });
+
+  it('sends a picked topic with its skill, and names the known ones when it is not one of them', async () => {
+    stub = await startRunStubServer(true);
+    const start = (skill: string) => runCli(['run', 'start', '--project', 'project-1', '--skill', skill, '--daemon-url', stub!.baseUrl]);
+    const picked = await start('game-ui-hud/health-bars,game-ui-hud/damage-numbers');
+    expect(picked.code, picked.stderr).toBe(0);
+    const body = JSON.parse(stub.requests.at(-1)!.body);
+    expect(body).toMatchObject({ skillId: 'game-ui-hud', context: { skillIds: ['game-ui-hud'], skillTopics: [
+      { skillId: 'game-ui-hud', file: 'references/health-bars.md' }, { skillId: 'game-ui-hud', file: 'references/damage-numbers.md' },
+    ] } });
+    expect(body).not.toHaveProperty('skillIds');
+
+    const wrong = await start('game-ui-hud/health');
+    expect(wrong.code).toBe(2);
+    expect(wrong.stderr).toContain('game-ui-hud/health.');
+    expect(wrong.stderr).toContain('health-bars, damage-numbers');
+    expect(stub.requests.at(-1)!.method).toBe('GET');
   });
 
   it('continues a resumable run through the normal run creation API', async () => {

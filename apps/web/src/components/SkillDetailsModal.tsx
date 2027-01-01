@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Dialog } from '@openpixo/components';
-import type { SkillDetail, SkillSummary } from '@openpixo/contracts';
+import { Button, Dialog } from '@openpixo/components';
+import type { SkillDetail, SkillSubSkill, SkillSummary } from '@openpixo/contracts';
 import { useI18n } from '../i18n';
 import {
   localizeSkillDescription,
   localizeSkillName,
   localizeSkillPrompt,
+  localizeSubSkillName,
 } from '../i18n/content';
 import { fetchSkill } from '../providers/registry';
 import { Icon } from './Icon';
@@ -22,9 +23,11 @@ interface Props {
    * and the footer action appears only for those.
    */
   onUse?: () => void;
+  /** Where a message is being written: picks topics for it. Elsewhere the topics are only listed. */
+  topicPick?: { files: readonly string[]; onToggle: (skill: SkillSummary, topic: SkillSubSkill) => void };
 }
 
-export function SkillDetailsModal({ skillId, summary, onClose, onUse }: Props) {
+export function SkillDetailsModal({ skillId, summary, onClose, onUse, topicPick }: Props) {
   const { locale, t } = useI18n();
 
   const closeRef = useRef<HTMLButtonElement | null>(null);
@@ -72,6 +75,7 @@ export function SkillDetailsModal({ skillId, summary, onClose, onUse }: Props) {
     : '';
   const examplePrompt = skill ? localizeSkillPrompt(locale, skill) : '';
   const triggers = skill?.triggers?.filter(Boolean) ?? [];
+  const topics = skill?.subSkills ?? [];
 
   const modal = (
     <Dialog
@@ -143,6 +147,27 @@ export function SkillDetailsModal({ skillId, summary, onClose, onUse }: Props) {
               <h3 className="plugin-details-modal__section-title">{t('skillDetail.overview')}</h3>
             </div>
             <p className="plugin-details-modal__description">{description}</p>
+          </section>
+        ) : null}
+        {!loadError && skill && topics.length > 0 ? (
+          <section className="plugin-details-modal__section" data-testid="skill-details-topics">
+            <div className="plugin-details-modal__section-head">
+              <h3 className="plugin-details-modal__section-title">{t('skillDetail.topics')}</h3>
+            </div>
+            {topicPick ? <p className="plugin-details-modal__section-hint">{t('skillDetail.topicsPickHint')}</p> : null}
+            <div className="plugin-details-modal__chips">
+              {topics.map((topic) => {
+                const name = localizeSubSkillName(locale, topic);
+                if (!topicPick) return <span key={topic.file} className="plugin-details-modal__chip">{name}</span>;
+                const picked = topicPick.files.includes(topic.file);
+                return (
+                  <Button key={topic.file} size="sm" variant={picked ? 'primary-ghost' : 'secondary'} aria-pressed={picked}
+                    onClick={() => topicPick.onToggle(skill, topic)}>
+                    {name}
+                  </Button>
+                );
+              })}
+            </div>
           </section>
         ) : null}
         {!loadError && triggers.length > 0 ? (

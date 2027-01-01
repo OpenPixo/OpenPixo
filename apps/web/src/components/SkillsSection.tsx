@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { ConfirmDialog, Button } from '@openpixo/components';
-import { useI18n, useT, type Locale } from '../i18n';
+import { useI18n, useT } from '../i18n';
 import {
   localizeSkillDescription,
   localizeSkillName,
+  localizeSubSkillName,
 } from '../i18n/content';
+import { matchingTopics, skillMatchesSearch } from '../runtime/skill-search';
 import { Icon } from './Icon';
 import { CloudSkillsPanel } from './CloudSkillsPanel';
+import styles from './SkillsSection.module.css';
 import type { AppConfig } from '../types';
 import type { SkillSummary } from '@openpixo/contracts';
 import {
@@ -89,14 +92,6 @@ function parseTriggers(raw: string): string[] {
     .split(/[,\n]/)
     .map((t) => t.trim())
     .filter(Boolean);
-}
-
-function skillMatchesSearch(skill: SkillSummary, q: string, locale: Locale): boolean {
-  if (!q) return true;
-  const hay = `${skill.name}\n${localizeSkillName(locale, skill)}\n${skill.description}\n${localizeSkillDescription(locale, skill)}\n${(skill.triggers ?? []).join(
-    ' ',
-  )}\n${skill.category ?? ''}`;
-  return hay.toLowerCase().includes(q);
 }
 
 export function SkillsSection({ cfg, setCfg, initialSkills, onSkillsRefresh, onSkillsChanged }: Props) {
@@ -739,6 +734,7 @@ export function SkillsSection({ cfg, setCfg, initialSkills, onSkillsRefresh, onS
             return (
               <SkillRow
                 key={skill.id}
+                searchQuery={searchQuery}
                 skill={skill}
                 enabled={enabled}
                 expanded={isExpanded}
@@ -774,6 +770,8 @@ export function SkillsSection({ cfg, setCfg, initialSkills, onSkillsRefresh, onS
 }
 
 interface SkillRowProps {
+  /** Lowercase. The row names the topics it found. */
+  searchQuery: string;
   skill: SkillSummary;
   enabled: boolean;
   expanded: boolean;
@@ -801,6 +799,7 @@ interface SkillRowProps {
 }
 
 function SkillRow({
+  searchQuery,
   skill,
   enabled,
   expanded,
@@ -830,6 +829,9 @@ function SkillRow({
   const { locale } = useI18n();
   const summaryName = localizeSkillName(locale, skill) || skill.id;
   const summaryDescription = localizeSkillDescription(locale, skill);
+  const topicNames = (topics = skill.subSkills ?? []) =>
+    topics.map((topic) => localizeSubSkillName(locale, topic)).join(' · ');
+  const foundTopics = topicNames(matchingTopics(skill, searchQuery));
   const canDelete = getSkillSource(skill) === 'user';
   // Editing a built-in skill does not modify it in place — it writes a
   // user-owned shadow copy. Frame the affordance as creating a user override
@@ -845,7 +847,7 @@ function SkillRow({
       <div className="skills-row-head">
         <button
           type="button"
-          className="skills-row-summary-btn"
+          className={`skills-row-summary-btn ${styles.summary}`}
           onClick={onToggleExpanded}
           aria-expanded={expanded}
           title={t(expanded ? 'mcp.collapse' : 'mcp.expand')}
@@ -876,6 +878,11 @@ function SkillRow({
             </span>
             {summaryDescription ? (
               <span className="skills-row-summary-desc">{summaryDescription}</span>
+            ) : null}
+            {foundTopics ? (
+              <span className="skills-row-summary-desc" data-testid="skill-found-topics">
+                {t('settings.skillsFoundTopics', { topics: foundTopics })}
+              </span>
             ) : null}
           </span>
           <span className="skills-row-chevron" aria-hidden>
@@ -933,6 +940,12 @@ function SkillRow({
 
       {expanded && !editing ? (
         <div className="skills-row-detail">
+          {topicNames() ? (
+            <div className="skills-row-section">
+              <h5>{t('skillDetail.topics')}</h5>
+              <p className={styles.topics}>{topicNames()}</p>
+            </div>
+          ) : null}
           <div className="skills-row-section">
             <h5>SKILL.md</h5>
             {bodyLoading ? (

@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "presets": [
+    {
+      "id": "duel",
+      "part": "damage-numbers",
+      "name": { "en": "Duel", "zh": "单挑" },
+      "intent": { "en": "One outlined number beside each hit. It rises a little, and a critical hit weighs more.", "zh": "每次命中旁边出现一个描边数字，只轻轻上升，暴击明显更重。" },
+      "tradeoff": { "en": "Single hits are easy to count.", "zh": "每一下都数得清。" },
+      "warning": { "en": "A flurry can cover the target and its next attack.", "zh": "连续快攻时，数字会挡住目标和它的下一招。" },
+      "engines": ["phaser", "godot"],
+      "scenario": "duel",
+      "style": { "shows": "hp-lost", "mergeMs": 0, "lifetimeMs": 700, "maxVisible": 24, "risePx": 24, "spreadPx": 26, "popMs": 100, "popScale": 1.3, "criticalScale": 1.5, "compactFrom": 10000, "reducedMotion": false }
+    },
+    {
+      "id": "crowd",
+      "part": "damage-numbers",
+      "name": { "en": "Crowd", "zh": "混战" },
+      "intent": { "en": "Hits on one target within 150 ms become one number that hardly moves. Critical hits stay apart.", "zh": "同一目标 150 毫秒内的命中合成一个数字，几乎不飘动，暴击单独显示。" },
+      "tradeoff": { "en": "The next threat stays visible in a crowd.", "zh": "人多时也看得见下一个威胁。" },
+      "warning": { "en": "The rhythm of single ticks is harder to read.", "zh": "每一小下的节奏不那么明显。" },
+      "engines": ["phaser", "godot"],
+      "scenario": "flurry",
+      "style": { "shows": "hp-lost", "mergeMs": 150, "lifetimeMs": 600, "maxVisible": 16, "risePx": 12, "spreadPx": 40, "popMs": 80, "popScale": 1.2, "criticalScale": 1.6, "compactFrom": 10000, "reducedMotion": false }
+    },
+    {
+      "id": "trail",
+      "part": "health-bar",
+      "name": { "en": "Bar with a trail", "zh": "拖尾血条" },
+      "intent": { "en": "The fill drops at once. What was lost stands behind it for a moment and then drains.", "zh": "血量立刻下降，刚失去的部分在后面停一下再退掉。" },
+      "tradeoff": { "en": "The size of a big blow is easy to see.", "zh": "重击打掉多少一眼能看出来。" },
+      "warning": { "en": "With too little contrast the trail is taken for health that is left.", "zh": "对比不够时，拖尾会被当成剩余血量。" },
+      "engines": ["phaser"],
+      "scenario": "boss",
+      "style": { "trail": true, "holdMs": 400, "drainMs": 250, "healMs": 300, "dangerAt": 0.3, "pulseHz": 1.5, "reducedMotion": false }
+    },
+    {
+      "id": "crisp",
+      "part": "health-bar",
+      "name": { "en": "Crisp bar", "zh": "干脆血条" },
+      "intent": { "en": "Only the health that is left, without anything behind it.", "zh": "只显示剩余血量，后面没有拖尾。" },
+      "tradeoff": { "en": "Never mistaken, and calm with many bars.", "zh": "不会看错，血条多时也清爽。" },
+      "warning": { "en": "A small loss on a long bar is easy to miss.", "zh": "长血条上的小伤害容易看漏。" },
+      "engines": ["phaser"],
+      "scenario": "boss",
+      "style": { "trail": false, "holdMs": 0, "drainMs": 0, "healMs": 200, "dangerAt": 0.3, "pulseHz": 1.5, "reducedMotion": false }
+    },
+    {
+      "id": "hearts",
+      "part": "hearts",
+      "name": { "en": "Hearts", "zh": "爱心" },
+      "intent": { "en": "A few hearts in sockets. An empty socket stays, so a loss can be counted.", "zh": "几颗心放在槽里，掉了之后空槽还在，损失数得清。" },
+      "tradeoff": { "en": "Read at a glance with ten health or less.", "zh": "生命值不超过十点时一眼就懂。" },
+      "warning": { "en": "Uneven damage is rounded to half a heart.", "zh": "零碎的伤害会被取整到半颗心。" },
+      "engines": ["phaser"],
+      "scenario": "hearts",
+      "style": { "trail": true, "holdMs": 400, "drainMs": 200, "healMs": 300, "dangerAt": 0.3, "pulseHz": 1.5, "perHeart": 2, "reducedMotion": false }
+    }
+  ],
+  "scenarios": [
+    { "id": "duel", "name": { "en": "One hit", "zh": "单次命中" } },
+    { "id": "flurry", "name": { "en": "Rapid hits on two enemies", "zh": "连续命中两个敌人" } },
+    { "id": "edge-cases", "name": { "en": "Immune, healing and overkill", "zh": "免疫、治疗和过量伤害" } },
+    { "id": "boss", "name": { "en": "A boss loses and regains health", "zh": "首领掉血与回血" } },
+    { "id": "hearts", "name": { "en": "Five hearts", "zh": "五颗心" } }
+  ]
+}

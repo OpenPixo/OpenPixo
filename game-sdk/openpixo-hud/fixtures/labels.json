@@ -1,0 +1,104 @@
+{
+  "about": "What combat labels have to answer in every engine. Push and sample in this order. Numbers agree to four decimals.",
+  "amounts": [[0.04,"<0.1"],[0.4,"0.4"],[7,"7"],[6.9999999,"7"],[9.96,"10"],[12.5,"13"],[999,"999"],[9999,"9999"],[10000,"10K"],[12345,"12.3K"],[999960,"1M"],[1250000,"1.3M"],[2500000000,"2.5B"]],
+  "cases": [
+    {"name":"armour turns 12 into 7, and the number says what was lost","preset":"duel", "steps": [
+      {"push":{"id":"a","target":"guard","atMs":400,"kind":"normal","hpBefore":100,"hpAfter":93,"raw":12},"told":"shown"},
+      {"sample":400,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":0,"scale":1.3,"alpha":1}]},
+      {"sample":450,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":-7.5915,"scale":1.0375,"alpha":1}]},
+      {"sample":700,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":-23.4402,"scale":1,"alpha":1}]},
+      {"sample":1000,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":-24,"scale":1,"alpha":0.4286}]},
+      {"sample":1099,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":-24,"scale":1,"alpha":0.0043}]},
+      {"sample":1100,"labels":[]}
+    ] },
+    {"name":"a design that shows the blow itself","preset":"duel","style":{"shows":"raw"}, "steps": [
+      {"push":{"id":"a","target":"guard","atMs":400,"kind":"normal","hpBefore":100,"hpAfter":93,"raw":12},"told":"shown"},
+      {"sample":400,"labels":[{"target":"guard","kind":"normal","text":"12","count":1,"hits":["a"],"amount":12,"x":0,"y":0,"scale":1.3,"alpha":1}]},
+      {"push":{"id":"b","target":"guard","atMs":410,"kind":"normal","hpBefore":93,"hpAfter":86},"told":"unknown"},
+      {"sample":410,"labels":[{"target":"guard","kind":"normal","text":"12","count":1,"hits":["a"],"amount":12,"x":0,"y":-1.6738,"scale":1.2187,"alpha":1}]}
+    ] },
+    {"name":"a design that shows what a shield lost","preset":"duel","style":{"shows":"shield-lost"}, "steps": [
+      {"push":{"id":"a","target":"guard","atMs":0,"kind":"normal","hpBefore":100,"hpAfter":100,"shieldBefore":30,"shieldAfter":18},"told":"shown"},
+      {"sample":0,"labels":[{"target":"guard","kind":"normal","text":"12","count":1,"hits":["a"],"amount":12,"x":0,"y":0,"scale":1.3,"alpha":1}]},
+      {"push":{"id":"b","target":"guard","atMs":10,"kind":"normal","hpBefore":100,"hpAfter":90},"told":"unknown"}
+    ] },
+    {"name":"an immune hit costs nothing and says nothing","preset":"duel", "steps": [
+      {"push":{"id":"a","target":"guard","atMs":0,"kind":"normal","hpBefore":10,"hpAfter":10},"told":"nothing"},
+      {"sample":0,"labels":[]}
+    ] },
+    {"name":"a blow of 7 on the last 3 says 3, also when the game goes below zero","preset":"duel", "steps": [
+      {"push":{"id":"a","target":"guard","atMs":0,"kind":"normal","hpBefore":3,"hpAfter":0},"told":"shown"},
+      {"sample":0,"labels":[{"target":"guard","kind":"normal","text":"3","count":1,"hits":["a"],"amount":3,"x":0,"y":0,"scale":1.3,"alpha":1}]},
+      {"push":{"id":"b","target":"scout","atMs":0,"kind":"normal","hpBefore":3,"hpAfter":-4},"told":"shown"},
+      {"sample":0,"labels":[{"target":"guard","kind":"normal","text":"3","count":1,"hits":["a"],"amount":3,"x":0,"y":0,"scale":1.3,"alpha":1},{"target":"scout","kind":"normal","text":"3","count":1,"hits":["b"],"amount":3,"x":0,"y":0,"scale":1.3,"alpha":1}]}
+    ] },
+    {"name":"the same hit told twice is shown once","preset":"duel", "steps": [
+      {"push":{"id":"a","target":"guard","atMs":0,"kind":"normal","hpBefore":100,"hpAfter":93},"told":"shown"},
+      {"push":{"id":"a","target":"guard","atMs":0,"kind":"normal","hpBefore":100,"hpAfter":93},"told":"repeated"},
+      {"sample":0,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":0,"scale":1.3,"alpha":1}]}
+    ] },
+    {"name":"healing has its own sign","preset":"duel", "steps": [
+      {"push":{"id":"a","target":"hero","atMs":0,"kind":"heal","hpBefore":20,"hpAfter":35},"told":"shown"},
+      {"sample":0,"labels":[{"target":"hero","kind":"heal","text":"+15","count":1,"hits":["a"],"amount":15,"x":0,"y":0,"scale":1.3,"alpha":1}]}
+    ] },
+    {"name":"hits at one moment stay apart in a duel","preset":"duel", "steps": [
+      {"push":{"id":"a","target":"guard","atMs":0,"kind":"normal","hpBefore":100,"hpAfter":93},"told":"shown"},
+      {"push":{"id":"b","target":"guard","atMs":0,"kind":"normal","hpBefore":93,"hpAfter":86},"told":"shown"},
+      {"push":{"id":"c","target":"guard","atMs":0,"kind":"normal","hpBefore":86,"hpAfter":79},"told":"shown"},
+      {"sample":0,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":0,"scale":1.3,"alpha":1},{"target":"guard","kind":"normal","text":"7","count":1,"hits":["b"],"amount":7,"x":26,"y":0,"scale":1.3,"alpha":1},{"target":"guard","kind":"normal","text":"7","count":1,"hits":["c"],"amount":7,"x":-26,"y":0,"scale":1.3,"alpha":1}]}
+    ] },
+    {"name":"a window of 150 ms from the first hit, by target and kind","preset":"crowd", "steps": [
+      {"push":{"id":"a","target":"guard","atMs":100,"kind":"normal","hpBefore":100,"hpAfter":97},"told":"shown"},
+      {"push":{"id":"b","target":"guard","atMs":150,"kind":"normal","hpBefore":97,"hpAfter":94},"told":"merged"},
+      {"push":{"id":"c","target":"scout","atMs":150,"kind":"normal","hpBefore":60,"hpAfter":56},"told":"shown"},
+      {"push":{"id":"d","target":"guard","atMs":200,"kind":"critical","hpBefore":94,"hpAfter":75},"told":"shown"},
+      {"push":{"id":"e","target":"guard","atMs":249,"kind":"normal","hpBefore":75,"hpAfter":72},"told":"merged"},
+      {"sample":249,"labels":[{"target":"guard","kind":"normal","text":"9","count":3,"hits":["a","b","e"],"amount":9,"x":0,"y":-9.5839,"scale":1,"alpha":1},{"target":"scout","kind":"normal","text":"4","count":1,"hits":["c"],"amount":4,"x":0,"y":-7.4271,"scale":1,"alpha":1},{"target":"guard","kind":"critical","text":"19","count":1,"hits":["d"],"amount":19,"x":40,"y":-4.2633,"scale":1.6186,"alpha":1}]},
+      {"push":{"id":"f","target":"guard","atMs":250,"kind":"normal","hpBefore":72,"hpAfter":69},"told":"shown"},
+      {"sample":250,"labels":[{"target":"guard","kind":"normal","text":"9","count":3,"hits":["a","b","e"],"amount":9,"x":0,"y":-9.6181,"scale":1,"alpha":1},{"target":"scout","kind":"normal","text":"4","count":1,"hits":["c"],"amount":4,"x":0,"y":-7.4794,"scale":1,"alpha":1},{"target":"guard","kind":"critical","text":"19","count":1,"hits":["d"],"amount":19,"x":40,"y":-4.3377,"scale":1.6169,"alpha":1},{"target":"guard","kind":"normal","text":"3","count":1,"hits":["f"],"amount":3,"x":-40,"y":0,"scale":1.2,"alpha":1}]},
+      {"sample":700,"labels":[{"target":"scout","kind":"normal","text":"4","count":1,"hits":["c"],"amount":4,"x":0,"y":-12,"scale":1,"alpha":0.25},{"target":"guard","kind":"critical","text":"19","count":1,"hits":["d"],"amount":19,"x":40,"y":-12,"scale":1.6,"alpha":0.5},{"target":"guard","kind":"normal","text":"3","count":1,"hits":["f"],"amount":3,"x":-40,"y":-12,"scale":1,"alpha":0.75}]},
+      {"sample":850,"labels":[]}
+    ] },
+    {"name":"broken parts are added before they are rounded","preset":"crowd", "steps": [
+      {"push":{"id":"a","target":"guard","atMs":0,"kind":"normal","hpBefore":10,"hpAfter":9.6},"told":"shown"},
+      {"sample":0,"labels":[{"target":"guard","kind":"normal","text":"0.4","count":1,"hits":["a"],"amount":0.4,"x":0,"y":0,"scale":1.2,"alpha":1}]},
+      {"push":{"id":"b","target":"guard","atMs":10,"kind":"normal","hpBefore":9.6,"hpAfter":9.2},"told":"merged"},
+      {"push":{"id":"c","target":"guard","atMs":20,"kind":"normal","hpBefore":9.2,"hpAfter":8.8},"told":"merged"},
+      {"sample":20,"labels":[{"target":"guard","kind":"normal","text":"1.2","count":3,"hits":["a","b","c"],"amount":1.2,"x":0,"y":-1.8909,"scale":1.0844,"alpha":1}]}
+    ] },
+    {"name":"when it is full the oldest goes first that is not critical","preset":"duel","style":{"maxVisible":3}, "steps": [
+      {"push":{"id":"a","target":"guard","atMs":0,"kind":"critical","hpBefore":100,"hpAfter":80},"told":"shown"},
+      {"push":{"id":"b","target":"guard","atMs":10,"kind":"normal","hpBefore":80,"hpAfter":79},"told":"shown"},
+      {"push":{"id":"c","target":"scout","atMs":10,"kind":"normal","hpBefore":60,"hpAfter":58},"told":"shown"},
+      {"push":{"id":"d","target":"guard","atMs":20,"kind":"normal","hpBefore":79,"hpAfter":76},"told":"shown"},
+      {"sample":20,"labels":[{"target":"guard","kind":"critical","text":"20","count":1,"hits":["a"],"amount":20,"x":0,"y":-3.2679,"scale":1.7304,"alpha":1},{"target":"scout","kind":"normal","text":"2","count":1,"hits":["c"],"amount":2,"x":0,"y":-1.6738,"scale":1.2187,"alpha":1},{"target":"guard","kind":"normal","text":"3","count":1,"hits":["d"],"amount":3,"x":26,"y":0,"scale":1.3,"alpha":1}]},
+      {"push":{"id":"e","target":"guard","atMs":30,"kind":"normal","hpBefore":76,"hpAfter":72},"told":"shown"},
+      {"sample":30,"labels":[{"target":"guard","kind":"critical","text":"20","count":1,"hits":["a"],"amount":20,"x":0,"y":-4.7843,"scale":1.6544,"alpha":1},{"target":"guard","kind":"normal","text":"3","count":1,"hits":["d"],"amount":3,"x":26,"y":-1.6738,"scale":1.2187,"alpha":1},{"target":"guard","kind":"normal","text":"4","count":1,"hits":["e"],"amount":4,"x":-26,"y":0,"scale":1.3,"alpha":1}]}
+    ] },
+    {"name":"only critical ones: then the oldest of them goes","preset":"duel","style":{"maxVisible":2}, "steps": [
+      {"push":{"id":"a","target":"guard","atMs":0,"kind":"critical","hpBefore":100,"hpAfter":90},"told":"shown"},
+      {"push":{"id":"b","target":"guard","atMs":0,"kind":"critical","hpBefore":90,"hpAfter":79},"told":"shown"},
+      {"push":{"id":"c","target":"guard","atMs":0,"kind":"critical","hpBefore":79,"hpAfter":67},"told":"shown"},
+      {"sample":0,"labels":[{"target":"guard","kind":"critical","text":"11","count":1,"hits":["b"],"amount":11,"x":26,"y":0,"scale":1.95,"alpha":1},{"target":"guard","kind":"critical","text":"12","count":1,"hits":["c"],"amount":12,"x":0,"y":0,"scale":1.95,"alpha":1}]}
+    ] },
+    {"name":"nothing goes on while the game is paused, and a new round starts empty","preset":"duel", "steps": [
+      {"push":{"id":"a","target":"guard","atMs":0,"kind":"normal","hpBefore":100,"hpAfter":93},"told":"shown"},
+      {"sample":300,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":-23.4402,"scale":1,"alpha":1}]},
+      {"sample":300,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":-23.4402,"scale":1,"alpha":1}]},
+      {"reset":true},
+      {"sample":300,"labels":[]},
+      {"push":{"id":"a","target":"guard","atMs":300,"kind":"normal","hpBefore":100,"hpAfter":93},"told":"shown"},
+      {"sample":300,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":0,"scale":1.3,"alpha":1}]}
+    ] },
+    {"name":"less motion: no pop and a short way","preset":"duel","style":{"reducedMotion":true}, "steps": [
+      {"push":{"id":"a","target":"guard","atMs":0,"kind":"normal","hpBefore":100,"hpAfter":93},"told":"shown"},
+      {"sample":0,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":0,"scale":1,"alpha":1}]},
+      {"sample":420,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":-7.2,"scale":1,"alpha":1}]},
+      {"sample":600,"labels":[{"target":"guard","kind":"normal","text":"7","count":1,"hits":["a"],"amount":7,"x":0,"y":-7.2,"scale":1,"alpha":0.4286}]}
+    ] },
+    {"name":"switched off","preset":"duel","style":{"maxVisible":0}, "steps": [
+      {"push":{"id":"a","target":"guard","atMs":0,"kind":"normal","hpBefore":100,"hpAfter":93},"told":"nothing"},
+      {"sample":0,"labels":[]}
+    ] }
+  ]
+}

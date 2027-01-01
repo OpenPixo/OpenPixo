@@ -14,7 +14,7 @@ import { AssetGallery } from "./chat/AssetGallery";
 import { TurnChanges } from "./chat/TurnChanges";
 import { TurnPlanChanges } from "./chat/TurnPlanChanges";
 import { TurnSkills } from "./chat/TurnSkills";
-import { turnSkillIds } from "../runtime/chat/turn-skills";
+import { turnPickedTopics, turnSkillIds } from "../runtime/chat/turn-skills";
 import { useRunChanges } from "./changes/useRunChanges";
 import { changeDiffItem, PANEL_CHANGES_ROOT, PANEL_PLAN_ROOT } from "./panel/panel-nav";
 import { collectTurnAssets, isTurnMediaPath, withCheckpointAssets, withoutGalleryImages } from "../runtime/chat/turn-assets";
@@ -858,6 +858,7 @@ function AssistantMessageImpl({
     [isQuietChange, rawTurnArtifactPanelEntries, turnAssets],
   );
   const skillsUsed = useMemo(() => turnSkillIds(message.events ?? []), [message.events]);
+  const topicsPicked = useMemo(() => turnPickedTopics(message.events ?? []), [message.events]);
   const turnChanges = useMemo<TurnChangeRow[]>(() => {
     if (!projectId || !turnSettled) return [];
     return turnChangeRows({
@@ -1298,6 +1299,7 @@ function AssistantMessageImpl({
       */}
       <div className="assistant-flow" data-testid="assistant-flow">
         <TurnSkills skillIds={skillsUsed} />
+        <TurnSkills skillIds={topicsPicked} picked />
         {/*
           壳与结论段**按发生顺序交替**,不再「先把壳全画完再画结论」(OPEND-2592)。
           跨轮折叠的会话里,中途那张表单的收口就夹在两张壳中间;把壳整体提到前面

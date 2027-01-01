@@ -31,6 +31,16 @@ export function turnSkillIds(turn: readonly PersistedAgentEvent[]): string[] {
 }
 
 /**
+ * 用户为这条消息点选、但没看到 agent 打开的专题(`<技能>/<专题>`)。prompt 里只有它的文件路径,
+ * 所以「选了」和「用了」分开说;打开过的已经在 `turnSkillIds` 里,这里不再重复。
+ */
+export function turnPickedTopics(turn: readonly PersistedAgentEvent[]): string[] {
+  const picked = turn.flatMap((event) => (event.kind === 'skills_loaded' ? event.topics ?? [] : []));
+  const used = new Set(turnSkillIds(turn));
+  return [...new Set(picked)].filter((id) => !used.has(id));
+}
+
+/**
  * 读了子技能,就不再单列它的父技能:「游戏 HUD › 血条」已经说了用的是游戏 HUD。
  * 同一个父技能的子技能排在一起,位置是父技能或它第一个子技能最早出现的地方。
  */

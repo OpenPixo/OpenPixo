@@ -32,7 +32,7 @@
  * 单条不合格(附件没有 path、注释没有正文、id 不是字符串)→ 只丢那一条。
  * 草稿是便利设施,不是数据源;宁可少回来几个芯片,也不能让输入框打不开。
  */
-import type { ChatAttachment, WorkspaceContextItem } from '@openpixo/contracts';
+import type { ChatAttachment, SkillTopicRef, WorkspaceContextItem } from '@openpixo/contracts';
 import type { ChatQuote } from './quote-selection';
 
 /** 一次待发送负载里除正文以外的部分。 */
@@ -45,6 +45,8 @@ export interface ComposerDraftExtras {
 /** 需要「加载时再解析」的绑定。和 `RunContextSelection` 同形,少了不能落盘的那几项。 */
 export interface ComposerDraftContext {
   skillIds: string[];
+  /** 在这些技能里点选的专题。没选就不写这一项。 */
+  skillTopics?: SkillTopicRef[];
   mcpServerIds: string[];
   workspaceItems: WorkspaceContextItem[];
 }
@@ -168,6 +170,14 @@ export function sanitizeQuotes(raw: unknown): ChatQuote[] {
   return out;
 }
 
+function sanitizeSkillTopics(raw: unknown): SkillTopicRef[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((ref): ref is SkillTopicRef => typeof ref?.skillId === 'string' && typeof ref.file === 'string')
+    .slice(0, DRAFT_MAX_CONTEXT_ITEMS)
+    .map(({ skillId, file }) => ({ skillId, file }));
+}
+
 function sanitizeWorkspaceItems(raw: unknown): WorkspaceContextItem[] {
   if (!Array.isArray(raw)) return [];
   const out: WorkspaceContextItem[] = [];
@@ -190,11 +200,13 @@ export function sanitizeComposerDraftExtras(raw: unknown): ComposerDraftExtras {
   if (!raw || typeof raw !== 'object') return EMPTY_EXTRAS;
   const row = raw as Record<string, unknown>;
   const context = (row.context && typeof row.context === 'object' ? row.context : {}) as Record<string, unknown>;
+  const skillTopics = sanitizeSkillTopics(context.skillTopics);
   return {
     attachments: sanitizeAttachments(row.attachments),
     quotes: sanitizeQuotes(row.quotes),
     context: {
       skillIds: stringArray(context.skillIds, DRAFT_MAX_CONTEXT_ITEMS),
+      ...(skillTopics.length > 0 ? { skillTopics } : {}),
       mcpServerIds: stringArray(context.mcpServerIds, DRAFT_MAX_CONTEXT_ITEMS),
       workspaceItems: sanitizeWorkspaceItems(context.workspaceItems),
     },
