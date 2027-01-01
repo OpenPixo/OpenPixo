@@ -127,7 +127,7 @@ describe('Codex child task projection', () => {
     normalizer.handleNotification('item/completed', { threadId: 'child', item: { ...patch, id: 'p2', status: 'declined' } });
     expect(events).toEqual([
       { type: 'helper_step', step: { type: 'tool_use', id: 'c1', name: 'Bash', input: { command: 'magick a.svg a.png' } } },
-      { type: 'helper_step', step: { type: 'tool_use', id: 'p1#/game/src/a.ts', name: 'Edit', input: { file_path: '/game/src/a.ts' } } },
+      { type: 'helper_step', step: { type: 'tool_use', id: 'p1#0', name: 'Write', input: { file_path: '/game/src/a.ts', content: 'x' } } },
     ]);
   });
 });

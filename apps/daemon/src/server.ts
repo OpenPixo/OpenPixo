@@ -461,6 +461,7 @@ import { registerGameWorkerRoutes } from './routes/game-workers.js';
 import { captureWithBrowserFallback } from './game/browser-capture.js';
 import { registerGamePlaytestRoutes } from './game/playtest-routes.js';
 import { registerGameRunRoutes } from './routes/game-run.js';
+import { GameMidChange } from './game/mid-change.js';
 import { registerCharacterRoutes } from './character/routes.js';
 import { registerMotionRoutes } from './motion/routes.js';
 import { registerPublishRoutes } from './routes/publish.js';
@@ -2898,10 +2899,14 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     DAEMON_RESOURCE_ROOT, 'game-templates', path.join(PROJECT_ROOT, 'game-templates'),
   );
   const gameSdkRoot = resolveDaemonResourceDir(DAEMON_RESOURCE_ROOT, 'game-sdk', path.join(PROJECT_ROOT, 'game-sdk'));
-  const stopGameRuns = registerGameRunRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, templatesRoot: gameTemplatesRoot });
+  const midChange = new GameMidChange(design.runs, (projectId) => {
+    const project = getProject(db, projectId);
+    return project ? resolveProjectDir(PROJECTS_DIR, projectId, project.metadata) : null;
+  });
+  const stopGameRuns = registerGameRunRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, templatesRoot: gameTemplatesRoot, midChange });
   refreshGamePreview = stopGameRuns.control.refresh;
   const gameVerifyRouteDeps = { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, captureGameWeb: captureWithBrowserFallback(captureGameWeb), gameFunnel,
-    installPackages: stopGameRuns.control.installPackages };
+    installPackages: stopGameRuns.control.installPackages, midChange };
   registerGameVerifyRoutes(app, gameVerifyRouteDeps);
   registerGamePlaytestRoutes(app, gameVerifyRouteDeps);
   registerGameMomentsRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, planKeeper: gamePlanKeeper });
@@ -2910,8 +2915,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
   registerGameMapRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
   registerGameEffectRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
   registerGamePictureRoutes(app, { db, http: httpDeps, authorizeProjectRequest, authorizeProjectToolRequest, sdkDir: gameSdkRoot });
-  registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
-  registerGameContentRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations });
+  registerGameTuningRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, midChange });
+  registerGameContentRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, publicFileMutations, midChange });
   const publishService = registerPublishRoutes(app, { db, http: httpDeps, paths: pathDeps, authorizeProjectRequest, authorizeProjectToolRequest, account: openPixoAccount,
     installPackages: stopGameRuns.control.installPackages });
   registerPublishedGamesRoutes(app, { http: httpDeps, publish: publishService });

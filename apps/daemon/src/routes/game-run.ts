@@ -5,6 +5,7 @@ import { readAppConfig } from '../app-config.js';
 import { getProject } from '../db.js';
 import { touchWithCheck } from '../game/changed-since.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
+import type { GameMidChange } from '../game/mid-change.js';
 import { GameRunManager, type InstantGame } from '../game/run.js';
 import type { GameInstallDepsResult, GameRunStatus } from '@openpixo/contracts';
 import { installGameDependencies, prepareGameDependencyInstall, resolveGameCommandDirectory } from '../game/install-deps.js';
@@ -22,6 +23,8 @@ import type { RouteDeps } from '../server-context.js';
 export interface RegisterGameRunRoutesDeps extends RouteDeps<'db' | 'http' | 'paths' | 'authorizeProjectRequest'> {
   /** Where the templates are whose games can play before their packages are installed. */
   templatesRoot?: string;
+  /** Whether the AI is in the middle of a change. */
+  midChange?: GameMidChange;
 }
 
 interface DependencyInstall { result: GameInstallDepsResult; controller: AbortController; pending?: Promise<void> }
@@ -68,7 +71,7 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
     const config = await readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
     const toolPaths = config.gameEnginePaths ?? {};
     return { profile: detectEngineProfile(projectDir, { enginePaths: toolPaths }), projectDir, resolveTool: gameToolResolver({ ...toolPaths }),
-      instant: await instantGame(id) };
+      instant: await instantGame(id), ...(resolvedPortRef.current ? { statusUrl: `http://127.0.0.1:${resolvedPortRef.current}/api/projects/${encodeURIComponent(id)}/game/run` } : {}) };
   }
 
   /** A game made from a template that ships its packages can play while they are installed. */
@@ -79,6 +82,7 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
       packages,
       watch: onChange => subscribeFileEvents(ctx.paths.PROJECTS_DIR, id, event => onChange(event.path), { metadata }).unsubscribe,
       install: () => installPackages(id),
+      midChange: async () => await ctx.midChange?.is(id) ?? false,
     };
   }
 
@@ -125,12 +129,13 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
     return manager.start(id, () => prepare(id));
   }
 
-  /** What a view of the game is told: how it runs, and whether there is anything of the game to see yet. */
+  /** What a view of the game is told: how it runs, whether there is anything of the game to see yet, and whether it is half changed. */
   async function shown(id: string, state: GameRunStatus): Promise<GameRunStatus> {
     const project = ctx.templatesRoot ? getProject(ctx.db, id) : null;
     const starterOnly = project && await showsOnlyItsStarter(ctx.templatesRoot!, project.metadata?.templateId,
       resolveProjectDir(ctx.paths.PROJECTS_DIR, id, project.metadata));
-    return starterOnly ? { ...state, starterOnly: true } : state;
+    const half = state.url && ['starting', 'running'].includes(state.status) && await ctx.midChange?.is(id);
+    return { ...state, ...(starterOnly ? { starterOnly: true } : {}), ...(half ? { midChange: true } : {}) };
   }
 
   app.get('/api/projects/:id/game/install-deps', requireLocalDaemonRequest, async (req, res) => {
@@ -229,7 +234,10 @@ export function registerGameRunRoutes(app: Express, ctx: RegisterGameRunRoutesDe
       const project = getProject(ctx.db, projectId);
       if (!project || manager.status(projectId).status !== 'running') return false;
       return touchWithCheck(path.join(gameVerifyArtifactDir(ctx.paths.ARTIFACTS_DIR, projectId), 'latest.json'),
-        resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, project.metadata), at => manager.refresh(projectId, files, at));
+        resolveProjectDir(ctx.paths.PROJECTS_DIR, projectId, project.metadata), async at => {
+          await ctx.midChange?.readAgain(projectId, at);
+          return manager.refresh(projectId, files, at);
+        });
     },
     installPackages,
   } });

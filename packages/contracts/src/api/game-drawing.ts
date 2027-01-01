@@ -274,6 +274,18 @@ export function gameDrawingFaultText(fault: GameDrawingFault): string {
   }
 }
 
+/**
+ * The game was built, started and shown, and only its picture beside the design still differs. The AI has to hear of that as a
+ * failure. The user read "failed" in red under a game that ran, beside a reply that said it was done (2026-12-31, two of three).
+ */
+export function onlyLooksDiffer({ status, steps, drawing }: Pick<import('./game-project.js').GameVerifyResult, 'status' | 'steps' | 'drawing'>): boolean {
+  const failed = steps.filter(step => (step.status ?? (step.exitCode === 0 ? 'passed' : 'failed')) === 'failed');
+  // Of a long list of differences the stored message holds only the beginning.
+  const told = drawing?.map(gameDrawingFaultText).join('\n') ?? '';
+  return status === 'failed' && Boolean(drawing?.length) && !drawing!.some(({ kind }) => kind === 'missing-picture') && failed.length > 0
+    && failed.every(step => step.exitCode === 0 && !step.timedOut && Boolean(step.message) && told.startsWith(step.message!));
+}
+
 const ownPixels = ({ size, least, by = 1 }: { size: number; least: number; by?: number }) => ({ size: Math.round(size * by), least: Math.ceil(least * by) });
 const MAX_COMPARISON_LINES = 5;
 /** What was measured at one picture, for the agent. That art is drawn larger than it was painted stays in the report alone. */

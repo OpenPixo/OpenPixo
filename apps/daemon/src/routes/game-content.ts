@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import { gamePlanIsPending, isGameContentRequest } from '@openpixo/contracts';
 import { applyGameContent, GameContentError, readGameContent } from '../game/content.js';
+import type { GameMidChange } from '../game/mid-change.js';
 import { authorizeProjectCaller, GAME_PLAN_NOT_APPROVED } from '../http/project-caller.js';
 import { resolveProjectDir } from '../projects.js';
 import { checkpointStore } from '../projects/checkpoint-store.js';
@@ -10,6 +11,7 @@ import { publicFileMutationHandler } from './public-file-mutation-handler.js';
 
 export interface RegisterGameContentRoutesDeps extends RouteDeps<'db' | 'http' | 'paths' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
   publicFileMutations?: ProjectMutations;
+  midChange?: GameMidChange;
 }
 
 export function registerGameContentRoutes(app: Express, ctx: RegisterGameContentRoutesDeps): void {
@@ -49,5 +51,5 @@ export function registerGameContentRoutes(app: Express, ctx: RegisterGameContent
   }
 
   app.get(endpoint, requireLocalDaemonRequest, respond);
-  app.post(endpoint, requireLocalDaemonRequest, publicFileMutationHandler(ctx.publicFileMutations, respond));
+  app.post(endpoint, requireLocalDaemonRequest, publicFileMutationHandler(ctx.publicFileMutations, respond, ctx.midChange));
 }

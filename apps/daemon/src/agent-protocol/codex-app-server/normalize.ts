@@ -210,6 +210,8 @@ export function createCodexAppServerNormalizer(
   now: () => number = Date.now,
   cwd?: string,
   rootThreadId?: () => string | null,
+  /** Told what each patch of the main thread did to its files. The chat's rows leave that out, deletions altogether. */
+  onFileStep?: CodexAppServerEventHandler,
 ): CodexAppServerNormalizer {
   const evaluationUsage = createCodexTurnUsage();
   let emittedCount = 0;
@@ -562,10 +564,23 @@ export function createCodexAppServerNormalizer(
     if (item.type === 'commandExecution' && method === 'item/started') {
       emit({ type: 'helper_step', step: { type: 'tool_use', id: item.id, name: 'Bash', input: { command: str(item.command) } } });
     }
-    if (item.type !== 'fileChange' || method !== 'item/completed' || item.status !== 'completed' || !Array.isArray(item.changes)) return;
-    for (const change of item.changes) {
+    if (method === 'item/completed') noteFileSteps(item, emit);
+  }
+
+  function noteFileSteps(item: JsonObject, tell: CodexAppServerEventHandler): void {
+    if (item.type !== 'fileChange' || item.status !== 'completed' || !Array.isArray(item.changes)) return;
+    for (const [index, change] of item.changes.entries()) {
       const file = isRecord(change) ? str(change.path) : '';
-      if (file) emit({ type: 'helper_step', step: { type: 'tool_use', id: `${str(item.id)}#${file}`, name: 'Edit', input: { file_path: cwd ? resolve(cwd, file) : file } } });
+      if (!file) continue;
+      const kind = execPatchKind(change.kind);
+      const movedTo = isRecord(change.kind) ? str(change.kind.move_path) : '';
+      const inFolder = (name: string): string => cwd ? resolve(cwd, name) : name;
+      // The ids of the chat's own rows (`codexFileChanges`): one edit is noted once.
+      tell({ type: 'helper_step', step: { type: 'tool_use', id: `${str(item.id)}#${index}`, name: kind === 'add' ? 'Write' : 'Edit', input: {
+        file_path: inFolder(file), ...(movedTo ? { path: inFolder(movedTo) } : {}),
+        // Codex sends a new file as its whole text, without any `+`.
+        ...(typeof change.diff === 'string' && (kind === 'add' || kind === 'update') ? { [kind === 'add' ? 'content' : 'patch']: change.diff } : {}),
+      } } });
     }
   }
 
@@ -612,6 +627,7 @@ export function createCodexAppServerNormalizer(
         return;
       }
     }
+    if (onFileStep && lifecycle === 'item.completed') noteFileSteps(item, onFileStep);
     let stoppedByAgent = false;
     if (item.type === 'commandExecution' && lifecycle === 'item.completed') {
       stoppedByAgent = commandStoppedByAgent(item, runningCommands.get(str(item.id)));

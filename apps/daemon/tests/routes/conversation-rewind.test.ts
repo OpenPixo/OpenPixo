@@ -55,7 +55,7 @@ describe('POST /api/projects/:id/conversations/:cid/rewind', () => {
       restore: async (id) => {
         if (restoreFails) throw new CheckpointError('CHECKPOINT_WORKTREE_CONFLICT', 'conflict');
         restored.push(id);
-        return { checkpoint: checkpoint(id, 'x'), backupCheckpoint: checkpoint('backup', 'x'), restoredFiles: [{ path: 'game.js', status: 'modified' }] };
+        return { checkpoint: checkpoint(id, 'x'), backupCheckpoint: checkpoint('backup', 'x'), restoredFiles: [{ path: 'game.js', status: 'modified' }], lostFiles: ['game.js'] };
       },
     };
     const app = express();
@@ -95,7 +95,7 @@ describe('POST /api/projects/:id/conversations/:cid/rewind', () => {
     expect(response.status).toBe(200);
     const body = await response.json() as RewindConversationResponse;
     expect(body.removedMessageIds).toEqual(['u2', 'a2']);
-    expect(body.files).toEqual({ restored: true, checkpointId: 'cp-2', restoredFiles: [{ path: 'game.js', status: 'modified' }] });
+    expect(body.files).toEqual({ restored: true, checkpointId: 'cp-2', restoredFiles: [{ path: 'game.js', status: 'modified' }], lostFiles: ['game.js'] });
     expect(restored).toEqual(['cp-2']);
     expect(ids()).toEqual(['u1', 'a1']);
     // The game that is running shows the files that came back.

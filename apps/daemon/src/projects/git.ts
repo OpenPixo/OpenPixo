@@ -37,7 +37,7 @@ function projectGitArgs(folder: string, args: string[], gitDir: string | undefin
 }
 
 /** A project's Git process cannot inherit a shell integration's alternate worktree or index. */
-export function runProjectGit(folder: string, args: string[], options: { index?: string | undefined; input?: string | undefined; signal?: AbortSignal | undefined; gitDir?: string | undefined; objects?: string | undefined; timeoutMs?: number | undefined } = {}): Promise<string> {
+export function runProjectGit(folder: string, args: string[], options: { index?: string | undefined; input?: string | Buffer | undefined; signal?: AbortSignal | undefined; gitDir?: string | undefined; objects?: string | undefined; timeoutMs?: number | undefined } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = execFile('git', projectGitArgs(folder, args, options.gitDir, options.objects), { cwd: folder, env: projectGitEnv(options.index, options.objects), windowsHide: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
       timeout: options.timeoutMs ?? PROJECT_GIT_TIMEOUT_MS, signal: options.signal }, (error, stdout, stderr) => {
@@ -49,14 +49,14 @@ export function runProjectGit(folder: string, args: string[], options: { index?:
 }
 
 /** Same isolation as `runProjectGit`, for output that must stay bytes (blob contents). */
-export function runProjectGitBytes(folder: string, args: string[], options: { maxBuffer: number; signal?: AbortSignal | undefined; gitDir?: string | undefined; objects?: string | undefined }): Promise<Buffer> {
+export function runProjectGitBytes(folder: string, args: string[], options: { maxBuffer: number; input?: string | undefined; signal?: AbortSignal | undefined; gitDir?: string | undefined; objects?: string | undefined }): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = execFile('git', projectGitArgs(folder, args, options.gitDir, options.objects), { cwd: folder, env: projectGitEnv(undefined, options.objects), windowsHide: true, encoding: 'buffer',
       maxBuffer: options.maxBuffer, timeout: PROJECT_GIT_TIMEOUT_MS, signal: options.signal }, (error, stdout, stderr) => {
       if (error) reject(Object.assign(error, { stderr: stderr.toString('utf8') })); else resolve(stdout);
     });
     child.stdin?.on('error', () => {});
-    child.stdin?.end();
+    child.stdin?.end(options.input);
   });
 }
 

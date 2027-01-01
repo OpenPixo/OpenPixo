@@ -17,7 +17,8 @@ Diff shows the run's own change: the project when the run started against the ru
 (or the current files while the run is still going). File writes one side of a changed file.
 Restore saves another checkpoint first. Enable creates a local Git repository and initial commit.
 --run undoes only that checkpoint's run and the runs after it. What the user changed, and what only
-runs going at the same time changed, is kept. A file that changed during the run and that none of its
+runs going at the same time changed, is kept. In a text file that both changed, only the run's lines
+go where the two can be told apart. A file that changed during the run and that none of its
 steps names goes back too in a game that OpenPixo began, and stays (reason "unknown") in a folder
 that already held a game. --include-unknown and --keep-unknown say it for both.
 Show --run lists what it would put back, what it keeps and why.
@@ -121,7 +122,11 @@ export function undoNotes(result: Record<string, unknown>): string {
       ? `Also changed by ${name(file.runIds)}; undoing puts it back to before this run and drops that change too: ${file.path}`
       : `Changed while ${name(file.runIds)} was running, by no run that said so; undoing puts it back too: ${file.path}`);
   }
-  if (Array.isArray(result.editedFiles) && result.editedFiles.length) out.push(`Changed again while no run was going; undoing drops that change too: ${result.editedFiles.join(', ')}`);
+  const list = (key: string): string => Array.isArray(result[key]) ? (result[key] as string[]).join(', ') : '';
+  if (list('mergedFiles')) out.push(`Only the run's lines go; what else changed in these files stays: ${list('mergedFiles')}`);
+  if (list('editedFiles')) out.push(`Changed again after a run; undoing drops that change too: ${list('editedFiles')}`);
+  if (list('mixedFiles')) out.push(`Changed during a run by more than its edits say, perhaps by the user; undoing drops that change too: ${list('mixedFiles')}`);
+  if (list('lostFiles')) out.push(`Changes that may be the user's could not be kept in: ${list('lostFiles')}. They are in checkpoint ${(result.backupCheckpoint as ProjectCheckpoint | undefined)?.id}`);
   if (Array.isArray(result.unknownFiles) && result.unknownFiles.length) out.push(`Changed during a run, but none of its steps names them; undoing puts them back too unless restore --run --keep-unknown is used: ${result.unknownFiles.join(', ')}`);
   const kept = Array.isArray(result.keptFiles) ? result.keptFiles as CheckpointKeptFile[] : [];
   for (const [reason, says] of Object.entries(KEPT)) {

@@ -12,8 +12,10 @@ const DAEMON_SETTLE_MS = 500;
 const LOADING_MS = 1_000;
 
 export interface NewVersion {
-  /** Another version of the game is there, and somebody plays the one on screen. */
+  /** Another version of the game is there, and somebody plays the one on screen. Not while the AI is in the middle of the next change: what is there now would take its place. */
   waiting: boolean;
+  /** The one on screen was loaded in the middle of a change that still goes on. */
+  midChange: boolean;
   /** The error that stopped the game on screen, for the AI. */
   stopped: string | null;
   /** That error kept it from starting at all, as a version does that the AI has half changed. */
@@ -33,8 +35,8 @@ export function tellGamePage(openpixo: GamePageWord, more: Pick<GamePageMessage,
  * of somebody who does. A page of ours decides that itself (`GamePageMessage`). For any other the view does it after an agent
  * run, and the page's own dev server between, as it always did.
  */
-export function useNewVersion({ url, refreshedAt, filesChangedAt, askedAt, keys, held }: {
-  url: string | null; refreshedAt: number | undefined; filesChangedAt: number | undefined; askedAt?: number | undefined; keys: MutableRefObject<boolean>;
+export function useNewVersion({ url, refreshedAt, filesChangedAt, midChange = false, askedAt, keys, held }: {
+  url: string | null; refreshedAt: number | undefined; filesChangedAt: number | undefined; midChange?: boolean | undefined; askedAt?: number | undefined; keys: MutableRefObject<boolean>;
   /** The user draws on a picture of the game and comes back to it (`GameMark`). */
   held: MutableRefObject<boolean>;
 }): NewVersion & { reloadKey: number; load: () => void } {
@@ -44,7 +46,10 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, askedAt, keys,
   const [neverStarted, setNeverStarted] = useState(false);
   const loadedAt = useRef(0);
   const answeredAt = useRef(0);
-  const onLoaded = useCallback(() => { loadedAt.current = Date.now(); setWaiting(false); setStopped(null); }, []);
+  const [loadedHalf, setLoadedHalf] = useState(false);
+  const half = useRef(midChange);
+  half.current = midChange;
+  const onLoaded = useCallback(() => { loadedAt.current = Date.now(); setWaiting(false); setStopped(null); setLoadedHalf(half.current); }, []);
   const load = useCallback(() => { onLoaded(); setReloadKey(value => value + 1); }, [onLoaded]);
   const take = useCallback(() => { keys.current = true; load(); }, [keys, load]);
 
@@ -84,5 +89,5 @@ export function useNewVersion({ url, refreshedAt, filesChangedAt, askedAt, keys,
   // Not `askedAt`: a message sent later has nothing to do with this version.
   }, [url, refreshedAt, filesChangedAt, held, load]);
 
-  return { waiting, stopped, neverStarted, take, onLoaded, reloadKey, load };
+  return { waiting: waiting && !midChange, midChange: loadedHalf && midChange, stopped, neverStarted, take, onLoaded, reloadKey, load };
 }

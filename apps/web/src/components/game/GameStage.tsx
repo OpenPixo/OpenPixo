@@ -105,7 +105,8 @@ export function GameStage({ content, onRun, runDisabled, reloadKey = 0, starting
     return <div className={styles.stage} data-testid="panel-game-stage" data-stage="plan">{plan}</div>;
   }
   return <>
-  {building && content.kind === 'live' ? <p key="building" className={styles.building} role="note">{t('panel.game.stillBuildingNote')}</p> : null}
+  {building && content.kind === 'live' ? <p key="building" className={styles.building} role="note">{t('panel.game.stillBuildingNote')}</p>
+  : content.kind === 'live' && newVersion?.midChange && stopped === null ? <p key="building" className={styles.building} role="note" data-testid="panel-game-loaded-mid-change">{t('panel.game.midChangeNote')}</p> : null}
   <div key="stage" className={ring ? `${styles.stage} ${ring}` : styles.stage} data-testid="panel-game-stage" data-stage={content.kind} data-bare={bare || undefined} data-covered={cover ? true : undefined}>
     {content.kind === 'live' ? <GameFrame key={`${content.url}#${reloadKey}`} url={content.url} fixedPage={content.fixedPage} keys={keys ?? ownKeys} onLoaded={newVersion?.onLoaded} shot={loadingShot} /> : null}
     {content.kind === 'shot' || (content.kind === 'native' && content.shot) ? (

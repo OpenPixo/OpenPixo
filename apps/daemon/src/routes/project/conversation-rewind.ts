@@ -99,7 +99,7 @@ async function restoreBefore({ checkpoints, starters, restored }: RewindConversa
   if (!checkpoint) return { restored: false, reason: 'no_checkpoint' };
   const result = await checkpoints.restore(checkpoint.id, { scope: 'run', starters });
   await restored?.(result);
-  return { restored: true, checkpointId: checkpoint.id, restoredFiles: result.restoredFiles };
+  return { restored: true, checkpointId: checkpoint.id, restoredFiles: result.restoredFiles, ...(result.lostFiles?.length ? { lostFiles: result.lostFiles } : {}) };
 }
 
 export interface RegisterConversationRewindRoutesDeps {

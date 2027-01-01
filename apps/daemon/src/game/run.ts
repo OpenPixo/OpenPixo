@@ -35,6 +35,8 @@ export interface InstantGame {
   watch: (onChange: (file: string) => void) => () => unknown;
   /** Installs the game's packages, joining an install that is already under way. */
   install: () => Promise<GameInstallDepsResult>;
+  /** See `GameRunStatus.midChange`. */
+  midChange?: () => Promise<boolean>;
 }
 
 export interface GameRunContext {
@@ -42,10 +44,14 @@ export interface GameRunContext {
   projectDir: string;
   resolveTool: (id: string) => string | null | Promise<string | null>;
   instant?: InstantGame | null;
+  /** Where the game's own server reads its `GameRunStatus`, for the page that asks whether to load what is there now (`live-page.ts`). */
+  statusUrl?: string;
 }
 
 interface RunEntry {
   state: GameRunStatus;
+  /** `GameRunContext.statusUrl`. */
+  statusUrl?: string | undefined;
   /** The game's folder, resolved; the only place `refresh` touches. */
   projectDir?: string;
   log: Buffer;
@@ -260,7 +266,8 @@ export class GameRunManager {
 
   private async launch(projectId: string, entry: RunEntry, prepare: () => Promise<GameRunContext>): Promise<void> {
     try {
-      const { profile, projectDir: inputDir, resolveTool, instant } = await prepare();
+      const { profile, projectDir: inputDir, resolveTool, instant, statusUrl } = await prepare();
+      entry.statusUrl = statusUrl;
       entry.state.engine = profile.engine;
       if (entry.stopRequested) { entry.state.status = 'exited'; return; }
       // Godot 3 profiles expose the engine tool through check; run it with fixed main-scene arguments.
@@ -329,7 +336,7 @@ export class GameRunManager {
     command: EngineCommand; cwd: string; projectDir: string; instant: InstantGame; resolveTool: GameRunContext['resolveTool'];
   }): Promise<void> {
     const folder = path.relative(projectDir, cwd).split(path.sep).join('/');
-    entry.instant = await startInstantServer({ port: await this.gamePort(projectId, entry), root: cwd, packages: instant.packages, log: line => this.append(entry, `${line}\n`),
+    entry.instant = await startInstantServer({ port: await this.gamePort(projectId, entry), root: cwd, packages: instant.packages, midChange: instant.midChange, log: line => this.append(entry, `${line}\n`),
       watch: onChange => instant.watch(file => {
         if (!folder) onChange(file);
         else if (file.startsWith(`${folder}/`)) onChange(file.slice(folder.length + 1));
@@ -418,7 +425,7 @@ export class GameRunManager {
       entry.state = { ...entry.state, startedAt: Date.now(), logRef };
     }
     // Only hide console windows for web dev servers; on Windows `windowsHide: true` passes SW_HIDE and hides Godot's GUI window.
-    const child = this.spawn(entry, { executable, argv, cwd, windowsHide: web, ...(web ? { env: { HOST: '127.0.0.1', PORT: String(port) } } : {}) });
+    const child = this.spawn(entry, { executable, argv, cwd, windowsHide: web, ...(web ? { env: { HOST: '127.0.0.1', PORT: String(port), ...(entry.statusUrl ? { PIXO_GAME_STATUS_URL: entry.statusUrl } : {}) } } : {}) });
     child.once('exit', () => {
       clearTimeout(entry.startupTimer);
       if (!entry.stopRequested) void this.cleanupTree(entry).catch(error => this.append(entry, `\nCould not stop game descendants: ${String(error)}\n`));

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@openpixo/components';
-import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_VIEWPORT_DEFAULT, gameCaptureConditionText, gameDrawingFaultText, type GameCaptureSettings, type GameVerifyRequest, type GameVerifyResult,
+import { GAME_CAPTURE_WAIT_DEFAULT_MS, GAME_VIEWPORT_DEFAULT, gameCaptureConditionText, onlyLooksDiffer, type GameCaptureSettings, type GameVerifyRequest, type GameVerifyResult,
   type GameVerifyStep, type GameViewport } from '@openpixo/contracts';
 
 import { useT } from '../../i18n';
@@ -181,18 +181,6 @@ export function GameVerifyNotice({ verify, onOpenSettings }: { verify: GameVerif
         ? <Button size="sm" variant="secondary" onClick={onOpenSettings}>{t('gameEngine.configure')}</Button> : null}
     </div> : null}
   </section>;
-}
-
-/**
- * The game was built, started and shown, and only its picture beside the design still differs. The AI has to hear of that as a
- * failure. The user read "failed" in red under a game that ran, beside a reply that said it was done (2026-12-31, two of three).
- */
-export function onlyLooksDiffer({ status, steps, drawing }: Pick<GameVerifyResult, 'status' | 'steps' | 'drawing'>): boolean {
-  const failed = steps.filter(step => stepStatus(step) === 'failed');
-  // Of a long list of differences the stored message holds only the beginning.
-  const told = drawing?.map(gameDrawingFaultText).join('\n') ?? '';
-  return status === 'failed' && Boolean(drawing?.length) && !drawing!.some(({ kind }) => kind === 'missing-picture') && failed.length > 0
-    && failed.every(step => step.exitCode === 0 && !step.timedOut && Boolean(step.message) && told.startsWith(step.message!));
 }
 
 /** 上次验证: step pills and time; expands to the step logs and screenshots. */

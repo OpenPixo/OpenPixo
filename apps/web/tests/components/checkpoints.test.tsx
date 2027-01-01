@@ -108,6 +108,24 @@ describe('project snapshot UI', () => {
       expect(api.bodies).toEqual([{ confirmed: true, scope: 'run', includeUnknown: false }]);
     });
 
+    it('tells what stays in a file that both changed from what is lost, and where that is', async () => {
+      const api = mixedApi({ currentChanges: ['menu.gd', 'hud.gd', 'level.gd'].map(path => ({ path, status: 'modified' })), keptFiles: [cloud],
+        mergedFiles: ['menu.gd'], editedFiles: ['hud.gd'], mixedFiles: ['level.gd'] });
+      const answer = api.fetcher.getMockImplementation()!;
+      api.fetcher.mockImplementation(async (input, init) => init?.method === 'POST' ? Response.json({ checkpoint: mixed, backupCheckpoint: mixed,
+        restoredFiles: checkpoint.runChanges, keptFiles: [], mergedFiles: ['menu.gd'], lostFiles: ['hud.gd', 'level.gd'] }) : answer(input, init));
+      render(<RunCheckpointUndo projectId={projectId} runId="run-1" />);
+      const popover = await openUndo();
+      const stays = within(popover).getByTestId('undo-merged');
+      expect(stays).toHaveTextContent('Only what the AI wrote goes back, your own changes stay:menu.gd');
+      // No warning: nothing is lost there.
+      expect(stays).not.toHaveAttribute('role', 'note');
+      expect(within(popover).getByTestId('undo-edited')).toHaveTextContent('hud.gd');
+      expect(within(popover).getByTestId('undo-mixed')).toHaveTextContent('If that was you, those changes go too:level.gd');
+      fireEvent.click(within(popover).getByRole('button', { name: 'Undo changes' }));
+      expect(await screen.findByRole('status')).toHaveTextContent('Undone. Files put back: 1. Changes that may be your own could not be kept. Files: 2. You can get them back from the snapshot history');
+    });
+
     it('puts back the files nobody can place only when the user asks for it', async () => {
       const api = mixedApi({ currentChanges: [], keptFiles: [cloud, notes] });
       render(<RunCheckpointUndo projectId={projectId} runId="run-1" />);

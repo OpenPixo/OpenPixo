@@ -271,7 +271,7 @@ export function attachCodexAppServerSession(
   const normalizer = createCodexAppServerNormalizer((event) => {
     if (event.type === 'error') fatalReported = true;
     onAgentEvent(event);
-  }, Date.now, cwd, () => threadId);
+  }, Date.now, cwd, () => threadId, onAgentEvent);
   const pending = new Map<number, (frame: JsonObject) => void>();
   const steerWaiters = new Set<(outcome: CodexSteerOutcome) => void>();
   const approvals = new Map<string, { rpcId: string | number; request: CodexApprovalRequest; permissions?: JsonObject; timer: ReturnType<typeof setTimeout> }>();

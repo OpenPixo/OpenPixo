@@ -29,7 +29,8 @@ export type RewindFilesSkippedReason =
   | 'no_checkpoint';
 
 export type RewindConversationFiles =
-  | { restored: true; checkpointId: string; restoredFiles: CheckpointFileChange[] }
+  /** `lostFiles`: as in `RestoreProjectCheckpointResponse`. */
+  | { restored: true; checkpointId: string; restoredFiles: CheckpointFileChange[]; lostFiles?: string[] }
   | { restored: false; reason: RewindFilesSkippedReason };
 
 /**

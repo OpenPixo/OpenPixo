@@ -16,7 +16,9 @@ import { lastScriptCommand } from './install-deps.js';
  *
  * It never leaves a game that works for a half-made one: between two saves one file asks another for something that is not
  * there yet. `openpixo.whole` asks the server (true, false, or a rejection while no server answers). Only the end of an agent
- * run settles it: what does not fit together then is what the run left, and the user has to know.
+ * run settles it: what does not fit together then is what the run left, and the user has to know. Files can all fit together
+ * and still be half of a change, which only the daemon can tell (`mid-change.ts`): the server answers 503 then, and the page
+ * asks again. A page on which nothing ever started has no game to keep and takes what fits.
  *
  * It also tells when an error has stopped the game. A game asks for its next picture while it draws one: after an error in
  * between, Phaser and three.js never ask again, and the player sees a game that seems to wait. So does one that asks first
@@ -31,7 +33,13 @@ export const LIVE_PAGE = `const openpixo = (() => {
   let used = -Infinity, changed = null, wanted = -Infinity, held = false, asking = false, fits = null, told = Infinity, touched = false;
   const say = (news, more) => { if (framed) parent.postMessage({ openpixo: news, ...more }, '*'); };
   const again = () => { changed = now(); }, change = () => { again(); told = Infinity; };
-  const live = { change, framed, whole: () => fetch(location.href).then(() => true) };
+  const live = { change, framed, whole: () => {
+    const scripts = [...document.querySelectorAll('script[type="module"][src]')].map(script => new URL(script.src)).filter(({ origin }) => origin === location.origin);
+    return fetch('/openpixo/whole?' + new URLSearchParams([...scripts.map(({ pathname }) => ['script', pathname]), ...(empty ? [['any', '']] : [])])).then(({ ok, status }) => {
+      if (status === 503) throw new Error('The AI is in the middle of a change');
+      return ok;
+    });
+  } };
   // A page that shows Vite's error, or nothing, is no game anybody plays.
   const played = () => (held || now() - used < (touched ? 300000 : document.hasFocus() ? 60000 : 15000)) && !empty && !document.querySelector('vite-error-overlay');
   const padUsed = () => { try { return [...navigator.getGamepads()].some(pad => pad && (pad.buttons.some(button => button.pressed) || pad.axes.some(axis => Math.abs(axis) > 0.25))); } catch { return false; } };
@@ -140,10 +148,6 @@ import.meta.hot.on('vite:error', ({ err } = {}) => {
   setTimeout(() => { for (const overlay of document.querySelectorAll('vite-error-overlay')) overlay.remove(); });
   openpixo.neverStarts([err?.message, err?.id, err?.frame].filter(Boolean).join('\\n'));
 });
-openpixo.whole = () => {
-  const scripts = [...document.querySelectorAll('script[type="module"][src]')].map(script => new URL(script.src)).filter(({ origin }) => origin === location.origin);
-  return fetch('/openpixo/whole?' + new URLSearchParams(scripts.map(({ pathname }) => ['script', pathname]))).then(({ ok }) => ok);
-};
 `;
 
 /**
@@ -152,7 +156,8 @@ openpixo.whole = () => {
  * now is no news: whoever plays the newest version would be told that there is a newer one.
  *
  * `/openpixo/whole?script=…` goes through the game's own modules from these on: each can be read, and has what the others ask
- * it for by name. What the look at the text cannot tell counts as there.
+ * it for by name. What the look at the text cannot tell counts as there. Before that it asks the daemon whether an AI is in
+ * the middle of a change, unless the page takes `any`. A daemon that does not answer is asked again.
  */
 const VITE_CONFIG = `// Written by OpenPixo, which starts games without a Vite config of their own with it (apps/daemon/src/game/live-page.ts).
 import { createHash } from 'node:crypto';
@@ -184,13 +189,19 @@ const fits = async (client, scripts) => {
   await Promise.all(scripts.map(visit));
   return asks.every(([from, name]) => !codes.get(from) || has(codes.get(from), name));
 };
+const midChange = async () => {
+  const url = process.env.PIXO_GAME_STATUS_URL;
+  return url ? fetch(url).then(response => response.json()).then(status => status.midChange === true, () => true) : false;
+};
 export default {
   cacheDir: 'node_modules/.vite/openpixo',
   plugins: [{
     name: 'openpixo',
     configureServer({ watcher, middlewares, environments }) {
       middlewares.use('/openpixo/whole', async (request, response) => {
-        const whole = await fits(environments.client, new URL(request.url, 'http://localhost').searchParams.getAll('script')).catch(() => false);
+        const { searchParams } = new URL(request.url, 'http://localhost');
+        if (!searchParams.has('any') && await midChange()) { response.writeHead(503).end(); return; }
+        const whole = await fits(environments.client, searchParams.getAll('script')).catch(() => false);
         response.writeHead(whole ? 204 : 409).end();
       });
       const reported = new Map(), emit = watcher.emit;

@@ -92,7 +92,7 @@ describe('pixo project checkpoint --run (undo one run of several at once)', () =
         overlap: { runs: [{ runId: 'run-sound', conversationId: 'c2', summary: 'Add sound' }], shared: [], unattributed: [] } },
       currentChanges: [{ path: 'src/attackFx.ts', status: 'added' }, { path: 'src/clash.ts', status: 'modified' }], busy: false, scope: 'run',
       overlapFiles: [{ path: 'src/clash.ts', runIds: ['run-sound'], kind: 'shared' }],
-      editedFiles: ['src/attackFx.ts'],
+      editedFiles: ['src/attackFx.ts'], mergedFiles: ['src/menu.ts'], mixedFiles: ['src/hud.ts'],
       keptFiles: [{ path: 'src/sound.ts', status: 'added', reason: 'other_run' }, { path: 'notes.txt', status: 'modified', reason: 'user' }, { path: 'art/tile.png', status: 'added', reason: 'unknown' }],
     };
     const fetcher = vi.fn(async (_input: string, _init?: RequestInit) => Response.json(shown));
@@ -108,6 +108,8 @@ describe('pixo project checkpoint --run (undo one run of several at once)', () =
     expect(said).toContain('Kept as they are (changed while no run was going): notes.txt');
     expect(said).toMatch(/none of its steps names them; .*--include-unknown.*: art\/tile\.png/u);
     expect(said).toContain('undoing drops that change too: src/attackFx.ts');
+    expect(said).toContain("Only the run's lines go; what else changed in these files stays: src/menu.ts");
+    expect(said).toContain('perhaps by the user; undoing drops that change too: src/hud.ts');
 
     fetcher.mockClear();
     await runProjectCheckpointCli(['restore', 'game', 'snapshot-1', '--run', '--yes', '--json', '--daemon-url', 'http://127.0.0.1:19342']);
@@ -116,6 +118,11 @@ describe('pixo project checkpoint --run (undo one run of several at once)', () =
     expect(fetcher.mock.calls[1]?.[1]).toMatchObject({ body: JSON.stringify({ confirmed: true, scope: 'run', includeUnknown: true }) });
     await runProjectCheckpointCli(['restore', 'game', 'snapshot-1', '--run', '--keep-unknown', '--yes', '--json', '--daemon-url', 'http://127.0.0.1:19342']);
     expect(fetcher.mock.calls[2]?.[1]).toMatchObject({ body: JSON.stringify({ confirmed: true, scope: 'run', includeUnknown: false }) });
+
+    notes.mockClear();
+    fetcher.mockImplementation(async () => Response.json({ checkpoint: shown.checkpoint, backupCheckpoint: { id: 'snapshot-2' }, restoredFiles: [], lostFiles: ['src/hud.ts'] }));
+    await runProjectCheckpointCli(['restore', 'game', 'snapshot-1', '--run', '--yes', '--daemon-url', 'http://127.0.0.1:19342']);
+    expect(notes.mock.calls.map(call => String(call[0])).join('')).toContain("Changes that may be the user's could not be kept in: src/hud.ts. They are in checkpoint snapshot-2");
 
     notes.mockClear();
     fetcher.mockImplementation(async () => Response.json({ ...shown, keptFiles: [], unknownFiles: ['src/clash.ts'] }));
