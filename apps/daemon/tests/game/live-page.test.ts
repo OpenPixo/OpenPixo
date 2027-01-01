@@ -1,4 +1,5 @@
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -71,7 +72,7 @@ describe('which games get a page that waits for its player', () => {
 
 /** The script in a page of its own, with a clock and a server the test controls. */
 function page({ framed = true, script = LIVE_PAGE, ...more }: { framed?: boolean; script?: string; hot?: object } = {}) {
-  let clock = 0, focused = true, answers = true, whole = true;
+  let clock = 0, focused = true, answers = true, whole = true, half = false;
   const listeners = new Map<string, (event: object) => void>(), ticks: (() => void)[] = [], said: string[] = [], asked: string[] = [], errors: string[] = [], overlays = [{ remove: vi.fn() }];
   let drawing: (() => void)[] = [];
   const parent = { postMessage: ({ openpixo, error }: { openpixo: string; error?: string }) => { (more as { tells?: string[] }).tells?.push(openpixo); if (openpixo === 'loads' || openpixo === 'shows') return; said.push(openpixo); if (error) errors.push(error); } };
@@ -80,7 +81,7 @@ function page({ framed = true, script = LIVE_PAGE, ...more }: { framed?: boolean
   const scope: Record<string, unknown> = { ...more, setTimeout: (run: () => void) => setImmediate(run), performance: { now: () => clock }, document: Object.assign(shows, { hasFocus: () => focused, querySelector: (what: string) => what.startsWith('canvas') && shows.canvas ? {} : null, querySelectorAll: (what: string) => what === 'vite-error-overlay' ? overlays : what === 'canvas' ? (more as { canvases?: object[] }).canvases ?? [] : [{ src: 'http://127.0.0.1:5173/src/main.ts?t=1' }, { src: 'https://elsewhere.example/a.js' }] }),
     navigator: { getGamepads: pads }, location: { href: 'http://127.0.0.1:5173/', origin: 'http://127.0.0.1:5173', reload }, URL, URLSearchParams, setInterval: (tick: () => void) => ticks.push(tick),
     requestAnimationFrame: (draw: () => void) => drawing.push(draw),
-    fetch: async (url: string) => { if (!answers) throw new TypeError('Failed to fetch'); asked.push(url); return { ok: whole }; },
+    fetch: async (url: string) => { if (!answers) throw new TypeError('Failed to fetch'); asked.push(url); return half && !url.includes('any=') ? { ok: false, status: 503 } : { ok: whole, status: whole ? 204 : 409 }; },
     addEventListener: (type: string, listener: (event: object) => void) => listeners.set(type, listener) };
   scope.window = scope; scope.parent = framed ? parent : scope;
   const live = runInNewContext(`${script}; openpixo`, scope) as { change: () => void; played: () => boolean };
@@ -88,7 +89,7 @@ function page({ framed = true, script = LIVE_PAGE, ...more }: { framed?: boolean
   const draw = (pictures: number) => { for (; pictures > 0; pictures--) { const now = drawing; drawing = []; for (const picture of now) { try { picture(); } catch (error) { fail(error as Error); } } } };
   const fail = (error: Error) => listeners.get('error')?.({ error, message: `Uncaught ${error}` });
   const ask = (picture: () => void) => (scope.requestAnimationFrame as (draw: () => void) => void)(picture);
-  return { live, reload, pads, shows, said, asked, errors, draw, ask, fail, overlay: overlays[0]!, load: () => listeners.get('load')!({}), focus: (value: boolean) => { focused = value; }, server: (value: boolean) => { answers = value; }, fits: (value: boolean) => { whole = value; },
+  return { live, reload, pads, shows, said, asked, errors, draw, ask, fail, overlay: overlays[0]!, load: () => listeners.get('load')!({}), focus: (value: boolean) => { focused = value; }, server: (value: boolean) => { answers = value; }, fits: (value: boolean) => { whole = value; }, midChange: (value: boolean) => { half = value; },
     press: (type = 'keydown') => listeners.get(type)!({ type }),
     hear: (openpixo: string, source: object = parent, more: object = {}) => listeners.get('message')!({ source, data: { openpixo, ...more } }), scope, comes: () => { focused = true; listeners.get('focus')?.({}); },
     wait: async (ms: number) => { for (let left = ms; left > 0; left -= 250) { clock += 250; for (const tick of ticks) tick(); await new Promise(resolve => setImmediate(resolve)); } } };
@@ -415,6 +416,50 @@ describe('a version that is half made', () => {
   });
 });
 
+// 2027-01-01: a version whose files all fit together had no pictures, as the AI was still moving where they are loaded.
+// The daemon knows whether the AI has run what is there now (`GameRunStatus.midChange`).
+describe('a version that the AI has not run yet', () => {
+  const saves = { path: '*', triggeredBy: '/game/src/pictures.ts' };
+
+  it('is not offered to somebody who plays until the AI has run it, nor the next one', async () => {
+    const { tell, load, press, midChange, hear, wait, reload, said } = await openVitePage();
+    load(); press(); midChange(true);
+    await tell('vite:beforeFullReload', { ...saves });
+    await wait(20_000);
+    expect(said).toEqual([]);
+    midChange(false); await wait(2000);
+    expect(new Set(said)).toEqual(new Set(['waiting']));
+    midChange(true); await tell('vite:beforeFullReload', { ...saves });
+    said.length = 0; await wait(20_000);
+    expect(said).toEqual([]);
+    // The end of another run settles nothing while this AI works.
+    hear('changed'); said.length = 0; await wait(20_000);
+    expect([said, reload.mock.calls.length]).toEqual([[], 0]);
+    midChange(false); await wait(2000);
+    expect([new Set(said), reload.mock.calls.length]).toEqual([new Set(['waiting']), 0]);
+  });
+
+  it('does not come by itself either when nobody plays, also not after Vite was started again', async () => {
+    const { tell, load, midChange, wait, reload } = await openVitePage();
+    load(); midChange(true); await wait(11_000);
+    await tell('vite:beforeFullReload', { ...saves });
+    await tell('vite:ws:disconnect');
+    await wait(400_000);
+    expect(reload).not.toHaveBeenCalled();
+    midChange(false); await wait(2000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  // There is no good version to keep.
+  it('comes to a page on which nothing ever started', async () => {
+    const { fail, shows, live, midChange, wait, reload } = page();
+    midChange(true); shows.readyState = 'complete'; fail(new SyntaxError("does not provide an export named 'boulder'"));
+    await wait(3000);
+    live.change(); await wait(2000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+});
+
 describe('with a real Vite', () => {
   let runs: GameRunManager, tool: string;
   beforeEach(async () => {
@@ -436,9 +481,9 @@ describe('with a real Vite', () => {
   });
   afterEach(() => runs.dispose());
 
-  const start = async () => {
+  const start = async (statusUrl?: string) => {
     const profile = { engine: 'phaser', commands: { run: { argv: ['npm', 'run', 'dev'], cwd: '.', timeoutMs: 60_000 } } } as unknown as EngineProfile;
-    await runs.start('game', async () => ({ profile, projectDir: game, resolveTool: id => id === 'npm' ? tool : id === 'node' ? process.execPath : null }));
+    await runs.start('game', async () => ({ profile, projectDir: game, ...(statusUrl ? { statusUrl } : {}), resolveTool: id => id === 'npm' ? tool : id === 'node' ? process.execPath : null }));
     await vi.waitFor(() => expect(runs.status('game').status, runs.status('game').logTail).toBe('running'), { timeout: 60_000 });
     return runs.status('game').url!;
   };
@@ -478,6 +523,25 @@ describe('with a real Vite', () => {
     // The page of a game says the same of files that nothing has read yet.
     await save({ 'stone.ts': "import './moss';\nexport interface Rock {}\nexport class Rocks {}\n", 'moss.ts': 'export const green = ;\n' });
     expect(await whole(), 'a fault two files away').toBe(false);
+  }, 90_000);
+
+  it('asks the daemon whether the AI is in the middle of a change', async () => {
+    let answer: (res: import('node:http').ServerResponse) => void = res => res.end('{"status":"running"}');
+    const daemon = createServer((_req, res) => answer(res));
+    await new Promise<void>(resolve => daemon.listen(0, '127.0.0.1', resolve));
+    try {
+      const url = await start(`http://127.0.0.1:${(daemon.address() as { port: number }).port}/api/projects/game/game/run`);
+      const whole = async (more = '') => (await fetch(`${url}openpixo/whole?script=%2Fsrc%2Fmain.ts${more}`)).status;
+      expect(await whole()).toBe(204);
+      answer = res => res.end('{"status":"running","midChange":true}');
+      expect(await whole()).toBe(503);
+      expect(await whole('&any=')).toBe(204);
+      // A daemon that knows nothing of it leaves it at what the files say. One that does not answer is asked again.
+      answer = res => { res.statusCode = 404; res.end('{"error":"gone"}'); };
+      expect(await whole()).toBe(204);
+      answer = res => res.destroy();
+      expect(await whole()).toBe(503);
+    } finally { daemon.closeAllConnections(); await new Promise(resolve => daemon.close(resolve)); }
   }, 90_000);
 
   it('reports a change once, not again when the end of the agent run touches the file', async () => {

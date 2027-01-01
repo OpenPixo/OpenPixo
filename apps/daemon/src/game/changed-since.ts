@@ -5,6 +5,8 @@ import { isSkippedProjectDir } from '../project-ignored-dirs.js';
 
 /** Folders at the top of a project that hold work on the game, not the game. */
 const NOT_THE_GAME = new Set<string>([...GAME_WORKING_FOLDERS, 'checks', 'tests', 'test', 'docs', 'release', 'releases', 'export', 'exports', 'builds']);
+/** Beside a page's `public` folder, `art` holds cut pictures, prompts and sketches, and the game gets what is in `public`. */
+const holdsNoGame = (name: string, beside: readonly string[]) => NOT_THE_GAME.has(name) || (name === 'art' && beside.includes('public') && beside.includes('index.html'));
 /** Notes, and what an engine, a compiler or OpenPixo writes beside a file by itself. */
 const NOT_A_CHANGE = /\.(?:md|import|uid|tsbuildinfo|log|artifact\.json)$/iu;
 
@@ -22,7 +24,7 @@ export async function gameChangedSince(root: string, since: number): Promise<boo
       const { name } = entry;
       if (name.startsWith('.')) continue;
       if (entry.isDirectory()) {
-        if (!isSkippedProjectDir(name, names) && !(dir === root && NOT_THE_GAME.has(name.toLowerCase()))) pending.push(path.join(dir, name));
+        if (!isSkippedProjectDir(name, names) && !(dir === root && holdsNoGame(name.toLowerCase(), names))) pending.push(path.join(dir, name));
       } else if (entry.isFile() && !NOT_A_CHANGE.test(name)) {
         const info = await stat(path.join(dir, name)).catch(() => null);
         if (info && info.mtimeMs > since) return true;

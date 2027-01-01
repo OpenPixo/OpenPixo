@@ -10,6 +10,7 @@ import { gameChangedSince } from '../game/changed-since.js';
 import { detectEngineProfile } from '../game/engine-detect.js';
 import { writeFontCache } from '../game/font-cache.js';
 import { gameDependenciesInstalled, resolveGameCommandDirectory } from '../game/install-deps.js';
+import type { GameMidChange } from '../game/mid-change.js';
 import { gameLocalUrl, gameToolResolver, verifyGame, type GameWebCapture } from '../game/verify.js';
 import { gameFrozenDir } from '../game/frozen-copy.js';
 import { firstScreenReview, gameVerifyArtifact, gameVerifyArtifactDir, gameVerifyImage, onlyLatestPicture, registerGameVerifyResult, withLatestPicture } from '../game/verify-store.js';
@@ -27,6 +28,8 @@ export interface RegisterGameVerifyRoutesDeps extends RouteDeps<'db' | 'http' | 
   installPackages?: (projectId: string) => Promise<GameInstallDepsResult>;
   /** Counts verification and playtest outcomes, with the user's consent; absent in tests. */
   gameFunnel?: GameFunnelRecorder;
+  /** Learns when the AI has run the game and it went well. */
+  midChange?: GameMidChange;
 }
 
 /**
@@ -130,6 +133,7 @@ export function registerGameVerifyRoutes(app: Express, ctx: RegisterGameVerifyRo
       const meta = getProject(ctx.db, id)?.metadata;
       const firstTarget = meta?.templateId === 'phaser3-vite' ? meta.gamePlan?.visualTarget : undefined;
       const registered = await registerGameVerifyResult(dir, req.body?.result, auth.grant?.runId, firstTarget);
+      if (auth.grant) ctx.midChange?.checked(id, registered);
       if (firstTarget && registered.visual?.target === firstTarget && registered.status === 'passed') {
         await withFirstScreen(registered, dir, resolveProjectDir(ctx.paths.PROJECTS_DIR, id, meta), firstTarget);
       }

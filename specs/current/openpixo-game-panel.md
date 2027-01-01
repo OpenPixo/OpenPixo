@@ -155,6 +155,16 @@ toolbar: [▶ 运行 | ■ 停止]  [指给 AI 看]  [验证]  [试玩 ▾preset
   after an agent run: it waits while the frame has the keys or a controller is in
   use. A page loaded after `GameRunStatus.filesChangedAt` already shows the run's
   changes and is left alone. A value saved in 调参 is shown at once.
+- **A newer version is one that the AI has run.** What is served is always what
+  lies on the disk, and files that fit together can still be half of a change.
+  So while an AI works, a version is offered, or taken when nobody plays, only
+  if no file of the game is newer than the start of the turn or the last time
+  the AI itself ran the game with a picture of it and that went well
+  (`apps/daemon/src/game/mid-change.ts`, `GameRunStatus.midChange`). A check or
+  a build says nothing about that. Notes, plan, checks and working pictures are
+  no change. Run, and every other button that loads the game, still loads what is
+  there, and a line above the stage then says that the AI is in the middle of a
+  change. The end of the turn settles it, however the turn ends.
 - **指给 AI 看** (`GameMark.tsx`) is for somebody who sees what is wrong and
   cannot name it. One press holds the picture of this moment in place of the
   stage. They draw on it, write their wish right below and send, and what they

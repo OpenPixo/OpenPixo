@@ -33,8 +33,9 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+let half = false;
 async function start(): Promise<InstantServer> {
-  const server = await startInstantServer({ port: 0, root: game, packages, log: () => {}, watch: onChange => { changed = onChange; return unwatch; } });
+  const server = await startInstantServer({ port: 0, root: game, packages, log: () => {}, midChange: async () => half, watch: onChange => { changed = onChange; return unwatch; } });
   servers.push(server);
   return server;
 }
@@ -179,6 +180,13 @@ it.each([
   changed(file);
   await vi.waitFor(() => expect(page.names).toEqual(['changed']));
   page.stop();
+});
+
+it('tells its page whether the AI is in the middle of a change, as the dev server does later', async () => {
+  const server = await start(), ask = async (query = '') => (await get(server, `openpixo/whole?script=%2Fsrc%2Fmain.ts${query}`)).status;
+  expect(await ask()).toBe(204);
+  half = true;
+  try { expect([await ask(), await ask('&any=')]).toEqual([503, 204]); } finally { half = false; }
 });
 
 it('answers the next load from the dev server once it is ready, and leaves the page on screen alone', async () => {

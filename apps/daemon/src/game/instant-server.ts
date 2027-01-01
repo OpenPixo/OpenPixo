@@ -71,12 +71,14 @@ export async function playsBeforeInstall(cwd: string, packages: InstantPackages)
  * public folder), with the shipped packages in place of `node_modules`. It answers this
  * computer only, reads nothing outside the game and nothing hidden in it.
  */
-export async function startInstantServer({ port, root: folder, packages, watch, log }: {
+export async function startInstantServer({ port, root: folder, packages, watch, midChange, log }: {
   port: number;
   root: string;
   packages: InstantPackages;
   /** Calls back with the game's changed files, relative to `root` with `/`. */
   watch: (onChange: (file: string) => void) => () => unknown;
+  /** See `GameRunStatus.midChange`. */
+  midChange?: (() => Promise<boolean>) | undefined;
   log: (line: string) => void;
 }): Promise<InstantServer> {
   const root = await realpath(folder);
@@ -145,6 +147,11 @@ export async function startInstantServer({ port, root: folder, packages, watch, 
       onward.on('error', () => { if (res.headersSent) res.destroy(); else refuse(502, 'The game server did not answer'); });
       res.once('close', () => onward.destroy());
       req.pipe(onward);
+      return;
+    }
+    // As the dev server answers it later (`live-page.ts`), without a look at whether the files fit together.
+    if (pathname === '/openpixo/whole') {
+      res.writeHead(!new URLSearchParams(query).has('any') && await midChange?.() ? 503 : 204).end();
       return;
     }
     if (pathname === '/' || pathname === '/index.html') {

@@ -152,6 +152,35 @@ describe('a newer version of the game', () => {
     } finally { restore(); }
   });
 
+  // 2027-01-01: what they took was half made. It ran without its pictures, and the good version was gone.
+  it('is not offered while the AI is in the middle of the next change', async () => {
+    await show({ agentRunning: true });
+    await pageSays('waiting');
+    expect(note()).toBeTruthy();
+    run = { ...run, midChange: true };
+    await wait(1_500);
+    expect(note()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start the new one' })).toBeNull();
+    // The page on screen is the good one: nothing to say about it.
+    expect(screen.queryByTestId('panel-game-loaded-mid-change')).toBeNull();
+    const { midChange: _, ...whole } = run;
+    run = whole;
+    await wait(1_500);
+    expect(note()).toBeTruthy();
+  });
+
+  it.each([['en', 'The AI is in the middle of a change.'], ['zh-CN', 'AI 正改到一半']] as const)('is what somebody waits for who started the game in the middle of a change (%s)', async (locale, text) => {
+    run = { ...run, midChange: true };
+    await show({ agentRunning: true }, locale);
+    const line = screen.getByTestId('panel-game-loaded-mid-change');
+    expect(line.textContent).toContain(text);
+    expect(screen.getByTestId('panel-game-stage').contains(line)).toBe(false);
+    const { midChange: _, ...whole } = run;
+    run = whole;
+    await wait(1_500);
+    expect(screen.queryByTestId('panel-game-loaded-mid-change')).toBeNull();
+  });
+
   it('is left to a page that knows by itself whether it is played', async () => {
     await show();
     await wait(5_000);

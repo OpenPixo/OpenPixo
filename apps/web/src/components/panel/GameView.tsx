@@ -157,7 +157,7 @@ export function GameView({
   const [tuningOpen, setTuningOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const marking = useRef(false);
-  const version = useNewVersion({ url: liveUrl, refreshedAt: run.run.refreshedAt, filesChangedAt: run.run.filesChangedAt, askedAt, keys, held: marking });
+  const version = useNewVersion({ url: liveUrl, refreshedAt: run.run.refreshedAt, filesChangedAt: run.run.filesChangedAt, midChange: run.run.midChange, askedAt, keys, held: marking });
   const guide = controls?.guide;
   // A step that points at a setting opens 调参 for it; the user can still close it.
   const guideTuningKey = guide?.tuning?.key ?? null;

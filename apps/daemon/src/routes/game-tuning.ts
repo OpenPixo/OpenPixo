@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from 'express';
 import type { GameTuningSetRequest } from '@openpixo/contracts';
+import type { GameMidChange } from '../game/mid-change.js';
 import { discoverGameTuning, GameTuningError, setGameTuningValue } from '../game/tuning.js';
 import { checkpointStore } from '../projects/checkpoint-store.js';
 import { authorizeProjectCaller } from '../http/project-caller.js';
@@ -11,6 +12,7 @@ import { publicFileMutationHandler } from './public-file-mutation-handler.js';
 
 export interface RegisterGameTuningRoutesDeps extends RouteDeps<'db' | 'http' | 'paths' | 'authorizeProjectRequest' | 'authorizeProjectToolRequest'> {
   publicFileMutations?: ProjectMutations;
+  midChange?: GameMidChange;
 }
 
 export function registerGameTuningRoutes(app: Express, ctx: RegisterGameTuningRoutesDeps): void {
@@ -43,5 +45,5 @@ export function registerGameTuningRoutes(app: Express, ctx: RegisterGameTuningRo
       }
       res.setHeader('Cache-Control', 'no-store'); res.json(await setGameTuningValue(root, body as GameTuningSetRequest, { checkpointStore: checkpointStore(ctx.paths.RUNTIME_DATA_DIR, String(req.params.id)) }));
     } catch (caught) { error(res, caught); }
-  }));
+  }, ctx.midChange));
 }

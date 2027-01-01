@@ -169,6 +169,11 @@ export interface GameRunStatus {
   refreshedAt?: number;
   /** Set with it: when the newest of those files was written. A page loaded after that already shows them. */
   filesChangedAt?: number;
+  /**
+   * An AI is at work and has changed the game since it last ran it and that went well. What a page would load now is
+   * somewhere in the middle, so a newer version is neither offered nor taken by itself.
+   */
+  midChange?: true;
   /** The project is still the starter it was made from, so running it shows a placeholder and nothing of the game. */
   starterOnly?: true;
 }
