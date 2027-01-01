@@ -277,6 +277,29 @@ it('returns Godot SCRIPT ERROR diagnostics even when it exits before producing a
   expect(result).toMatchObject({ status: 'failed', playtest: { frames: [], completed: false, pageErrors: ['SCRIPT ERROR: no scene'] } });
 });
 
+// 2027-01-02: on a busy computer Godot did not start, and the agent was sent to the autoloads of a healthy game.
+it('says that the game was not judged when Godot itself did not start', async () => {
+  await writeFile(path.join(projectDir, 'project.godot'), 'config_version=5\n');
+  const script = path.join(root, 'no-start.cts');
+  const told = async (body: string) => {
+    await writeFile(script, body);
+    const result = await playtestGame({ profile: profile(['node', script], 'godot'), projectDir, artifactDir, request: { fast: true, durationMs: 1000 }, resolveTool: () => process.execPath });
+    expect(result.status).toBe('failed');
+    return result.steps[0]!.message;
+  };
+  // What Godot's console program prints when Windows refuses to start the engine.
+  const refused = await told("console.log('CreateProcess failed, error 1455'); process.exitCode = 255;");
+  expect(refused).toMatch(/^Godot itself did not start \(exit code 255: CreateProcess failed, error 1455\)\. The game was not judged/);
+  expect(refused).not.toMatch(/autoload/);
+  expect(await told('process.exitCode = 1;')).toMatch(/did not start \(exit code 1, and it printed nothing\)/);
+  // Here it did start, so the fault may well lie in the game.
+  const started = /round never started\. Check the log and the project autoloads/;
+  expect(await told("console.log('Godot Engine v4.7.1.stable.official - https://godotengine.org');")).toMatch(started);
+  // A game can switch that line off. The file of the round tells as much.
+  expect(await told(`const fs = require('node:fs'), folder = fs.readdirSync('addons').find(name => fs.existsSync('addons/' + name + '/input.json'));
+    fs.writeFileSync('addons/' + folder + '/input.round.json', JSON.stringify({ frame: 0, done: false, shots: [], states: [] }));`)).toMatch(started);
+});
+
 it('records seeded preset provenance in the report and keeps it through registration', async () => {
   const request = gamePlaytestPreset('monkey', { seed: 4242 });
   const captureWeb = vi.fn(async () => captured());

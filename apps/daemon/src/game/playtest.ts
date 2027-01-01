@@ -19,7 +19,7 @@ import { godotHomeEnv } from './godot-home.js';
 import { godotRunSaves } from './godot-saves.js';
 export { godotMovieArgs } from './playtest-godot.js';
 import { lookAtPlaytest } from './playtest-look.js';
-import { createGodotErrorCollector, godotProjectUsesCSharp } from './playtest-diagnostics.js';
+import { createGodotErrorCollector, godotProjectUsesCSharp, godotRoundMissingText } from './playtest-diagnostics.js';
 import { checkedFastStates, checkedSnapshots } from './playtest-store.js';
 import { auditVisualScreen } from './visual-check.js';
 
@@ -217,7 +217,7 @@ export async function playtestGame(options: {
       step.exitCode = outcome.exitCode;
       const round = await playback!.round(), errors = godotErrors.finish();
       result.playtest.pageErrors = errors;
-      if (!round?.frames.length) throw new Error(errors.length ? 'Godot stopped with errors before the first picture.' : 'The Godot round never started. Check the log and the project autoloads.');
+      if (!round?.frames.length) throw new Error(errors.length ? 'Godot stopped with errors before the first picture.' : godotRoundMissingText(log.toString(), outcome.exitCode, round !== null));
       const hearing = round.hear?.();
       try {
         await saveFrames({ completed: round.completed && outcome.exitCode === 0, durationMs: round.durationMs, pageErrors: errors, fps: null,
