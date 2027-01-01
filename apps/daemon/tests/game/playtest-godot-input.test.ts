@@ -110,8 +110,8 @@ it('collects only requested captures and refuses damaged or excessive Godot stat
     const request = parseGamePlaytestRequest({ script: [{ capture: 'start' }, { capture: 'after' }] });
     expect(godotInputTimeline(request).events).toEqual([]);
     const copy = await prepareGodotPlayback(game, scratch, { ...request, assertGenre: 'farming' });
-    const script = (await readdir(copy.projectDir)).find(name => name.endsWith('.gd'))!;
-    const state = path.join(copy.projectDir, script.replace('.gd', '.state-1.json'));
+    const [tools] = await readdir(path.join(copy.projectDir, 'addons'));
+    const state = path.join(copy.projectDir, 'addons', tools!, 'input.state-1.json');
     expect(await copy.snapshots()).toEqual([]);
     await writeFile(state, '{"score":4}');
     expect(await copy.snapshots()).toEqual([{ step: 'after', state: { score: 4 } }]);
@@ -257,8 +257,9 @@ it('omits local secrets, editor state and unrelated output but preserves importe
       await writeFile(path.join(game, file), 'test');
     }
     const copy = await prepareGodotPlayback(game, scratch, parseGamePlaytestRequest({}));
-    expect((await readdir(copy.projectDir)).filter(name => !/^pixo_(?:input|window)_/.test(name)).sort())
-      .toEqual(['.godot', 'level.json', 'override.cfg', 'project.godot']);
+    // What the replay adds is in a folder of its own.
+    expect((await readdir(copy.projectDir)).sort()).toEqual(['.godot', 'addons', 'level.json', 'override.cfg', 'project.godot']);
+    expect(await readdir(path.join(copy.projectDir, 'addons'))).toEqual([expect.stringMatching(/^pixo_[0-9a-f]{32}$/)]);
     expect((await readdir(path.join(copy.projectDir, '.godot'))).sort()).toEqual(['imported', 'uid_cache.bin']);
   } finally { await rm(scratch, { recursive: true, force: true }); }
 });

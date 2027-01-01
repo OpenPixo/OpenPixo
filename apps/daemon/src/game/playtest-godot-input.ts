@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { appendFile, lstat, open, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -14,6 +13,7 @@ import { addGodotLooker } from './playtest-godot-look.js';
 import { addGodotWatcher } from './playtest-godot-watch.js';
 import { addGodotListener } from './playtest-godot-heard.js';
 import { addGodotBlindPlayer } from './playtest-godot-blind.js';
+import { addGodotTools, startGodotTool, type GodotGameCopy } from './playtest-godot-tools.js';
 import { godotWindowKeeper, godotWindowSettings } from './playtest-godot-window.js';
 export { GODOT_MOVIE_FPS } from './playtest-godot-movie.js';
 
@@ -111,13 +111,13 @@ export function skipInGodotCopy(name: string, relativeDir: string, isDirectory: 
 // A project can write arbitrary files into its copy. Limit reads even if a file changes
 // after inspecting its metadata and never use a label or game-supplied path as a filename.
 export async function readPlaybackBytes(dir: string, name: string, maxBytes: number): Promise<Buffer | null> {
-  const file = path.join(dir, name);
+  const file = path.join(dir, name), parent = path.dirname(file);
   const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return null;
     throw error;
   });
   if (!info) return null;
-  if (!info.isFile() || info.nlink !== 1 || info.isSymbolicLink() || info.size > maxBytes || (await realpath(dir)) !== dir) {
+  if (!info.isFile() || info.nlink !== 1 || info.isSymbolicLink() || info.size > maxBytes || path.relative(parent, await realpath(parent))) {
     throw new Error('Unsafe or oversized Godot state file');
   }
   const reader = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -162,7 +162,7 @@ export async function godotFillsScreen(projectDir: string, cwd = '.'): Promise<b
  * A private copy that records well. Godot crops its recording to the size in the project's settings,
  * whatever window it was given, so another window size goes into the copy's settings as well.
  */
-export async function copyGodotGame(projectDir: string, movieDir: string, cwd = '.', viewport?: GameViewport, recorded = true) {
+export async function copyGodotGame(projectDir: string, movieDir: string, cwd = '.', viewport?: GameViewport, recorded = true): Promise<GodotGameCopy> {
   const root = await realpath(projectDir);
   const source = await realpath(path.resolve(root, cwd));
   const relative = path.relative(root, source);
@@ -171,21 +171,18 @@ export async function copyGodotGame(projectDir: string, movieDir: string, cwd = 
   }
   const copy = path.join(await realpath(movieDir), 'game');
   await copyGameFiles(source, copy, { label: 'Godot recordings', skip: skipInGodotCopy });
-  const config = path.join(copy, 'project.godot');
-  if (!(await lstat(config)).isFile()) throw new Error('Missing project.godot in playtest copy');
-  const keeper = 'pixo_window_' + randomUUID().replaceAll('-', '');
-  await writeFile(path.join(copy, keeper + '.gd'), godotWindowKeeper(recorded), { flag: 'wx' });
-  await appendFile(config, GODOT_MOVIE_SETTINGS + godotWindowSettings(recorded) + (viewport
-    ? `window/size/window_width_override=${viewport.width}\nwindow/size/window_height_override=${viewport.height}\n` : '')
-    + `\n[autoload]\n${keeper}="*res://${keeper}.gd"\n`);
-  return { copy, config };
+  if (!(await lstat(path.join(copy, 'project.godot'))).isFile()) throw new Error('Missing project.godot in playtest copy');
+  const game = await addGodotTools(copy);
+  await appendFile(game.config, GODOT_MOVIE_SETTINGS + godotWindowSettings(recorded) + (viewport
+    ? `window/size/window_width_override=${viewport.width}\nwindow/size/window_height_override=${viewport.height}\n` : ''));
+  await startGodotTool(game, 'window', godotWindowKeeper(recorded));
+  return game;
 }
 
 /** `realMs` ends a run on the fast clock before the whole command is cut off. */
 export async function prepareGodotPlayback(projectDir: string, movieDir: string, request: ParsedGamePlaytestRequest, cwd = '.', options: { realMs?: number } = {}) {
-  const { copy, config } = await copyGodotGame(projectDir, movieDir, cwd, request.viewport, !request.fast);
-  const id = randomUUID().replaceAll('-', '');
-  const name = 'pixo_input_' + id;
+  const game = await copyGodotGame(projectDir, movieDir, cwd, request.viewport, !request.fast);
+  const { copy, config } = game, name = game.tools + '/input';
   const { captures, scriptEnd, ...schedule } = godotInputTimeline(request);
   const fast = request.fast ? godotFastSchedule(request, scriptEnd, options.realMs) : undefined;
   if (fast && isGameBlindPlayer(request.player)) fast.player = await addGodotBlindPlayer(copy, name, request.player);
@@ -199,8 +196,7 @@ export async function prepareGodotPlayback(projectDir: string, movieDir: string,
   if (fast) await addGodotListener(copy, name);
   if (fast && (request.player || watchesGodotRound(request))) await addGodotWatcher(copy, name);
   if (fast && watchesGodotRound(request)) await Promise.all([addGodotLooker(copy, name), addGodotDrawn(copy, name), addGodotHider(copy, name)]);
-  await writeFile(path.join(copy, name + '.gd'), GODOT_INPUT_HANDS + GODOT_LOOK + (fast ? GODOT_FAST_CLOCK : GODOT_RECORDED_CLOCK), { flag: 'wx' });
-  await appendFile(config, '\n[autoload]\nPixoInput' + id + '="*res://' + name + '.gd"\n');
+  await startGodotTool(game, 'input', GODOT_INPUT_HANDS + GODOT_LOOK + (fast ? GODOT_FAST_CLOCK : GODOT_RECORDED_CLOCK));
   return {
     projectDir: copy,
     /** What the reader of the report has to know about this replay. */

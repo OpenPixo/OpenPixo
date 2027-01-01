@@ -34,7 +34,7 @@ func _init(source: Variant) -> void:
 	rise = tile * RISE
 	_rows = PackedStringArray(data.ground.rows)
 	size = Vector2i(_rows[0].length(), _rows.size())
-	for key in data.ground.kinds:
+	for key: String in data.ground.kinds:
 		_walk[key] = data.ground.kinds[key].walk
 		if data.ground.kinds[key].has("wall"):
 			var far: Variant = data.ground.kinds[key].wall.far
@@ -42,13 +42,13 @@ func _init(source: Variant) -> void:
 				_rock[key] = maxf(_rock.get(key, 0.0), data.kinds[kind].height)
 	for i in size.x * size.y:
 		_near.append([])
-	for object in data.objects:
+	for object: Dictionary in data.objects:
 		things.append(_thing(object))
 	things.append_array(_walls_of())
 	for thing in things:
 		if thing.solid:
 			_add_thing(thing)
-	for person in data.get("people", []):
+	for person: Dictionary in data.get("people", []):
 		if person.get("solid", false) and person.has("at"):
 			_add_solid(person.id, Rect2(person.at[0] - 0.25, person.at[1] - 0.25, 0.5, 0.5), [])
 	if data.get("camera"):
@@ -89,7 +89,7 @@ func find_thing(id: String) -> Dictionary:
 
 
 func exit_at(at: Vector2, reach := 0.8) -> Dictionary:
-	for exit in data.get("exits", []):
+	for exit: Dictionary in data.get("exits", []):
 		if at.distance_to(cell(exit.at)) <= reach:
 			return exit
 	return {}
@@ -278,7 +278,7 @@ func small_map(wide: int, high: int, view := Rect2()) -> Image:
 	var scale := view.size / Vector2(wide, high)
 	var open := PackedByteArray()
 	for i in wide * high:
-		open.append(1 if has_room(to_cell(view.position + (Vector2(i % wide, i / wide) + Vector2(0.5, 0.5)) * scale), 0.02) else 0)
+		open.append(1 if has_room(to_cell(view.position + (Vector2(i % wide, floori(float(i) / wide)) + Vector2(0.5, 0.5)) * scale), 0.02) else 0)
 	for y in range(1, high - 1):
 		for x in range(1, wide - 1):
 			var i := y * wide + x

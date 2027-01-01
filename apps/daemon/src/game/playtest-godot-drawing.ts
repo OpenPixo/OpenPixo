@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
-import { appendFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GAME_DRAWING_MAX_CHARS, GAME_DRAWING_MAX_ITEMS, GAME_DRAWING_MAX_STRETCH, parseGameDrawing, type GameDrawing } from '@openpixo/contracts';
 import { readPlaybackBytes } from './playtest-godot-input.js';
+import { startGodotTool, type GodotGameCopy } from './playtest-godot-tools.js';
 
 /**
  * What a Godot game really draws on a screen, in the numbers of `GAME_DRAWING_PROBE` for a web game.
@@ -363,10 +363,7 @@ func _mirrored(shape: String) -> String:
     return rows
 `;
 
-/**
- * For the drivers. A project may turn script warnings into errors, and then its rules refuse the eye. The game is
- * compared without measures, and the refusal is none of its own errors.
- */
+/** For the drivers. Where the eye fails, the game is compared without measures, and that is none of its own errors. */
 export const GODOT_LOOK = `
 var eye: RefCounted
 
@@ -410,11 +407,10 @@ export async function readGodotDrawing(copy: string, file: string): Promise<Game
   return drawing?.items.length ? drawing : null;
 }
 
-/** Has the private copy in `config`'s folder measure one frame of its recording. */
-export async function watchGodotScreen(copy: string, config: string, frame: number): Promise<() => Promise<GameDrawing | null>> {
-  const name = 'pixo_screen_' + randomUUID().replaceAll('-', '');
-  await addGodotEye(copy, name);
-  await writeFile(path.join(copy, name + '.gd'), GODOT_SCREEN_WATCHER.replace('FRAME', String(Math.round(frame))).replaceAll('NAME', name), { flag: 'wx' });
-  await appendFile(config, `\n[autoload]\n${name}="*res://${name}.gd"\n`);
-  return () => readGodotDrawing(copy, name + '.json');
+/** Has the private copy measure one frame of its recording. */
+export async function watchGodotScreen(game: GodotGameCopy, frame: number): Promise<() => Promise<GameDrawing | null>> {
+  const name = game.tools + '/screen';
+  await addGodotEye(game.copy, name);
+  await startGodotTool(game, 'screen', GODOT_SCREEN_WATCHER.replace('FRAME', String(Math.round(frame))).replaceAll('NAME', name));
+  return () => readGodotDrawing(game.copy, name + '.json');
 }
