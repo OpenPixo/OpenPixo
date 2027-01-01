@@ -176,7 +176,12 @@ export function knownEdits(folders: readonly string[], steps: RunSteps): Map<str
   return known;
 }
 
-export const rewritesUnnamedFiles = (steps: RunSteps): boolean => [...steps.texts].some(text => REWRITES_UNNAMED.test(text));
+/** A pattern for one kind of file, by its ending: `art/*.import`. */
+const ONE_KIND = /(?:\*\*[/\\])*\*((?:\.[\p{L}\d_]+)+)(?![\p{L}\d_.*?[{])/giu;
+
+/** Whether a command can have rewritten `file` without naming it. */
+export const rewritesUnnamedFiles = (steps: RunSteps, file: string): boolean => [...steps.texts].some(text =>
+  REWRITES_UNNAMED.test(text.replace(ONE_KIND, (pattern, ending: string) => file.toLowerCase().endsWith(ending.toLowerCase()) ? pattern : ' ')));
 
 function toolValues(input: object): string[] {
   return Object.values(input).flatMap(value => typeof value === 'string' ? (value && value.length <= MAX_TOOL_VALUE_CHARS ? [value] : [])

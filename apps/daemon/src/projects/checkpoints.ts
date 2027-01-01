@@ -1191,7 +1191,6 @@ export class ProjectCheckpoints {
         && edits.has(writePathKey(file)) && !byDaemon.has(writePathKey(file)) && !shared.has(writePathKey(file)));
       if (!edited.length) return { files, texts };
       const inCommands = await filesNamedInSteps(folders, edited, new Set(), steps);
-      const rewritten = rewritesUnnamedFiles(steps);
       const versions = await this.textsAt(edited.flatMap(({ path: file }) => [writtenAt(entry.tree, file), writtenAt(endTree, file)]));
       await withMerge(this.signal, async merge => {
         for (const [index, { path: file }] of edited.entries()) {
@@ -1199,7 +1198,7 @@ export class ProjectCheckpoints {
           if (before == null || after == null) continue;
           const alone = replayEdits(before, edits.get(writePathKey(file))!);
           if (alone && sameLines(alone.text, after)) continue;
-          const byCommand = rewritten || inCommands.has(writePathKey(file));
+          const byCommand = rewritesUnnamedFiles(steps, file) || inCommands.has(writePathKey(file));
           if (begunHere && byCommand) continue;
           const users = alone?.sure && !begunHere && !byCommand && !overlap
             ? await merge(after, withEndingsOf(alone.text, [before, after]), before) : null;

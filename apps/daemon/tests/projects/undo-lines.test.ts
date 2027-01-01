@@ -46,6 +46,20 @@ describe('replaying what an agent said it edited', () => {
   ])('tells a command that can rewrite files without naming them: %s', (command, rewrites) => {
     const steps = createRunSteps();
     noteRunStep(steps, { type: 'tool_use', id: '1', name: 'Bash', input: { command } });
-    expect(rewritesUnnamedFiles(steps)).toBe(rewrites);
+    expect(rewritesUnnamedFiles(steps, 'src/menu.gd')).toBe(rewrites);
   });
+});
+
+it.each([
+  ["$e = [Text.UTF8Encoding]::new($false); foreach ($p in (git ls-files -m -- 'art/*.import')) { [IO.File]::WriteAllText($p, 'x', $e) }", false],
+  ["python -c \"import glob; [fix(p) for p in glob.glob('**/*.import')]\"", true],
+  ['dos2unix art/**/*.import', false],
+  ['dos2unix *.import src/*.gd', true],
+  ['dos2unix src/*.gd*', true],
+  ['dos2unix src/m*.gd', true],
+  ['dos2unix src/*', true],
+])('a pattern for another kind of file leaves this one out: %s', (command, rewrites) => {
+  const steps = createRunSteps();
+  noteRunStep(steps, { type: 'tool_use', id: '1', name: 'Bash', input: { command } });
+  expect(rewritesUnnamedFiles(steps, 'src/menu.gd')).toBe(rewrites);
 });
