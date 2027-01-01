@@ -27,6 +27,36 @@ function files(code: string): Map<string, Buffer> {
   ]);
 }
 
+/** The exported page, opened from disk with its scripts running. Only a request for a file inside the page is answered. */
+function open(html: string) {
+  const { JSDOM } = createRequire(import.meta.url)('jsdom');
+  // Only the fixed test scripts run. A network request would fail the test.
+  return new JSDOM(html, {
+    url: 'file:///game.html',
+    runScripts: 'dangerously',
+    beforeParse(window: Record<string, unknown> & { document: { querySelectorAll(tag: string): Iterable<{ textContent: string }> }; URL: typeof URL }) {
+      window.Blob = Blob;
+      window.URL.createObjectURL = URL.createObjectURL;
+      window.fetch = async (url: string) => {
+        if (!url.startsWith('blob:')) throw new Error('Unexpected external resource');
+        try { return await fetch(url); } finally { URL.revokeObjectURL(url); }
+      };
+      // jsdom has no fonts and forgets the address in an @font-face rule. These keep what the browser would be asked to load.
+      window.FontFace = window.NativeFontFace = class FontFace {
+        source: unknown; descriptors: unknown;
+        constructor(...given: unknown[]) {
+          if (given.length < 2) throw new TypeError('2 arguments required');
+          [, this.source, this.descriptors] = given;
+        }
+      };
+      (window.CSSStyleSheet as { prototype: Record<string, unknown> }).prototype.insertRule = (...given: unknown[]) => given;
+      Object.defineProperty(window.document, 'fonts', { value: {
+        load: () => [...window.document.querySelectorAll('style')].map(style => style.textContent).join(''),
+      } });
+    },
+  }).window;
+}
+
 describe('a playable single-file export', () => {
   it('only rewrites real elements, preserving inline strings, attributes, comments and CSS byte for byte', () => {
     const markup = '<img crossorigin src="art/logo.png"><link rel="modulepreload" href="vendor.js">';
@@ -69,24 +99,100 @@ describe('a playable single-file export', () => {
   });
 
   it('executes a fixture offline and resolves a dynamic JSON request from the embedded bytes', async () => {
-    const { JSDOM } = createRequire(import.meta.url)('jsdom');
     const page = '<script>window.result = fetch("levels/" + 1 + ".json").then(r => r.json())</script>';
-    const exported = buildPlayableHtml(page, new Map([['levels/1.json', Buffer.from('{"score": 27}')]]));
-    // Only the fixed test script runs. A network request would fail the test.
-    const dom = new JSDOM(exported.html, {
-      url: 'file:///game.html',
-      runScripts: 'dangerously',
-      beforeParse(window: { Blob: typeof Blob; URL: typeof URL; fetch: (url: string) => Promise<Response> }) {
-        window.Blob = Blob;
-        window.URL.createObjectURL = URL.createObjectURL;
-        window.fetch = async url => {
-          if (!url.startsWith('blob:')) throw new Error('Unexpected external resource');
-          try { return await fetch(url); } finally { URL.revokeObjectURL(url); }
-        };
-      },
+    const window = open(buildPlayableHtml(page, new Map([['levels/1.json', Buffer.from('{"score": 27}')]])).html);
+    try { await expect(window.result).resolves.toEqual({ score: 27 }); }
+    finally { window.close(); }
+  });
+
+  // 2027-01-02: Phaser's `load.font` and a game's own `new FontFace` asked for the font next to the
+  // exported file, where nothing is, so exported games showed their Chinese text in a system font.
+  describe('fonts', () => {
+    const fonts = new Map([
+      ['fonts/title.ttf', Buffer.from('title ttf')], ['fonts/title.woff2', Buffer.from('title woff2')], ['fonts/标题 (1).ttf', Buffer.from('chinese')],
+    ]);
+    /** What the browser is asked to load: an embedded file by its bytes, anything else as written. */
+    async function loaded(css: string): Promise<string> {
+      let out = css;
+      for (const [address] of css.matchAll(/blob:nodedata:[\w-]+/gu)) out = out.replace(address, await (await fetch(address)).text());
+      return out;
+    }
+    function page(head = '') { return open(buildPlayableHtml(`<html><head>${head}</head><body></body></html>`, fonts).html); }
+
+    it.each([
+      // As Phaser 3.90 writes it.
+      ['url(fonts/title.ttf) format("truetype")', 'url("title ttf") format("truetype")'],
+      ['url("./fonts/title.ttf")', 'url("title ttf")'],
+      ["URL( 'fonts/title.ttf?v=2' )", 'url("title ttf")'],
+      ['url("fonts/标题 (1).ttf")', 'url("chinese")'],
+      ['url(fonts/%E6%A0%87%E9%A2%98%20%281%29.ttf)', 'url("chinese")'],
+      ['local("Title"), url(fonts/title.woff2) format("woff2"), url("fonts/title.ttf") format("truetype")',
+        'local("Title"), url("title woff2") format("woff2"), url("title ttf") format("truetype")'],
+      ['url("https://example.com/a.ttf"), url(fonts/title.ttf)', 'url("https://example.com/a.ttf"), url("title ttf")'],
+    ])('answers new FontFace(…, %j)', async (source, expected) => {
+      const window = page();
+      try { expect(await loaded(new window.FontFace('Title', source).source)).toBe(expected); }
+      finally { window.close(); }
     });
-    try { await expect(dom.window.result).resolves.toEqual({ score: 27 }); }
-    finally { dom.window.close(); }
+
+    it.each([
+      'url(data:font/ttf;base64,AAEAAA==) format("truetype")', "url('data:font/ttf;base64,AAEAAA==')", 'url(blob:null/5d0c)', 'url("blob:null/5d0c")',
+      'url(https://example.com/a.ttf)', 'url("fonts/missing.ttf")', 'local("Noto Sans SC")',
+    ])('leaves %j as it is', source => {
+      const window = page();
+      try { expect(new window.FontFace('Title', source).source).toBe(source); }
+      finally { window.close(); }
+    });
+
+    it('hands over a font given as bytes, its descriptors and the class itself unchanged', () => {
+      const window = page();
+      try {
+        const bytes = new ArrayBuffer(8), view = new Uint8Array(bytes), descriptors = { weight: '900' };
+        expect(new window.FontFace('Title', bytes).source).toBe(bytes);
+        const face = new window.FontFace('Title', view, descriptors);
+        expect(face.source).toBe(view);
+        expect(face.descriptors).toBe(descriptors);
+        expect(face).toBeInstanceOf(window.FontFace);
+        // A face the browser made itself, for an @font-face rule.
+        expect(new window.NativeFontFace('Title', 'local("Title")')).toBeInstanceOf(window.FontFace);
+        const Base: new (...given: unknown[]) => { source: unknown } = window.FontFace;
+        class Named extends Base {}
+        const named = new Named('Title', 'url("https://example.com/a.ttf")');
+        expect(named).toBeInstanceOf(Named);
+        expect(named.source).toBe('url("https://example.com/a.ttf")');
+        expect(() => new window.FontFace('Title')).toThrow('2 arguments required');
+      } finally { window.close(); }
+    });
+
+    const rule = "@font-face{font-family:Title;src:url('./fonts/title.ttf')}";
+    const answered = '@font-face{font-family:Title;src:url("title ttf")}';
+
+    // A game that waits for `document.fonts.load` before it starts stayed blank here.
+    it('answers an @font-face rule in the <style> of the page', async () => {
+      const window = page(`<style>${rule} body{fill:url(#sky)}</style>`);
+      try {
+        await Promise.resolve();
+        expect(await loaded(window.document.querySelector('style').textContent)).toBe(`${answered} body{fill:url(#sky)}`);
+      } finally { window.close(); }
+    });
+
+    it('answers an @font-face rule that the game adds while it runs, also when it asks for the font at once', async () => {
+      const window = page();
+      try {
+        const { document } = window;
+        const style = document.createElement('style');
+        style.textContent = rule;
+        document.head.append(style);
+        // The browser looks at the rules right away here, before any observer is called.
+        expect(await loaded(document.fonts.load('24px Title'))).toBe(answered);
+        document.body.innerHTML = `<div><style>${rule}</style></div>`;
+        await Promise.resolve();
+        expect(await loaded(document.querySelector('div style').textContent)).toBe(answered);
+        const [inserted, index] = style.sheet.insertRule(rule, 0);
+        expect(await loaded(inserted)).toBe(answered);
+        expect(index).toBe(0);
+      } finally { window.close(); }
+    });
   });
 
   // Vite with `--base ./` (the starters' build) finds an imported picture from the script's own address.
