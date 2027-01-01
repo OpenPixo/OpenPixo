@@ -90,7 +90,7 @@
           "t2i"
         ],
         "recommended": [
-          "gpt-image-2",
+          "gpt-image-2.5-flare",
           "flux-pro-ultra"
         ],
         "fallback": [

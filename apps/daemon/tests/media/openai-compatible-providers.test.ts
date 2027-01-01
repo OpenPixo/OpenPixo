@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { OPENPIXO_IMAGE_SIZES } from '@openpixo/contracts';
 import { generateMedia } from '../../src/media/index.js';
 
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2uoAAAAASUVORK5CYII=';
@@ -409,7 +410,7 @@ describe('OpenAI-compatible media providers', () => {
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).toBe('https://images.example.test/v1/images/edits?version=1');
     const body = JSON.parse(String(init.body));
-    expect(body.model).toBe('gpt-image-2');
+    expect(body.model).toBe(provider === 'custom-image' ? 'gpt-image-2' : 'gpt-image-2.5-flare');
     expect(body.images).toEqual([PNG_BASE64, style].map(base64 => ({ image_url: `data:image/png;base64,${base64}` })));
     expect(body).not.toHaveProperty('response_format');
   });
@@ -558,6 +559,34 @@ describe('OpenAI-compatible media providers', () => {
     expect(result.providerNote).toContain('imagerouter/xAI/grok-imagine-video');
     const bytes = await readFile(path.join(projectsRoot, 'project-1', 'imagerouter.mp4'));
     expect(bytes.length).toBeGreaterThan(0);
+  });
+
+  it.each(['gpt-image-2.5-flare', 'gpt-image-2'])('asks OpenAI for GPT Image 2.5 Flare when %s is chosen', async model => {
+    process.env.OPENAI_API_KEY = 'sk-openai-test-key';
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ data: [{ b64_json: PNG_BASE64 }] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await generateMedia({ projectRoot, projectsRoot, projectId: 'project-1', surface: 'image', model,
+      prompt: 'A clean app icon with glass material', output: 'flare.png' });
+
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe('https://api.openai.com/v1/images/generations');
+    expect(JSON.parse(String(init.body))).toMatchObject({ model: 'gpt-image-2.5-flare', quality: 'medium', size: '1024x1024' });
+    expect(result.providerNote).toContain('openai/gpt-image-2.5-flare');
+  });
+
+  it.each([
+    ['16:9', undefined, '1k'], ['4:3', undefined, '1k'], ['9:16', '2k', '2k'], ['1:1', '4K', '4k'],
+  ] as const)('asks OpenAI for the size a hosted picture has: %s at %s', async (aspect, resolution, sold) => {
+    process.env.OPENAI_API_KEY = 'sk-openai-test-key';
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ data: [{ b64_json: PNG_BASE64 }] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await generateMedia({ projectRoot, projectsRoot, projectId: 'project-1', surface: 'image', model: 'gpt-image-2.5-flare',
+      aspect, ...(resolution ? { resolution } : {}), prompt: 'A clean app icon with glass material', output: 'sized.png' });
+
+    const { width, height } = OPENPIXO_IMAGE_SIZES[sold][aspect];
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1].body))).toMatchObject({ quality: 'medium', size: `${width}x${height}` });
   });
 
   it('keeps aliased gpt-image-2 on the explicit OpenAI API path', async () => {

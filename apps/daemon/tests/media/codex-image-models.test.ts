@@ -21,8 +21,8 @@ describe('Codex sign-in image model', () => {
 
   it('keeps configured paid recommendations ahead of the keyless fallback', () => {
     const providers = new Set(['openai', 'codex-cli']);
-    expect(selectRecipeModel(recipe({ recommended: ['gpt-image-2'], requires: ['t2i'] }), IMAGE_MODELS, providers).id).toBe('gpt-image-2');
-    expect(selectRecipeModel(recipe({ recommended: ['gpt-image-2'], requires: ['t2i'] }), IMAGE_MODELS, providers, 'codex-image').id).toBe('codex-image');
+    expect(selectRecipeModel(recipe({ recommended: ['gpt-image-2.5-flare'], requires: ['t2i'] }), IMAGE_MODELS, providers).id).toBe('gpt-image-2.5-flare');
+    expect(selectRecipeModel(recipe({ recommended: ['gpt-image-2.5-flare'], requires: ['t2i'] }), IMAGE_MODELS, providers, 'codex-image').id).toBe('codex-image');
   });
 
 

@@ -69,7 +69,7 @@ import { promisify } from 'node:util';
 import { Agent as UndiciAgent } from 'undici';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import { load as loadHtml } from 'cheerio';
-import { ImageOutputSizeError, isOpenPixoRemoveBgService, OPENPIXO_REMOVE_BG_PROMPT, SETTINGS_MEDIA_PROVIDERS_PATH, type GeneratedProjectAssetFile, type MediaDrawnBox, type MediaSheetPiece, type MediaSheetResult, type OpenPixoGenerationAspect, type OpenPixoGenerationResolution, type ProjectMetadata, hostedResolution } from '@openpixo/contracts';
+import { ImageOutputSizeError, isOpenPixoRemoveBgService, OPENPIXO_GENERATION_DEFAULT_RESOLUTION, OPENPIXO_IMAGE_SIZES, OPENPIXO_REMOVE_BG_PROMPT, parseOpenPixoResolution, SETTINGS_MEDIA_PROVIDERS_PATH, type GeneratedProjectAssetFile, type MediaDrawnBox, type MediaSheetPiece, type MediaSheetResult, type OpenPixoGenerationAspect, type OpenPixoGenerationResolution, type ProjectMetadata, hostedResolution } from '@openpixo/contracts';
 import {
   findRealTagOffset,
   HTML_TAG_PATTERNS,
@@ -79,6 +79,7 @@ import type {
   DesktopRenderFramesResult,
 } from '@openpixo/sidecar-proto';
 import {
+  canonicalMediaModelId,
   AUDIO_DURATIONS_SEC,
   type AudioKind,
   type MediaModel,
@@ -1024,7 +1025,7 @@ async function generateMediaFile(args: {
   // from the stub renderer — either as the intentional fallback for an
   // unintegrated (provider, surface) pair, or because a real-provider
   // call failed and we wrote a placeholder. Real-provider successes keep
-  // the renderer's own note (e.g. "openai/gpt-image-2 · 1:1 · 1.2 MB")
+  // the renderer's own note (e.g. "openai/gpt-image-2.5-flare · 1:1 · 1.2 MB")
   // untouched so the FileViewer toolbar shows the truth.
   if (intentionalStub || usedStubFallback) {
     providerNote = `[stub] ${providerNote}`;
@@ -1203,7 +1204,7 @@ function defaultAspectFor(surface: MediaSurface): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// Provider: OpenAI Images API (gpt-image-2, dall-e-3 …)
+// Provider: OpenAI Images API (gpt-image-2.5-flare, dall-e-3 …)
 //
 // We support both the canonical OpenAI endpoint AND Azure-hosted
 // OpenAI deployments behind the same provider slot — Azure is detected
@@ -1251,7 +1252,7 @@ async function renderOpenAIImage(ctx: MediaContext, credentials: ProviderConfig)
   const body: Record<string, unknown> = {
     prompt: ctx.prompt || 'A high-quality reference image.',
     n: 1,
-    size: openaiSizeFor(ctx.model, ctx.aspect),
+    size: ctx.model === 'gpt-image-2.5-flare' ? hostedImageSizeFor(ctx.aspect, ctx.resolution) : openaiSizeFor(ctx.model, ctx.aspect),
   };
   // For non-Azure calls, include `model` in the body. Azure infers it
   // from the deployment in the path so omitting it keeps payloads
@@ -1260,7 +1261,7 @@ async function renderOpenAIImage(ctx: MediaContext, credentials: ProviderConfig)
   if (!azure) {
     body.model = ctx.wireModel;
   }
-  if (ctx.model === 'gpt-image-2' && ctx.imageRefs.length) {
+  if (ctx.model === 'gpt-image-2.5-flare' && ctx.imageRefs.length) {
     // Edit the normalized URL to retain the deployment path and API version.
     url = buildOpenAIImageEditUrl(url);
     body.images = ctx.imageRefs.map(ref => ({ image_url: ref.dataUrl }));
@@ -1273,8 +1274,8 @@ async function renderOpenAIImage(ctx: MediaContext, credentials: ProviderConfig)
     body.response_format = 'b64_json';
     body.quality = ctx.model === 'dall-e-3' ? 'hd' : 'standard';
   } else {
-    // gpt-image-* accepts quality 'high' | 'medium' | 'low'.
-    body.quality = 'high';
+    // The same picture as OpenPixo credits buy: that model, medium quality, those sizes. High costs four times as much.
+    body.quality = 'medium';
   }
 
   const headers: Record<string, string> = {
@@ -1427,7 +1428,7 @@ async function renderCustomOpenAIImage(ctx: MediaContext, credentials: ProviderC
     prompt: ctx.prompt || 'A high-quality reference image.',
     model: wireModel,
     n: 1,
-    size: openaiSizeFor('gpt-image-2', ctx.aspect),
+    size: openaiSizeFor('gpt-image-2.5-flare', ctx.aspect),
   };
   let url = buildOpenAIImageUrl(baseUrl, false);
   if (ctx.imageRefs.length) {
@@ -1470,7 +1471,8 @@ function customImageOverridesOpenAIModel(
   const baseUrl = credentials?.baseUrl?.trim();
   const model = credentials?.model?.trim();
   if (!baseUrl || !model) return false;
-  return model === ctx.model || model === ctx.wireModel;
+  // The user's own service may still run a model OpenAI retired. It keeps the name saved for it.
+  return model === ctx.model || model === ctx.wireModel || canonicalMediaModelId(model) === ctx.model;
 }
 
 async function parseOpenAICompatibleJson(resp: Response, providerTag: string): Promise<any> {
@@ -1605,6 +1607,13 @@ function buildOpenAIImageEditUrl(baseUrl: string): string {
 
 function buildOpenAIVideoUrl(baseUrl: string): string {
   return buildOpenAICompatibleGenerationUrl(baseUrl, 'videos');
+}
+
+/** The size a hosted picture of this shape has, 1K unless the caller names 2K or 4K. */
+function hostedImageSizeFor(aspect?: string, resolution?: string): string {
+  const sizes = OPENPIXO_IMAGE_SIZES[parseOpenPixoResolution(resolution) ?? OPENPIXO_GENERATION_DEFAULT_RESOLUTION];
+  const { width, height } = sizes[aspect as OpenPixoGenerationAspect] ?? sizes['1:1'];
+  return `${width}x${height}`;
 }
 
 function openaiSizeFor(model: string, aspect?: string): string {

@@ -29,7 +29,7 @@ describe('the media policy a run prompt is composed from', () => {
     expect(prompt).toContain('- image: `codex-image`');
     expect(prompt).toContain('otherwise `codex-image`');
     expect(prompt).not.toContain('`openpixo-image');
-    expect(prompt).not.toContain('`gpt-image-2`');
+    expect(prompt).not.toContain('`gpt-image-2.5-flare`');
     // A run about to start must not spend seconds probing the CLI.
     expect(readMaskedConfig).toHaveBeenCalledWith('/root', expect.objectContaining({ cachedAgentDetection: true, refreshCredentials: false }));
   });
@@ -53,8 +53,8 @@ describe('the media policy a run prompt is composed from', () => {
   it('a non-BYOK run uses the image model picked in Settings, and falls back when it cannot run', async () => {
     readMaskedConfig.mockResolvedValue({ providers: { 'codex-cli': provider({ available: true, keyless: true }), openai: provider({ configured: true }) } });
     const mediaExecution = await runMediaExecutionForPrompt(undefined, '/root');
-    const picked = composeGameSystemPrompt({ baseDir: '/game', agentId: 'claude', mediaExecution, agentImageModel: 'gpt-image-2' });
-    expect(picked).toContain('otherwise `gpt-image-2`, the image model the user picked in Settings');
+    const picked = composeGameSystemPrompt({ baseDir: '/game', agentId: 'claude', mediaExecution, agentImageModel: 'gpt-image-2.5-flare' });
+    expect(picked).toContain('otherwise `gpt-image-2.5-flare`, the image model the user picked in Settings');
     const automatic = composeGameSystemPrompt({ baseDir: '/game', agentId: 'claude', mediaExecution });
     expect(automatic).toContain('otherwise `codex-image`.');
     const unusable = composeGameSystemPrompt({ baseDir: '/game', agentId: 'claude', mediaExecution, agentImageModel: 'grok-imagine-image' });

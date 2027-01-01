@@ -200,7 +200,7 @@ describe('game media contract (daemon vs contracts)', () => {
 
   it('prefers the Codex sign-in over a key, as first-run setup does', () => {
     const catalog = gameMediaModelCatalog(['openai', 'codex-cli']);
-    expect(catalog.image).toEqual(expect.arrayContaining(['gpt-image-2', 'dall-e-3', 'codex-image']));
+    expect(catalog.image).toEqual(expect.arrayContaining(['gpt-image-2.5-flare', 'dall-e-3', 'codex-image']));
     expect(catalog.defaultImageModel).toBe('codex-image');
   });
 
@@ -216,44 +216,44 @@ describe('game media contract (daemon vs contracts)', () => {
     const block = renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: [] });
     expect(block).toContain('- image: (none)');
     expect(block).toContain('No image model can run right now');
-    expect(block).not.toContain('`gpt-image-2`');
+    expect(block).not.toContain('`gpt-image-2.5-flare`');
   });
 
   it('drops a run default that cannot run in this run, and keeps one that can', () => {
-    const defaults = { imageModel: 'gpt-image-2', videoModel: 'not-in-the-registry', speechVoice: 'nova' };
+    const defaults = { imageModel: 'gpt-image-2.5-flare', videoModel: 'not-in-the-registry', speechVoice: 'nova' };
     const block = renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: ['codex-cli'] }, defaults);
-    expect(block).not.toContain('`gpt-image-2`');
+    expect(block).not.toContain('`gpt-image-2.5-flare`');
     expect(block).toContain('- Video model: `not-in-the-registry`');
     expect(block).toContain('- Speech voice: `nova`');
     expect(renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: ['openai'] }, defaults))
-      .toContain('- Image model: `gpt-image-2`');
+      .toContain('- Image model: `gpt-image-2.5-flare`');
     expect(renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: ['codex-cli'] }, { imageModel: 'openpixo-image' }))
       .not.toContain('`openpixo-image`');
   });
 
   describe('the image model the user picked in Settings', () => {
     it('becomes the default when it can run, ahead of the Codex sign-in', () => {
-      const catalog = gameMediaModelCatalog(['codex-cli', 'openai'], false, 'gpt-image-2');
-      expect(catalog.defaultImageModel).toBe('gpt-image-2');
+      const catalog = gameMediaModelCatalog(['codex-cli', 'openai'], false, 'gpt-image-2.5-flare');
+      expect(catalog.defaultImageModel).toBe('gpt-image-2.5-flare');
       expect(catalog.defaultImageModelIsUserChoice).toBe(true);
       expect(catalog.unavailableImageChoice).toBeUndefined();
-      const block = renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: ['codex-cli', 'openai'] }, undefined, undefined, 'gpt-image-2');
-      expect(block).toContain('otherwise `gpt-image-2`, the image model the user picked in Settings');
+      const block = renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: ['codex-cli', 'openai'] }, undefined, undefined, 'gpt-image-2.5-flare');
+      expect(block).toContain('otherwise `gpt-image-2.5-flare`, the image model the user picked in Settings');
       expect(block).not.toContain('cannot run in this run');
     });
 
     it('falls back to automatic when it cannot run, and tells the agent what to say', () => {
-      const catalog = gameMediaModelCatalog(['codex-cli'], false, 'gpt-image-2');
+      const catalog = gameMediaModelCatalog(['codex-cli'], false, 'gpt-image-2.5-flare');
       expect(catalog.defaultImageModel).toBe('codex-image');
       expect(catalog.defaultImageModelIsUserChoice).toBeUndefined();
-      expect(catalog.unavailableImageChoice).toEqual({ id: 'gpt-image-2', reason: 'not-connected' });
-      const block = renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: ['codex-cli'] }, undefined, undefined, 'gpt-image-2');
+      expect(catalog.unavailableImageChoice).toEqual({ id: 'gpt-image-2.5-flare', reason: 'not-connected' });
+      const block = renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: ['codex-cli'] }, undefined, undefined, 'gpt-image-2.5-flare');
       expect(block).toContain('otherwise `codex-image`.');
-      expect(block).toContain('The user picked `gpt-image-2` in Settings as the image model, but it cannot run in this run');
+      expect(block).toContain('The user picked `gpt-image-2.5-flare` in Settings as the image model, but it cannot run in this run');
       expect(block).toContain('你在设置里选的生图模型现在没连上');
       // Codex is not signed in: same fallback.
       expect(gameMediaModelCatalog(['openai'], false, 'codex-image')).toMatchObject({
-        defaultImageModel: 'gpt-image-2', unavailableImageChoice: { id: 'codex-image', reason: 'not-connected' },
+        defaultImageModel: 'gpt-image-2.5-flare', unavailableImageChoice: { id: 'codex-image', reason: 'not-connected' },
       });
       expect(gameMediaModelCatalog(['openai'], false, 'retired-model').unavailableImageChoice).toEqual({ id: 'retired-model', reason: 'unknown-model' });
     });
@@ -275,17 +275,17 @@ describe('game media contract (daemon vs contracts)', () => {
     });
 
     it('wins over a provider BYOK default, while a model the user names in chat still comes first', () => {
-      const block = renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: ['openai', 'senseaudio'] }, { imageModel: 'senseaudio-image-2.0-260319', speechVoice: 'nova' }, undefined, 'gpt-image-2');
+      const block = renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: ['openai', 'senseaudio'] }, { imageModel: 'senseaudio-image-2.0-260319', speechVoice: 'nova' }, undefined, 'gpt-image-2.5-flare');
       expect(block).not.toContain('- Image model: `senseaudio-image-2.0-260319`');
       expect(block).toContain('- Speech voice: `nova`');
-      expect(block).toContain('Model choice: the one the user names, then the run default, otherwise `gpt-image-2`');
+      expect(block).toContain('Model choice: the one the user names, then the run default, otherwise `gpt-image-2.5-flare`');
       // Automatic keeps the BYOK default as before.
       expect(renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: ['openai', 'senseaudio'] }, { imageModel: 'senseaudio-image-2.0-260319' }))
         .toContain('- Image model: `senseaudio-image-2.0-260319`');
     });
 
     it('with no image model at all, only the no-image rule speaks', () => {
-      const block = renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: [] }, undefined, undefined, 'gpt-image-2');
+      const block = renderGameMediaGenerationContract({ mode: 'enabled', usableProviders: [] }, undefined, undefined, 'gpt-image-2.5-flare');
       expect(block).toContain('No image model can run right now');
       expect(block).not.toContain('cannot run in this run');
     });
@@ -452,12 +452,12 @@ describe('game media contract (daemon vs contracts)', () => {
   it('reaches the daemon game path with the engine profile and verification block', () => {
     const prompt = composeGameSystemPrompt({
       baseDir: 'C:\\Games\\Phaser', engineProfile: PHASER_PROFILE ,
-      mediaExecution: { mode: 'enabled', allowedModels: ['gpt-image-2'] },
+      mediaExecution: { mode: 'enabled', allowedModels: ['gpt-image-2.5-flare'] },
     });
     expect(prompt).toContain('## Engine profile');
     expect(prompt).toContain('Phaser 3.80.1');
     expect(prompt).toContain(GAME_MEDIA_CONTRACT_HEADING);
-    expect(prompt).toContain('Models allowed this run: `gpt-image-2`');
+    expect(prompt).toContain('Models allowed this run: `gpt-image-2.5-flare`');
     expect(prompt).toContain('## Verification');
     expect(prompt).toContain('game verify');
     // The legacy design-project media contract stays off the game path.
