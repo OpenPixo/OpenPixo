@@ -7,7 +7,7 @@
  *   - the game's scripts are inlined, still as modules when they were;
  *   - stylesheets and the page's own src/href references become data URIs;
  *   - every other built file is embedded, and a small loader that runs first answers
- *     the game's run-time requests for them (XHR, fetch, image, audio and worker URLs)
+ *     the game's run-time requests for them (XHR, fetch, image, audio, worker and font URLs)
  *     with blob URLs, which a file:// page may load.
  * A game split into several script files is refused: an inline module cannot import a
  * sibling file under file://. The usual Vite build of a starter is one script.
@@ -95,6 +95,10 @@ function withScriptAddress(code: string, address: string): string {
 /**
  * The loader that runs before the game. Kept as source text so the page carries
  * no dependency; `F` maps a build-relative path to [mime, base64].
+ *
+ * A font is named inside CSS: in the source of a `FontFace`, a `<style>` or a rule. The
+ * observer answers a `<style>` of the page before its scripts run, and a later one before
+ * it is drawn. Only `document.fonts.load` can look at the rules sooner, so it answers first.
  */
 const LOADER = `(()=>{const F=__FILES__;const U={};
 const base=location.href.replace(/[#?].*$/,'').replace(/[^/]*$/,'');
@@ -109,6 +113,13 @@ for(const [C,p] of [[HTMLImageElement,'src'],[HTMLMediaElement,'src'],[HTMLSourc
 const sa=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){return sa.call(this,n,/^(src|href)$/i.test(n)?url(v):v)};
 const A=window.Audio;if(A){const P=function(s){return s===undefined?new A():new A(url(s))};P.prototype=A.prototype;window.Audio=P}
 const W=window.Worker;if(W){window.Worker=class extends W{constructor(u,o){super(url(u),o)}}}
+const css=(s)=>s.replace(/url\\(\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"')]+))\\s*\\)/gi,(w,a,b,c)=>{const u=a??b??c,v=url(u);return v===u?w:'url("'+v+'")'});
+const N=window.FontFace;if(N)window.FontFace=new Proxy(N,{construct(T,a,t){if(typeof a[1]==='string')a[1]=css(a[1]);return Reflect.construct(T,a,t)}});
+const C=CSSStyleSheet.prototype;for(const n of ['insertRule','replace','replaceSync']){const d=C[n];if(d)C[n]=function(r,...i){return d.call(this,css(String(r)),...i)}}
+const style=(s)=>{const t=s.textContent,c=css(t);if(c!==t)s.textContent=c};
+const added=(l)=>{for(const m of l)for(const n of [m.target,...m.addedNodes])if(n.localName==='style')style(n);else if(n!==m.target&&n.querySelectorAll)n.querySelectorAll('style').forEach(style)};
+const M=new MutationObserver(added);M.observe(document,{childList:true,subtree:true});
+const S=document.fonts;if(S){const d=S.load;S.load=function(...a){added(M.takeRecords());return d.apply(this,a)}}
 })();`;
 
 export interface PlayableHtml { html: string; embedded: number }
