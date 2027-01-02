@@ -11,7 +11,7 @@
  *
  * No React: the chat's state arrives through the port.
  */
-import { isRunEndStatus, type ChatConcurrentRun, type ChatRunStatus, type ChatTaskExecutionAnalytics } from '@openpixo/contracts';
+import { isRunEndStatus, type ChatRunStatus, type ChatTaskExecutionAnalytics } from '@openpixo/contracts';
 import type { DaemonReattachOptions, DaemonStreamHandlers, DaemonStreamOptions } from '../../providers/daemon';
 import type { SaveMessageOptions } from '../../state/projects';
 import type { AgentEvent, ChatMessage } from '../../types';
@@ -28,6 +28,8 @@ export interface FollowedRun {
   /** Absent until the daemon has created the run. */
   id?: string;
   status?: ChatRunStatus;
+  /** When it began, if it had waited for another chat. */
+  beganAt?: number;
   artifactCount?: number;
   /** The files the run made or changed. Absent when the daemon has not said. */
   artifactPaths?: string[];
@@ -132,6 +134,11 @@ export function followRun(port: RunFollowPort): RunCallbacks {
       );
       port.onStatus(status, endedAt);
     },
+    // The reply counts from here: what other chats changed while it waited is not its work.
+    onRunBegan: (at) => {
+      run.beganAt = at;
+      updateMessage(messageId, (message) => ({ ...message, startedAt: at }));
+    },
     // Who stopped the run, only when the daemon can tell. It is saved with the message so
     // that a reload still shows the same.
     onCancelOrigin: (cancelOrigin) => {
@@ -155,7 +162,6 @@ export interface NewRunPort extends Omit<RunFollowPort, 'keepDisconnectCount' | 
   bindManualWrites: (runId: string) => void;
   /** Saves the message with its run at once, also when another conversation is open by now. */
   pinMessage: (pin: Pick<ChatMessage, 'runId' | 'runStatus' | 'taskAnalytics' | 'lastRunEventId'>) => void;
-  onConcurrentRuns: (others: ChatConcurrentRun[]) => void;
   /** The user stopped the turn, perhaps before the daemon had answered that its run exists. */
   stopped: () => boolean;
 }
@@ -188,6 +194,5 @@ export function followNewRun(port: NewRunPort): NewRunCallbacks {
       port.pinMessage(pin);
       port.updateMessage(port.messageId, (message) => ({ ...message, ...pin }));
     },
-    onConcurrentRuns: port.onConcurrentRuns,
   };
 }

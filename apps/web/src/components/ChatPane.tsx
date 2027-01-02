@@ -123,7 +123,7 @@ import { ArtBudgetLine } from './chat/ArtBudgetLine';
 import { useGamePlan } from './game-plan/useGamePlan';
 import { useUnseenMoments } from './game-plan/useUnseenMoments';
 import { PANEL_PLAN_ROOT, PANEL_PLAN_SCREENS } from './panel/panel-nav';
-import { useProjectRunActive } from '../hooks/useProjectRunStatuses';
+import { useProjectRunActive, useRunAhead } from '../hooks/useProjectRunStatuses';
 import { useRunSilentSince } from '../hooks/useRunSilentSince';
 import { lastArtRequest } from '../runtime/chat/art-request';
 import { currentGameStage, currentStageGaps, endsLastStage, nextStageOffer, planStageReview, questionGoesOn, turnToGoOnFrom } from '../runtime/chat/next-stage';
@@ -1382,6 +1382,7 @@ export function ChatPane({
     return latest;
   }, [displayMessages, streaming]);
   const silentSince = useRunSilentSince(statusTurn?.runId, turnRunning, statusTurn?.startedAt);
+  const runAhead = useRunAhead(projectId, turnRunning ? statusTurn?.runId : null);
   const runStatusLine = useMemo(() => deriveRunStatusLine({
     latest: statusTurn,
     streaming,
@@ -1389,11 +1390,12 @@ export function ChatPane({
     planReady: !viewerOnly && gamePlanIsPending(projectMetadata) && planApproval(statusTurn ?? undefined, null)?.kind === 'ready',
     awaitingApproval: approvalWaitingSince !== null,
     reconnecting: reconnect ? !reconnect.exhausted : agentReconnect != null,
+    ahead: runAhead,
     todos: turnTodos,
     ...(statusTurn?.runId ? { mediaTasks: mediaTasksByRunId.get(statusTurn.runId) ?? [] } : {}),
     silentSince,
     projectFiles,
-  }), [statusTurn, displayMessages, streaming, viewerOnly, projectMetadata, approvalWaitingSince, reconnect, agentReconnect, turnTodos, mediaTasksByRunId, silentSince, projectFiles]);
+  }), [statusTurn, displayMessages, streaming, viewerOnly, projectMetadata, approvalWaitingSince, reconnect, agentReconnect, runAhead, turnTodos, mediaTasksByRunId, silentSince, projectFiles]);
   /*
    * A question form is waiting on the user (owner decision 2026-11-10: it must
    * be impossible to miss). The composer stays usable — a typed reply is a
@@ -3481,7 +3483,7 @@ export function ChatPane({
   const onCard = questionGoesOn(openQuestion, stageOffer, planApproved && endsLastStage(projectMetadata?.gamePlan, latestAssistantText, gamePlan.view));
   const cardHeld = planAsks?.kind === 'change' && openQuestion !== null && offersNextStage(openQuestion, null);
   const builtStage = parseGameStageLabel(latestAssistantText)?.stage ?? null;
-  const cardBusy = openQuestion !== null && queueHold === 'elsewhere';
+  const cardBusy = openQuestion !== null && builtStage !== null && projectRunActive && !(queuedTurnInFlight ?? streaming);
   const lookConversationId = useMemo(() => (builtStage === null ? null
     : conversations.find(({ title }) => STAGE_LOCALES.some((locale) => title === freshLookConversationTitle({ stage: builtStage, total: null, locale })))?.id ?? null),
   [conversations, builtStage]);
@@ -3984,6 +3986,7 @@ export function ChatPane({
                   lastAssistantId={lastAssistantId}
                   lastTurnAssistantId={lastTurnAssistantId}
                   planWaits={planWaits}
+                  unbegunRunId={runStatusLine.activity === 'waitingForChat' ? statusTurn?.runId ?? null : null}
                   approvalRunId={approvalRunId}
                   approvalWaitingSince={approvalWaitingSince}
                   activePluginSnapshot={activePluginSnapshot}
@@ -4257,6 +4260,7 @@ export function ChatPane({
                   }
                 : undefined}
               turnInFlight={queuedTurnInFlight ?? streaming}
+              turnWaits={runStatusLine.activity === 'waitingForChat'}
               hold={queueHold}
               midTurnSteering={queuedMidTurnSteering}
               steerBlockedReason={steerBlockedReason ?? null}
@@ -4749,6 +4753,7 @@ function ChatRows({
   lastAssistantId,
   lastTurnAssistantId,
   planWaits,
+  unbegunRunId,
   approvalRunId,
   approvalWaitingSince,
   activePluginSnapshot,
@@ -4821,6 +4826,8 @@ function ChatRows({
   lastTurnAssistantId: string | undefined;
   /** The bar above the message box asks about the plan: a reply offers no other next step. */
   planWaits: boolean;
+  /** The run that waits for another chat: its reply is empty, and "Working" with a clock would be untrue. */
+  unbegunRunId: string | null;
   approvalRunId: string | null;
   /** Since when the turn of `approvalRunId` waits for the user's approval. */
   approvalWaitingSince: number | null;
@@ -4930,6 +4937,7 @@ function ChatRows({
         />
       );
     }
+    if (unbegunRunId && m.runId === unbegunRunId) return null;
     return (
       <AssistantMessage
         message={m}
@@ -5415,6 +5423,7 @@ function queuedTipPlacement(
   onSendNow,
   onSteer,
   turnInFlight = false,
+  turnWaits = false,
   hold = null,
   midTurnSteering = false,
   steerBlockedReason,
@@ -5440,6 +5449,8 @@ function queuedTipPlacement(
   onSteer?: (id: string) => void;
   /** A turn is running in this conversation right now. */
   turnInFlight?: boolean;
+  /** That turn has not begun: another chat goes first. Nothing can be put into it, and stopping it would bring no message forward. */
+  turnWaits?: boolean;
   /** Why nothing goes out until the user sends one. Null: they go out by themselves. */
   hold?: QueueHold | null;
   /**
@@ -5565,7 +5576,7 @@ function queuedTipPlacement(
       containerRef={containerRef}
       onExpandedChange={onExpandedChange}
       label={`${t('chat.queuedHeader')} · ${items.length}`}
-      hint={t(hold === 'asked' ? 'chat.queuedHeldAsked' : hold === 'plan' ? 'chat.queuedHeldPlan' : hold === 'elsewhere' ? 'chat.queuedHeldElsewhere' : hold ? 'chat.queuedHeld' : 'chat.queuedWhileOpen')}
+      hint={t(hold === 'asked' ? 'chat.queuedHeldAsked' : hold === 'plan' ? 'chat.queuedHeldPlan' : hold ? 'chat.queuedHeld' : 'chat.queuedWhileOpen')}
       dragging={Boolean(dragState)}
       onDragLeave={(event) => {
         const related = event.relatedTarget;
@@ -5636,7 +5647,7 @@ function queuedTipPlacement(
                     三处名字(`title` / `data-tooltip` / `aria-label`)与可见标签
                     逐字相同 —— 屏幕上写着一句、读屏念出另一句是 WCAG 2.5.3
                     (Label in Name)那一条。 */}
-                {(() => {
+                {turnWaits ? null : (() => {
                   const action = actionFor(item);
                   const label = t(leadingLabelKey[action]);
                   return (

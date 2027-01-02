@@ -33,7 +33,6 @@ function setup(id?: string) {
     taskAnalytics: { taskExecutionId: 'task', taskRunIndex: 0 } as NewRunPort['taskAnalytics'],
     bindManualWrites: (runId) => { calls.push(`bind ${runId}`); },
     pinMessage: () => { calls.push('pin'); },
-    onConcurrentRuns: () => {},
     stopped: () => false,
   };
   return { calls, run, retries, saves, again, started, message: () => message };

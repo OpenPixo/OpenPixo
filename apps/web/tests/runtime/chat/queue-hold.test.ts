@@ -1,6 +1,6 @@
 import type { GamePlanState } from '@openpixo/contracts';
 import { describe, expect, it } from 'vitest';
-import { queueHold, replyBeingAnswered, reportsStage } from '../../../src/runtime/chat/queue-hold';
+import { queueHold, replyBeingAnswered } from '../../../src/runtime/chat/queue-hold';
 import type { ChatMessage } from '../../../src/types';
 import { planChange, planFile, planView, waitingPlanView } from '../../helpers/game-plan';
 
@@ -13,19 +13,6 @@ const PLAN = 'Step 4 of 5: Plan\nStage 1: Run\nStage 2: Race\nReady for approval
 const STAGE_DONE = 'Stage 1 of 3: Run\nThe hero runs.\nStage complete.';
 const PLANNING: GamePlanState = { status: 'planning', startedAt: 1 };
 const APPROVED: GamePlanState = { status: 'approved', startedAt: 1, approvedAt: 5, approvedPlan: PLAN };
-
-describe('reportsStage', () => {
-  it.each([
-    ['a finished stage', [user(), reply('succeeded', STAGE_DONE)], true],
-    ['a finished stage with its question', [user(), reply('succeeded', `${STAGE_DONE}\n${FORM}`)], true],
-    ['a finished stage and a message that is not out yet', [user(), reply('succeeded', STAGE_DONE), user({ id: 'u2', createdAt: 3 })], true],
-    ['a plan', [user(), reply('succeeded', PLAN)], false],
-    ['a chat about something else', [user(), reply('succeeded')], false],
-    ['nothing', [], false],
-  ])('%s', (_name, messages, reported) => {
-    expect(reportsStage(messages as ChatMessage[])).toBe(reported);
-  });
-});
 
 describe('queueHold', () => {
   it.each([

@@ -89,7 +89,7 @@ describe('foldRunsToProjectStatuses', () => {
     expect(statuses.get('p1')).toBe('running');
   });
 
-  it('picks the newest run within each of active and terminal', () => {
+  it('picks the newest finished run, and a working one before one that has not begun', () => {
     expect(
       foldRunsToProjectStatuses([
         run({ status: 'succeeded', updatedAt: 1 }),
@@ -101,8 +101,15 @@ describe('foldRunsToProjectStatuses', () => {
       foldRunsToProjectStatuses([
         run({ status: 'queued', updatedAt: 2 }),
         run({ status: 'running', updatedAt: 1 }),
+        run({ status: 'queued', updatedAt: 3 }),
       ]).get('p1'),
-    ).toBe('queued');
+    ).toBe('running');
+  });
+
+  it('says for a run that waits behind another chat which one that is', () => {
+    const waitsFor = { runId: 'r1', conversationId: 'c1', title: 'Hero dash' };
+    const summary = foldRunsToProjectRunSummaries([run({ id: 'r1', status: 'running' }), run({ id: 'r2', status: 'queued', waitsFor })]).get('p1');
+    expect(summary?.ahead).toEqual({ r2: waitsFor });
   });
 
   it('omits projects it was told nothing about', () => {

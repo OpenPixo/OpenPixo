@@ -180,6 +180,23 @@ materialized by the host into the same file workspace.
 `packages/contracts/src/execution-profile.ts` maps a runtime's stream format to
 the handoff profile. The prompt composers enforce the corresponding contract.
 
+### Chats of one game take turns
+
+All chats of a game work in one folder, and two agents that change it at once get in each other's way. So the daemon
+lets them take turns (`projects/chat-turns.ts`, `coordinateStart` of the run service).
+
+- **Accepted at once.** A message goes out when the user sends it, and its run is `queued` until every turn asked for before it in
+  another chat is over and has its undo point. No page has to be open for that. The run's status names the one right before it
+  (`ChatRunStatusResponse.waitsFor`), and so do the line above the message box ("Starts when … is done") and `pixo run start`.
+  There is no way around the line: whoever cannot wait stops the other turn.
+- **No change, no wait.** A turn in Plan mode and `/compact` wait for nobody, and nobody waits for them.
+- **Places.** First come, first served, by game. "Stop and send" keeps the place of the turn it stopped, for a few seconds. A turn that is
+  stopped while it waits leaves the line. The waiting ones are runs under way: a restart of the app ends them like any other.
+- **Why not a copy for each chat.** Coding agents offer one git worktree per chat, and somebody joins the results. Many users here
+  have never used git, pictures and scenes hardly merge, and there is one game to run. Turns are slower when one chat builds for long.
+- **What the agent hears.** Its session remembers the files as it last saw them. With its message it reads what other chats have
+  changed since this one last had a turn (`projects/other-chats.ts`, `renderOtherChatsTurnNote`), and in Plan mode also what is being changed right now.
+
 ## 5. HTTP and streaming boundary
 
 The shipped web/daemon protocol is HTTP plus Server-Sent Events, not the

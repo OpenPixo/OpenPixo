@@ -62,6 +62,17 @@ describe('RunStatusLine', () => {
     expect(within(line()).getByRole('status').textContent).toBe('Writing code');
   });
 
+  it('says that it starts by itself after the other chat, in sight also behind a long title', () => {
+    const say = (waitsFor: string | null) => {
+      cleanup();
+      render(<RunStatusLine status={{ activity: 'waitingForChat', tone: 'idle', waitsFor }} />);
+      return within(line()).getByRole('status').textContent;
+    };
+    expect(say('Hero dash')).toBe('Starts when “Hero dash” is done');
+    expect(say('Make the hero dash through walls and leave a trail')).toBe('Starts when “Make the hero dash thro…” is done');
+    expect(say(null)).toBe('Starts when another conversation is done');
+  });
+
   it('leads with the current step and keeps the activity as the detail', () => {
     render(<RunStatusLine status={{ activity: 'previewing', tone: 'busy', step: 'Run the game preview' }} />);
     expect(within(line()).getByRole('status').textContent).toBe('Run the game preview·Running the game preview');

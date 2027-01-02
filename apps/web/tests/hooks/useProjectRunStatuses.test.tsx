@@ -6,6 +6,7 @@
 // these cases pin the invariants that make the two tell one story and paint
 // it with the list instead of after it.
 
+import type { ChatRunAhead } from '@openpixo/contracts';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,12 +16,13 @@ import {
   releaseProjectRunStatusReads,
   resetProjectRunStatusStore,
   useProjectRunActive,
+  useRunAhead,
   useProjectRunStatuses,
   useProjectRunSummaries,
 } from '../../src/hooks/useProjectRunStatuses';
 import { RUNS_CHANGED_EVENT } from '../../src/providers/daemon';
 
-type RunFixture = { status: string; awaiting?: boolean; runId?: string; http?: number; approvalWait?: { since: number; latest: number } };
+type RunFixture = { status: string; awaiting?: boolean; runId?: string; http?: number; approvalWait?: { since: number; latest: number }; waitsFor?: ChatRunAhead };
 
 const DEFAULT_RUNS: Record<string, RunFixture> = {
   p1: { status: 'running' },
@@ -56,6 +58,7 @@ function stubFetch() {
           createdAt: 1,
           updatedAt: 2,
           approvalWait: fixture.approvalWait,
+          waitsFor: fixture.waitsFor,
         }]
       : [];
     return new Response(
@@ -253,6 +256,18 @@ describe('useProjectRunStatuses — one feed for every surface', () => {
     expect([...result.current.drawn.values()]).toEqual(['awaiting_input', 'awaiting_input']);
     expect(result.current.held).toBe(true);
     expect(result.current.asked).toBe(false);
+  });
+
+  it('knows which chat goes before a run, until that run begins', async () => {
+    const waitsFor = { runId: 'r0', conversationId: 'c0', title: 'Hero dash' };
+    RUNS = { p1: { status: 'queued', runId: 'r1', waitsFor } };
+    const { result } = renderHook(() => ({ ahead: useRunAhead('p1', 'r1'), other: useRunAhead('p1', 'r0'), none: useRunAhead('p1', null) }));
+    await flush();
+    expect(result.current).toEqual({ ahead: waitsFor, other: null, none: null });
+    RUNS = { p1: { status: 'queued', runId: 'r1' } };
+    act(() => { window.dispatchEvent(new Event(RUNS_CHANGED_EVENT)); });
+    await flush();
+    expect(result.current.ahead).toBeNull();
   });
 
   it('reads nothing and asks nothing while disabled', async () => {

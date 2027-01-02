@@ -79,7 +79,6 @@ import {
   type TurnPorts,
 } from '../runtime/chat/turn-finalizer';
 import { resolveRecoveryActionBlockReason } from '../runtime/chat/recovery-gating';
-import { concurrentRunsDetail } from '../runtime/chat/concurrent-runs';
 import { conversationWaitsFor } from '../runtime/chat/run-status';
 import { followNewRun, followRun, type FollowedRun, type RunRetryCounts } from '../runtime/chat/run-consumer';
 import { listNamesConversation, routedConversationVerdict } from '../runtime/chat/routed-conversation';
@@ -104,7 +103,6 @@ import {
   runAgentProviderId,
 } from '../analytics/run-task';
 import { useCoalescedCallback } from '../hooks/useCoalescedCallback';
-import { useProjectRunActive } from '../hooks/useProjectRunStatuses';
 import { useProjectTitle } from '../hooks/useProjectTitle';
 
 import { isTodoWriteToolName, type ByokChatProviderConfig, type ByokMediaDefaults, type ByokChatProtocol, type ChatTaskExecutionAnalytics } from '@openpixo/contracts';
@@ -196,7 +194,7 @@ import type {
 import { startNextStageConversation } from '../state/game-plan';
 import { readQueuedChatSends, writeQueuedChatSends } from '../state/queued-chat-sends';
 import { composerDraftKey, saveComposerDraft } from '../runtime/chat/composer-draft';
-import { queueHold, replyBeingAnswered, reportsStage } from '../runtime/chat/queue-hold';
+import { queueHold, replyBeingAnswered } from '../runtime/chat/queue-hold';
 import { historyWithApiAttachmentContext } from '../api-attachment-context';
 import { InlineModelSwitcher } from './InlineModelSwitcher';
 import { AgentImageModelChip } from './agent-image-model/AgentImageModelPicker';
@@ -2128,14 +2126,10 @@ export function ProjectView({
   const planBeingRead = planApproved && (!planStore.settled || planStore.behind);
   const planToDecide = planApproved && !planBeingRead ? planStore.view : null;
   const stageKickoffUnderWay = messages.length === 0 && pendingStageKickoff === activeConversationId;
-  const projectRunActive = useProjectRunActive(project.id, { enabled: planApproved });
-  /** Sent now, a message would put a second agent to work on the files of the one that goes over this stage or builds the next. */
-  const stageWorkedOnElsewhere = projectRunActive && planApproved && !currentConversationBusy && reportsStage(messages);
   /** Why queued messages wait for the user instead of following the last turn. */
   const currentConversationQueueHold = useMemo(
-    () => (currentConversationBusy || stageKickoffUnderWay ? null
-      : stageWorkedOnElsewhere ? 'elsewhere' : queueHold(messages, currentGamePlan, planToDecide)),
-    [currentConversationBusy, stageKickoffUnderWay, stageWorkedOnElsewhere, messages, currentGamePlan, planToDecide],
+    () => (currentConversationBusy || stageKickoffUnderWay ? null : queueHold(messages, currentGamePlan, planToDecide)),
+    [currentConversationBusy, stageKickoffUnderWay, messages, currentGamePlan, planToDecide],
   );
   const currentConversationAwaitingActiveRunAttach =
     currentConversationHasActiveRun
@@ -4393,7 +4387,7 @@ export function ProjectView({
                 projectId: project.id,
                 projectRoot: projectDetail.resolvedDir,
                 preTurnFileNames: message.preTurnFileNames,
-                turnStartedAt: status.createdAt || message.startedAt || message.createdAt,
+                turnStartedAt: status.beganAt || status.createdAt || message.startedAt || message.createdAt,
                 turnEndedAt: message.endedAt || legacyReplayEndedAt,
                 autoOpenOptions: autoOpenArtifactOptions,
                 readOutput: () => ({
@@ -4770,7 +4764,7 @@ export function ProjectView({
                     projectId: project.id,
                     projectRoot: projectDetail.resolvedDir,
                     preTurnFileNames: message.preTurnFileNames,
-                    turnStartedAt: status.createdAt || message.startedAt || message.createdAt,
+                    turnStartedAt: run.beganAt || status.beganAt || status.createdAt || message.startedAt || message.createdAt,
                     turnEndedAt: endedAt,
                     autoOpenOptions: autoOpenArtifactOptions,
                     readOutput: () => ({
@@ -4873,7 +4867,7 @@ export function ProjectView({
                         projectRoot: projectDetail.resolvedDir,
                         preTurnFileNames: message.preTurnFileNames,
                         turnStartedAt:
-                          latestRunStatus?.createdAt || message.startedAt || message.createdAt,
+                          latestRunStatus?.beganAt || latestRunStatus?.createdAt || message.startedAt || message.createdAt,
                         autoOpenOptions: autoOpenArtifactOptions,
                         readOutput: () => ({
                           artifact: artifactToPersist,
@@ -5258,7 +5252,7 @@ export function ProjectView({
               projectId: project.id,
               projectRoot: projectDetail.resolvedDir,
               preTurnFileNames: message.preTurnFileNames,
-              turnStartedAt: latestRunStatus?.createdAt || message.startedAt || message.createdAt,
+              turnStartedAt: latestRunStatus?.beganAt || latestRunStatus?.createdAt || message.startedAt || message.createdAt,
               autoOpenOptions: autoOpenArtifactOptions,
               readOutput: () => ({ artifact: artifactToPersist, sourceText }),
               readTouchedPaths: () => extractTouchedFilePathsFromEvents(message.events),
@@ -5563,7 +5557,7 @@ export function ProjectView({
         // remains `false`. The comment itself is never deleted by a send.
         return true;
       }
-      if (currentConversationBusy || (stageWorkedOnElsewhere && !meta?.queueDrain && !retryTarget)) {
+      if (currentConversationBusy) {
         queueChatSendForCurrentConversation({
           conversationId: activeConversationId,
           prompt,
@@ -6050,7 +6044,7 @@ export function ProjectView({
                 ) ?? selectAutoOpenTurnArtifact([], nextFiles, {
                     ...autoOpenArtifactOptions,
                     preTurnFileNames: beforeFileNames,
-                    turnStartedAt: startedAt,
+                    turnStartedAt: run.beganAt ?? startedAt,
                     agentTouchedFileNames: resolveAgentTouchedFileNames(
                       [...traceTouchedFilePaths],
                       nextFiles,
@@ -6279,7 +6273,7 @@ export function ProjectView({
                   projectId: project.id,
                   projectRoot: projectDetail.resolvedDir,
                   preTurnFileNames: beforeFileNames,
-                  turnStartedAt: startedAt,
+                  turnStartedAt: run.beganAt ?? startedAt,
                   turnEndedAt: endedAt,
                   autoOpenOptions: autoOpenArtifactOptions,
                   readOutput: () => {
@@ -6777,16 +6771,6 @@ export function ProjectView({
               void saveMessage(project.id, runConversationId, latestAssistantMsg, {});
             },
             stopped: () => cancelController.signal.aborted,
-            onConcurrentRuns: (others) => {
-              // Another conversation's agent is already working in this game's folder (H16).
-              setProjectActionsToast({
-                message: t('chat.concurrentRunWarning', { count: others.length }),
-                details: concurrentRunsDetail(others, conversationsRef.current, t),
-                tone: 'default',
-                ttlMs: 9000,
-                scope: 'chat-pane',
-              });
-            },
             onText: (delta) => {
               streamedText += delta;
               textBuffer.appendContent(delta);
@@ -6833,7 +6817,7 @@ export function ProjectView({
       }
       return true;
     },
-    [ rememberConversationAgent, consumeConversationAgentChoice, supersedeRetriedError, activeConversationId, activeSessionMode, currentConversationBusy, stageWorkedOnElsewhere, queueChatSendForCurrentConversation, messages, config, locale, agentsById, onTouchProject, project.id, project.name, projectFiles, refreshProjectFiles, readProjectHtml, requestOpenFile, requestOpenTurnArtifacts, persistMessage, persistMessageById, updateMessageById, markStreamingConversation, clearStreamingMarker, clearCurrentRunStreamingMarker, clearProjectTimeout, scheduleConversationMessageRefresh, scheduleProjectTimeout, onProjectsRefresh, onProjectChange, onOpenSettings, byokImageModelOverride, byokVideoModelOverride, byokSpeechModelOverride, byokSpeechVoiceOverride, byokImageModelOptionsPV, byokVideoModelOptionsPV, byokSpeechModelOptionsPV, projectRunAuthorityKey, registerManualFileWrites, null, null, true, false],
+    [ rememberConversationAgent, consumeConversationAgentChoice, supersedeRetriedError, activeConversationId, activeSessionMode, currentConversationBusy, queueChatSendForCurrentConversation, messages, config, locale, agentsById, onTouchProject, project.id, project.name, projectFiles, refreshProjectFiles, readProjectHtml, requestOpenFile, requestOpenTurnArtifacts, persistMessage, persistMessageById, updateMessageById, markStreamingConversation, clearStreamingMarker, clearCurrentRunStreamingMarker, clearProjectTimeout, scheduleConversationMessageRefresh, scheduleProjectTimeout, onProjectsRefresh, onProjectChange, onOpenSettings, byokImageModelOverride, byokVideoModelOverride, byokSpeechModelOverride, byokSpeechVoiceOverride, byokImageModelOptionsPV, byokVideoModelOptionsPV, byokSpeechModelOptionsPV, projectRunAuthorityKey, registerManualFileWrites, null, null, true, false],
   );
 
   const handleResendUserMessage = useCallback(

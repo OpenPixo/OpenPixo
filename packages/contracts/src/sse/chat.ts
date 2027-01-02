@@ -70,6 +70,8 @@ export interface ChatSseStartPayload {
   model?: string | null;
   reasoning?: string | null;
   serviceTier?: string | null;
+  /** As `ChatRunStatusResponse.beganAt`. */
+  beganAt?: number;
 }
 
 export interface ChatSseChunkPayload {

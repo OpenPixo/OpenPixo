@@ -8,7 +8,7 @@
 import { realpath } from 'node:fs/promises';
 import type Database from 'better-sqlite3';
 import {
-  GAME_PLAN_FILE, GAME_STAGE_MAX, gameEngineHasPlaytest, gamePlanFileNotes, gamePlanInForce, gameStageScreens, isFreshLookKickoff, nextStageKickoffIn, parseFormAnswersHeader, readGamePlanFile, renderGamePlanFile, renderGamePlanProgressNote, renderGamePlanText, sameGamePlanText,
+  GAME_PLAN_FILE, GAME_STAGE_MAX, gameEngineHasPlaytest, gamePlanFileNotes, gamePlanInForce, gameStageScreens, isFreshLookKickoff, nextStageKickoffIn, readGamePlanFile, renderGamePlanFile, renderGamePlanProgressNote, renderGamePlanText, sameGamePlanText,
   type EditGamePlanRequest, type GameEngineId, type GamePlanChange, type GamePlanChangedSsePayload, type GamePlanChangeRequest, type GamePlanDocument, type GamePlanFileProblem,
   type GamePlanFileState, type GamePlanView, type GameStageMissing, type Project, type ProjectMetadata,
 } from '@openpixo/contracts';
@@ -19,6 +19,7 @@ import { ensureProject, resolveProjectDir } from '../projects.js';
 import { detectEngineProfile } from './engine-detect.js';
 import { copyGameMoments, forgetGameMoments } from './moments-store.js';
 import { readGameOpenings } from './openings-store.js';
+import { ownWords } from './own-words.js';
 import { folderHoldsExistingWork } from './plan.js';
 import {
   applyPlanEdit, approvedStages, approvePlanChange, changeWork, currentStageId, marksFromReplies, markPlanStage, newPlanRecord, planEdit, planView, restorePlanRecord,
@@ -40,16 +41,6 @@ const isBesideGame = (name: string) => NOTES.test(name) || LOOKS.test(name);
 
 /** The pictures its screens are matched with. */
 const pictures = (document: GamePlanDocument) => document.stages.flatMap(stage => gameStageScreens(stage)).map(screen => screen.target);
-
-/** What the user said, as the app quotes it. Below a message the app wrote for a button only their own words count. The one answer to a single question needs neither the question nor the option's own name. */
-function ownWords(content: string): string {
-  const beside = (nextStageKickoffIn(content)?.note ?? (isFreshLookKickoff(content) ? content.split('\n').slice(1).join('\n') : '')).trim();
-  if (beside) return beside;
-  const answers = parseFormAnswersHeader(content)?.body.trim();
-  if (answers === undefined) return content.trim();
-  const readable = answers.replace(/\s*\[value: [^\]\n]*\]/gu, ''), rows = readable.match(/^- [^:\n]+: /gmu) ?? [];
-  return rows.length === 1 && readable.startsWith(rows[0]!) ? readable.slice(rows[0]!.length).trim() : readable;
-}
 
 /** A refusal the user or the agent can read. */
 export class GamePlanError extends Error {

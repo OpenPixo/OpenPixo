@@ -17,6 +17,7 @@
  *   2. 轮次在跑(`streaming` 或 `runStatus` 为 queued / running)
  *        · 等审批(Codex 的执行确认) → `awaitingApproval`
  *        · 断线重连中 → `reconnecting`
+ *        · 同一个游戏的另一个对话排在前面 → `waitingForChat`(它做完后自动开始)
  *        · 一分钟没收到 agent 的任何消息、但看得出还在干活(本轮图片还在出,或有文件刚保存)
  *          → 说「仍在进行」和那件事;看不出来就不说,照下面几条走
  *        · 有调用发出去还没回来 → 按那一次调用归类(见 `activityForTool`);
@@ -29,7 +30,7 @@
  * 当前 todo 不改变 `activity`,只当细节(`step`):「正在编写代码 · 实现跳跃手感」。
  * 优先用 Claude TodoWrite 的 `activeForm`(它本来就是进行时的人话),其次 `content`。
  */
-import { isTodoWriteToolName, turnAskedUserFor, turnCutShortReason, type ChatRunStatus, type PersistedAgentEvent, type ProjectFile, type ProjectMediaTask, type UserAsk } from '@openpixo/contracts';
+import { isTodoWriteToolName, turnAskedUserFor, turnCutShortReason, type ChatRunAhead, type ChatRunStatus, type PersistedAgentEvent, type ProjectFile, type ProjectMediaTask, type UserAsk } from '@openpixo/contracts';
 import { isMediaGenerateCommand } from './build-turn-blocks';
 import { mediaWaitCall, workerCallOf } from './host-calls';
 import { planCallsAsCommands } from './plan-tool-calls';
@@ -38,6 +39,8 @@ import { commandOf, fileOf, isCommandTool, toolKind, unwrapShell } from './tool-
 
 export type RunActivity =
   | 'idle'
+  /** Another chat of the game goes first (`ChatRunStatusResponse.waitsFor`). */
+  | 'waitingForChat'
   | 'starting'
   | 'thinking'
   | 'planning'
@@ -81,6 +84,8 @@ export interface RunStatusLine {
   progress?: { done?: number; total: number };
   /** 当前那一步的人话(TodoWrite 的 activeForm / content) */
   step?: string;
+  /** `waitingForChat`: the title of that chat, null when it has none. */
+  waitsFor?: string | null;
   /**
    * The agent has been silent for a while and this is what still moves: the media named by
    * `activity`, or the file saved last. Antigravity prints nothing while its command stays open.
@@ -113,6 +118,8 @@ export interface RunStatusInput {
   awaitingApproval?: boolean;
   /** 传输层在重连 */
   reconnecting?: boolean;
+  /** The turn of another chat that goes first. Null when this one has begun. */
+  ahead?: ChatRunAhead | null;
   /** 这一轮(`latest`)自己的清单 —— agent 本轮没重发就是空的 */
   todos?: readonly RunStatusTodo[];
   /** 这一轮(按 `runId` 归属)的媒体任务 */
@@ -164,6 +171,10 @@ export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
 
   if (input.awaitingApproval) return base('awaitingApproval', 'attention');
   if (input.reconnecting) return base('reconnecting');
+  const events = planCallsAsCommands(latest.events ?? []);
+  const last = lastMeaningfulEvent(events);
+  // The list of runs is read every few seconds. The first word of the agent is the sooner sign that it has begun.
+  if (input.ahead && !last) return { activity: 'waitingForChat', tone: 'idle', waitsFor: input.ahead.title };
 
   const liveMedia = (input.mediaTasks ?? []).filter((task) => task.status === 'queued' || task.status === 'running');
   if (input.silentSince != null) {
@@ -174,7 +185,6 @@ export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
     if (lastSaved) return { activity: 'working', tone: 'busy', stillWorking: { lastSaved } };
   }
 
-  const events = planCallsAsCommands(latest.events ?? []);
   const tool = latestOpenToolUse(events);
   if (tool) {
     const activity = activityForTool(tool.name, tool.input);
@@ -186,7 +196,6 @@ export function deriveRunStatusLine(input: RunStatusInput): RunStatusLine {
   const worker = latestOpenToolUse(events, true);
   if (worker) return base(activityForTool(worker.name, worker.input));
 
-  const last = lastMeaningfulEvent(events);
   if (!last) return base('starting');
   if (last.kind === 'text') return base('replying');
   return base('thinking');

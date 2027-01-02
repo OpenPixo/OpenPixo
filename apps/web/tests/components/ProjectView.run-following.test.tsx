@@ -302,15 +302,33 @@ describe.each(KINDS)('following a run on $kind', ({ config }) => {
   });
 
   it('credits a run only with its own files while another run works in the game', async () => {
-    daemon.concurrentRuns = [{ id: 'run-other', conversationId: 'conv-other' }] as never;
     await startRun(config);
-    expect(screen.getByText(/already working in this game/)).toBeTruthy();
     daemon.files.push(projectFile('index.html'), projectFile('boss.html'));
     await act(async () => {
       daemon.say('second half.');
       daemon.finish({ artifactPaths: ['index.html'], concurrentRun: true });
     });
     await expectFinished('First half, second half.', ['index.html']);
+  });
+
+  it('counts a reply from when its turn came, and leaves out what another chat did before', async () => {
+    daemon.ahead = { runId: 'run-other', conversationId: 'conv-other', title: 'Hero dash' };
+    await open(config);
+    await act(async () => { pane.send('Make a game'); });
+    await waitFor(() => expect(daemon.created).toHaveLength(1));
+    await settle(600);
+    const sentAt = reply()!.startedAt!, beganAt = sentAt + 300_000;
+    expect(reply()?.runStatus).toBe('queued');
+    daemon.files.push(projectFile('boss.html'));
+    await act(async () => { daemon.emit('start', { bin: 'fake', beganAt }); });
+    await waitFor(() => expect(reply()).toMatchObject({ runStatus: 'running', startedAt: beganAt }));
+    daemon.files.push(projectFile('index.html'));
+    await act(async () => {
+      daemon.say('Done.');
+      daemon.finish({ artifactPaths: ['index.html'], concurrentRun: true });
+    });
+    await expectFinished('Done.', ['index.html']);
+    expect(savedReply()?.startedAt).toBe(beganAt);
   });
 
   it('stops the run once and leaves it stopped', async () => {

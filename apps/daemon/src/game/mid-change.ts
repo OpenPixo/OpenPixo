@@ -20,14 +20,14 @@ export class GameMidChange {
   /** Per project: a file is newer than this. It stays so, and nobody has to look through the files again. */
   private readonly changedSince = new Map<string, number>();
 
-  constructor(private readonly runs: { list: (filter: { projectId: string; status: 'active' }) => readonly { createdAt: number }[] },
+  constructor(private readonly runs: { list: (filter: { projectId: string; status: 'active' }) => readonly { createdAt: number; waitsForTurn?: boolean; turnBeganAt?: number }[] },
     private readonly folder: (projectId: string) => string | null) {}
 
   async is(projectId: string): Promise<boolean> {
-    const working = this.runs.list({ projectId, status: 'active' });
+    const working = this.runs.list({ projectId, status: 'active' }).filter(({ waitsForTurn }) => !waitsForTurn);
     const folder = working.length ? this.folder(projectId) : null;
     if (!folder) return false;
-    const since = Math.max(this.wholeAt.get(projectId) ?? 0, Math.min(...working.map(({ createdAt }) => createdAt)));
+    const since = Math.max(this.wholeAt.get(projectId) ?? 0, Math.min(...working.map(({ createdAt, turnBeganAt }) => turnBeganAt ?? createdAt)));
     if (this.changedSince.get(projectId) === since) return true;
     if (!await gameChangedSince(folder, since)) return false;
     this.changedSince.set(projectId, since);

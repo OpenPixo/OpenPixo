@@ -2498,7 +2498,6 @@ export const en = {
   'chat.queuedHeldAsked': 'The AI is waiting for your answer, so these wait. Answer it, or press “Send now”.',
   /** The same while the approved plan asks the user something, above the message box or in the Plan view. */
   'chat.queuedHeldPlan': 'The plan has a question for you, so these wait. Answer it, or press “Send now”.',
-  'chat.queuedHeldElsewhere': "The AI is still working on this game in another conversation, so these wait and go out when it is done. “Send now” starts them beside it, and both change the game at once.",
   /** Sidebar mark on a conversation that still holds queued messages. */
   'chat.queuedWaiting': 'Queued messages are waiting here',
   /** B11: visible label on the queue row's third button. */
@@ -4874,6 +4873,8 @@ export const en = {
   'chat.artRequest.needsBudgetRaise': "This needs {needed} credits and {left} remain in the budget. Approving raises the budget to {limit} credits.",
   /* 输入框上方那一行「现在整体在干什么」(`chat/RunStatusLine`,判据在 `runtime/chat/run-status.ts`) */
   'chat.status.idle': "Ready — tell me what to make",
+  'chat.status.waitingForChat': "Starts when “{title}” is done",
+  'chat.status.waitingForOtherChat': "Starts when another conversation is done",
   'chat.status.starting': "Getting started",
   'chat.status.thinking': "Thinking",
   'chat.status.planning': "Planning the steps",
@@ -4989,9 +4990,6 @@ export const en = {
   'checkpoint.overlapRunName': '“{summary}”',
   'checkpoint.overlapRunUnnamed': 'another conversation',
   'checkpoint.overlapRunSeparator': ', ',
-  'chat.concurrentRunWarning': 'Another conversation’s agent is already working in this game ({count} running).',
-  'chat.concurrentRunDetail': 'Running now: {conversations}. Each run keeps its own changes and undo, but a file both edit is shared: undoing either run puts that file back for both.',
-  'chat.concurrentRunUntitled': 'an untitled conversation',
   'labs.title': "OpenPixo Labs",
   'labs.navHint': "Try capabilities before they ship.",
   'labs.pageDesc': "No experimental features are available in this version.",

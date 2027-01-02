@@ -48,6 +48,24 @@ describe('deriveRunStatusLine — no run to speak of', () => {
   });
 });
 
+describe('deriveRunStatusLine — another chat of the game goes first', () => {
+  const ahead = { runId: 'r0', conversationId: 'c0', title: 'Hero dash' };
+
+  it('says which one it waits for, and nothing of what that one is doing', () => {
+    const waiting = { activity: 'waitingForChat', tone: 'idle', waitsFor: 'Hero dash' };
+    // The other chat saves files all the time, which says nothing about this one.
+    const files = [{ name: 'hero.ts', path: 'src/hero.ts', mtime: 50 }];
+    expect(deriveRunStatusLine(running([], { ahead, silentSince: 10, projectFiles: files }))).toEqual(waiting);
+    expect(deriveRunStatusLine({ latest: { runStatus: 'queued', events: [{ kind: 'status', label: 'requesting' }] }, streaming: false, ahead })).toEqual(waiting);
+    expect(deriveRunStatusLine(running([], { ahead: { ...ahead, title: null } }))).toEqual({ ...waiting, waitsFor: null });
+  });
+
+  it('is over with the first sign of the agent, also when the list of runs is older', () => {
+    expect(deriveRunStatusLine(running([{ kind: 'text', text: 'On it.' }], { ahead })).activity).toBe('replying');
+    expect(deriveRunStatusLine(running([], { ahead: null })).activity).toBe('starting');
+  });
+});
+
 describe('deriveRunStatusLine — the run has stopped', () => {
   it('succeeded → done', () => {
     expect(deriveRunStatusLine({ latest: { runStatus: 'succeeded' }, streaming: false }))

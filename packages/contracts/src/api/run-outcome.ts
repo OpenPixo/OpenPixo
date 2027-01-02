@@ -60,7 +60,7 @@ export interface RunOutcomeFacts {
    */
   artifactPaths?: string[];
   /**
-   * Another run worked in the same folder at the same time. `artifactPaths` then lists only
+   * Another run worked in the same folder at the same time, or while this one waited for its turn. `artifactPaths` then lists only
    * the files this run reported writing, and a file that is merely new since the turn began
    * is not this run's.
    */
