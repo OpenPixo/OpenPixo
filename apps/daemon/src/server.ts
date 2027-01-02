@@ -28,7 +28,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 
-import { executionProfileFromStreamFormat, gamePlanIsPending, isOpenPixoAgentAutoModel, OPENPIXO_AGENT_AUTO_PLAN_MODEL, OPENPIXO_AGENT_IMAGE_VIEWER_MODEL, PLUGIN_SHARE_ACTION_PLUGIN_IDS, renderChatTurnHostProtocolInstructions, renderGamePlanTurnNote, projectHasUserArtDirection, renderProjectNotesTurnNote, withoutPriorRunContextWarning } from '@openpixo/contracts';
+import { executionProfileFromStreamFormat, gamePlanIsPending, isOpenPixoAgentAutoModel, OPENPIXO_AGENT_AUTO_PLAN_MODEL, OPENPIXO_AGENT_IMAGE_VIEWER_MODEL, PLUGIN_SHARE_ACTION_PLUGIN_IDS, renderChatTurnHostProtocolInstructions, renderGamePlanTurnNote, projectHasUserArtDirection, renderOtherChatsTurnNote, renderProjectNotesTurnNote, withoutPriorRunContextWarning } from '@openpixo/contracts';
 
 
 import { composeGameSystemPrompt, gamePromptProjectInputs, promptEngineProfile } from './game/prompt.js';
@@ -272,6 +272,8 @@ import { reapLeftoverAgentProcesses, spawnAgentProcess } from './runtimes/agent-
 
 import { createInternalRunCreationService } from './services/internal-run-service.js';
 import { checkpointGameBegunHere, createRunCheckpointHook, checkpointProjectDirectoryResolver, checkpointProjectBusyReader } from './projects/checkpoint-run.js';
+import { ChatTurns } from './projects/chat-turns.js';
+import { otherChatsWork } from './projects/other-chats.js';
 import { noteRunStep, reportedRunFileWrites } from './projects/run-file-writes.js';
 import { checkpointStore } from './projects/checkpoint-store.js';
 import { createRunAnalyticsLifecycle } from './services/run-analytics-lifecycle.js';
@@ -2513,8 +2515,10 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
     isRunActive: (runId) => design.runs.list({ status: 'active' }).some((run) => run.id === runId),
     onChange: (event) => { emitProjectEvent(event.projectId, event); },
   });
+  const chatTurns = new ChatTurns({ db, runs: design.runs });
   const internalRunCreation = createInternalRunCreationService({
     runs: design.runs,
+    coordinateStart: (run, { body }, starter) => chatTurns.take(run, body, starter),
     claimAssistantMessage: (run, options) =>
       pinAssistantMessageOnRunCreate(db, run, options),
     analyticsLifecycle: runAnalyticsLifecycle,
@@ -4356,6 +4360,8 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           outcome = fallbackOutcome();
         }
       }
+      // The page counts from when the message was sent, and other chats changed the game while it waited.
+      if (run.turnBeganAt) run.concurrentRun = true;
       run.artifactCount = outcome.artifactCount;
       run.artifactOutcome = outcome;
       return outcome;
@@ -4917,6 +4923,9 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         : formIdForOverride !== null
           ? FORM_ANSWERED_GENERIC_OVERRIDE
           : '';
+    // What other chats have changed since this one last had a turn. No news for a summary.
+    const otherChatsNote = chatBody.purpose === 'compact' ? ''
+      : renderOtherChatsTurnNote(otherChatsWork({ db, projectsRoot: PROJECTS_DIR, runs: design.runs }, run));
     const composedResult = composeChatAgentTextPayload({
       formOverride,
       daemonSystemPrompt: includeStableInstructions ? daemonSystemPrompt : '',
@@ -4938,6 +4947,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
         turn.modeNote
           ?? renderGamePlanTurnNote(projectRecord?.metadata?.gamePlan?.status, typeof locale === 'string' ? locale : undefined, planTurn),
         planTurn?.note,
+        otherChatsNote,
         firstScreenNote,
         renderSkillTopicsTurnNote(pickedTopics, { stagedSkillDirs, planTool, readable: !textOnly && (planTool || !turn.readOnly) }),
         renderProjectNotesTurnNote(openCodeProjectNotes.changedSinceSnapshot),
@@ -6199,7 +6209,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       let stallPayload = null;
       if (agentId === 'opencode') {
         const logFailure = readOpenCodeServiceFailure(spawnedAgentEnv, {
-          since: run.createdAt,
+          since: run.turnBeganAt ?? run.createdAt,
         });
         if (logFailure) {
           stallPayload = createSseErrorPayload(
@@ -6363,6 +6373,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       reasoning: safeReasoning,
       serviceTier: safeServiceTier,
       toolTokenExpiresAt: toolTokenGrant?.expiresAt ?? null,
+      ...(run.turnBeganAt ? { beganAt: run.turnBeganAt } : {}),
     });
     /*
      * This turn's done key, published BEFORE the child is spawned.
@@ -7490,7 +7501,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
           // See issue #982.
           const openCodeFailure =
             def.id === 'opencode'
-              ? readOpenCodeServiceFailure(spawnedAgentEnv, { since: run.createdAt })
+              ? readOpenCodeServiceFailure(spawnedAgentEnv, { since: run.turnBeganAt ?? run.createdAt })
               : null;
           if (openCodeFailure) {
             send('error', createSseErrorPayload(
@@ -7766,6 +7777,7 @@ async function startServerWithWriter(releaseDataWriter: () => void, {
       reconcileAssistantMessageOnRunEnd,
     },
     internalRuns: internalRunCreation,
+    chatTurns,
     projectStore: {
 
 

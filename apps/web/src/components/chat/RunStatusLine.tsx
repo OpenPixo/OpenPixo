@@ -24,7 +24,7 @@ import { Orb } from './primitives/Orb';
 import record from './primitives/record.module.css';
 import styles from './RunStatusLine.module.css';
 
-const LABEL: Record<Exclude<RunActivity, 'generating'>, keyof Dict> = {
+const LABEL: Record<Exclude<RunActivity, 'generating' | 'waitingForChat'>, keyof Dict> = {
   idle: 'chat.status.idle',
   starting: 'chat.status.starting',
   thinking: 'chat.status.thinking',
@@ -49,6 +49,9 @@ const LABEL: Record<Exclude<RunActivity, 'generating'>, keyof Dict> = {
   failed: 'chat.status.failed',
   stopped: 'chat.status.stopped',
 };
+
+/** A title can be the whole first message, and what follows it must stay in sight. */
+const TITLE_MAX_CHARS = 24;
 
 const GENERATING: Record<NonNullable<RunStatusLineData['surface']>, keyof Dict> = {
   image: 'chat.status.generatingImage',
@@ -82,7 +85,11 @@ export function RunStatusLine({
 
   let activity = status.activity === 'generating'
     ? t(GENERATING[status.surface ?? 'image'])
-    : t(LABEL[status.activity]);
+    : status.activity === 'waitingForChat'
+      ? status.waitsFor
+        ? t('chat.status.waitingForChat', { title: status.waitsFor.length > TITLE_MAX_CHARS ? `${status.waitsFor.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : status.waitsFor })
+        : t('chat.status.waitingForOtherChat')
+      : t(LABEL[status.activity]);
   if (status.activity === 'generating' && status.progress) {
     activity += status.progress.done != null
       ? t('chat.status.progress', { done: status.progress.done, total: status.progress.total })

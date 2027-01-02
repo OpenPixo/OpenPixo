@@ -271,8 +271,9 @@ Antigravity has no planning tool, so there the agent repeats the change and it g
 into the file in the next turn that builds. Text-only providers and compaction turns are
 told about the plan and change nothing.
 
-When two conversations build at the same time, only the first can finish a stage. The
-other is told to do what its message asks and leave the stage open. Runs lost to a crash
+Conversations that build [take turns](architecture.md#chats-of-one-game-take-turns). Should two
+overlap all the same, only the first can finish a stage, and the other is told to do what its
+message asks and leave the stage open. Runs lost to a crash
 or a restart are settled from the file the next time the plan is read.
 
 ### Games approved before there was a file
@@ -478,8 +479,7 @@ builds in a row, and a rule against it changed nothing. So the app sends the sta
   play, a button leads to how to play it, and the words for the agent are folded (`FreshLookMessage`). Two makers had missed the
   moment their game was done (2026-12-31).
 - While it works, or the next stage is built, the question at the end of the stage is held and says where the AI is. A message
-  written there waits in the queue and goes out when the other conversation is done, or at once with "Send now" (`reportsStage`).
-  Sent straight away, both would have put a second agent to work on the same files.
+  written there begins by itself when the other conversation is done, because [the chats of a game take turns](architecture.md#chats-of-one-game-take-turns).
 - It waits for the user where they come first: a question about the plan or its art, a queued message, words in the message
   box, or an answer given to go on. Opening a game never starts it. Then the button for
   [what a screen still lacks](#what-a-screen-still-lacks) opens it.

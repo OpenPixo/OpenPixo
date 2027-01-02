@@ -16,7 +16,7 @@
  * `displayStatusForSummary`, ✓-spending included — applies everywhere.
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import type { ProjectDisplayStatus } from '@openpixo/contracts';
+import type { ChatRunAhead, ProjectDisplayStatus } from '@openpixo/contracts';
 import { listRunsForProject, RUNS_CHANGED_EVENT } from '../providers/daemon';
 import {
   displayStatusForSummary,
@@ -98,6 +98,7 @@ function sameSummary(a: ProjectRunSummary | null | undefined, b: ProjectRunSumma
   if (!a || !b) return (a ?? null) === b;
   return a.status === b.status
     && a.active === b.active
+    && JSON.stringify(a.ahead) === JSON.stringify(b.ahead)
     && a.latestTerminalRunId === b.latestTerminalRunId
     && a.latestTerminalUpdatedAt === b.latestTerminalUpdatedAt;
 }
@@ -310,4 +311,10 @@ export function useProjectRunStatuses(
  */
 export function useProjectRunActive(projectId: string | null, options?: UseProjectRunStatusesOptions): boolean {
   return useProjectRunSummaries(projectId ? [projectId] : [], options).get(projectId ?? '')?.active ?? false;
+}
+
+/** The run of another chat that goes before `runId`, null once that one has begun or when nobody knows. */
+export function useRunAhead(projectId: string | null, runId: string | null | undefined): ChatRunAhead | null {
+  const enabled = Boolean(projectId && runId);
+  return useProjectRunSummaries(enabled ? [projectId!] : [], { enabled }).get(projectId ?? '')?.ahead?.[runId ?? ''] ?? null;
 }

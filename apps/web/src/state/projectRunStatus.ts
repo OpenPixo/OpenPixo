@@ -11,7 +11,7 @@
  * Keep the two in step. Where they intentionally differ, it is called out
  * below.
  */
-import type { ChatRunStatusResponse, ProjectDisplayStatus } from '@openpixo/contracts';
+import type { ChatRunAhead, ChatRunStatusResponse, ProjectDisplayStatus } from '@openpixo/contracts';
 import type { Dict } from '../i18n/types';
 
 /**
@@ -39,8 +39,9 @@ export function isTerminalRunStatus(status: string): boolean {
 
 /** The newest run per project, split by whether it has finished. */
 interface RunFold {
-  /** Newest non-terminal run — an in-flight run outranks any history. `waits` is true when any of them waits for an approval. */
-  active?: { status: 'queued' | 'running'; updatedAt: number; waits: boolean };
+  /** The runs under way, which outrank any history. `running` when any of them is: one that waits behind another chat is `queued`. `waits` is true when any of them waits for an approval. */
+  active?: { status: 'queued' | 'running'; waits: boolean };
+  ahead?: Record<string, ChatRunAhead>;
   /** Newest terminal run, already resolved to its display status. */
   terminal?: { status: ProjectDisplayStatus; updatedAt: number; runId: string };
 }
@@ -73,6 +74,8 @@ export interface ProjectRunSummary {
   status: ProjectDisplayStatus;
   /** A turn is under way, also while it waits for the user and `status` says so. */
   active: boolean;
+  /** By run: which one of another chat goes first. Absent when none waits. */
+  ahead?: Readonly<Record<string, ChatRunAhead>>;
   /** The newest terminal run, when the project has one. */
   latestTerminalRunId?: string;
   latestTerminalUpdatedAt?: number;
@@ -111,13 +114,11 @@ export function foldRunsToProjectRunSummaries(
       // still mean the same thing to anyone who only checks for `running`, and
       // nothing downstream may colour them apart.
     } else if (run.status === 'queued' || run.status === 'running') {
-      const newest = !fold.active || run.updatedAt > fold.active.updatedAt ? run : fold.active;
       fold.active = {
-        status: newest.status as 'queued' | 'running',
-        updatedAt: newest.updatedAt,
-        // A run that waits sends nothing, so it is never the newest beside one that works.
+        status: run.status === 'running' || fold.active?.status === 'running' ? 'running' : 'queued',
         waits: run.approvalWait !== undefined || fold.active?.waits === true,
       };
+      if (run.waitsFor) fold.ahead = { ...fold.ahead, [run.id]: run.waitsFor };
     }
     folds.set(run.projectId, fold);
   }
@@ -137,6 +138,7 @@ export function foldRunsToProjectRunSummaries(
     summaries.set(projectId, {
       status,
       active: fold.active !== undefined,
+      ...(fold.ahead ? { ahead: fold.ahead } : {}),
       ...(fold.terminal
         ? {
             latestTerminalRunId: fold.terminal.runId,

@@ -413,16 +413,19 @@ export interface ChatRunCreateResponse {
   pluginId?: string | null;
   /** Analytics-only data-quality signal; it never changes run reuse semantics. */
   analyticsAttributionMismatch?: boolean;
-  /** Other runs of the same project that were already going when this one
-   *  started (another conversation's agent, usually). They work in the same
-   *  folder at the same time: each run's changes and undo stay its own, but a
-   *  file two of them edit is shared. Absent when there are none. */
-  concurrentRuns?: ChatConcurrentRun[];
+  /** The run is accepted and begins when this one is over. Absent when it begins at once. */
+  waitsFor?: ChatRunAhead;
 }
 
-export interface ChatConcurrentRun {
+/**
+ * The run that goes before another one of the same game: its chats take turns. Example:
+ * `{ "runId": "r1", "conversationId": "c1", "title": "Hero dash" }`.
+ */
+export interface ChatRunAhead {
   runId: string;
   conversationId: string | null;
+  /** The title of its chat, null while that has none. */
+  title: string | null;
 }
 
 export type NativeSessionRecoveryState =
@@ -610,6 +613,10 @@ export interface ChatRunStatusResponse extends RunOutcomeFacts {
    * Absent when nothing waits.
    */
   approvalWait?: { since: number; latest: number };
+  /** The run is `queued` until this one of another chat is over. Absent once it has begun. */
+  waitsFor?: ChatRunAhead;
+  /** When it began, for a run that had waited for another chat. What changed in the game before is not its work. */
+  beganAt?: number;
   cancelRequested?: boolean;
   /**
    * Actor or lifecycle path that requested cancellation. Only `user_stop`

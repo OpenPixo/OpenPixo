@@ -563,53 +563,24 @@ describe('messages the user queued before a stage starts in a new conversation',
     expect(listed.mock.calls.map(([event]) => (event as CustomEvent).detail)).toEqual([{ projectId: project.id }]);
   });
 
-  // The window opens a fresh look by itself when a stage is done. What the user wrote back here had put a second agent on the same files (2026-12-31).
-  describe('under a finished stage, while another chat works on the game', () => {
-    let look: 'running' | 'succeeded';
-    const stage = (): ChatMessage[] => last('succeeded').map((message) => (message.id === 'last' ? { ...message, content: 'Stage 1 of 3: Run\nThe hero runs.\nStage complete.' } : message));
-    beforeEach(() => {
-      window.localStorage.clear();
-      resetProjectRunStatusStore();
-      look = 'running';
-      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => Response.json(String(input).startsWith('/api/runs?')
-        ? { runs: [{ id: 'run-look', projectId: project.id, conversationId: 'conv-look', status: look, createdAt: 9, updatedAt: 9 }] } : {})));
-    });
-    afterEach(resetProjectRunStatusStore);
-
-    async function write() {
-      mockedListMessages.mockResolvedValue(stage());
-      renderProjectView(CODEX);
-      await waitFor(() => expect(chat().queueHold).toBe('elsewhere'));
-      await act(async () => { await chat().onSend('Make the jump higher', []); });
-      await pause();
-      expect(sent()).toEqual([]);
-      expect(chat().queuedItems).toHaveLength(1);
-    }
-
-    it('wait, and go out when that chat is done', async () => {
-      await write();
-      look = 'succeeded';
-      await act(async () => { window.dispatchEvent(new Event(RUNS_CHANGED_EVENT)); });
-      await waitFor(() => expect(sent()).toEqual([['conv-1', 'Make the jump higher']]));
-      expect(chat().queuedItems).toEqual([]);
-    });
-
-    it('go out at once when the user says so', async () => {
-      await write();
-      await act(async () => { chat().onSendQueuedNow(chat().queuedItems[0]!.id); });
-      await pause();
-      expect(sent()).toEqual([['conv-1', 'Make the jump higher']]);
-    });
-
-    it('do not wait in a chat that has built no stage', async () => {
-      mockedListMessages.mockResolvedValue(last('succeeded'));
-      renderProjectView(CODEX);
-      await waitFor(() => expect(chat().messages).toHaveLength(2));
-      await pause();
-      await act(async () => { await chat().onSend('What does the hero do?', []); });
-      await pause();
-      expect(sent()).toEqual([['conv-1', 'What does the hero do?']]);
-    });
+  // The daemon lets the chats of a game take turns. Held back here, a message would go out only while its chat is open.
+  it.each<[string, () => ChatMessage[]]>([
+    ['a chat that talks about the game', () => last('succeeded')],
+    ['the chat of a finished stage', () => last('succeeded').map((message) => (message.id === 'last' ? { ...message, content: 'Stage 1 of 3: Run\nThe hero runs.\nStage complete.' } : message))],
+  ])('go out at once from %s while another chat works on the game', async (_name, messages) => {
+    window.localStorage.clear();
+    resetProjectRunStatusStore();
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => Response.json(String(input).startsWith('/api/runs?')
+      ? { runs: [{ id: 'run-look', projectId: project.id, conversationId: 'conv-look', status: 'running', createdAt: 9, updatedAt: 9 }] } : {})));
+    mockedListMessages.mockResolvedValue(messages());
+    renderProjectView(CODEX);
+    await waitFor(() => expect(chat().messages).toHaveLength(2));
+    await pause();
+    await act(async () => { await chat().onSend('Make the jump higher', []); });
+    await pause();
+    expect(sent()).toEqual([['conv-1', 'Make the jump higher']]);
+    expect(chat().queuedItems).toEqual([]);
+    resetProjectRunStatusStore();
   });
 
   // The message box of the next chat is a new one, and would take the text again.

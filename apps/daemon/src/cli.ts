@@ -22,7 +22,6 @@ import {
   applyJsonInstall,
   removeJsonInstall,
 } from './mcp-agent-install.js';
-import { concurrentRunsWarning } from './projects/concurrent-runs.js';
 
 function redactSecrets(text, exactSecrets = []) {
   if (typeof text !== 'string' || text.length === 0) return '';
@@ -5792,7 +5791,8 @@ async function runRun(args) {
                [--byok-protocol <protocol>] [--byok-base-url <url>]
                [--byok-key-env <env>] [--model <id>] [--follow] [--json]
   ${PRODUCT_CLI_NAME} run list   [--project <id>]            List recent runs.
-  ${PRODUCT_CLI_NAME} run info   <runId>                     One run's status.
+  ${PRODUCT_CLI_NAME} run info   <runId>                     One run's status. The chats of one game take
+                                            turns: waitsFor is the run that goes first.
   ${PRODUCT_CLI_NAME} run result-package <runId> [--json]    Inspect run outputs and workspace
                                             provenance without applying them.
 
@@ -6133,9 +6133,7 @@ Common options:
         return process.stdout.write(serializeRunCliJson(data, byokProvider?.apiKey, 2) + '\n');
       }
       console.log(redactSecrets(`[run] started ${data.runId}`, [byokProvider?.apiKey]));
-      if (Array.isArray(data.concurrentRuns) && data.concurrentRuns.length) {
-        console.error(concurrentRunsWarning(data.concurrentRuns));
-      }
+      if (data.waitsFor) console.log(runWaitLine(data.waitsFor));
       if (flags.follow) await streamRunEvents(base, data.runId, requestHeaders, byokProvider?.apiKey);
       return;
     }
@@ -6143,6 +6141,11 @@ Common options:
       console.error(`unknown subcommand: ${PRODUCT_CLI_NAME} run ${sub}`);
       process.exit(2);
   }
+}
+
+/** The chats of one game take turns (`projects/chat-turns.ts`). */
+function runWaitLine({ runId, conversationId, title }) {
+  return `[run] begins by itself when ${title ? `"${title}"` : conversationId ? `conversation ${conversationId}` : 'the run before it'} is done (run ${runId})`;
 }
 
 function serializeRunCliJson(value, byokApiKey, indentation) {

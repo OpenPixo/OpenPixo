@@ -3,7 +3,7 @@
 // What the plan puts above the message box, with the chat around it: one question at a time,
 // nothing to decide during a turn, and no offer made from a plan read before the turn ended.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { freshLookConversationTitle, nextStageConversationTitle, renderFreshLookKickoff, renderNextStageKickoff, type GamePlanView } from '@openpixo/contracts';
+import { freshLookConversationTitle, nextStageConversationTitle, renderFreshLookKickoff, renderNextStageKickoff, type ChatRunAhead, type GamePlanView } from '@openpixo/contracts';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatPane } from '../../src/components/ChatPane';
@@ -17,7 +17,7 @@ import { planChange, planFile, planView, waitingPlanView } from '../helpers/game
 import { composerText, flushMounts, typeAndSettle } from '../helpers/lexical-composer';
 
 let plan: GamePlanView | null;
-let runs: Array<{ id: string; projectId: string; status: string; createdAt: number; updatedAt: number }>;
+let runs: Array<{ id: string; projectId: string; status: string; createdAt: number; updatedAt: number; waitsFor?: ChatRunAhead }>;
 /** Set to hold the answer to the next read of the plan. */
 let hold: Promise<void> | null;
 const posts: Array<{ url: string; body: unknown }> = [];
@@ -78,6 +78,29 @@ function show(props: Partial<ComponentProps<typeof ChatPane>> = {}, locale: 'en'
 const open = (id: string) => screen.getByTestId(id).getAttribute('aria-hidden') === 'false';
 const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 20)); });
 const ready = () => { const view = planView(); return { ...view, stages: view.stages.map((stage) => (stage.id === 's3' ? { ...stage, state: 'ready' as const } : stage)) }; };
+
+describe('a turn that waits for another chat of the game', () => {
+  it('says so until that one is done, and offers nothing that would get around it', async () => {
+    const turn: ChatMessage[] = [
+      { id: 'ask', role: 'user', content: 'make it rain', createdAt: 1 },
+      { id: 'turn', role: 'assistant', content: '', createdAt: 2, startedAt: 2, runId: 'run-1', runStatus: 'queued', events: [] },
+    ];
+    const mine = { id: 'run-1', projectId: `rain-${project + 1}`, status: 'queued', createdAt: 2, updatedAt: 2 };
+    runs = [{ ...mine, waitsFor: { runId: 'run-0', conversationId: 'c0', title: 'Hero dash' } }];
+    show({ messages: turn, streaming: true, queuedItems: [{ id: 'q1', prompt: 'and thunder' }], onSendQueuedNow: vi.fn() });
+    const line = screen.getByTestId('chat-run-status');
+    await waitFor(() => expect(line).toHaveTextContent('Starts when “Hero dash” is done'));
+    expect(screen.queryByTestId('assistant-message')).toBeNull();
+    expect(screen.getByText('and thunder')).toBeTruthy();
+    expect(screen.queryByTestId('chat-queued-send-steer')).toBeNull();
+
+    runs = [{ ...mine, status: 'running' }];
+    act(() => { window.dispatchEvent(new Event(RUNS_CHANGED_EVENT)); });
+    await waitFor(() => expect(line).toHaveTextContent(en['chat.status.starting']));
+    expect(screen.getByTestId('assistant-message')).toBeTruthy();
+    expect(screen.getByTestId('chat-queued-send-steer')).toBeTruthy();
+  });
+});
 
 describe('the plan above the message box', () => {
   it('asks one change after another, then makes room for the rest again', async () => {
@@ -638,12 +661,13 @@ describe('the next stage from the plan', () => {
       ['what to change in a game that is whole', card.replace('Go on to stage 4: The ending', 'Go over the rain').replace('next-stage', 'rain'), /Go over the rain/],
     ])('holds the question of the stage, %s, while another conversation works on the game', async (_name, asked, choice) => {
       plan = ready();
+      runs = [{ id: 'run-look', projectId: `rain-${project + 1}`, status: 'running', createdAt: 30, updatedAt: 30 }];
       const next = { stage: 3, total: 4, locale: 'en' as const }, onSelectConversation = vi.fn(), onSubmitQuestionForm = vi.fn();
       show({
-        queueHold: 'elsewhere', messages: reply(asked), onSubmitQuestionForm, onSelectConversation, activeConversationId: 'stage',
+        messages: reply(asked), onSubmitQuestionForm, onSelectConversation, activeConversationId: 'stage',
         conversations: [{ id: 'look', projectId: 'p1', title: freshLookConversationTitle(next), createdAt: 30, updatedAt: 30 }],
       } as never);
-      expect(await screen.findByTestId('stage-card-note')).toHaveTextContent(en['chat.nextStage.cardBusy']);
+      await waitFor(() => expect(screen.getByTestId('stage-card-note')).toHaveTextContent(en['chat.nextStage.cardBusy']));
       const turn = within(screen.getByTestId('assistant-message'));
       fireEvent.click(turn.getByRole('radio', { name: choice }));
       expect(turn.getByRole('button', { name: 'Next step' })).toBeDisabled();

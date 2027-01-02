@@ -14,7 +14,7 @@ import type { AgentEvent, ChatMessage } from '../types';
 import { isAgentOutput, isRunEndStatus, liveChatEvent, nativeCodexProviderForConfig, readRunOutcome, renderCompactedConversationSummary, restartedReplyChars, splitAtCompaction, type ChatRunPurpose } from '@openpixo/contracts';
 
 
-import type { ApiErrorResponse, ChatAnalyticsHints, ChatConcurrentRun, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEndPayload, ChatSseEvent, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, RunOutcome, SseErrorPayload } from '@openpixo/contracts';
+import type { ApiErrorResponse, ChatAnalyticsHints, ChatRunCancelRequest, ChatRunCreateResponse, ChatRunListResponse, ChatRunStatus, ChatRunStatusResponse, ChatRequest, ChatSessionMode, ChatSseEndPayload, ChatSseEvent, ByokChatProviderConfig, MediaExecutionPolicy, ResearchOptions, RunCancelOrigin, RunContextSelection, RunOutcome, SseErrorPayload } from '@openpixo/contracts';
 
 
 import { BackoffController } from '../lib/backoff';
@@ -610,6 +610,8 @@ export interface DaemonStreamOptions {
   locale?: string;
   initialLastEventId?: string | null;
   onRunStatus?: (status: ChatRunStatus) => void;
+  /** The run had waited for another chat and began at this time (`ChatRunStatusResponse.beganAt`). */
+  onRunBegan?: (at: number) => void;
   /**
    * Authoritative project-relative artifacts created or modified by the run.
    * `concurrent`: another run worked in the same folder at the same time, so
@@ -637,8 +639,6 @@ export interface DaemonStreamOptions {
   /** Daemon-issued continuation handle used only for an explicit task reply. */
   /** Called for the initial Run and every daemon-projected successor Run. */
   onRunCreated?: (runId: string) => void;
-  /** Other runs of the project were already going when this one started (`ChatRunCreateResponse.concurrentRuns`). */
-  onConcurrentRuns?: (runs: ChatConcurrentRun[]) => void;
   /** Called once the daemon projects the logical strategy task as terminal
    *  (completed / blocked / canceled), with the terminal projection. */
 }
@@ -655,6 +655,8 @@ export interface DaemonReattachOptions {
   handlers: DaemonStreamHandlers;
   initialLastEventId?: string | null;
   onRunStatus?: (status: ChatRunStatus) => void;
+  /** The run had waited for another chat and began at this time (`ChatRunStatusResponse.beganAt`). */
+  onRunBegan?: (at: number) => void;
   onArtifactPaths?: (paths: string[], options?: { concurrent: boolean }) => void;
   onRunEventId?: (eventId: string) => void;
   /**
@@ -1018,8 +1020,8 @@ export async function streamViaDaemon({
 
   initialLastEventId,
   onRunCreated,
-  onConcurrentRuns,
   onRunStatus,
+  onRunBegan,
   onArtifactPaths,
   onRunEventId,
   onCancelOrigin,
@@ -1103,16 +1105,18 @@ export async function streamViaDaemon({
     const created = (await createResp.json()) as ChatRunCreateResponse;
     const runId = created.runId;
     onRunCreated?.(runId);
-    if (created.concurrentRuns?.length) onConcurrentRuns?.(created.concurrentRuns);
     // Start the stuck-run watchdog. trackRunProgress is called inside the
     // SSE consumer below on every event; trackRunTerminal fires when the
-    // stream resolves to a terminal state (or errors out).
-    trackRunStart(runId, {
-      agent_id: agentId,
-      project_id: projectId ?? undefined,
-      conversation_id: conversationId ?? undefined,
-      client_type: detectClientType(),
-    });
+    // stream resolves to a terminal state (or errors out). A run that waits for
+    // another chat of the game is silent for as long as that one works.
+    if (!created.waitsFor) {
+      trackRunStart(runId, {
+        agent_id: agentId,
+        project_id: projectId ?? undefined,
+        conversation_id: conversationId ?? undefined,
+        client_type: detectClientType(),
+      });
+    }
     // Chat-health first, correlation second — the same rule as the terminal
     // path below. `runStarted` flushes any window a previous run left open
     // (its terminal event never arrived), and that flush belongs to the OLD
@@ -1134,6 +1138,7 @@ export async function streamViaDaemon({
       handlers,
       initialLastEventId,
       onRunStatus: emitRunStatus,
+      onRunBegan,
       onArtifactPaths,
       onRunEventId,
       onCancelOrigin,
@@ -1329,6 +1334,7 @@ async function consumeDaemonPhysicalRun({
   handlers,
   initialLastEventId,
   onRunStatus,
+  onRunBegan,
   onArtifactPaths,
   onRunEventId,
   onCancelOrigin,
@@ -1599,7 +1605,10 @@ async function consumeDaemonPhysicalRun({
             continue;
           }
 
-          if (event.event === 'start') onRunStatus?.('running');
+          if (event.event === 'start') {
+            if (typeof event.data.beganAt === 'number') onRunBegan?.(event.data.beganAt);
+            onRunStatus?.('running');
+          }
           const restartedChars = event.event === 'agent' ? restartedReplyChars(event.data) : 0;
           if (restartedChars > 0) {
             acc = acc.slice(0, acc.length - restartedChars);

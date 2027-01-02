@@ -146,6 +146,7 @@ export * from './prompts/openpixo-game.js';
 export * from './prompts/game-workers.js';
 export * from './prompts/game-worker-guides.js';
 export * from './prompts/game-plan-progress.js';
+export * from './prompts/other-chats.js';
 export * from './prompts/skill-index.js';
 export * from './prompts/context-warning.js';
 export * from './prompts/ui-locale.js';

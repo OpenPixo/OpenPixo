@@ -167,7 +167,7 @@ import {
   type RunEventRecord,
   type SseClient,
 } from '../runtimes/chat-run-records.js';
-import { concurrentRunsFor } from '../projects/concurrent-runs.js';
+import type { ChatTurns } from '../projects/chat-turns.js';
 
 // Keep in sync with the web uploader's `looksLikeImage` (apps/web registry):
 // omit-pin seeds must classify the same extensions as `image` so reload chips
@@ -466,6 +466,8 @@ export interface RegisterRunRoutesDeps {
    * instance around their injected run registry.
    */
   internalRuns?: InternalRunCreationService<RunCreateMeta, ChatRun>;
+  /** The line in which the chats of a game wait for each other, which `internalRuns` starts them from. */
+  chatTurns?: Pick<ChatTurns, 'waitsFor'>;
   /** Fresh exact authority for run reads/cancel after resolving run.projectId. */
   authorizeProjectRequest?: AuthorizeProjectRequest;
 }
@@ -699,7 +701,10 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
       telemetry: ctx.telemetry,
     }),
   });
-  const runStatus = (run: ChatRun): ChatRunStatusResponse => design.runs.statusBody(run);
+  const runStatus = (run: ChatRun): ChatRunStatusResponse => {
+    const waitsFor = ctx.chatTurns?.waitsFor(run);
+    return { ...design.runs.statusBody(run), ...(waitsFor ? { waitsFor } : {}), ...(run.turnBeganAt ? { beganAt: run.turnBeganAt } : {}) };
+  };
 
   /** Authorize every bound run mutation before plugin or snapshot resolution. */
   async function authorizeRunProjectBeforePluginResolution(
@@ -1492,8 +1497,8 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
         // Linking is best-effort here; in-memory run still carries the id.
       }
     }
-    // Another conversation's agent already working in this project's folder: say so (H16).
-    const concurrentRuns = concurrentRunsFor(design.runs, run);
+    // Another chat is at work on this game: the run begins when that one is done.
+    const waitsFor = ctx.chatTurns?.waitsFor(run, requestBody);
     const body = {
       runId: run.id,
       conversationId: run.conversationId ?? null,
@@ -1501,7 +1506,7 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
       clientRequestId: run.clientRequestId ?? null,
       reused: preparedRun.creationKind === 'reused',
       resumed,
-      ...(concurrentRuns.length ? { concurrentRuns } : {}),
+      ...(waitsFor ? { waitsFor } : {}),
       ...(analyticsAttributionMismatch
         ? { analyticsAttributionMismatch: true }
         : {}),

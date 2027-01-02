@@ -5,7 +5,7 @@
  * says what the daemon does ("the connection drops", "the run ends") and looks at
  * what the chat shows. Nothing here starts an agent.
  */
-import type { ChatConcurrentRun, ChatRunStatus } from '@openpixo/contracts';
+import type { ChatRunAhead, ChatRunStatus } from '@openpixo/contracts';
 import type { ChatMessage, ProjectFile } from '../../src/types';
 
 interface FakeRun {
@@ -47,8 +47,8 @@ export class FakeRunDaemon {
   /** The rows a reload reads back. */
   readonly rows = new Map<string, ChatMessage>();
   files: ProjectFile[] = [];
-  /** Other conversations' runs the next created run is told about. */
-  concurrentRuns: ChatConcurrentRun[] = [];
+  /** The run of another chat that goes before the next created one. That one has no `start` until the test emits it. */
+  ahead: ChatRunAhead | null = null;
   /** True: the event stream opens and never says anything, not even that the run ended. */
   muteStreams = false;
   private readonly runs = new Map<string, FakeRun>();
@@ -170,8 +170,8 @@ export class FakeRunDaemon {
     this.created.push(body);
     const run = this.newRun(`run-${this.projectId}-${this.runs.size + 1}`, String(body.assistantMessageId), 'queued');
     this.runs.set(run.id, run);
-    this.emit('start', { bin: 'fake' }, run.id);
-    return Response.json({ runId: run.id, ...(this.concurrentRuns.length ? { concurrentRuns: this.concurrentRuns } : {}) }, { status: 202 });
+    if (!this.ahead) this.emit('start', { bin: 'fake' }, run.id);
+    return Response.json({ runId: run.id, ...(this.ahead ? { waitsFor: this.ahead } : {}) }, { status: 202 });
   }
 
   private events(run: FakeRun, after: number, signal: AbortSignal | null): Response {

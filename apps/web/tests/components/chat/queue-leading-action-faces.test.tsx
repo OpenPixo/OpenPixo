@@ -76,6 +76,12 @@ describe('queue row leading button faces', () => {
     expect(onSteer).not.toHaveBeenCalled();
   });
 
+  it('offers nothing while that turn itself waits for another chat', () => {
+    renderStrip({ turnInFlight: true, turnWaits: true, midTurnSteering: true, onSteer: vi.fn() });
+    expect(screen.queryByTestId('chat-queued-send-steer')).toBeNull();
+    expect(screen.getByRole('button', { name: en['common.remove'] })).toBeTruthy();
+  });
+
   it('steers when the daemon says the running turn can take the message', () => {
     const onSendNow = vi.fn();
     const onSteer = vi.fn();

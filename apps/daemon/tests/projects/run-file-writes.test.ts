@@ -2,7 +2,6 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { concurrentRunsFor, concurrentRunsWarning } from '../../src/projects/concurrent-runs.js';
 import { clearRunFileWrites, createRunSteps, filesNamedInSteps, noteRunFileWrites, noteRunStep, projectRelativeWritePath, reportedRunFileWrites, reportedWriteKeys, writePathKey } from '../../src/projects/run-file-writes.js';
 import { ownRunTouchedPaths } from '../../src/run-artifact-fs.js';
 
@@ -31,25 +30,6 @@ describe('a run\'s own writes', () => {
     const touched = [path.join(root, 'src', 'ui', 'attackFx.png'), path.join(root, 'src', 'ui', 'monster.png'), path.join(root, 'index.html')];
     expect(ownRunTouchedPaths(touched, root, [path.join(root, 'src', 'ui', 'attackFx.png'), 'index.html']))
       .toEqual([path.join(root, 'src', 'ui', 'attackFx.png'), path.join(root, 'index.html')]);
-  });
-
-  it('warns on `pixo run start` when another run of the project is going', () => {
-    expect(concurrentRunsWarning([{ runId: 'run-sound', conversationId: 'conversation-2' }]))
-      .toMatch(/^\[run\] warning: another run is already working in this project: run-sound \(conversation conversation-2\)\./u);
-    expect(concurrentRunsWarning([{ runId: 'a', conversationId: null }, { runId: 'b', conversationId: null }])).toContain('2 other runs are');
-  });
-
-  it('lists the project\'s other active runs for the run-create answer', () => {
-    const asked: unknown[] = [];
-    const runs = { list: (filter: { projectId: string; status: string }) => {
-      asked.push(filter);
-      return [{ id: 'run-new', conversationId: 'c1' }, { id: 'run-sound', conversationId: 'c2' }, { id: 'run-motion' }];
-    } };
-    expect(concurrentRunsFor(runs, { id: 'run-new', projectId: 'hebing' })).toEqual([
-      { runId: 'run-sound', conversationId: 'c2' }, { runId: 'run-motion', conversationId: null },
-    ]);
-    expect(asked).toEqual([{ projectId: 'hebing', status: 'active' }]);
-    expect(concurrentRunsFor(runs, { id: 'run-new', projectId: null })).toEqual([]);
   });
 });
 

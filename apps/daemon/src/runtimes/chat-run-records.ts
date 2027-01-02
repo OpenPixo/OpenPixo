@@ -216,6 +216,9 @@ export interface ChatRun {
   // the inactivity-watchdog clock, used to derive `last_progress_age_ms`.
   stdinBackpressure?: boolean;
   lastAgentActivityAt?: number;
+  /** Its turn among the chats of the game, and when it came (`projects/chat-turns.ts`). */
+  waitsForTurn?: boolean;
+  turnBeganAt?: number;
   retryAttemptCount?: number;
   retryFinalResult?: string;
   retrySuppressedReason?: string;
@@ -242,7 +245,7 @@ export interface ChatRun {
     changedFiles?: string[];
   };
   artifactPaths?: string[];
-  /** Another run worked in the same folder at the same time; `artifactPaths` holds only this run's files. */
+  /** Another run worked in the same folder at the same time, or while this one waited; `artifactPaths` holds only this run's files. */
   concurrentRun?: boolean;
   promptCache?: {
     stablePromptHash?: string;

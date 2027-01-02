@@ -126,7 +126,7 @@ export function createInternalRunCreationService<
   /** Bounded per-project admission, after Run acceptance and before cwd writes.
    * Keeps the synchronous start API and analytics lifecycle intact.
    */
-  coordinateStart?: (run: TRun, starter: () => Promise<unknown>) => Promise<unknown>;
+  coordinateStart?: (run: TRun, analytics: RunAnalyticsFacts, starter: () => Promise<unknown>) => Promise<unknown>;
 }): InternalRunCreationService<TMeta, TRun> {
   const isRunActive = (runId: string): boolean => {
     const existing = deps.runs.get(runId);
@@ -198,7 +198,7 @@ export function createInternalRunCreationService<
       const startPhysicalRun = () => deps.checkpointRun?.(run, analytics, () => starter(run)) ?? starter(run);
       return deps.runs.start(run, () => {
         if (!deps.coordinateStart) return startPhysicalRun();
-        return deps.coordinateStart(run, () => {
+        return deps.coordinateStart(run, analytics, () => {
           // Cancellation/shutdown may settle an accepted Run while admission
           // waits. Never spawn its child after the reservation is released.
           if (run.cancelRequested || deps.runs.isTerminal(run.status)) return Promise.resolve();
